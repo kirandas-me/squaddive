@@ -1,36 +1,55 @@
 import AppKit
 
-/// `Friday --run "<command>"`: runs one agent task without UI and prints a timed trace.
-/// Approvals are declined automatically (safe default); use it for testing and scripting.
+/// `Friday --run "<command>"` (or `--goal "<objective>"`): runs one task without UI and prints a timed trace of every
+/// agent involved (delegated sub-tasks included). Approvals are declined unless FRIDAY_HEADLESS_APPROVE=1.
 @MainActor
 enum Headless {
-    static func run(_ command: String) async {
+    static func run(_ command: String, goal: Bool) async {
         func out(_ s: String) { print(s); fflush(stdout) }
-        let session = AgentSession()
+        Extensions.shared.reload()
+        Crew.shared.load()
+        MCPHub.shared.sync()
+        if !Extensions.shared.servers.isEmpty { try? await Task.sleep(nanoseconds: 2_500_000_000) } // let MCP servers connect
+
+        let crew = Crew.shared
+        let (agent, text) = crew.route(command)
+        let session = crew.session(for: agent)
         let t0 = Date()
-        var printed = 0
-        out("▶︎ \(command)   [model=\(Settings.shared.model) effort=\(Settings.shared.effort) trust=\(Settings.shared.trust.rawValue)]")
         let autoApprove = ProcessInfo.processInfo.environment["FRIDAY_HEADLESS_APPROVE"] == "1"
-        session.run(command)
-        while session.isBusy || session.phase == .idle {
+        out("▶︎ [\(agent.name)] \(text)   [model=\(agent.model ?? Settings.shared.model) trust=\(Settings.shared.trust.rawValue)\(goal ? " GOAL" : "")]")
+        out("   skills=\(Extensions.shared.skills.count) mcp=\(MCPHub.shared.summary.isEmpty ? "none" : MCPHub.shared.summary) crew=\(crew.agents.map(\.name).joined(separator: ","))")
+
+        var printed: [UUID: Int] = [:]
+        session.run(text, asGoal: goal)
+        func flush() {
+            for s in crew.sessions {
+                var n = printed[s.id] ?? 0
+                while n < s.steps.count, s.steps[n].state != .running {
+                    let st = s.steps[n]
+                    let mark = st.state == .ok ? "✓" : st.state == .failed ? "✗" : "⛔︎"
+                    out(String(format: "%6.2fs  %@ %@ %@%@", Date().timeIntervalSince(t0), s.agent.name.padding(toLength: 6, withPad: " ", startingAt: 0),
+                               mark, st.title, st.ms.map { "  (\($0) ms)" } ?? ""))
+                    n += 1
+                }
+                printed[s.id] = n
+            }
+        }
+        while session.isBusy || session.phase == .idle || crew.busySessions.count > 0 {
             try? await Task.sleep(nanoseconds: 50_000_000)
-            if session.phase == .awaitingApproval, let a = session.approval {
-                out(String(format: "%6.2fs  ⚠︎ approval requested: %@ — %@ → %@ (headless)", Date().timeIntervalSince(t0), a.title,
-                           String(a.detail.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(160)), autoApprove ? "approved" : "declined"))
-                session.resolveApproval(autoApprove)
+            for s in crew.sessions where s.phase == .awaitingApproval {
+                if let a = s.approval {
+                    out(String(format: "%6.2fs  ⚠︎ [%@] approval: %@ — %@ → %@", Date().timeIntervalSince(t0), s.agent.name, a.title,
+                               String(a.detail.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(160)), autoApprove ? "approved" : "declined"))
+                    s.resolveApproval(autoApprove)
+                }
             }
-            while printed < session.steps.count, session.steps[printed].state != .running {
-                let s = session.steps[printed]
-                let mark = s.state == .ok ? "✓" : s.state == .failed ? "✗" : "⛔︎"
-                out(String(format: "%6.2fs  %@ %@%@", Date().timeIntervalSince(t0), mark, s.title, s.ms.map { "  (\($0) ms)" } ?? ""))
-                printed += 1
-            }
-            if Date().timeIntervalSince(t0) > 600 { session.cancel(); break }
+            flush()
+            if Date().timeIntervalSince(t0) > (goal ? 3600 : 900) { session.cancel(); break }
         }
-        while printed < session.steps.count {
-            let s = session.steps[printed]; out("        · \(s.title)"); printed += 1
-        }
+        flush()
         out(String(format: "%6.2fs  ■ %@ — %@", Date().timeIntervalSince(t0), session.phase == .done ? "DONE" : "FAILED", session.finalText))
-        out(String(format: "cost ≈ $%.4f", session.costUSD))
+        if let g = session.goal, let f = g.file { out("goal log: \(f.path)") }
+        out(String(format: "cost ≈ $%.4f", crew.sessions.reduce(0) { $0 + $1.costUSD }))
+        MCPHub.shared.stopAll()
     }
 }

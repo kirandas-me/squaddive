@@ -1,16 +1,17 @@
 import AppKit
 import ScreenCaptureKit
+import SwiftUI
 
-/// `Friday --demo-ui`: puts each surface on screen in each state with sample data and saves crisp PNGs of
-/// just those panels to ~/.friday/ui-shots/. Used to review the visual design without driving the UI by hand.
+/// `Friday --demo-ui`: puts each surface on screen in each state with sample data and saves crisp PNGs of just those
+/// panels to ~/.friday/ui-shots/. Used to review the visual design without driving the UI by hand.
 @MainActor
 enum UIDemo {
     static func run() async {
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let session = AgentSession()
-        let bar = CommandBarController(session: session)
-        let pill = StatusPillController(session: session)
+        Extensions.shared.reload()
+        Crew.shared.load()
+        let crew = Crew.shared
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         func shot(_ rect: NSRect, _ name: String) async {
             do { try await capture(rect, to: dir.appendingPathComponent(name)); print("saved \(name)") }
@@ -18,40 +19,80 @@ enum UIDemo {
             fflush(stdout)
         }
 
-        bar.show(); await wait(1.0)
-        await shot(bar.frame, "1-command-bar.png")
-        bar.text = "Book a table for 4 at Nopa, Friday 7pm"; await wait(0.5)
-        await shot(bar.frame, "2-command-bar-typed.png")
-        bar.hide(); await wait(0.4)
+        // Dock (vertical, right edge) and horizontal variant.
+        let dock = DockController()
+        dock.snap(to: .right); dock.show(); await wait(1.2)
+        await shot(dock.frame, "01-dock-vertical.png")
+        dock.snap(to: .bottom); await wait(1.0)
+        await shot(dock.frame, "02-dock-horizontal.png")
+        dock.snap(to: .right); await wait(0.6)
 
-        session.lastCommand = "Pull the Q4 numbers from Numbers and email Jake a summary"
-        session.steps = [
-            Step(icon: "applescript", title: "AppleScript · tell application \"Numbers\" · 84 ms", state: .ok, ms: 84),
-            Step(icon: "eye", title: "Read UI · Mail — window — 41 elements in 38 ms", state: .ok, ms: 38),
-            Step(icon: "hand.tap", title: "Drafting email to Jake Moreno…", state: .running),
-        ]
-        session.phase = .acting; pill.phaseChanged(.acting); await wait(1.3)
-        await shot(pill.frame, "3-hud-working.png")
-        pill.hovering = true; await wait(0.7)
-        await shot(pill.frame, "4-hud-hover.png")
-        pill.hovering = false
+        // Command bar addressed to Maya, then slash suggestions.
+        let bar = CommandBarController()
+        let maya = crew.agent(named: "maya") ?? crew.chief
+        bar.show(target: maya); bar.text = "Find every pricing term and deadline in the Deal Room"; await wait(1.0)
+        await shot(bar.frame, "03-command-bar-agent.png")
+        bar.target = nil; bar.text = "/"; await wait(0.6)
+        await shot(bar.frame, "04-command-bar-slash.png")
+        bar.hide(); await wait(0.3)
 
-        session.approval = Approval(title: "Send email to Jake Moreno",
-                                    detail: "To: jake@example.com\nSubject: Q4 numbers\n\nHi Jake, Q4 revenue closed at $1.42M (+18% QoQ). Deck attached.")
-        session.phase = .awaitingApproval; pill.phaseChanged(.awaitingApproval); await wait(1.0)
-        await shot(pill.frame, "5-hud-approval.png")
+        // Drop bubble on a folder.
+        let bubble = DropBubbleController()
+        let target = DropTarget(kind: .folder, title: "Deal_Room", appName: "Finder", bundleID: "com.apple.finder",
+                                path: NSHomeDirectory() + "/Documents/Deal_Room", frame: .zero)
+        let m = NSPoint(x: (NSScreen.main?.frame.midX ?? 700) - 200, y: (NSScreen.main?.frame.midY ?? 500) + 100)
+        Ripple.play(at: m, tint: maya.nsTint)
+        bubble.open(agent: maya, target: target, at: m); await wait(1.0)
+        await shot(bubble.frame, "05-drop-bubble.png")
+        bubble.close(); await wait(0.3)
 
-        session.approval = nil
-        session.steps[2].state = .ok; session.steps[2].ms = 412; session.steps[2].title = "Sent email to Jake Moreno"
-        session.finalText = "Sent Jake the Q4 summary with Q4_Deck.pdf attached. Revenue $1.42M, up 18% QoQ."
-        session.costUSD = 0.021
-        session.phase = .done; pill.phaseChanged(.done); await wait(1.0)
-        await shot(pill.frame, "6-hud-done.png")
-        pill.hide()
+        // HUD: voice pill + parallel agents (chief delegating to Maya and Fred), approval, done.
+        let hud = HUDController()
+        let voice = VoiceEngine.shared
+        voice.state = .listening
+        for i in 0..<voice.levels.count { voice.levels[i] = abs(sin(Double(i) / 3)) * 0.6 }
+        voice.level = 0.55
+        let chief = crew.session(for: crew.chief)
+        chief.lastCommand = "Prep me for the Acme renewal call"
+        chief.steps = [Step(icon: "person.2.wave.2", title: "Maya is working on it…", state: .running),
+                       Step(icon: "person.2.wave.2", title: "Fred is working on it…", state: .running)]
+        chief.phase = .acting; chief.hudVisible = true
+        let ms = crew.subtaskSession(for: maya)
+        ms.steps = [Step(icon: "terminal", title: "~/Documents/Deal_Room $ pdftotext Contract_v2.pdf - | grep -i -n price · 41 ms", state: .ok, ms: 41),
+                    Step(icon: "doc.text", title: "View Pricing_Schedule.xlsx", state: .running)]
+        ms.phase = .acting; ms.hudVisible = true
+        let fred = crew.agent(named: "fred") ?? crew.chief
+        let fs = crew.subtaskSession(for: fred)
+        fs.steps = [Step(icon: "eye", title: "Read UI · Google Chrome — window — 212 elements in 61 ms", state: .running)]
+        fs.phase = .acting; fs.hudVisible = true
+        hud.refresh(); await wait(1.4)
+        await shot(hud.frame, "06-hud-voice-and-crew.png")
+        voice.state = .idle
+
+        fs.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Acme renewal prep\n\nHi Jake, notes attached: 6 pricing terms, 1 conflict in Contract_v2.pdf (net-60 vs net-30).")
+        fs.phase = .awaitingApproval; await wait(1.0)
+        await shot(hud.frame, "07-hud-approval.png")
+        fs.approval = nil; fs.phase = .done; fs.finalText = "Pulled Acme's latest pricing page into ~/Desktop/acme_pricing.csv (24 rows)."
+        ms.phase = .done; ms.finalText = "Found 6 pricing terms and 1 conflict: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30."
+        chief.goal = AgentSession.Goal(objective: "Prep me for the Acme renewal call", progress: ["Criteria: pricing summary, open risks, last 3 email threads"])
+        chief.phase = .acting; chief.steps.append(Step(icon: "envelope", title: "AppleScript · tell application \"Mail\" · 120 ms", state: .running))
+        await wait(1.2)
+        await shot(hud.frame, "08-hud-results-and-goal.png")
+
+        // Target highlight around a fake window-sized region.
+        let hl = HighlightModel(); hl.agent = maya
+        hl.target = DropTarget(kind: .folder, title: "Deal_Room", appName: "Finder", bundleID: "com.apple.finder", path: "~/Documents/Deal_Room", frame: .zero)
+        hl.visible = true
+        let hp = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: hl), size: NSSize(width: 420, height: 260))
+        hp.setFrameOrigin(NSPoint(x: 200, y: 200)); hp.orderFrontRegardless(); await wait(1.0)
+        await shot(hp.frame, "09-target-highlight.png")
+        hp.orderOut(nil)
 
         let settings = SettingsWindowController()
-        settings.show(); await wait(1.2)
-        if let f = settings.frame { await shot(f, "7-settings.png") }
+        settings.show(tab: .crew); await wait(1.2)
+        if let f = settings.frame { await shot(f, "10-settings-crew.png") }
+        settings.show(tab: .extensions); await wait(0.8)
+        if let f = settings.frame { await shot(f, "11-settings-extensions.png") }
         settings.close()
         print("dir \(dir.path)")
     }

@@ -29,11 +29,14 @@ enum Policy {
         "shortcuts", "networksetup", "scutil", "pmset", "ioreg", "diff", "md5", "shasum", "basename", "dirname",
         "realpath", "readlink", "tree", "less", "more", "python3", "node", "git", "curl", "ping", "dig", "host", "say",
         "osascript", "mdutil", "xattr", "pbcopy", "column", "xargs", "true", "test", "[",
+        "for", "do", "done", "if", "then", "else", "elif", "fi", "while", "until", "case", "esac", "in", "{", "}", "(", ")", "!",
+        "cd", "pushd", "popd", "export", "env", "printenv", "type", "command", "uptime", "id", "groups", "hostname", "man",
+        "nl", "fold", "rev", "seq", "bc", "expr", "basename", "comm", "join", "paste", "split", "strings", "otool", "codesign", "spctl", "mdimport", "textutil", "pdftotext", "sips", "afinfo", "ls", "tail",
     ]
 
     static func check(tool: String, input: [String: Any], trust: TrustMode) -> Decision {
         switch tool {
-        case "run_shell":
+        case "run_shell", "bash", "start_job":
             let cmd = input["command"] as? String ?? ""
             for pat in hardDenyShell where cmd.range(of: pat, options: [.regularExpression, .caseInsensitive]) != nil {
                 return .deny("Blocked: this command touches credentials or system security. Run it yourself if you really mean it.")
@@ -78,7 +81,22 @@ enum Policy {
             }
             return .allow
 
+        case "str_replace_based_edit_tool":
+            let cmd = input["command"] as? String ?? "view"
+            let path = ((input["path"] as? String ?? "") as NSString).expandingTildeInPath
+            let home = NSHomeDirectory()
+            let sensitive = ["/.ssh", "/Library/Keychains", "/.gnupg", "/.aws/credentials", "/.netrc"]
+            if sensitive.contains(where: { path.hasPrefix(home + $0) }) { return .deny("Blocked: that file holds credentials.") }
+            if cmd == "view" || trust == .autonomous { return .allow }
+            return path.hasPrefix(home + "/") ? .allow : .ask("Edit a file outside your home folder")
+
         default:
+            if tool.hasPrefix("mcp__") {
+                if trust == .autonomous || input["_readOnly"] as? Bool == true { return .allow }
+                if input["_destructive"] as? Bool == true { return .ask("Run \(tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " › "))") }
+                let n = tool.lowercased().replacingOccurrences(of: "_", with: " ")
+                return isRisky(n) || n.contains("create") || n.contains("update") || n.contains("write") ? .ask("Run \(tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " › "))") : .allow
+            }
             return .allow
         }
     }
@@ -89,18 +107,38 @@ enum Policy {
     }
 
     private static func shellIsReadOnly(_ cmd: String) -> Bool {
-        if cmd.range(of: #"(^|[^0-9&])>{1,2}(?!\s*/dev/null|&)"#, options: .regularExpression) != nil { return false }
+        let friday = NSHomeDirectory() + "/.friday/"
+        // Output redirection is a write — allowed only into Friday's own folder (scratch scripts, notes).
+        let redirect = try! NSRegularExpression(pattern: #"(?<![0-9&])>{1,2}\s*([^\s;&|]+)"#)
+        for m in redirect.matches(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) {
+            guard let r = Range(m.range(at: 1), in: cmd) else { return false }
+            let target = (String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) as NSString).expandingTildeInPath
+            if target == "/dev/null" || target.hasPrefix("&") { continue }
+            if !target.hasPrefix(friday) { return false }
+        }
         if cmd.contains("-delete") || cmd.contains("-exec") || cmd.contains("--force") { return false }
-        let segments = cmd.components(separatedBy: CharacterSet(charactersIn: "|;&\n")).map { $0.trimmingCharacters(in: .whitespaces) }
+        // Heredoc bodies are data, not commands.
+        var body = cmd
+        if let h = body.range(of: "<<") , let nl = body[h.upperBound...].firstIndex(of: "\n") {
+            let tag = body[h.upperBound..<nl].trimmingCharacters(in: CharacterSet(charactersIn: " '\"-"))
+            if let end = body.range(of: "\n\(tag)", range: nl..<body.endIndex) { body.removeSubrange(nl..<end.upperBound) }
+        }
+        let segments = body.components(separatedBy: CharacterSet(charactersIn: "|;&\n")).map { $0.trimmingCharacters(in: .whitespaces) }
         for seg in segments where !seg.isEmpty {
-            let first = seg.split(separator: " ").first.map(String.init) ?? ""
-            let name = (first as NSString).lastPathComponent
-            if name.contains("=") { continue } // VAR=value prefix
+            var words = seg.split(separator: " ").map(String.init)
+            while let w = words.first, w.contains("="), !w.hasPrefix("-") { words.removeFirst() }       // VAR=value prefixes
+            while let w = words.first, ["do", "then", "else", "!", "{", "("].contains(w) { words.removeFirst() }
+            guard let first = words.first else { continue }
+            let name = ((first.hasPrefix("$(") ? String(first.dropFirst(2)) : first) as NSString).lastPathComponent
+            if name == "mkdir", words.dropFirst().filter({ !$0.hasPrefix("-") }).allSatisfy({ ($0 as NSString).expandingTildeInPath.hasPrefix(friday) }) { continue }
             guard readOnlyCommands.contains(name) else { return false }
-            if name == "git", seg.range(of: #"git\s+(push|reset|clean|checkout|rebase|commit|rm)"#, options: .regularExpression) != nil { return false }
-            if name == "curl", seg.range(of: #"(-X\s*(POST|PUT|DELETE|PATCH)|--data|-d\s|-F\s|--upload)"#, options: .regularExpression) != nil { return false }
+            if name == "git", seg.range(of: #"git\s+(push|reset|clean|checkout|rebase|commit|rm|merge|pull|stash)"#, options: .regularExpression) != nil { return false }
+            if name == "curl", seg.range(of: #"(-X\s*(POST|PUT|DELETE|PATCH)|--data|-d\s|-F\s|--upload|-o\s|--output)"#, options: .regularExpression) != nil { return false }
             if name == "defaults", seg.contains("write") || seg.contains("delete") { return false }
-            if (name == "python3" || name == "node" || name == "osascript"), seg.split(separator: " ").count > 1 { return false }
+            if ["python3", "node", "osascript", "swift"].contains(name) {
+                let args = words.dropFirst()
+                if !(args.count == 1 && ["--version", "-V", "-v", "version"].contains(args.first!)) { return false }
+            }
             if name == "sed", seg.contains("-i") { return false }
         }
         return true

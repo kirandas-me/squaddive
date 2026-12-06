@@ -1,0 +1,274 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// The JARVIS-style HUD under the menu bar: a voice pill while you talk, then one live pill per working agent.
+/// One click-through-safe panel that hugs its content; never steals focus.
+@MainActor
+final class HUDController: ObservableObject {
+    private var panel: HUDPanel!
+    private var bag = Set<AnyCancellable>()
+    var onOpenBar: ((AgentProfile) -> Void)?
+
+    init() {
+        panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
+        // Show/hide the panel whenever anything visible changes.
+        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange)
+            .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &bag)
+        Timer.publish(every: 0.5, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.refresh() }.store(in: &bag)
+    }
+
+    var frame: NSRect { panel.frame }
+
+    var hasContent: Bool {
+        VoiceEngine.shared.isActive || Self.voiceError != nil || Crew.shared.sessions.contains { $0.hudVisible }
+    }
+
+    static var voiceError: String? {
+        if case .failed(let m) = VoiceEngine.shared.state { return m }
+        return nil
+    }
+
+    func refresh() {
+        if hasContent {
+            if !panel.isVisible { panel.orderFrontRegardless() }
+        } else if panel.isVisible {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self, !self.hasContent else { return }
+                self.panel.orderOut(nil)
+            }
+        }
+    }
+
+    func resize(to size: CGSize) {
+        guard size.height > 4 else { return }
+        let screen = NSScreen.main ?? PanelFactory.activeScreen()
+        let vf = screen.visibleFrame
+        let w = ceil(size.width), h = ceil(size.height)
+        panel.setFrame(NSRect(x: vf.midX - w / 2, y: vf.maxY - h - 2, width: w, height: h), display: true)
+    }
+}
+
+struct HUDStackView: View {
+    @ObservedObject var controller: HUDController
+    @ObservedObject var crew = Crew.shared
+    @ObservedObject var voice = VoiceEngine.shared
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if voice.isActive || HUDController.voiceError != nil {
+                VoicePill(voice: voice)
+                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
+            }
+            ForEach(crew.sessions.filter(\.hudVisible)) { s in
+                SessionPill(session: s, onOpen: { controller.onOpenBar?(s.agent) })
+                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .top)),
+                                            removal: .opacity.combined(with: .scale(scale: 0.95, anchor: .top))))
+            }
+        }
+        .padding(.horizontal, 26).padding(.top, 6).padding(.bottom, 30)
+        .fixedSize()                     // measure the natural height so the panel can grow to fit every pill
+        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: crew.sessions.filter(\.hudVisible).map(\.id))
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: voice.isActive)
+        .reportSize { controller.resize(to: $0) }
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: Voice pill
+
+struct VoicePill: View {
+    @ObservedObject var voice: VoiceEngine
+    private let shape = Capsule(style: .continuous)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VoiceRing(level: voice.level, size: 30, active: voice.state == .listening)
+            VStack(alignment: .leading, spacing: 3) {
+                switch voice.state {
+                case .listening:
+                    Text("Listening").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
+                case .transcribing:
+                    ShimmerText(text: voice.modelsReady ? "Transcribing…" : "Loading speech model (first time only)…",
+                                font: .system(size: 13, weight: .medium, design: .rounded))
+                case .failed(let m):
+                    Text(m).font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Palette.amber).lineLimit(2)
+                case .idle:
+                    EmptyView()
+                }
+            }
+            Spacer(minLength: 8)
+            if voice.state == .listening { Waveform(levels: voice.levels, height: 24) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(width: 440)
+        .glass(shape, tint: Palette.violet)
+        .overlay(BorderBeam(shape: shape, colors: [Palette.violet, .white, Palette.cyan], intensity: voice.state == .listening ? 0.6 + voice.level * 0.4 : 0.5, speed: 0.9))
+        .shadow(color: Palette.violet.opacity(0.3 + voice.level * 0.4), radius: 18 + voice.level * 14, y: 4)
+    }
+}
+
+// MARK: Session pill
+
+struct SessionPill: View {
+    @ObservedObject var session: AgentSession
+    var onOpen: () -> Void
+
+    private var agentTint: Color { session.agent.tint }
+    private var tint: Color {
+        switch session.phase {
+        case .awaitingApproval: return Palette.amber
+        case .failed: return Palette.red
+        case .done: return Palette.mint
+        default: return agentTint
+        }
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: session.approval != nil || isResult ? 22 : 24, style: .continuous)
+        VStack(alignment: .leading, spacing: 9) {
+            header
+            if let a = session.approval { approvalCard(a) }
+            else if isResult { resultBody }
+            else if !session.liveText.isEmpty, session.phase == .thinking {
+                Text(session.liveText.suffix(280))
+                    .font(.system(size: 12.5, design: .rounded)).foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
+            if session.hudHovering, session.steps.count > 0, session.approval == nil {
+                VStack(alignment: .leading, spacing: 6) { ForEach(session.steps.suffix(6)) { StepRow(step: $0) } }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if let g = session.goal, session.isBusy, let last = g.progress.last {
+                HStack(spacing: 6) {
+                    Image(systemName: "target").font(.system(size: 10, weight: .bold)).foregroundStyle(agentTint)
+                    Text(last).font(.system(size: 11, design: .rounded)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(width: isExpanded ? 540 : 460, alignment: .leading)
+        .glass(shape, tint: tint)
+        .overlay(BorderBeam(shape: shape,
+                            colors: session.phase == .awaitingApproval ? [Palette.amber, .white, Palette.red] : [agentTint, .white, Palette.violet],
+                            intensity: session.isBusy ? 1 : 0, speed: session.phase == .awaitingApproval ? 0.9 : 0.6))
+        .shadow(color: tint.opacity(0.35), radius: 22, y: 6)
+        .shadow(color: .black.opacity(0.3), radius: 12, y: 8)
+        .onHover { h in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { session.hudHovering = h } }
+        .onTapGesture { if isResult { onOpen() } }
+        .contextMenu {
+            if session.isBusy { Button("Stop") { session.cancel() } }
+            Button("Dismiss") { session.dismissHUD() }
+        }
+        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: session.approval)
+        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: session.phase)
+    }
+
+    private var isResult: Bool { session.phase == .done || session.phase == .failed }
+    private var isExpanded: Bool { session.approval != nil || isResult || session.hudHovering }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            FridayOrb(phase: session.phase, size: 24, tint: agentTint)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(session.agent.name).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(agentTint)
+                    if session.goal != nil { Tag(text: "GOAL", color: agentTint) }
+                    if !session.origin.isEmpty { Tag(text: session.origin.uppercased(), color: .white.opacity(0.6)) }
+                    else if session.isSubtask { Tag(text: "DELEGATED", color: .white.opacity(0.6)) }
+                }
+                Group {
+                    if isResult {
+                        Text(session.phase == .done ? "Done" : "Stopped")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(tint)
+                    } else {
+                        ShimmerText(text: currentLine, font: .system(size: 13, weight: .medium, design: .rounded), active: session.isBusy)
+                    }
+                }
+            }
+            Spacer(minLength: 6)
+            if session.isBusy {
+                TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                    Text(String(format: "%.1fs", session.elapsed))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
+                }
+                Keycap(text: "⌥⎋")
+            } else if session.costUSD > 0 {
+                Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.4))
+            }
+        }
+    }
+
+    private var currentLine: String {
+        if session.phase == .awaitingApproval { return "Needs your OK" }
+        if let running = session.steps.last(where: { $0.state == .running }) { return running.title }
+        if !session.note.isEmpty { return session.note.replacingOccurrences(of: "\n", with: " ") }
+        if session.phase == .thinking, let last = session.steps.last { return last.title }
+        return session.phase == .thinking ? "Thinking…" : "Working…"
+    }
+
+    private var resultBody: some View {
+        Text(session.finalText)
+            .font(.system(size: 13.5, weight: .regular, design: .rounded))
+            .foregroundStyle(.white.opacity(0.92))
+            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(10)
+            .textSelection(.enabled)
+            .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+    }
+
+    private func approvalCard(_ a: Approval) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(a.title).font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+            if !a.detail.isEmpty {
+                // The exact payload (recipient, command, script). Shown verbatim so injected content can't disguise it.
+                Text(a.detail)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(12)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.30)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.amber.opacity(0.25), lineWidth: 0.7))
+            }
+            HStack(spacing: 8) {
+                Button { session.resolveApproval(true) } label: {
+                    HStack(spacing: 6) { Text("Approve"); Keycap(text: "⌥↩") }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(Palette.amber.opacity(0.28)))
+                        .overlay(Capsule().strokeBorder(Palette.amber.opacity(0.6), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                Button { session.resolveApproval(false) } label: {
+                    HStack(spacing: 6) { Text("Deny"); Keycap(text: "⌥⎋") }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+            }
+            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+}
+
+struct Tag: View {
+    var text: String
+    var color: Color
+    var body: some View {
+        Text(text)
+            .font(.system(size: 8.5, weight: .heavy, design: .rounded)).kerning(0.6)
+            .foregroundStyle(color)
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(Capsule().fill(color.opacity(0.14)))
+            .overlay(Capsule().strokeBorder(color.opacity(0.35), lineWidth: 0.6))
+            .lineLimit(1)
+    }
+}

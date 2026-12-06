@@ -8,6 +8,27 @@
 
 ---
 
+## 0. v0.2 — what's new (2026-12-06)
+
+| Area | What shipped | Verified |
+|---|---|---|
+| **Voice** | Hold Right ⌥ to talk; on-device Parakeet v3 (FluidAudio) transcription; voice-reactive ring + waveform HUD; name routing ("Maya, …"); spoken replies with the best installed system voice; auto-picks the built-in mic over Bluetooth to avoid headset mode | Synthetic speech transcribed word-perfect in **172 ms** after first load; routed to the named agent |
+| **Streaming** | SSE client that rebuilds content blocks verbatim (thinking signatures included); each tool starts the moment its input finishes streaming; `eager_input_streaming` on custom tools; live text + progress notes in the HUD | Multi-turn runs with cache reads of ~10k tokens; 1–3 s model turns |
+| **Crew** | Named agents in `~/.friday/agents/<id>/` (`agent.json` + `SOUL.md` + `MEMORY.md`): Friday (chief), Fred (web), Maya (files/research), Atlas (engineer). Per-agent model/effort/trust/tool allowlist. Route by name, voice or click. `delegate` runs crew members **in parallel**, each in its own HUD pill. `remember` writes durable memory | Maya + Atlas launched concurrently from one delegation turn |
+| **Crew Dock** | Glass rail of orbs; drag anywhere; snaps to any edge (vertical/horizontal); auto-hide to a glowing sliver; hide with ⌃⌥D; right-click menu. Drag an orb out → ghost orb follows the cursor, the target under it (Finder item/folder, Desktop, browser tab, any window) glows in the agent's color with a caption; drop → ripple + glass bubble with target-specific suggestions; type, click a chip, or hold ⌥ and speak | Screenshots: `docs/ui-shots/01–09` |
+| **CLI like Claude Code** | Claude's built-in `bash` tool with a persistent working directory (10-min timeout); `start_job` / `job_output` / `stop_job` for long-running processes; built-in `str_replace_based_edit_tool` with automatic backups to `~/.friday/backups/` | `cd` persisted across calls; a Python script was written and run in a single step |
+| **Goals** | `/goal <objective>` or "Goal: …": criteria → plan → execute → verify; `update_goal` / `complete_goal(done|blocked, evidence)`; nudged to continue if it stops early; up to 300 steps / 60 min; log in `~/.friday/goals/` | Completed a write-and-verify goal in 10 s; reported "blocked" honestly when a write was declined |
+| **Loops** | `schedule_loop` tool, `/every 30m …`, `/daily 09:00 …`, Automations tab; runs in its own pill; results logged | Natural-language request became a 2-hour loop for Atlas |
+| **Workflows** | `save_workflow` turns a working procedure (+ optional script) into a skill, runnable as `/name` | — |
+| **Extensions** | MCP client (stdio + Streamable HTTP, tools exposed as `mcp__server__tool`, annotations respected by the gate), one-click import from Claude Desktop / Claude Code; skills (`SKILL.md`, incl. `~/.claude/skills`) via `load_skill`; Claude Code–style plugins (skills, agents, `.mcp.json`) from a git URL or folder | Picked up the user's 14 Claude Code skills; shown in `/` menu and Settings |
+| **Policy** | Extended to bash/jobs, file edits (home-folder OK, credentials folders blocked), MCP tools (read-only/destructive hints + risky words); shell parser understands loops/conditionals, heredocs and `--version` checks; writes into `~/.friday/` allowed | — |
+
+### Known gaps after v0.2
+- **Keychain prompts on dev builds:** a dev build signed with the self-signed identity still prompts for Keychain access once per rebuild ("Always Allow" sticks until the next build). Developer ID signing removes this.
+- **Remote MCP auth:** remote MCP servers support static headers only (no OAuth yet). MCP server→client requests (sampling, elicitation) are ignored.
+- **Drop targets:** detection uses AX (Finder items), AppleScript (Finder windows, Chrome/Safari tabs) and CGWindow (any app). Dropping on a specific element inside other apps targets the whole window.
+- **Spoken replies:** these use the system voice; on-device Kokoro/PocketTTS would sound more natural.
+
 ## 1. What exists today (v0.1, working)
 
 A single native Swift app (`Friday.app`) that lives in the menu bar.

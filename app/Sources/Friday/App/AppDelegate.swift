@@ -1,71 +1,104 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    static var summonLabel = "⌥Space"
+    static var summonLabel = "⌥Space or ⌃⌥Space"
 
-    private let session = AgentSession()
     private var bar: CommandBarController!
-    private var pill: StatusPillController!
+    private var hud: HUDController!
+    private var dock: DockController!
+    private var bubble: DropBubbleController!
     private let settingsWindow = SettingsWindowController()
+    private let ptt = PushToTalk()
     private var statusItem: NSStatusItem!
-    private var approvalKeys: [UInt32] = []
+    private var approvalKey: UInt32?
     private var cancelKey: UInt32?
+    private var bag = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ note: Notification) {
         _ = WorldState.shared
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
 
-        bar = CommandBarController(session: session)
-        pill = StatusPillController(session: session)
-        pill.onOpenBar = { [weak self] in self?.bar.show() }
-        session.onPhaseChange = { [weak self] p in self?.phaseChanged(p) }
+        Extensions.shared.reload()
+        Crew.shared.load()
+        MCPHub.shared.sync()
+        Automation.shared.start()
+        VoiceEngine.shared.preload()
+
+        bar = CommandBarController()
+        hud = HUDController()
+        hud.onOpenBar = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
+        bubble = DropBubbleController()
+        bubble.onRun = { agent, target, prompt in
+            CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: false, context: target.contextLine)
+        }
+        dock = DockController()
+        dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
+        dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
+        dock.onNewAgent = { [weak self] in self?.settingsWindow.show(tab: .crew) }
+        if !UserDefaults.standard.bool(forKey: "dock.hidden") { dock.show() }
+
+        Crew.shared.onPhaseChange = { [weak self] _, _ in self?.crewChanged() }
+
+        // Voice: hold Right ⌥ anywhere. If a drop bubble is open, the words go to that agent and target.
+        ptt.onStart = { VoiceEngine.shared.start() }
+        ptt.onStop = { submit in VoiceEngine.shared.stop(submit: submit) }
+        ptt.install()
+        VoiceEngine.shared.onTranscript = { [weak self] text in
+            guard let self else { return }
+            if self.bubble.isOpen, let a = self.bubble.agent, let t = self.bubble.target {
+                self.bubble.close()
+                CommandRouter.handle(text, explicitAgent: a, viaVoice: true, context: t.contextLine)
+            } else {
+                CommandRouter.handle(text, explicitAgent: nil, viaVoice: true)
+            }
+        }
 
         setUpStatusItem()
-        registerSummonHotkey()
+        Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey)) { [weak self] in self?.bar.toggle() }
+        Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.bar.toggle() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_D, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.dock.toggle() }
 
         if !Settings.shared.hasAPIKey || !AXIsProcessTrusted() { settingsWindow.show() }
     }
 
-    private func registerSummonHotkey() {
-        let mods = Int(optionKey)
-        let id = Hotkeys.shared.register(keyCode: kVK_Space, modifiers: mods) { [weak self] in self?.bar.toggle() }
-        _ = id
-        // ⌥Space is often taken (e.g. ChatGPT). Also register ⌃⌥Space, which is rarely used.
-        Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.bar.toggle() }
-        Self.summonLabel = "⌥Space or ⌃⌥Space"
-    }
+    func applicationWillTerminate(_ notification: Notification) { MCPHub.shared.stopAll() }
 
-    private func phaseChanged(_ p: AgentSession.Phase) {
-        pill.phaseChanged(p)
-        // Approval keys exist only while something is waiting, so they never steal keystrokes otherwise.
-        approvalKeys.forEach { Hotkeys.shared.unregister($0) }; approvalKeys.removeAll()
-        if p == .awaitingApproval {
-            approvalKeys.append(Hotkeys.shared.register(keyCode: kVK_Return, modifiers: Int(optionKey)) { [weak self] in self?.session.resolveApproval(true) })
-        }
-        if session.isBusy {
-            if cancelKey == nil {
-                cancelKey = Hotkeys.shared.register(keyCode: kVK_Escape, modifiers: Int(optionKey)) { [weak self] in
-                    guard let self else { return }
-                    if self.session.phase == .awaitingApproval { self.session.resolveApproval(false) } else { self.session.cancel() }
+    /// Approval and stop hotkeys exist only while needed, so they never steal keystrokes otherwise.
+    private func crewChanged() {
+        let crew = Crew.shared
+        if crew.oldestAwaitingApproval != nil {
+            if approvalKey == nil {
+                approvalKey = Hotkeys.shared.register(keyCode: kVK_Return, modifiers: Int(optionKey)) {
+                    Crew.shared.oldestAwaitingApproval?.resolveApproval(true)
                 }
             }
-        } else if let k = cancelKey {
-            Hotkeys.shared.unregister(k); cancelKey = nil
-        }
-        updateStatusIcon(p)
+        } else if let k = approvalKey { Hotkeys.shared.unregister(k); approvalKey = nil }
+
+        if !crew.busySessions.isEmpty {
+            if cancelKey == nil {
+                cancelKey = Hotkeys.shared.register(keyCode: kVK_Escape, modifiers: Int(optionKey)) {
+                    if let s = Crew.shared.oldestAwaitingApproval { s.resolveApproval(false) }
+                    else { Crew.shared.busySessions.last?.cancel() }
+                }
+            }
+        } else if let k = cancelKey { Hotkeys.shared.unregister(k); cancelKey = nil }
+        updateStatusIcon()
     }
 
     // MARK: Menu bar
 
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        updateStatusIcon(.idle)
+        updateStatusIcon()
         let menu = NSMenu()
-        menu.addItem(withTitle: "Ask Friday…  (\(Self.summonLabel))", action: #selector(openBar), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New conversation", action: #selector(newConversation), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Ask \(Brand.appName)…  (\(Self.summonLabel))", action: #selector(openBar), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Show / Hide Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Conversation", action: #selector(newConversation), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
@@ -73,19 +106,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
     }
 
-    private func updateStatusIcon(_ p: AgentSession.Phase) {
-        let name: String = switch p {
-        case .thinking, .acting: "circle.hexagongrid.fill"
-        case .awaitingApproval: "exclamationmark.circle.fill"
-        default: "circle.hexagongrid"
-        }
+    private func updateStatusIcon() {
+        let crew = Crew.shared
+        let name = crew.oldestAwaitingApproval != nil ? "exclamationmark.circle.fill"
+            : crew.busySessions.isEmpty ? "circle.hexagongrid" : "circle.hexagongrid.fill"
         let img = NSImage(systemSymbolName: name, accessibilityDescription: Brand.appName)
         img?.isTemplate = true
         statusItem?.button?.image = img
     }
 
     @objc private func openBar() { bar.show() }
-    @objc private func newConversation() { session.reset(); bar.show() }
+    @objc private func talk() { VoiceEngine.shared.toggle() }
+    @objc private func toggleDock() { dock.toggle() }
+    @objc private func newConversation() { Crew.shared.session(for: Crew.shared.chief).reset(); bar.show() }
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

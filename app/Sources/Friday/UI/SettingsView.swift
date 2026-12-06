@@ -1,16 +1,33 @@
 import AppKit
+import AVFoundation
 import SwiftUI
+
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case general = "General", crew = "Crew", extensions = "Extensions", automations = "Automations", permissions = "Permissions"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .general: return "slider.horizontal.3"
+        case .crew: return "person.3.fill"
+        case .extensions: return "puzzlepiece.extension.fill"
+        case .automations: return "repeat"
+        case .permissions: return "lock.shield.fill"
+        }
+    }
+}
 
 @MainActor
 final class SettingsWindowController {
     private var window: NSWindow?
+    private let model = SettingsModel()
 
     var frame: NSRect? { window?.frame }
     func close() { window?.orderOut(nil) }
 
-    func show() {
+    func show(tab: SettingsTab? = nil) {
+        if let tab { model.tab = tab }
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 680),
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
@@ -22,7 +39,7 @@ final class SettingsWindowController {
             effect.material = .hudWindow
             effect.blendingMode = .behindWindow
             effect.state = .active
-            let host = NSHostingView(rootView: SettingsView())
+            let host = NSHostingView(rootView: SettingsView(model: model))
             host.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(host)
             NSLayoutConstraint.activate([
@@ -38,94 +55,64 @@ final class SettingsWindowController {
     }
 }
 
+final class SettingsModel: ObservableObject { @Published var tab: SettingsTab = .general }
+
 struct SettingsView: View {
-    @ObservedObject var settings = Settings.shared
-    @State private var keyDraft = ""
-    @State private var keySaved = Settings.shared.hasAPIKey
-    @State private var ax = AXIsProcessTrusted()
-    @State private var screen = CGPreflightScreenCaptureAccess()
-    private let timer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
+    @ObservedObject var model: SettingsModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 14) {
-                    FridayOrb(phase: .thinking, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Brand.appName).font(.system(size: 26, weight: .semibold, design: .rounded))
-                        Text("Your Mac, operated at the speed of thought.").font(.system(size: 12.5, design: .rounded)).foregroundStyle(.secondary)
-                    }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    FridayOrb(phase: .thinking, size: 30)
+                    Text(Brand.appName).font(.system(size: 20, weight: .semibold, design: .rounded))
                 }
-                .padding(.top, 18)
-
-                section("Brain") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            SecureField(keySaved ? "API key stored in Keychain ✓  (paste to replace)" : "Paste Anthropic API key", text: $keyDraft)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }
-                                .disabled(keyDraft.isEmpty)
+                .padding(.bottom, 18).padding(.top, 34)
+                ForEach(SettingsTab.allCases) { t in
+                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.tab = t } } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: t.symbol).frame(width: 18)
+                            Text(t.rawValue)
+                            Spacer()
                         }
-                        Picker("Model", selection: $settings.model) {
-                            ForEach(Settings.models, id: \.id) { Text($0.label).tag($0.id) }
-                        }
-                        HStack {
-                            Text("Effort")
-                            Picker("", selection: $settings.effort) {
-                                Text("Low — fastest").tag("low"); Text("Medium").tag("medium"); Text("High — most careful").tag("high")
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                        }
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(model.tab == t ? .white : .white.opacity(0.6))
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(model.tab == t ? Palette.cyan.opacity(0.22) : .clear))
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
-
-                section("Autonomy") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Picker("", selection: $settings.trust) {
-                            ForEach(TrustMode.allCases) { Text($0.label).tag($0) }
-                        }
-                        .pickerStyle(.radioGroup)
-                        .labelsHidden()
-                        Text(settings.trust == .askFirst
-                             ? "Sending, deleting, purchase-like clicks and state-changing shell commands wait for ⌥↩. Everything else runs instantly."
-                             : "Everything runs instantly. Still blocked: typing passwords, reading the keychain, sudo and disabling system security.")
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
-                    }
-                }
-
-                section("Permissions") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        permissionRow("Accessibility", "Read app UIs, press buttons, type, click", granted: ax) {
-                            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                            _ = AXIsProcessTrustedWithOptions(opts)
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                        }
-                        permissionRow("Screen Recording", "See the screen when a UI can't be read directly", granted: screen) {
-                            _ = CGRequestScreenCaptureAccess()
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                        }
-                        Text("Automation prompts (\"Friday wants to control Mail\") appear the first time Friday scripts each app.")
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    }
-                }
-
-                section("Shortcuts") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        shortcut("Summon Friday", AppDelegate.summonLabel)
-                        shortcut("Approve staged action", "⌥↩")
-                        shortcut("Deny / stop", "⌥⎋")
-                    }
-                }
+                Spacer()
             }
-            .padding(.horizontal, 26).padding(.bottom, 26)
-        }
-        .frame(width: 520, height: 640)
-        .onReceive(timer) { _ in ax = AXIsProcessTrusted(); screen = CGPreflightScreenCaptureAccess() }
-    }
+            .padding(.horizontal, 14)
+            .frame(width: 180)
+            .background(.black.opacity(0.18))
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    switch model.tab {
+                    case .general: GeneralTab()
+                    case .crew: CrewTab()
+                    case .extensions: ExtensionsTab()
+                    case .automations: AutomationsTab()
+                    case .permissions: PermissionsTab()
+                    }
+                }
+                .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 26)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(width: 720, height: 680)
+    }
+}
+
+// MARK: Building blocks
+
+struct SettingsSection<C: View>: View {
+    var title: String
+    @ViewBuilder var content: () -> C
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title.uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(Palette.cyan.opacity(0.85)).kerning(1.2)
             content()
@@ -135,11 +122,364 @@ struct SettingsView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.8))
         }
     }
+}
 
-    private func permissionRow(_ name: String, _ why: String, granted: Bool, grant: @escaping () -> Void) -> some View {
+struct Hint: View {
+    var text: String
+    init(_ t: String) { text = t }
+    var body: some View { Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+}
+
+// MARK: General
+
+struct GeneralTab: View {
+    @ObservedObject var settings = Settings.shared
+    @ObservedObject var voice = VoiceEngine.shared
+    @State private var keyDraft = ""
+    @State private var keySaved = Settings.shared.hasAPIKey
+
+    var body: some View {
+        SettingsSection(title: "Brain") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    SecureField(keySaved ? "API key stored in Keychain ✓  (paste to replace)" : "Paste Anthropic API key", text: $keyDraft)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }.disabled(keyDraft.isEmpty)
+                }
+                Picker("Default model", selection: $settings.model) { ForEach(Settings.models, id: \.id) { Text($0.label).tag($0.id) } }
+                HStack {
+                    Text("Effort")
+                    Picker("", selection: $settings.effort) {
+                        Text("Low — fastest").tag("low"); Text("Medium").tag("medium"); Text("High — most careful").tag("high")
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                }
+                Hint("Each agent can override the model in the Crew tab. Goal mode uses at least Medium effort.")
+            }
+        }
+        SettingsSection(title: "Autonomy") {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("", selection: $settings.trust) { ForEach(TrustMode.allCases) { Text($0.label).tag($0) } }
+                    .pickerStyle(.radioGroup).labelsHidden()
+                Hint(settings.trust == .askFirst
+                     ? "Sending, deleting, purchase-like clicks, state-changing shell commands and edits outside your home folder wait for ⌥↩. Everything else runs instantly."
+                     : "Everything runs instantly. Still blocked: typing passwords, reading the keychain or ~/.ssh, sudo, and disabling system security.")
+                Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
+            }
+        }
+        SettingsSection(title: "Voice") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: voice.modelsReady ? "checkmark.circle.fill" : "arrow.down.circle")
+                        .foregroundStyle(voice.modelsReady ? Palette.mint : Palette.amber)
+                    Text(voice.modelsReady ? "On-device speech model ready (Parakeet v3)" : "Preparing on-device speech model (first launch downloads it)…")
+                }
+                .font(.system(size: 12.5))
+                Toggle("Speak replies to voice commands", isOn: $settings.speakReplies)
+                Hint("Hold Right ⌥ anywhere, speak, release. Start with an agent's name (“Maya, …”) to address them. Audio never leaves your Mac.")
+            }
+        }
+        SettingsSection(title: "Shortcuts") {
+            VStack(alignment: .leading, spacing: 6) {
+                shortcut("Summon command bar", AppDelegate.summonLabel)
+                shortcut("Push to talk", "hold Right ⌥")
+                shortcut("Show / hide crew dock", "⌃⌥D")
+                shortcut("Approve staged action", "⌥↩")
+                shortcut("Deny / stop", "⌥⎋")
+                shortcut("Goal mode", "/goal <objective>")
+                shortcut("Recurring loop", "/every 30m <task>  ·  /daily 09:00 <task>")
+            }
+        }
+    }
+
+    private func shortcut(_ name: String, _ keys: String) -> some View {
+        HStack { Text(name).font(.system(size: 12.5)); Spacer(); Keycap(text: keys) }
+    }
+}
+
+// MARK: Crew
+
+struct CrewTab: View {
+    @ObservedObject var crew = Crew.shared
+    @State private var name = ""
+    @State private var role = ""
+    @State private var color = Color(hex: "#FF6B9A")!
+    @State private var icon = "sparkles"
+    private let icons = ["sparkles", "globe", "doc.text.magnifyingglass", "terminal.fill", "envelope.fill", "calendar", "chart.bar.fill",
+                         "paintbrush.fill", "music.note", "cart.fill", "dollarsign.circle.fill", "brain.head.profile", "hammer.fill", "camera.fill"]
+
+    var body: some View {
+        SettingsSection(title: "Your crew") {
+            VStack(spacing: 10) {
+                ForEach(crew.agents) { a in AgentRow(agent: a) }
+            }
+        }
+        SettingsSection(title: "Hire an agent") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    TextField("Name (e.g. Nova)", text: $name).textFieldStyle(.roundedBorder).frame(width: 180)
+                    ColorPicker("", selection: $color).labelsHidden()
+                    Picker("", selection: $icon) { ForEach(icons, id: \.self) { Label($0, systemImage: $0).labelStyle(.iconOnly).tag($0) } }
+                        .labelsHidden().frame(width: 70)
+                }
+                TextField("Role — what they're great at (e.g. inbox triage and email replies)", text: $role).textFieldStyle(.roundedBorder)
+                HStack {
+                    Button("Hire") {
+                        let ns = NSColor(color).usingColorSpace(.sRGB)
+                        let hex = ns.map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#FF6B9A"
+                        let a = crew.create(name: name.trimmingCharacters(in: .whitespaces), role: role, color: hex, icon: icon)
+                        name = ""; role = ""
+                        Crew.shared.openFolder(a.id)
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || role.isEmpty)
+                    Hint("Opens their folder: edit SOUL.md to shape personality and rules. Changes apply on their next task.")
+                }
+            }
+        }
+    }
+}
+
+struct AgentRow: View {
+    let agent: AgentProfile
+    @State private var model: String
+    init(agent: AgentProfile) {
+        self.agent = agent
+        _model = State(initialValue: agent.model ?? "")
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            FridayOrb(phase: .idle, size: 30, tint: agent.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(agent.name).font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    if agent.isChief { Tag(text: "CHIEF", color: agent.tint) }
+                    if agent.id.hasPrefix("plugin-") { Tag(text: "PLUGIN", color: .white.opacity(0.6)) }
+                }
+                Text(agent.role).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Picker("", selection: $model) {
+                Text("Default model").tag("")
+                ForEach(Settings.models, id: \.id) { Text($0.label.components(separatedBy: " —").first ?? $0.id).tag($0.id) }
+            }
+            .labelsHidden().frame(width: 150)
+            .onChange(of: model) { _, v in var a = agent; a.model = v.isEmpty ? nil : v; Crew.shared.save(a); Crew.shared.load() }
+            .disabled(agent.id.hasPrefix("plugin-"))
+            Button { Crew.shared.openFolder(agent.id) } label: { Image(systemName: "folder") }.help("Open SOUL.md / MEMORY.md")
+                .disabled(agent.id.hasPrefix("plugin-"))
+        }
+    }
+}
+
+// MARK: Extensions
+
+struct ExtensionsTab: View {
+    @ObservedObject var ext = Extensions.shared
+    @ObservedObject var hub = MCPHub.shared
+    @State private var serverName = ""
+    @State private var serverCommand = ""
+    @State private var serverEnv = ""
+    @State private var pluginSource = ""
+    @State private var message = ""
+    @State private var installing = false
+
+    var body: some View {
+        SettingsSection(title: "MCP servers") {
+            VStack(alignment: .leading, spacing: 10) {
+                if ext.servers.isEmpty { Hint("No servers yet. Add one below or import the ones you use in Claude.") }
+                ForEach(ext.servers) { s in
+                    let c = hub.clients[s.name]
+                    HStack(spacing: 10) {
+                        Circle().fill(s.disabled ? Color.gray : c?.status == "ready" ? Palette.mint : c?.status == "error" ? Palette.red : Palette.amber)
+                            .frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(s.name).font(.system(size: 13, weight: .semibold, design: .rounded))
+                            Text(s.isRemote ? (s.url ?? "") : ([s.command ?? ""] + s.args).joined(separator: " "))
+                                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            if let err = c?.lastError, c?.status == "error" { Text(err).font(.system(size: 10.5)).foregroundStyle(Palette.red).lineLimit(2) }
+                        }
+                        Spacer()
+                        if let c, c.status == "ready" { Text("\(c.tools.count) tools").font(.system(size: 11)).foregroundStyle(.secondary) }
+                        if s.source == "friday" {
+                            Toggle("", isOn: Binding(get: { !s.disabled }, set: { ext.setServer(s.name, disabled: !$0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                            Button { ext.removeServer(s.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        } else {
+                            Tag(text: s.source.uppercased(), color: .white.opacity(0.6))
+                        }
+                    }
+                }
+                Divider().opacity(0.4)
+                HStack {
+                    TextField("name", text: $serverName).textFieldStyle(.roundedBorder).frame(width: 110)
+                    TextField("command + args (npx -y @scope/server …)  or  https://… URL", text: $serverCommand).textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    TextField("env / headers: KEY=value, KEY2=value (optional)", text: $serverEnv).textFieldStyle(.roundedBorder)
+                    Button("Add") { addServer() }.disabled(serverName.isEmpty || serverCommand.isEmpty)
+                }
+                HStack {
+                    Button("Import from Claude Desktop / Claude Code") {
+                        let n = ext.importFromClaude()
+                        message = n == 0 ? "Nothing new to import." : "Imported \(n) server\(n == 1 ? "" : "s")."
+                    }
+                    Button("Open mcp.json") { NSWorkspace.shared.open(ext.mcpFile) }
+                    Text(message).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
+                Hint("Same format as Claude Code (mcpServers). Local servers run with your login shell's PATH. Remote servers accept static headers; OAuth isn't supported yet.")
+            }
+        }
+        SettingsSection(title: "Skills & workflows") {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Use my Claude Code skills (~/.claude/skills)", isOn: $ext.useClaudeSkills)
+                if ext.skills.isEmpty { Hint("No skills found. Agents can save workflows here with save_workflow, or add folders with a SKILL.md.") }
+                ForEach(ext.skills.prefix(60)) { s in
+                    HStack(alignment: .top) {
+                        Text("/\(s.name)").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.cyan)
+                        Text(s.description).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                        Spacer()
+                        Tag(text: s.source.uppercased(), color: .white.opacity(0.5))
+                    }
+                }
+                if ext.skills.count > 60 { Hint("…and \(ext.skills.count - 60) more") }
+                Button("Open skills folder") { NSWorkspace.shared.open(ext.skillsDir) }
+            }
+        }
+        SettingsSection(title: "Plugins") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(ext.plugins) { p in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(p.name) \(p.version)").font(.system(size: 13, weight: .semibold, design: .rounded))
+                            Text(p.description).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(get: { p.enabled }, set: { ext.setPlugin(p.name, enabled: $0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        Button { ext.uninstallPlugin(p) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                    }
+                }
+                HStack {
+                    TextField("git URL or local folder of a plugin", text: $pluginSource).textFieldStyle(.roundedBorder)
+                    Button(installing ? "Installing…" : "Install") {
+                        installing = true
+                        Task { let err = await ext.installPlugin(from: pluginSource); message = err ?? "Installed."; installing = false; if err == nil { pluginSource = "" } }
+                    }
+                    .disabled(pluginSource.isEmpty || installing)
+                }
+                Hint("Claude Code plugin layout: skills/, agents/*.md (they join your crew), .mcp.json. Only install plugins you trust — they run code on your Mac.")
+            }
+        }
+    }
+
+    private func addServer() {
+        var cfg = Extensions.ServerConfig(name: serverName.trimmingCharacters(in: .whitespaces))
+        let kv = Dictionary(serverEnv.split(separator: ",").compactMap { pair -> (String, String)? in
+            let p = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            return p.count == 2 ? (p[0], p[1]) : nil
+        }, uniquingKeysWith: { $1 })
+        let cmd = serverCommand.trimmingCharacters(in: .whitespaces)
+        if cmd.hasPrefix("http://") || cmd.hasPrefix("https://") { cfg.url = cmd; cfg.headers = kv }
+        else {
+            let parts = cmd.split(separator: " ").map(String.init)
+            cfg.command = parts.first; cfg.args = Array(parts.dropFirst()); cfg.env = kv
+        }
+        Extensions.shared.upsertServer(cfg)
+        serverName = ""; serverCommand = ""; serverEnv = ""
+    }
+}
+
+// MARK: Automations
+
+struct AutomationsTab: View {
+    @ObservedObject var auto = Automation.shared
+    @ObservedObject var crew = Crew.shared
+    @State private var prompt = ""
+    @State private var agentID = "friday"
+    @State private var every = "60"
+    @State private var daily = ""
+
+    var body: some View {
+        SettingsSection(title: "Loops") {
+            VStack(alignment: .leading, spacing: 10) {
+                if auto.loops.isEmpty { Hint("No loops yet. Ask any agent (“every morning at 9 summarize my inbox”) or use /every 30m <task>.") }
+                ForEach(auto.loops) { l in
+                    let a = crew.agents.first { $0.id == l.agentID }
+                    HStack(alignment: .top, spacing: 10) {
+                        FridayOrb(phase: .idle, size: 22, tint: a?.tint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(l.prompt).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
+                            Text("\(a?.name ?? l.agentID) · \(l.scheduleLabel) · next \(l.nextRun.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                            if let r = l.lastResult { Text("Last: \(r)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+                        }
+                        Spacer()
+                        Button("Run now") { auto.runNow(l.id) }.controlSize(.small)
+                        Toggle("", isOn: Binding(get: { l.enabled }, set: { auto.setEnabled(l.id, $0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        Button { auto.remove(l.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                    }
+                }
+                Divider().opacity(0.4)
+                TextField("What should happen? (e.g. Check my inbox and draft replies to anything urgent)", text: $prompt).textFieldStyle(.roundedBorder)
+                HStack {
+                    Picker("", selection: $agentID) { ForEach(crew.agents) { Text($0.name).tag($0.id) } }.labelsHidden().frame(width: 120)
+                    Text("every"); TextField("min", text: $every).frame(width: 50).textFieldStyle(.roundedBorder); Text("min  or daily at")
+                    TextField("09:00", text: $daily).frame(width: 60).textFieldStyle(.roundedBorder)
+                    Spacer()
+                    Button("Add loop") {
+                        auto.add(agentID: agentID, prompt: prompt, everyMinutes: daily.isEmpty ? Int(every) : nil, dailyAt: daily.isEmpty ? nil : daily)
+                        prompt = ""
+                    }.disabled(prompt.isEmpty)
+                }
+            }
+        }
+        SettingsSection(title: "Goals") {
+            VStack(alignment: .leading, spacing: 6) {
+                Hint("Type /goal <objective> (or say “Goal: …”). The agent plans, works, verifies and keeps going until it's done or genuinely blocked. Logs: ~/.friday/goals/")
+                Button("Open goal logs") {
+                    let d = Brand.dataDir.appendingPathComponent("goals"); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(d)
+                }
+            }
+        }
+    }
+}
+
+// MARK: Permissions
+
+struct PermissionsTab: View {
+    @State private var ax = AXIsProcessTrusted()
+    @State private var screen = CGPreflightScreenCaptureAccess()
+    @State private var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    private let timer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        SettingsSection(title: "Permissions") {
+            VStack(alignment: .leading, spacing: 12) {
+                row("Accessibility", "Read app UIs, press buttons, type, click", ax) {
+                    let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                    _ = AXIsProcessTrustedWithOptions(opts)
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                }
+                row("Screen Recording", "See the screen when a UI can't be read directly", screen) {
+                    _ = CGRequestScreenCaptureAccess()
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                }
+                row("Microphone", "Push-to-talk voice commands (on-device)", mic) {
+                    AVCaptureDevice.requestAccess(for: .audio) { _ in }
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                }
+                Hint("Automation prompts (\"Friday wants to control Mail\") appear the first time an agent scripts each app.")
+            }
+        }
+        .onReceive(timer) { _ in
+            ax = AXIsProcessTrusted(); screen = CGPreflightScreenCaptureAccess()
+            mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        }
+    }
+
+    private func row(_ name: String, _ why: String, _ granted: Bool, grant: @escaping () -> Void) -> some View {
         HStack {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(granted ? Palette.mint : Palette.amber)
+            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(granted ? Palette.mint : Palette.amber)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.system(size: 13, weight: .medium))
                 Text(why).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -147,9 +487,5 @@ struct SettingsView: View {
             Spacer()
             if !granted { Button("Grant…", action: grant) }
         }
-    }
-
-    private func shortcut(_ name: String, _ keys: String) -> some View {
-        HStack { Text(name).font(.system(size: 12.5)); Spacer(); Keycap(text: keys) }
     }
 }

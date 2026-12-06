@@ -82,9 +82,9 @@ final class WorldState {
         let script: String
         switch app.bundleIdentifier ?? "" {
         case "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser":
-            script = "tell application id \"\(app.bundleIdentifier!)\" to get URL of active tab of front window"
+            script = "with timeout of 2 seconds\ntell application id \"\(app.bundleIdentifier!)\" to get URL of active tab of front window\nend timeout"
         case "com.apple.Safari":
-            script = "tell application \"Safari\" to get URL of front document"
+            script = "with timeout of 2 seconds\ntell application \"Safari\" to get URL of front document\nend timeout"
         default:
             return nil
         }

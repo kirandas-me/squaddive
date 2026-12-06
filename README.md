@@ -6,6 +6,17 @@ A native macOS agent that operates your Mac for you: faster than you can, withou
 - **Brain:** Claude, with Opus 5.5 by default.
 - **Safety:** a deterministic gate. Irreversible actions wait for ⌥↩; a short hard-deny list holds in every mode.
 - **Interface:** a Liquid Glass command bar (⌃⌥Space) and a HUD under the menu bar.
+- **The Crew:** named agents (Friday, Fred, Maya, Atlas, plus your own) on a draggable, dockable orb rail.
+  - Click an orb to talk to that agent.
+  - Drag an orb onto any folder, file, browser tab or window.
+  - Hand work to several agents at once.
+- **Voice:** hold Right ⌥ and talk. Transcription runs on-device (Parakeet), and replies can be spoken.
+- **Works like Claude Code:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself.
+- **Goals and automation:**
+  - `/goal`: work autonomously until the goal is verified as done.
+  - `/every 30m …` and `/daily 09:00 …`: recurring loops.
+  - Saved workflows that rerun with `/name`.
+- **Extensible:** MCP servers (stdio and HTTP, importable from Claude), skills (`SKILL.md`, including `~/.claude/skills`), and Claude Code-style plugins.
 
 See [`docs/06_NATIVE_AGENT_ARCHITECTURE.md`](docs/06_NATIVE_AGENT_ARCHITECTURE.md) for the architecture, measured results and roadmap.
 

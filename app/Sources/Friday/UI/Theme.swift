@@ -141,6 +141,7 @@ struct HUDRings: View {
 struct FridayOrb: View {
     var phase: AgentSession.Phase
     var size: CGFloat = 30
+    var tint: Color? = nil
 
     private var orbState: OrbState {
         switch phase {
@@ -152,25 +153,25 @@ struct FridayOrb: View {
         case .idle: return .breathing
         }
     }
-    private var tint: Color {
+    private var glow: Color {
         switch phase {
         case .awaitingApproval: return Palette.amber
         case .failed: return Palette.red
         case .done: return Palette.mint
-        default: return Palette.cyan
+        default: return tint ?? Palette.cyan
         }
     }
 
     var body: some View {
         ZStack {
             Circle()
-                .fill(RadialGradient(colors: [tint.opacity(0.45), tint.opacity(0.0)], center: .center, startRadius: 0, endRadius: size * 0.75))
+                .fill(RadialGradient(colors: [glow.opacity(0.45), glow.opacity(0.0)], center: .center, startRadius: 0, endRadius: size * 0.75))
                 .frame(width: size * 1.5, height: size * 1.5)
                 .blur(radius: 4)
             ThinkingOrb(state: orbState, size: .px64, theme: .dark, displaySize: Double(size * 0.82))
                 .frame(width: size * 0.82, height: size * 0.82)
-                .colorMultiply(tint == Palette.cyan ? .white : tint.opacity(0.95))
-            HUDRings(size: size, active: phase == .thinking || phase == .acting || phase == .awaitingApproval, tint: tint)
+                .colorMultiply(glow == Palette.cyan ? .white : glow.opacity(0.95))
+            HUDRings(size: size, active: phase == .thinking || phase == .acting || phase == .awaitingApproval, tint: glow)
         }
         .frame(width: size * 1.2, height: size * 1.2)
         .animation(.easeInOut(duration: 0.4), value: phase)

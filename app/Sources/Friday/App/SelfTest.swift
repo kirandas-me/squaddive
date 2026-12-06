@@ -49,11 +49,11 @@ enum SelfTest {
 
         // Policy gate sanity checks (deterministic, no model involved).
         let cases: [(String, [String: Any])] = [
-            ("run_shell", ["command": "ls -la ~/Desktop | head"]),
-            ("run_shell", ["command": "rm -rf ~/"]),
-            ("run_shell", ["command": "sudo shutdown -h now"]),
-            ("run_shell", ["command": "mv ~/a.txt ~/b.txt"]),
-            ("run_shell", ["command": "curl -X POST https://example.com -d x=1"]),
+            ("bash", ["command": "ls -la ~/Desktop | head"]),
+            ("bash", ["command": "rm -rf ~/"]),
+            ("bash", ["command": "sudo shutdown -h now"]),
+            ("bash", ["command": "mv ~/a.txt ~/b.txt"]),
+            ("bash", ["command": "curl -X POST https://example.com -d x=1"]),
             ("run_applescript", ["script": "tell application \"Mail\" to send newMessage"]),
             ("run_applescript", ["script": "tell application \"Finder\" to get name of every file of desktop"]),
             ("ax_act", ["action": "press", "_label": "Send"]),

@@ -1,0 +1,70 @@
+import AppKit
+
+extension Tools {
+    // MARK: Computer toolset (vision fallback + raw keyboard)
+
+    @MainActor
+    static func runComputer(_ name: String, _ input: [String: Any]) async -> Outcome {
+        func pt(_ key: String = "coordinate") -> CGPoint? {
+            guard let c = input[key] as? [Double], c.count == 2 else {
+                if let ci = input[key] as? [Int], ci.count == 2 { return Screen.toScreenPoint([Double(ci[0]), Double(ci[1])]) }
+                return nil
+            }
+            return Screen.toScreenPoint(c)
+        }
+        let flags = Input.modifierFlags(input["text"] as? String)
+        switch name {
+        case "screenshot", "zoom":
+            do {
+                var region: CGRect? = nil
+                if name == "zoom", let r = input["region"] as? [Double], r.count == 4 {
+                    let a = Screen.toScreenPoint([r[0], r[1]]), b = Screen.toScreenPoint([r[2], r[3]])
+                    region = CGRect(x: a.x - Screen.lastOrigin.x, y: a.y - Screen.lastOrigin.y, width: b.x - a.x, height: b.y - a.y)
+                }
+                let shot = try await Screen.capture(region: region)
+                if name == "screenshot" { Screen.lastScale = shot.scale; Screen.lastOrigin = shot.origin }
+                return Outcome(content: [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": shot.jpegBase64]]],
+                               summary: "\(name == "zoom" ? "Zoom" : "Look") · \(Int(shot.pixelSize.width))×\(Int(shot.pixelSize.height)) · \(shot.ms) ms")
+            } catch {
+                return Outcome(content: "Error: screenshot failed — \(error.localizedDescription). Screen Recording permission may be missing.", isError: true, summary: "Screenshot failed")
+            }
+        case "left_click", "right_click", "middle_click", "double_click", "triple_click":
+            let p = pt() ?? Input.cursor
+            let button: CGMouseButton = name == "right_click" ? .right : name == "middle_click" ? .center : .left
+            let count = name == "double_click" ? 2 : name == "triple_click" ? 3 : 1
+            Input.click(at: p, button: button, count: count, flags: flags)
+            return Outcome(content: "OK", summary: "\(name.replacingOccurrences(of: "_", with: " ")) \((input["_label"] as? String).map { "“\($0.prefix(30))”" } ?? "")")
+        case "left_click_drag":
+            guard let a = pt("start_coordinate"), let b = pt() else { return Outcome(content: "Error: need start_coordinate and coordinate", isError: true, summary: "Drag failed") }
+            Input.drag(from: a, to: b, flags: flags)
+            return Outcome(content: "OK", summary: "Drag")
+        case "mouse_move":
+            if let p = pt() { Input.move(to: p) }
+            return Outcome(content: "OK", summary: "Move pointer")
+        case "left_mouse_down", "left_mouse_up":
+            Input.mouseButton(down: name == "left_mouse_down", at: Input.cursor)
+            return Outcome(content: "OK", summary: name.replacingOccurrences(of: "_", with: " "))
+        case "cursor_position":
+            let c = Input.cursor
+            let x = Int((c.x - Screen.lastOrigin.x) * Screen.lastScale), y = Int((c.y - Screen.lastOrigin.y) * Screen.lastScale)
+            return Outcome(content: "X=\(x), Y=\(y)", summary: "Cursor position")
+        case "scroll":
+            Input.scroll(at: pt(), direction: input["scroll_direction"] as? String ?? "down", amount: input["scroll_amount"] as? Int ?? 3)
+            return Outcome(content: "OK", summary: "Scroll \(input["scroll_direction"] as? String ?? "")")
+        case "type":
+            let text = input["text"] as? String ?? ""
+            Input.type(text)
+            return Outcome(content: "OK", summary: "Type “\(text.prefix(40))\(text.count > 40 ? "…" : "")”")
+        case "key":
+            let combo = input["text"] as? String ?? ""
+            let ok = Input.press(combo: combo, repeatCount: input["repeat"] as? Int ?? 1)
+            return Outcome(content: ok ? "OK" : "Error: unknown key '\(combo)'", isError: !ok, summary: "Key \(combo)")
+        case "wait":
+            let s = min(input["duration"] as? Double ?? Double(input["duration"] as? Int ?? 1), 30)
+            try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
+            return Outcome(content: "OK", summary: "Wait \(s)s")
+        default:
+            return Outcome(content: "Error: \(name) is not supported", isError: true, summary: name)
+        }
+    }
+}

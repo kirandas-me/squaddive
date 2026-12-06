@@ -4,14 +4,18 @@ import PackageDescription
 let package = Package(
     name: "Friday",
     platforms: [.macOS(.v14)],
+    dependencies: [
+        // On-device speech recognition (Parakeet TDT v3 on the Neural Engine).
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.5"),
+    ],
     targets: [
         // Vendored from github.com/Jakubantalik/Libraries.dev (MIT): pure SwiftUI, no Metal.
         .target(name: "ThinkingOrbsKit", path: "Vendor/ThinkingOrbsKit", exclude: ["LICENSE"]),
         .executableTarget(
             name: "Friday",
-            dependencies: ["ThinkingOrbsKit"],
+            dependencies: ["ThinkingOrbsKit", .product(name: "FluidAudio", package: "FluidAudio")],
             path: "Sources/Friday",
-            linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ScreenCaptureKit"), .linkedFramework("OSAKit")]
+            linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ScreenCaptureKit"), .linkedFramework("OSAKit"), .linkedFramework("AVFoundation"), .linkedFramework("CoreAudio")]
         ),
     ]
 )

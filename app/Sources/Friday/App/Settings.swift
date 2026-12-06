@@ -30,12 +30,14 @@ final class Settings: ObservableObject {
     @Published var effort: String { didSet { d.set(effort, forKey: "effort") } }
     @Published var trust: TrustMode { didSet { d.set(trust.rawValue, forKey: "trust") } }
     @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
+    @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
 
     private init() {
         model = d.string(forKey: "model") ?? "claude-opus-5-5"
         effort = d.string(forKey: "effort") ?? "low"
         trust = TrustMode(rawValue: d.string(forKey: "trust") ?? "") ?? .askFirst
         allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
+        speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
     }
 
     // MARK: API key (macOS Keychain; never written to disk in plain text)

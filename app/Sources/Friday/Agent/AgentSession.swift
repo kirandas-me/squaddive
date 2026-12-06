@@ -16,35 +16,83 @@ struct Approval: Equatable {
     let detail: String
 }
 
-/// One conversation with the agent. Follow-up commands within a few minutes continue it, JARVIS-style.
+/// One agent's conversation. Streams Claude's reply, starts each tool the moment its input is complete,
+/// gates risky actions, and (in goal mode) keeps working until the goal is verifiably done.
 @MainActor
-final class AgentSession: ObservableObject {
+final class AgentSession: ObservableObject, Identifiable {
     enum Phase: Equatable { case idle, thinking, acting, awaitingApproval, done, failed }
+
+    struct Goal: Equatable {
+        var objective: String
+        var progress: [String] = []
+        var outcome: String? = nil       // "done" | "blocked"
+        var started = Date()
+        var maxMinutes: Double = 60
+        var file: URL? = nil
+    }
+
+    let id = UUID()
+    @Published var agent: AgentProfile
+    let isSubtask: Bool
 
     @Published var phase: Phase = .idle
     @Published var steps: [Step] = []
-    @Published var note: String = ""          // latest progress update from the model
+    @Published var note: String = ""              // latest progress update (streamed)
+    @Published var liveText: String = ""          // streamed answer text
     @Published var finalText: String = ""
     @Published var approval: Approval?
     @Published var lastCommand: String = ""
     @Published var costUSD: Double = 0
+    @Published var goal: Goal?
+    @Published var origin: String = ""            // e.g. "loop: daily inbox"
+    @Published var hudVisible = false
+    @Published var hudHovering = false { didSet { if !hudHovering { scheduleHide() } } }
+
+    var viaVoice = false
+    var onPhaseChange: ((Phase) -> Void)?
+    let tools: ToolContext
 
     private var messages: [[String: Any]] = []
     private var lastActivity = Date.distantPast
     private var task: Task<Void, Never>?
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
+    private var completions: [CheckedContinuation<String, Never>] = []
+    private var hideWork: DispatchWorkItem?
     private let client = AnthropicClient()
-    var onPhaseChange: ((Phase) -> Void)?
+    private var startedAt = Date()
+
+    init(agent: AgentProfile, isSubtask: Bool = false) {
+        self.agent = agent
+        self.isSubtask = isSubtask
+        self.tools = ToolContext(agent: agent, isSubtask: isSubtask)
+    }
 
     var isBusy: Bool { phase == .thinking || phase == .acting || phase == .awaitingApproval }
+    var elapsed: TimeInterval { Date().timeIntervalSince(startedAt) }
 
-    func run(_ command: String) {
+    // MARK: Control
+
+    /// Runs a command. `context` is extra situational info (e.g. what an orb was dropped on).
+    func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "") {
         guard !isBusy else { return }
-        if Date().timeIntervalSince(lastActivity) > 300 { messages.removeAll(); costUSD = 0 }
+        if Date().timeIntervalSince(lastActivity) > 300 || asGoal { messages.removeAll(); costUSD = 0 }
+        self.viaVoice = viaVoice
+        self.origin = origin
         lastCommand = command
-        steps.removeAll(); finalText = ""; note = ""
+        steps.removeAll(); finalText = ""; note = ""; liveText = ""
+        goal = asGoal ? Goal(objective: command, file: Self.goalFile(for: command)) : nil
+        startedAt = Date()
+        tools.agent = agent
         setPhase(.thinking)
-        task = Task { await self.loop(command) }
+        task = Task { await self.loop(command, context: context) }
+    }
+
+    /// Runs a command and returns the final reply (used for delegation and loops).
+    func runAndWait(_ command: String, origin: String = "") async -> String {
+        run(command, origin: origin)
+        return await withCheckedContinuation { c in
+            if isBusy { completions.append(c) } else { c.resume(returning: finalText) }
+        }
     }
 
     func cancel() {
@@ -53,7 +101,15 @@ final class AgentSession: ObservableObject {
         if isBusy { finalText = "Stopped."; setPhase(.failed) }
     }
 
-    func reset() { cancel(); messages.removeAll(); steps.removeAll(); finalText = ""; note = ""; setPhase(.idle) }
+    /// A short confirmation shown as a finished pill (e.g. "Scheduled every 30m …").
+    func showNotice(_ message: String) {
+        guard !isBusy else { return }
+        steps = []; note = ""; liveText = ""; goal = nil
+        finalText = message
+        setPhase(.done)
+    }
+
+    func reset() { cancel(); messages.removeAll(); steps.removeAll(); finalText = ""; note = ""; liveText = ""; goal = nil; setPhase(.idle) }
 
     func resolveApproval(_ ok: Bool) {
         approval = nil
@@ -62,150 +118,258 @@ final class AgentSession: ObservableObject {
     }
 
     private func setPhase(_ p: Phase) {
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { phase = p }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+            phase = p
+            if p != .idle { hudVisible = true }
+        }
+        if p == .done || p == .failed {
+            completions.forEach { $0.resume(returning: finalText) }
+            completions.removeAll()
+            scheduleHide()
+        } else {
+            hideWork?.cancel()
+        }
+        if p == .idle { withAnimation(.easeIn(duration: 0.2)) { hudVisible = false } }
         onPhaseChange?(p)
+    }
+
+    func dismissHUD() { hideWork?.cancel(); withAnimation(.easeIn(duration: 0.22)) { hudVisible = false }; if isSubtask { setPhase(.idle) } }
+
+    private func scheduleHide() {
+        hideWork?.cancel()
+        guard phase == .done || phase == .failed else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, !self.hudHovering, self.phase == .done || self.phase == .failed else { return }
+            self.dismissHUD()
+        }
+        hideWork = w
+        let base: Double = phase == .failed ? 14 : 9
+        DispatchQueue.main.asyncAfter(deadline: .now() + base + min(Double(finalText.count) / 40, 12), execute: w)
     }
 
     // MARK: Loop
 
-    private func loop(_ command: String) async {
-        let tKey = Date()
+    private var maxSteps: Int { goal != nil ? 300 : 80 }
+
+    private func loop(_ command: String, context: String?) async {
+        let tStart = Date()
         let apiKey = Settings.shared.apiKey
-        if ProcessInfo.processInfo.environment["FRIDAY_TRACE"] == "1" {
-            print(String(format: "        · keychain read %.2fs", Date().timeIntervalSince(tKey))); fflush(stdout)
-        }
+        trace(String(format: "keychain %.2fs", Date().timeIntervalSince(tStart)), nil)
         guard let key = apiKey else {
             finalText = "Add your Anthropic API key in Settings (menu bar ◉ › Settings…)."
             setPhase(.failed); return
         }
         let settings = Settings.shared
-        messages.append(["role": "user", "content": [
-            ["type": "text", "text": "<context>\n\(WorldState.shared.snapshot())\n</context>"],
-            ["type": "text", "text": command],
-        ]])
-        WorldState.shared.reactivateUserApp()
+        let tWorld = Date()
+        let world = WorldState.shared.snapshot()
+        trace(String(format: "world state %.2fs", Date().timeIntervalSince(tWorld)), nil)
+        var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\n</context>"]]
+        if let g = goal {
+            userContent.append(["type": "text", "text": "<goal>\n\(g.objective)\n</goal>\nWork autonomously until this goal is achieved and verified. Start by stating success criteria and a short plan with update_goal."])
+        } else {
+            userContent.append(["type": "text", "text": command])
+        }
+        appendUser(userContent)
+        if !isSubtask { WorldState.shared.reactivateUserApp() }
 
-        for _ in 0..<60 {
+        let system = Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
+        let model = agent.model ?? settings.model
+        let effort = agent.effort ?? (goal != nil ? "medium" : settings.effort)
+        var nudges = 0
+
+        for _ in 0..<maxSteps {
             if Task.isCancelled { return }
             setPhase(.thinking)
+            liveText = ""
+            var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots)
+            if goal != nil { defs.insert(contentsOf: Self.goalTools, at: 0) }
             let body: [String: Any] = [
-                "model": settings.model,
-                "max_tokens": 16000,
-                "system": [["type": "text", "text": Prompt.system, "cache_control": ["type": "ephemeral"]]],
-                "tools": Tools.definitions(screenshots: settings.allowScreenshots),
-                "output_config": ["effort": settings.effort],
+                "model": model,
+                "max_tokens": 32000,
+                "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
+                "tools": defs,
+                "output_config": ["effort": effort],
                 "cache_control": ["type": "ephemeral"],
                 "messages": messages,
             ]
+
+            let exec = ExecState()
             let resp: [String: Any]
             let tAPI = Date()
             do {
-                resp = try await client.send(body, apiKey: key)
-                if ProcessInfo.processInfo.environment["FRIDAY_TRACE"] == "1" {
-                    let u = resp["usage"] as? [String: Any] ?? [:]
-                    print(String(format: "        · model call %.2fs  in=%d cache_read=%d cache_write=%d out=%d", Date().timeIntervalSince(tAPI),
-                                 u["input_tokens"] as? Int ?? 0, u["cache_read_input_tokens"] as? Int ?? 0,
-                                 u["cache_creation_input_tokens"] as? Int ?? 0, u["output_tokens"] as? Int ?? 0)); fflush(stdout)
+                resp = try await client.stream(body, apiKey: key) { [weak self] ev in
+                    guard let self else { return }
+                    switch ev {
+                    case .textDelta(let t):
+                        self.liveText += t
+                    case .thinkingDelta(let t):
+                        exec.thinking += t
+                        withAnimation(.easeOut(duration: 0.15)) { self.note = String(exec.thinking.suffix(220)) }
+                    case .toolStarted:
+                        exec.thinking = ""
+                        if self.phase == .thinking { self.setPhase(.acting) }
+                    case .blockDone(let block, let invalid):
+                        guard block["type"] as? String == "tool_use" else { return }
+                        // Delegated tasks run concurrently (each in its own agent session).
+                        if block["name"] as? String == "delegate" {
+                            exec.parallel.append(Task { @MainActor in
+                                let r = await self.execute(block, invalidJSON: invalid, exec: exec)
+                                exec.results[block["id"] as? String ?? ""] = r
+                            })
+                            return
+                        }
+                        // Start this tool now, while the model keeps streaming; other tools run one after another.
+                        let prev = exec.chain
+                        exec.chain = Task { @MainActor in
+                            await prev?.value
+                            let r = await self.execute(block, invalidJSON: invalid, exec: exec)
+                            exec.results[block["id"] as? String ?? ""] = r
+                        }
+                    }
                 }
-            }
-            catch {
+            } catch {
                 if Task.isCancelled { return }
                 finalText = "Couldn't reach Claude — \(error.localizedDescription)"
                 setPhase(.failed); return
             }
-            lastActivity = Date()
-            tallyCost(resp)
+            // Let queued stream events land, then wait for every tool that started mid-stream.
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            await exec.chain?.value
+            for t in exec.parallel { await t.value }
+            trace(String(format: "model turn %.2fs", Date().timeIntervalSince(tAPI)), resp["usage"] as? [String: Any])
 
+            lastActivity = Date()
+            tallyCost(resp, model: model)
             let content = resp["content"] as? [[String: Any]] ?? []
             messages.append(["role": "assistant", "content": content])
             let stop = resp["stop_reason"] as? String ?? ""
+            if stop == "refusal" { finalText = "Claude declined this request."; setPhase(.failed); return }
 
-            if stop == "refusal" {
-                finalText = "Claude declined this request."
-                setPhase(.failed); return
-            }
-
-            var toolUses: [[String: Any]] = []
-            var texts: [String] = []
-            for block in content {
-                switch block["type"] as? String {
-                case "thinking":
-                    if let t = block["thinking"] as? String, !t.isEmpty { withAnimation(.easeOut(duration: 0.25)) { note = t } }
-                case "text":
-                    if let t = block["text"] as? String, !t.isEmpty { texts.append(t) }
-                case "tool_use":
-                    toolUses.append(block)
-                default: break
-                }
-            }
+            let toolUses = content.filter { $0["type"] as? String == "tool_use" }
+            let texts = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.filter { !$0.isEmpty }
 
             if toolUses.isEmpty {
                 if stop == "pause_turn" { continue }
-                finalText = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-                if finalText.isEmpty { finalText = "Done." }
+                let reply = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                // Goal mode: an agent that stops talking before proving the goal is done gets nudged to keep going.
+                if var g = goal, g.outcome == nil, nudges < 8, Date().timeIntervalSince(g.started) < g.maxMinutes * 60 {
+                    nudges += 1
+                    g.progress.append(reply.isEmpty ? "(paused)" : reply)
+                    goal = g; writeGoalFile()
+                    appendUser([["type": "text", "text": "Keep going toward the goal. If it is truly achieved, verify it and call complete_goal with evidence. If you are blocked on something only the user can do, call complete_goal with status \"blocked\" and say exactly what is needed."]])
+                    continue
+                }
+                finalText = reply.isEmpty ? (goal?.outcome != nil ? (goal?.progress.last ?? "Done.") : "Done.") : reply
                 note = ""
-                setPhase(.done); return
+                setPhase(goal?.outcome == "blocked" ? .failed : .done)
+                finishTurn()
+                return
             }
             if !texts.isEmpty { note = texts.joined(separator: " ") }
 
-            setPhase(.acting)
-            var results: [[String: Any]] = []
-            var computerBatchFailed = false
-            for use in toolUses {
-                let id = use["id"] as? String ?? ""
-                let name = use["name"] as? String ?? ""
-                let toolset = use["toolset_name"] as? String
-                var result: [String: Any] = ["type": "tool_result", "tool_use_id": id]
-                if let toolset { result["toolset_name"] = toolset }
-
-                if Task.isCancelled {
-                    result["is_error"] = true; result["content"] = "Cancelled by user."
-                    results.append(result); continue
-                }
-                if toolset != nil && computerBatchFailed {
-                    result["is_error"] = true; result["content"] = "Not executed: an earlier computer action in this turn failed."
-                    results.append(result); continue
-                }
-
-                let input = Tools.annotate(name, use["input"] as? [String: Any] ?? [:])
-                switch Policy.check(tool: name, input: input, trust: settings.trust) {
-                case .deny(let why):
-                    addStep(icon: "hand.raised.fill", title: why, state: .blocked)
-                    result["is_error"] = true; result["content"] = why
-                    if toolset != nil { computerBatchFailed = true }
-                    results.append(result); continue
-                case .ask(let what):
-                    let ok = await askApproval(Approval(title: what, detail: Self.describe(name, input)))
-                    if !ok {
-                        addStep(icon: "xmark.circle.fill", title: "Declined: \(what)", state: .blocked)
-                        result["is_error"] = true
-                        result["content"] = "The user declined this action. Do not retry it; continue another way or stop and explain."
-                        if toolset != nil { computerBatchFailed = true }
-                        results.append(result); continue
-                    }
-                    setPhase(.acting)
-                case .allow: break
-                }
-
-                let stepIndex = addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input), state: .running)
-                let t0 = Date()
-                let out = await Tools.run(name, input)
-                let ms = Int(Date().timeIntervalSince(t0) * 1000)
-                updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: ms)
-                result["content"] = out.content
-                if out.isError { result["is_error"] = true; if toolset != nil { computerBatchFailed = true } }
-                results.append(result)
+            // Results in the same order as the tool_use blocks.
+            let results: [[String: Any]] = toolUses.map { u in
+                let id = u["id"] as? String ?? ""
+                if let r = exec.results[id] { return r }
+                var r: [String: Any] = ["type": "tool_result", "tool_use_id": id, "is_error": true, "content": "Not executed."]
+                if let ts = u["toolset_name"] { r["toolset_name"] = ts }
+                return r
             }
             messages.append(["role": "user", "content": results])
+            if Task.isCancelled { return }
+
+            if let g = goal, let outcome = g.outcome {
+                finalText = g.progress.last ?? (outcome == "done" ? "Goal complete." : "Blocked.")
+                setPhase(outcome == "done" ? .done : .failed)
+                finishTurn()
+                return
+            }
         }
-        finalText = "Stopped after 60 steps — tell me how to continue."
+        finalText = "Stopped after \(maxSteps) steps — tell me how to continue."
         setPhase(.failed)
     }
 
+    private func finishTurn() {
+        if viaVoice, Settings.shared.speakReplies, !isSubtask { Speaker.shared.say(finalText) }
+        if goal != nil { writeGoalFile() }
+    }
+
+    /// Consecutive user turns are merged so the transcript always alternates.
+    private func appendUser(_ blocks: [[String: Any]]) {
+        if var last = messages.last, last["role"] as? String == "user" {
+            var c = last["content"] as? [[String: Any]] ?? []
+            c.append(contentsOf: blocks)
+            last["content"] = c
+            messages[messages.count - 1] = last
+        } else {
+            messages.append(["role": "user", "content": blocks])
+        }
+    }
+
+    // MARK: Tool execution
+
+    final class ExecState { var chain: Task<Void, Never>?; var parallel: [Task<Void, Never>] = []; var results: [String: [String: Any]] = [:]; var computerBatchFailed = false; var thinking = "" }
+
+    private func execute(_ use: [String: Any], invalidJSON: Bool, exec: ExecState) async -> [String: Any] {
+        let id = use["id"] as? String ?? ""
+        let name = use["name"] as? String ?? ""
+        let toolset = use["toolset_name"] as? String
+        var result: [String: Any] = ["type": "tool_result", "tool_use_id": id]
+        if let toolset { result["toolset_name"] = toolset }
+        func fail(_ msg: String) -> [String: Any] { var r = result; r["is_error"] = true; r["content"] = msg; return r }
+
+        if Task.isCancelled { return fail("Cancelled by user.") }
+        if toolset != nil, exec.computerBatchFailed { return fail("Not executed: an earlier computer action in this turn failed.") }
+        if invalidJSON { return fail("INVALID_JSON: the tool input was not valid JSON (possibly truncated). Retry with a complete input.") }
+
+        // Goal bookkeeping happens inside the session.
+        if name == "update_goal" || name == "complete_goal" {
+            let input = use["input"] as? [String: Any] ?? [:]
+            var g = goal ?? Goal(objective: lastCommand)
+            let text = (input["progress"] as? String) ?? (input["summary"] as? String) ?? ""
+            if !text.isEmpty { g.progress.append(text) }
+            if name == "complete_goal" {
+                g.outcome = (input["status"] as? String) == "blocked" ? "blocked" : "done"
+                if let ev = input["evidence"] as? String, !ev.isEmpty { g.progress.append("Evidence: \(ev)") }
+                if let summary = input["summary"] as? String { g.progress.append(summary) }
+            }
+            goal = g; writeGoalFile()
+            addStep(icon: name == "complete_goal" ? "flag.checkered" : "target", title: (name == "complete_goal" ? "Goal \(g.outcome ?? "")" : "Progress") + " · " + text.prefix(70), state: .ok)
+            result["content"] = "Recorded."
+            return result
+        }
+
+        let input = Tools.annotate(name, use["input"] as? [String: Any] ?? [:])
+        let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
+        switch Policy.check(tool: name, input: input, trust: trust) {
+        case .deny(let why):
+            addStep(icon: "hand.raised.fill", title: why, state: .blocked)
+            if toolset != nil { exec.computerBatchFailed = true }
+            return fail(why)
+        case .ask(let what):
+            let ok = await askApproval(Approval(title: what, detail: Self.describe(name, input)))
+            if !ok {
+                addStep(icon: "xmark.circle.fill", title: "Declined: \(what)", state: .blocked)
+                if toolset != nil { exec.computerBatchFailed = true }
+                return fail("The user declined this action. Do not retry it; continue another way or stop and explain.")
+            }
+            setPhase(.acting)
+        case .allow: break
+        }
+
+        if phase != .acting { setPhase(.acting) }
+        let stepIndex = addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input), state: .running)
+        let t0 = Date()
+        let out = await Tools.run(name, input, ctx: tools)
+        updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: Int(Date().timeIntervalSince(t0) * 1000))
+        result["content"] = out.content
+        if out.isError { result["is_error"] = true; if toolset != nil { exec.computerBatchFailed = true } }
+        return result
+    }
+
     private func askApproval(_ a: Approval) async -> Bool {
-        return await withCheckedContinuation { c in
-            // Install the continuation and the approval *before* announcing the phase, so any observer
-            // that reacts to .awaitingApproval (hotkeys, headless runner) can resolve it immediately.
+        await withCheckedContinuation { c in
             approvalContinuation = c
             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { approval = a }
             setPhase(.awaitingApproval)
@@ -215,44 +379,82 @@ final class AgentSession: ObservableObject {
 
     @discardableResult
     private func addStep(icon: String, title: String, state: Step.State) -> Int {
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-            steps.append(Step(icon: icon, title: title, state: state))
-        }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { steps.append(Step(icon: icon, title: title, state: state)) }
+        if steps.count > 200 { steps.removeFirst(steps.count - 200) }
         return steps.count - 1
     }
 
     private func updateStep(_ i: Int, title: String, state: Step.State, ms: Int) {
         guard steps.indices.contains(i) else { return }
-        withAnimation(.easeOut(duration: 0.2)) {
-            steps[i].title = title; steps[i].state = state; steps[i].ms = ms
-        }
+        withAnimation(.easeOut(duration: 0.2)) { steps[i].title = title; steps[i].state = state; steps[i].ms = ms }
     }
 
-    private func tallyCost(_ resp: [String: Any]) {
+    private func tallyCost(_ resp: [String: Any], model: String) {
         guard let u = resp["usage"] as? [String: Any] else { return }
         let inTok = Double(u["input_tokens"] as? Int ?? 0)
         let outTok = Double(u["output_tokens"] as? Int ?? 0)
         let cacheW = Double(u["cache_creation_input_tokens"] as? Int ?? 0)
         let cacheR = Double(u["cache_read_input_tokens"] as? Int ?? 0)
-        let (pin, pout, pcr): (Double, Double, Double) = switch Settings.shared.model {
+        let (pin, pout, pcr): (Double, Double, Double) = switch model {
         case let m where m.contains("haiku"): (0.10, 0.50, 0.01)
         case let m where m.contains("sonnet"): (2, 10, 0.10)
+        case let m where m.contains("fable"): (8, 40, 0.20)
         default: (4, 20, 0.20)
         }
         costUSD += (inTok * pin + cacheW * pin * 1.25 + cacheR * pcr + outTok * pout) / 1_000_000
     }
 
+    private func trace(_ what: String, _ usage: [String: Any]?) {
+        guard ProcessInfo.processInfo.environment["FRIDAY_TRACE"] == "1" else { return }
+        let u = usage ?? [:]
+        print("        · [\(agent.name)] \(what)  in=\(u["input_tokens"] as? Int ?? 0) cache_read=\(u["cache_read_input_tokens"] as? Int ?? 0) out=\(u["output_tokens"] as? Int ?? 0)")
+        fflush(stdout)
+    }
+
+    // MARK: Goal mode
+
+    static let goalTools: [[String: Any]] = [
+        Tools.tool("update_goal", "Record your success criteria, plan, or a progress checkpoint for the current goal. Call at the start and after each milestone.",
+                   ["progress": ["type": "string"]], required: ["progress"]),
+        Tools.tool("complete_goal", "Finish goal mode. status=done only after you have verified the success criteria (give concrete evidence); status=blocked if only the user can unblock it (say exactly what is needed).",
+                   ["status": ["type": "string", "enum": ["done", "blocked"]], "summary": ["type": "string"], "evidence": ["type": "string"]],
+                   required: ["status", "summary"]),
+    ]
+
+    private static func goalFile(for objective: String) -> URL {
+        let dir = Brand.dataDir.appendingPathComponent("goals", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let slug = objective.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.split(separator: " ").prefix(6).joined(separator: "-")
+        let stamp = ISO8601DateFormatter().string(from: Date()).prefix(16).replacingOccurrences(of: ":", with: "")
+        return dir.appendingPathComponent("\(stamp)-\(slug.isEmpty ? "goal" : slug).md")
+    }
+
+    private func writeGoalFile() {
+        guard let g = goal, let f = g.file else { return }
+        var md = "# Goal\n\n\(g.objective)\n\nAgent: \(agent.name) · started \(g.started) · status: \(g.outcome ?? "in progress")\n\n## Log\n"
+        for p in g.progress { md += "- \(p.replacingOccurrences(of: "\n", with: " "))\n" }
+        md += "\n## Steps\n" + steps.map { "- \($0.title)" }.joined(separator: "\n") + "\n"
+        try? md.write(to: f, atomically: true, encoding: .utf8)
+    }
+
     // MARK: Presentation helpers
 
     static func icon(_ tool: String) -> String {
+        if tool.hasPrefix("mcp__") { return "puzzlepiece.extension" }
         switch tool {
-        case "run_shell": return "terminal"
+        case "bash", "start_job", "job_output", "stop_job": return "terminal"
+        case "str_replace_based_edit_tool": return "doc.text"
         case "run_applescript": return "applescript"
         case "ax_snapshot": return "eye"
         case "ax_act": return "hand.tap"
         case "menu": return "menubar.rectangle"
         case "open": return "arrow.up.forward.app"
         case "clipboard": return "doc.on.clipboard"
+        case "remember": return "brain"
+        case "load_skill": return "book.closed"
+        case "delegate": return "person.2.wave.2"
+        case "schedule_loop", "list_loops", "cancel_loop": return "repeat"
+        case "save_workflow": return "square.stack.3d.up"
         case "screenshot", "zoom": return "viewfinder"
         case "type": return "keyboard"
         case "key", "hold_key": return "command"
@@ -263,11 +465,13 @@ final class AgentSession: ObservableObject {
 
     static func pendingTitle(_ tool: String, _ input: [String: Any]) -> String {
         switch tool {
-        case "run_shell": return "$ " + String((input["command"] as? String ?? "").prefix(70))
+        case "bash": return "$ " + String((input["command"] as? String ?? "").replacingOccurrences(of: "\n", with: " ; ").prefix(70))
         case "run_applescript": return "Scripting " + String((input["script"] as? String ?? "").split(separator: "\n").first?.prefix(50) ?? "")
         case "ax_snapshot": return "Reading \(input["app"] as? String ?? "window")…"
         case "menu": return "Menu › " + (input["path"] as? [String] ?? []).joined(separator: " › ")
         case "open": return "Opening \(input["target"] as? String ?? "")"
+        case "delegate": return "\(input["agent"] as? String ?? "Agent") is working on it…"
+        case "str_replace_based_edit_tool": return "\((input["command"] as? String ?? "edit").capitalized) \(((input["path"] as? String) ?? "") as NSString).lastPathComponent)"
         case "screenshot": return "Looking at the screen…"
         default: return tool.replacingOccurrences(of: "_", with: " ").capitalized
         }
@@ -276,12 +480,13 @@ final class AgentSession: ObservableObject {
     /// Exact payload shown on approval cards, so an injected prompt can't disguise what will actually run.
     static func describe(_ tool: String, _ input: [String: Any]) -> String {
         switch tool {
-        case "run_shell": return input["command"] as? String ?? ""
+        case "bash": return input["command"] as? String ?? ""
         case "run_applescript": return input["script"] as? String ?? ""
         case "ax_act", "left_click", "double_click", "triple_click", "right_click", "middle_click":
             return "Target: \(input["_label"] as? String ?? "?")"
         case "menu": return (input["path"] as? [String] ?? []).joined(separator: " › ")
         case "key": return input["text"] as? String ?? ""
+        case "str_replace_based_edit_tool": return "\(input["command"] as? String ?? "") \(input["path"] as? String ?? "")"
         default:
             let clean = input.filter { !$0.key.hasPrefix("_") }
             let data = (try? JSONSerialization.data(withJSONObject: clean, options: [.prettyPrinted, .sortedKeys])) ?? Data()
