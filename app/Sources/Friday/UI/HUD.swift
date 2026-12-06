@@ -12,6 +12,7 @@ final class HUDController: ObservableObject {
 
     init() {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
+        PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
         // Show/hide the panel whenever anything visible changes.
         Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange)
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
@@ -33,7 +34,7 @@ final class HUDController: ObservableObject {
 
     func refresh() {
         if hasContent {
-            if !panel.isVisible { panel.orderFrontRegardless() }
+            if !panel.isVisible { layout(); panel.orderFrontRegardless() }
         } else if panel.isVisible {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self, !self.hasContent else { return }
@@ -44,10 +45,19 @@ final class HUDController: ObservableObject {
 
     func resize(to size: CGSize) {
         guard size.height > 4 else { return }
+        place(size)
+    }
+
+    /// Measures the content and pins the panel to the top-center of the main screen, inside the visible area.
+    func layout() {
+        if let fit = panel.contentView?.fittingSize, fit.height > 4 { place(fit) }
+    }
+
+    private func place(_ size: CGSize) {
         let screen = NSScreen.main ?? PanelFactory.activeScreen()
         let vf = screen.visibleFrame
-        let w = ceil(size.width), h = ceil(size.height)
-        panel.setFrame(NSRect(x: vf.midX - w / 2, y: vf.maxY - h - 2, width: w, height: h), display: true)
+        let w = ceil(size.width), h = ceil(min(size.height, vf.height - 8))
+        panel.setFrame(PanelFactory.clamp(NSRect(x: vf.midX - w / 2, y: vf.maxY - h - 2, width: w, height: h)), display: true)
     }
 }
 

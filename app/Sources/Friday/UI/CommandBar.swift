@@ -20,6 +20,7 @@ final class CommandBarController: ObservableObject {
 
     init() {
         panel = PanelFactory.make(KeyPanel.self, root: CommandBarView(controller: self), size: NSSize(width: 760, height: 120))
+        PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
     }
 
     var frame: NSRect { panel.frame }
@@ -63,7 +64,7 @@ final class CommandBarController: ObservableObject {
         let top = f.maxY
         f.size = NSSize(width: 760, height: ceil(size.height))
         f.origin.y = top - f.size.height
-        panel.setFrame(f, display: true, animate: false)
+        panel.setFrame(PanelFactory.clamp(f), display: true, animate: false)
     }
 }
 

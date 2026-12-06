@@ -40,6 +40,7 @@ final class DockController: ObservableObject {
         panel = PanelFactory.make(HUDPanel.self, root: DockView(controller: self), size: NSSize(width: 90, height: 360))
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        PanelFactory.onContentSize(panel) { [weak self] s in self?.contentSizeChanged(s) }
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -170,6 +171,68 @@ final class DockController: ObservableObject {
         }
     }
 
+    // MARK: Name labels (own panel, so they're never clipped by the dock's bounds)
+
+    private var labelPanel: HUDPanel?
+    private let labelModel = DockLabelModel()
+
+    private var labelOrb: NSRect = .zero
+
+    func showLabel(for agent: AgentProfile, orbInWindow r: CGRect) {
+        guard draggingAgent == nil, r.width > 0 else { return }
+        if labelPanel == nil {
+            let lp = PanelFactory.make(HUDPanel.self, root: DockLabelView(model: labelModel), size: NSSize(width: 260, height: 80))
+            lp.ignoresMouseEvents = true
+            lp.level = .popUpMenu
+            // Re-place whenever the label's measured size changes (e.g. a longer role text).
+            PanelFactory.onContentSize(lp) { [weak self] s in self?.placeLabel(size: s) }
+            labelPanel = lp
+        }
+        labelModel.agent = agent
+        // Orb rect in screen coordinates (SwiftUI's global space is top-left within the window).
+        let pf = panel.frame
+        labelOrb = NSRect(x: pf.minX + r.minX, y: pf.maxY - r.maxY, width: r.width, height: r.height)
+        placeLabel(size: labelPanel?.contentView?.fittingSize ?? NSSize(width: 240, height: 70))
+        labelPanel?.orderFrontRegardless()
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { labelModel.visible = true }
+    }
+
+    /// Puts the label beside the orb on the side facing into the screen, clamped to the visible area.
+    private func placeLabel(size: CGSize) {
+        guard let lp = labelPanel, labelOrb.width > 0, size.width > 1 else { return }
+        let orb = labelOrb, gap: CGFloat = 8
+        var origin: NSPoint
+        switch edge {
+        case .right: origin = NSPoint(x: orb.minX - size.width - gap, y: orb.midY - size.height / 2)
+        case .left: origin = NSPoint(x: orb.maxX + gap, y: orb.midY - size.height / 2)
+        case .top: origin = NSPoint(x: orb.midX - size.width / 2, y: orb.minY - size.height - gap)
+        case .bottom: origin = NSPoint(x: orb.midX - size.width / 2, y: orb.maxY + gap)
+        case .floating:
+            let vf = screen.visibleFrame
+            origin = vertical
+                ? (orb.maxX + gap + size.width < vf.maxX ? NSPoint(x: orb.maxX + gap, y: orb.midY - size.height / 2)
+                                                         : NSPoint(x: orb.minX - size.width - gap, y: orb.midY - size.height / 2))
+                : (orb.maxY + gap + size.height < vf.maxY ? NSPoint(x: orb.midX - size.width / 2, y: orb.maxY + gap)
+                                                          : NSPoint(x: orb.midX - size.width / 2, y: orb.minY - size.height - gap))
+        }
+        lp.setFrame(PanelFactory.clamp(NSRect(origin: origin, size: size)), display: true)
+    }
+
+    /// Test hook: shows the label for the n-th orb using the dock's known layout.
+    func demoLabel(index: Int) -> NSRect? {
+        guard Crew.shared.agents.indices.contains(index) else { return nil }
+        let top: CGFloat = 18 + 12 + 14 + 10 + CGFloat(index) * 58
+        showLabel(for: Crew.shared.agents[index], orbInWindow: CGRect(x: 18 + 9, y: top, width: 48, height: 48))
+        return labelPanel?.frame
+    }
+
+    func hideLabel(_ agent: AgentProfile) {
+        guard labelModel.agent?.id == agent.id || agent.id.isEmpty else { return }
+        withAnimation(.easeOut(duration: 0.12)) { labelModel.visible = false }
+        let lp = labelPanel
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in if self?.labelModel.visible == false { lp?.orderOut(nil) } }
+    }
+
     // MARK: Dragging an orb onto a target
 
     func orbDragChanged(_ agent: AgentProfile) {
@@ -240,6 +303,33 @@ final class DockController: ObservableObject {
         highlight?.orderFrontRegardless()
         ghost?.orderFrontRegardless()
         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { highlightModel.visible = true }
+    }
+}
+
+final class DockLabelModel: ObservableObject {
+    @Published var agent: AgentProfile?
+    @Published var visible = false
+}
+
+struct DockLabelView: View {
+    @ObservedObject var model: DockLabelModel
+    var body: some View {
+        let tint = model.agent?.tint ?? Palette.cyan
+        VStack(alignment: .leading, spacing: 2) {
+            Text(model.agent?.name ?? "").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            Text(model.agent?.role ?? "").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.65))
+                .lineLimit(4).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text("Click to talk · drag onto anything").font(.system(size: 9.5, weight: .medium, design: .rounded)).foregroundStyle(tint.opacity(0.9))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.72)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.6), lineWidth: 0.8))
+        .shadow(color: tint.opacity(0.35), radius: 8)
+        .padding(6)
+        .fixedSize()
+        .opacity(model.visible ? 1 : 0)
+        .scaleEffect(model.visible ? 1 : 0.92)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -344,6 +434,7 @@ struct DockOrb: View {
     var session: AgentSession?
     @State private var hover = false
     @State private var dragging = false
+    @State private var frameInWindow: CGRect = .zero
 
     var body: some View {
         let phase = session?.phase ?? .idle
@@ -365,26 +456,16 @@ struct DockOrb: View {
         .frame(width: 48, height: 48)
         .scaleEffect(hover ? 1.14 : 1)
         .opacity(dragging ? 0.35 : 1)
-        .overlay(alignment: controller.vertical ? .leading : .top) {
-            if hover && !dragging {
-                Text(agent.name)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(.black.opacity(0.55)))
-                    .overlay(Capsule().strokeBorder(agent.tint.opacity(0.6), lineWidth: 0.7))
-                    .fixedSize()
-                    .offset(x: controller.vertical ? (controller.edge == .left ? 58 : -12 - CGFloat(agent.name.count) * 7) : 0,
-                            y: controller.vertical ? 0 : (controller.edge == .top ? 52 : -26))
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    .allowsHitTesting(false)
-            }
-        }
+        .background(GeometryReader { g in Color.clear.onAppear { frameInWindow = g.frame(in: .global) }
+            .onChange(of: g.frame(in: .global)) { _, f in frameInWindow = f } })
         .contentShape(Circle())
-        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h } }
-        .onTapGesture { controller.onTalk?(agent) }
+        .onHover { h in
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h }
+            if h && !dragging { controller.showLabel(for: agent, orbInWindow: frameInWindow) } else { controller.hideLabel(agent) }
+        }
+        .onTapGesture { controller.hideLabel(agent); controller.onTalk?(agent) }
         .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .onChanged { _ in dragging = true; controller.orbDragChanged(agent) }
+            .onChanged { _ in dragging = true; controller.hideLabel(agent); controller.orbDragChanged(agent) }
             .onEnded { _ in dragging = false; controller.orbDragEnded(agent) })
         .contextMenu {
             Button("Talk to \(agent.name)") { controller.onTalk?(agent) }

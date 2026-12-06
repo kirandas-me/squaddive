@@ -14,6 +14,7 @@ final class DropBubbleController: ObservableObject {
     init() {
         panel = PanelFactory.make(KeyPanel.self, root: DropBubbleView(controller: self), size: NSSize(width: 460, height: 220))
         panel.level = .floating
+        PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(s) }
     }
 
     var isOpen: Bool { visible }
@@ -26,7 +27,7 @@ final class DropBubbleController: ObservableObject {
         let vf = screen.visibleFrame
         let x = min(max(p.x - 40, vf.minX + 8), vf.maxX - size.width - 8)
         let y = min(max(p.y - size.height - 24, vf.minY + 8), vf.maxY - size.height - 8)
-        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        panel.setFrame(PanelFactory.clamp(NSRect(origin: NSPoint(x: x, y: y), size: size)), display: true)
         panel.makeKeyAndOrderFront(nil)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { visible = true }
     }
@@ -49,7 +50,7 @@ final class DropBubbleController: ObservableObject {
         let top = f.maxY
         f.size = NSSize(width: ceil(s.width), height: ceil(s.height))
         f.origin.y = top - f.height
-        panel.setFrame(f, display: true)
+        panel.setFrame(PanelFactory.clamp(f), display: true)
     }
 }
 

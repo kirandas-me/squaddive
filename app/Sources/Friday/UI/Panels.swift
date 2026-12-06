@@ -28,17 +28,66 @@ enum PanelFactory {
         p.hidesOnDeactivate = false
         p.isMovableByWindowBackground = false
         p.animationBehavior = .none
-        let host = NSHostingView(rootView: root)
+        let host = SizingHostingView(rootView: root)
+        // Report the content's natural size, but never let the hosting view resize the window itself: it would keep the
+        // window's bottom-left origin, which is what pushed panels into the screen's bottom-left corner.
+        host.sizingOptions = [.intrinsicContentSize]
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear
         p.contentView = host
         return p
     }
 
+    /// Calls `handler` with the content's natural size whenever it changes, so the controller can place the panel.
+    @MainActor
+    static func onContentSize(_ panel: NSPanel, _ handler: @escaping (CGSize) -> Void) {
+        (panel.contentView as? SizeReporting)?.onSizeChange = handler
+    }
+
+    /// Keeps a panel fully inside the visible area of the screen it's mostly on.
+    static func clamp(_ r: NSRect, margin: CGFloat = 4) -> NSRect {
+        let screen = NSScreen.screens.max { $0.frame.intersection(r).area < $1.frame.intersection(r).area } ?? NSScreen.main ?? NSScreen.screens[0]
+        let vf = screen.visibleFrame.insetBy(dx: margin, dy: margin)
+        var out = r
+        out.size.width = min(r.width, vf.width); out.size.height = min(r.height, vf.height)
+        out.origin.x = min(max(r.minX, vf.minX), vf.maxX - out.width)
+        out.origin.y = min(max(r.minY, vf.minY), vf.maxY - out.height)
+        return out
+    }
+
     /// Top-center position on the screen with the mouse (where the user's attention is).
     static func activeScreen() -> NSScreen {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+}
+
+@MainActor
+protocol SizeReporting: AnyObject { var onSizeChange: ((CGSize) -> Void)? { get set } }
+
+/// NSHostingView that tells its controller when the SwiftUI content's natural size changes.
+final class SizingHostingView<V: View>: NSHostingView<V>, SizeReporting {
+    var onSizeChange: ((CGSize) -> Void)? { didSet { last = .zero; report() } }
+    private var last: CGSize = .zero
+
+    required init(rootView: V) { super.init(rootView: rootView) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        DispatchQueue.main.async { [weak self] in self?.report() }
+    }
+
+    override func layout() {
+        super.layout()
+        report()
+    }
+
+    func report() {
+        let s = fittingSize
+        guard s.width > 1, s.height > 1, abs(s.width - last.width) > 0.5 || abs(s.height - last.height) > 0.5 else { return }
+        last = s
+        onSizeChange?(s)
     }
 }
 
@@ -54,3 +103,5 @@ extension View {
             .onPreferenceChange(SizeKey.self, perform: onChange)
     }
 }
+
+extension NSRect { var area: CGFloat { isNull ? 0 : width * height } }

@@ -14,7 +14,7 @@ enum UIDemo {
         let crew = Crew.shared
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         func shot(_ rect: NSRect, _ name: String) async {
-            do { try await capture(rect, to: dir.appendingPathComponent(name)); print("saved \(name)") }
+            do { try await capture(rect, to: dir.appendingPathComponent(name)); print("saved \(name)  frame=\(rect)") }
             catch { print("capture \(name) failed: \(error.localizedDescription)") }
             fflush(stdout)
         }
@@ -23,6 +23,8 @@ enum UIDemo {
         let dock = DockController()
         dock.snap(to: .right); dock.show(); await wait(1.2)
         await shot(dock.frame, "01-dock-vertical.png")
+        if let lf = dock.demoLabel(index: 3) { await wait(0.5); await shot(dock.frame.union(lf), "01b-dock-label.png") }
+        dock.hideLabel(AgentProfile(id: "", name: "", color: "", icon: "", role: ""))
         dock.snap(to: .bottom); await wait(1.0)
         await shot(dock.frame, "02-dock-horizontal.png")
         dock.snap(to: .right); await wait(0.6)
