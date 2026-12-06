@@ -1,0 +1,94 @@
+import AppKit
+
+/// Tracks what the user is looking at. Friday's own panels steal focus briefly, so we remember the last *other* app.
+@MainActor
+final class WorldState {
+    static let shared = WorldState()
+    private(set) var lastUserApp: NSRunningApplication?
+
+    private init() {
+        lastUserApp = Self.nonFriday(NSWorkspace.shared.frontmostApplication)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                if let a = Self.nonFriday(app) { WorldState.shared.lastUserApp = a }
+            }
+        }
+    }
+
+    private static func nonFriday(_ app: NSRunningApplication?) -> NSRunningApplication? {
+        guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        return app
+    }
+
+    /// Bring the user's app back to the front before Friday acts on it.
+    func reactivateUserApp() {
+        lastUserApp?.activate()
+    }
+
+    /// Compact context block sent with each request. Cheap calls only (no AppleScript round-trips to slow apps).
+    func snapshot() -> String {
+        var lines: [String] = []
+        let fmt = DateFormatter(); fmt.dateFormat = "EEEE yyyy-MM-dd HH:mm zzz"
+        lines.append("now: \(fmt.string(from: Date()))")
+        if let app = lastUserApp {
+            lines.append("frontmost_app: \(app.localizedName ?? "?") (\(app.bundleIdentifier ?? "?"))")
+            if AXIsProcessTrusted(), let title = AX.focusedWindowTitle(pid: app.processIdentifier) {
+                lines.append("window_title: \(title)")
+            }
+            if let url = browserURL(for: app) { lines.append("browser_url: \(url)") }
+        }
+        let running = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap(\.localizedName)
+        lines.append("running_apps: \(running.joined(separator: ", "))")
+        if let clip = Self.safeClipboard() {
+            lines.append("clipboard: \(clip.prefix(300).replacingOccurrences(of: "\n", with: " ⏎ "))")
+        }
+        lines.append("home: \(NSHomeDirectory())")
+        return lines.joined(separator: "\n")
+    }
+
+    /// Clipboard text, unless it is (or looks like) a secret. Password managers mark copies as concealed/transient;
+    /// we also pattern-match common key and token formats so they never reach the model.
+    static func safeClipboard() -> String? {
+        let pb = NSPasteboard.general
+        let types = Set((pb.types ?? []).map(\.rawValue))
+        if types.contains("org.nspasteboard.ConcealedType") || types.contains("org.nspasteboard.TransientType") { return nil }
+        guard let clip = pb.string(forType: .string), !clip.isEmpty else { return nil }
+        if looksSecret(clip) { return "[redacted: clipboard looks like a password, key or token]" }
+        return clip
+    }
+
+    static func looksSecret(_ s: String) -> Bool {
+        let patterns = [
+            #"sk-ant-[A-Za-z0-9_\-]{10,}"#, #"\bsk-[A-Za-z0-9_\-]{20,}"#, #"\bgh[pousr]_[A-Za-z0-9]{20,}"#, #"\bAKIA[0-9A-Z]{16}\b"#,
+            #"\bxox[abpr]-[A-Za-z0-9\-]{10,}"#, #"\bAIza[0-9A-Za-z_\-]{30,}"#, #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
+            #"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"#,   // JWT
+            #"(?i)(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*\S{6,}"#,
+        ]
+        if patterns.contains(where: { s.range(of: $0, options: .regularExpression) != nil }) { return true }
+        // A single long high-entropy word with mixed classes is most likely a credential.
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.contains(" "), t.count >= 24, t.count <= 200,
+           t.rangeOfCharacter(from: .decimalDigits) != nil, t.rangeOfCharacter(from: .uppercaseLetters) != nil,
+           t.rangeOfCharacter(from: .lowercaseLetters) != nil, !t.contains("/"), !t.contains(".") { return true }
+        return false
+    }
+
+    private func browserURL(for app: NSRunningApplication) -> String? {
+        let script: String
+        switch app.bundleIdentifier ?? "" {
+        case "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser":
+            script = "tell application id \"\(app.bundleIdentifier!)\" to get URL of active tab of front window"
+        case "com.apple.Safari":
+            script = "tell application \"Safari\" to get URL of front document"
+        default:
+            return nil
+        }
+        let r = ScriptRunner.run(script, language: .appleScript)
+        return r.ok ? r.output : nil
+    }
+}

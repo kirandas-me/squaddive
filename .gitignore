@@ -1,0 +1,17 @@
+.DS_Store
+# Build outputs
+**/.build/
+app/build/
+spikes/s6-bun-sqlite/dist/
+spikes/s8-hands/probe
+# Downloaded dependencies and vendored sources fetched by the spikes
+**/node_modules/
+spikes/_vendor-librariesdev/
+spikes/s6-bun-sqlite/vendor/
+spikes/s5-stt/audio/
+# Secrets must never be committed
+*.p12
+*.pem
+*.key
+.env
+.env.*

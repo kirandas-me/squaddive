@@ -1,0 +1,104 @@
+import Foundation
+import Security
+
+enum TrustMode: String, CaseIterable, Identifiable {
+    /// Irreversible or outward actions (send, delete, purchase-like clicks, risky shell) wait for one keystroke.
+    case askFirst
+    /// Everything runs immediately except a small hard-deny list (passwords, keychain, system security).
+    case autonomous
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .askFirst: return "Ask before irreversible actions"
+        case .autonomous: return "Full autonomy"
+        }
+    }
+}
+
+final class Settings: ObservableObject {
+    static let shared = Settings()
+    private let d = UserDefaults.standard
+
+    static let models: [(id: String, label: String)] = [
+        ("claude-opus-5-5", "Claude Opus 5.5 — smartest"),
+        ("claude-sonnet-5-5", "Claude Sonnet 5.5 — faster, cheaper"),
+        ("claude-haiku-5-5", "Claude Haiku 5.5 — fastest"),
+    ]
+
+    @Published var model: String { didSet { d.set(model, forKey: "model") } }
+    @Published var effort: String { didSet { d.set(effort, forKey: "effort") } }
+    @Published var trust: TrustMode { didSet { d.set(trust.rawValue, forKey: "trust") } }
+    @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
+
+    private init() {
+        model = d.string(forKey: "model") ?? "claude-opus-5-5"
+        effort = d.string(forKey: "effort") ?? "low"
+        trust = TrustMode(rawValue: d.string(forKey: "trust") ?? "") ?? .askFirst
+        allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
+    }
+
+    // MARK: API key (macOS Keychain; never written to disk in plain text)
+
+    private var cachedKey: String?
+
+    var apiKey: String? {
+        if let env = ProcessInfo.processInfo.environment["FRIDAY_ANTHROPIC_KEY"], !env.isEmpty { return env }
+        if let cachedKey { return cachedKey }
+        guard let key = readKeychain() else { return nil }
+        cachedKey = key
+        // An item created by another tool (e.g. `security add-generic-password`) makes macOS ask on every read.
+        // Re-saving it from Friday makes Friday the owner, so later reads are silent (the signature is stable).
+        if !d.bool(forKey: "keyOwnedByFriday") {
+            if saveAPIKey(key) { d.set(true, forKey: "keyOwnedByFriday") }
+        }
+        return key
+    }
+
+    private func readKeychain() -> String? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Brand.keychainService,
+            kSecAttrAccount as String: Brand.keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        let key = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
+    }
+
+    var hasAPIKey: Bool {
+        if cachedKey != nil { return true }
+        // Check existence without reading the secret (no Keychain prompt).
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Brand.keychainService,
+            kSecAttrAccount as String: Brand.keychainAccount,
+            kSecReturnAttributes as String: true,
+        ]
+        var out: AnyObject?
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
+            || !(ProcessInfo.processInfo.environment["FRIDAY_ANTHROPIC_KEY"] ?? "").isEmpty
+    }
+
+    @discardableResult
+    func saveAPIKey(_ key: String) -> Bool {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Brand.keychainService,
+            kSecAttrAccount as String: Brand.keychainAccount,
+        ]
+        SecItemDelete(base as CFDictionary)
+        var add = base
+        add[kSecValueData as String] = Data(trimmed.utf8)
+        add[kSecAttrLabel as String] = "\(Brand.appName) — Anthropic API key"
+        let ok = SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        if ok { cachedKey = trimmed; d.set(true, forKey: "keyOwnedByFriday") }
+        objectWillChange.send()
+        return ok
+    }
+}

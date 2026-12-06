@@ -1,0 +1,17 @@
+{
+  "name": "s6-bun-sqlite",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "bun": "^1.4.5",
+    "sqlite-vec": "^0.1.9"
+  }
+}
