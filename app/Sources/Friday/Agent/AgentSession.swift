@@ -453,7 +453,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "remember": return "brain"
         case "load_skill": return "book.closed"
         case "delegate": return "person.2.wave.2"
-        case "schedule_loop", "list_loops", "cancel_loop": return "repeat"
+        case "schedule_loop", "list_loops", "cancel_loop", "create_task", "list_tasks", "update_task", "run_task", "delete_task", "show_task_board": return "rectangle.3.group"
         case "save_workflow": return "square.stack.3d.up"
         case "screenshot", "zoom": return "viewfinder"
         case "type": return "keyboard"

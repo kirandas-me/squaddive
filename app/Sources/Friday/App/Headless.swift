@@ -6,9 +6,11 @@ import AppKit
 enum Headless {
     static func run(_ command: String, goal: Bool) async {
         func out(_ s: String) { print(s); fflush(stdout) }
+        try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
         Extensions.shared.reload()
         Crew.shared.load()
         MCPHub.shared.sync()
+        TaskBoard.shared.start()
         if !Extensions.shared.servers.isEmpty { try? await Task.sleep(nanoseconds: 2_500_000_000) } // let MCP servers connect
 
         let crew = Crew.shared
@@ -49,6 +51,9 @@ enum Headless {
         flush()
         out(String(format: "%6.2fs  ■ %@ — %@", Date().timeIntervalSince(t0), session.phase == .done ? "DONE" : "FAILED", session.finalText))
         if let g = session.goal, let f = g.file { out("goal log: \(f.path)") }
+        for t in TaskBoard.shared.tasks {
+            out("   task \(t.id) [\(t.status.rawValue)] \(t.title) — \(t.agentName ?? "me") · \(t.scheduleLabel ?? "no time")\(t.lastResult.map { " → \($0)" } ?? "")")
+        }
         out(String(format: "cost ≈ $%.4f", crew.sessions.reduce(0) { $0 + $1.costUSD }))
         MCPHub.shared.stopAll()
     }

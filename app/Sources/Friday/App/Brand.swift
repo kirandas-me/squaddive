@@ -6,7 +6,11 @@ enum Brand {
     static let bundleID = "com.agentos.shell"
     static let keychainService = "com.agentos.shell"
     static let keychainAccount = "anthropic-api-key"
+    /// ~/.friday by default; FRIDAY_DATA_DIR points tests at an isolated folder.
     static var dataDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friday", isDirectory: true)
+        if let custom = ProcessInfo.processInfo.environment["FRIDAY_DATA_DIR"], !custom.isEmpty {
+            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friday", isDirectory: true)
     }
 }

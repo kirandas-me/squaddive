@@ -23,6 +23,19 @@
 | **Extensions** | MCP client (stdio + Streamable HTTP, tools exposed as `mcp__server__tool`, annotations respected by the gate), one-click import from Claude Desktop / Claude Code; skills (`SKILL.md`, incl. `~/.claude/skills`) via `load_skill`; Claude Code–style plugins (skills, agents, `.mcp.json`) from a git URL or folder | Picked up the user's 14 Claude Code skills; shown in `/` menu and Settings |
 | **Policy** | Extended to bash/jobs, file edits (home-folder OK, credentials folders blocked), MCP tools (read-only/destructive hints + risky words); shell parser understands loops/conditionals, heredocs and `--version` checks; writes into `~/.friday/` allowed | — |
 
+### v0.3 — Mission Control (Task Board)
+- **Board:** a kanban window (⌃⌥T, dock button, `/tasks`) with Inbox → To Do → Scheduled → Running → Needs You → Done.
+  - Drag cards between columns, or drop a card on an agent's avatar to assign it.
+  - Approve or deny a running task's action right on its card.
+  - Each card has a menu for assign, schedule, priority, done and delete, plus its run history.
+- **Scheduling:** run now, once at a time ("in 45m", "17:30", a date), or recurring (every N minutes, daily at HH:mm, chosen weekdays).
+  - The scheduler runs due tasks with their agent, up to 3 at once.
+  - Recurring tasks reschedule themselves.
+  - Your own to-dos come due as reminders: a HUD pill, a sound, then a move to the Inbox.
+- **Agent tools:** `create_task`, `list_tasks`, `update_task`, `run_task`, `delete_task`, `show_task_board`. Friday turns a one-sentence plan into assigned, scheduled tasks (verified: 4 tasks, correct owners and times, one run immediately).
+- **Migration:** loops became recurring tasks (`loops.json` migrates automatically). `/every` and `/daily` create board tasks; `/task <title>` adds a to-do.
+- **Isolated test data:** `FRIDAY_DATA_DIR` points tests at a separate folder.
+
 ### Known gaps after v0.2
 - **Keychain prompts on dev builds:** a dev build signed with the self-signed identity still prompts for Keychain access once per rebuild ("Always Allow" sticks until the next build). Developer ID signing removes this.
 - **Remote MCP auth:** remote MCP servers support static headers only (no OAuth yet). MCP server→client requests (sampling, elicitation) are ignored.

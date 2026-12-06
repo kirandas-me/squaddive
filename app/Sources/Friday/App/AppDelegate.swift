@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dock: DockController!
     private var bubble: DropBubbleController!
     private let settingsWindow = SettingsWindowController()
+    private let boardWindow = TaskBoardWindowController()
     private let ptt = PushToTalk()
     private var statusItem: NSStatusItem!
     private var approvalKey: UInt32?
@@ -25,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Extensions.shared.reload()
         Crew.shared.load()
         MCPHub.shared.sync()
-        Automation.shared.start()
+        TaskBoard.shared.start()
         VoiceEngine.shared.preload()
 
         bar = CommandBarController()
@@ -39,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
         dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
         dock.onNewAgent = { [weak self] in self?.settingsWindow.show(tab: .crew) }
+        dock.onBoard = { [weak self] in self?.boardWindow.toggle() }
+        TaskBoard.shared.onOpenBoard = { [weak self] in self?.boardWindow.show() }
         if !UserDefaults.standard.bool(forKey: "dock.hidden") { dock.show() }
 
         Crew.shared.onPhaseChange = { [weak self] _, _ in self?.crewChanged() }
@@ -61,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey)) { [weak self] in self?.bar.toggle() }
         Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.bar.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_D, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.dock.toggle() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_T, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.boardWindow.toggle() }
 
         if !Settings.shared.hasAPIKey || !AXIsProcessTrusted() { settingsWindow.show() }
     }
@@ -97,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Ask \(Brand.appName)…  (\(Self.summonLabel))", action: #selector(openBar), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Mission Control — Task Board  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show / Hide Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Conversation", action: #selector(newConversation), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -118,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openBar() { bar.show() }
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
+    @objc private func openBoard() { boardWindow.show() }
     @objc private func newConversation() { Crew.shared.session(for: Crew.shared.chief).reset(); bar.show() }
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func quit() { NSApp.terminate(nil) }

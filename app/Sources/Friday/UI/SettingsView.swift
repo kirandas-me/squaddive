@@ -187,7 +187,8 @@ struct GeneralTab: View {
                 shortcut("Approve staged action", "⌥↩")
                 shortcut("Deny / stop", "⌥⎋")
                 shortcut("Goal mode", "/goal <objective>")
-                shortcut("Recurring loop", "/every 30m <task>  ·  /daily 09:00 <task>")
+                shortcut("Mission Control (task board)", "⌃⌥T  ·  /tasks")
+                shortcut("Recurring task", "/every 30m <task>  ·  /daily 09:00 <task>")
             }
         }
     }
@@ -391,45 +392,29 @@ struct ExtensionsTab: View {
 // MARK: Automations
 
 struct AutomationsTab: View {
-    @ObservedObject var auto = Automation.shared
+    @ObservedObject var board = TaskBoard.shared
     @ObservedObject var crew = Crew.shared
-    @State private var prompt = ""
-    @State private var agentID = "friday"
-    @State private var every = "60"
-    @State private var daily = ""
 
     var body: some View {
-        SettingsSection(title: "Loops") {
+        SettingsSection(title: "Scheduled & recurring tasks") {
             VStack(alignment: .leading, spacing: 10) {
-                if auto.loops.isEmpty { Hint("No loops yet. Ask any agent (“every morning at 9 summarize my inbox”) or use /every 30m <task>.") }
-                ForEach(auto.loops) { l in
-                    let a = crew.agents.first { $0.id == l.agentID }
+                let scheduled = board.tasks.filter { $0.recurrence != nil || $0.runAt != nil }
+                if scheduled.isEmpty { Hint("Nothing scheduled. Ask any agent (“every weekday at 9 summarize my inbox”), use /every 30m <task>, or add one in Mission Control.") }
+                ForEach(scheduled) { t in
                     HStack(alignment: .top, spacing: 10) {
-                        FridayOrb(phase: .idle, size: 22, tint: a?.tint)
+                        FridayOrb(phase: board.live[t.id] != nil ? .acting : .idle, size: 22, tint: t.agent?.tint)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(l.prompt).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
-                            Text("\(a?.name ?? l.agentID) · \(l.scheduleLabel) · next \(l.nextRun.formatted(date: .abbreviated, time: .shortened))")
-                                .font(.system(size: 11)).foregroundStyle(.secondary)
-                            if let r = l.lastResult { Text("Last: \(r)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+                            Text(t.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
+                            Text("\(t.agentName ?? "unassigned") · \(t.statusLine)").font(.system(size: 11)).foregroundStyle(.secondary)
+                            if let r = t.lastResult { Text("Last: \(r)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
                         }
                         Spacer()
-                        Button("Run now") { auto.runNow(l.id) }.controlSize(.small)
-                        Toggle("", isOn: Binding(get: { l.enabled }, set: { auto.setEnabled(l.id, $0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                        Button { auto.remove(l.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        Button("Run now") { board.run(t.id) }.controlSize(.small)
+                        Toggle("", isOn: Binding(get: { t.enabled }, set: { var x = t; x.enabled = $0; board.update(x) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        Button { board.remove(t.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
                     }
                 }
-                Divider().opacity(0.4)
-                TextField("What should happen? (e.g. Check my inbox and draft replies to anything urgent)", text: $prompt).textFieldStyle(.roundedBorder)
-                HStack {
-                    Picker("", selection: $agentID) { ForEach(crew.agents) { Text($0.name).tag($0.id) } }.labelsHidden().frame(width: 120)
-                    Text("every"); TextField("min", text: $every).frame(width: 50).textFieldStyle(.roundedBorder); Text("min  or daily at")
-                    TextField("09:00", text: $daily).frame(width: 60).textFieldStyle(.roundedBorder)
-                    Spacer()
-                    Button("Add loop") {
-                        auto.add(agentID: agentID, prompt: prompt, everyMinutes: daily.isEmpty ? Int(every) : nil, dailyAt: daily.isEmpty ? nil : daily)
-                        prompt = ""
-                    }.disabled(prompt.isEmpty)
-                }
+                Button("Open Mission Control (⌃⌥T)") { board.onOpenBoard?() }
             }
         }
         SettingsSection(title: "Goals") {

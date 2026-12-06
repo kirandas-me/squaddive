@@ -90,6 +90,27 @@ enum UIDemo {
         await shot(hp.frame, "09-target-highlight.png")
         hp.orderOut(nil)
 
+        // Mission Control with sample tasks (in memory only — your real board is untouched).
+        let now = Date()
+        var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/, Installers/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(4 * 86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
+        var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "fred"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
+        var t3 = TaskItem(title: "Call the dentist"); t3.status = .inbox
+        var t4 = TaskItem(title: "Draft Q4 investor update from Notion notes", notes: "Pull metrics from the dashboard, keep it under 300 words.", agentID: "friday", priority: .high); t4.status = .running
+        var t5 = TaskItem(title: "Email Jake the Acme renewal summary", agentID: "fred"); t5.status = .needsYou
+        var t6 = TaskItem(title: "Report installed git version", agentID: "atlas"); t6.status = .done; t6.lastResult = "Git 2.50.1 (Apple Git-155) at /usr/bin/git."
+        var t7 = TaskItem(title: "Rename screenshots on Desktop by date", agentID: "maya"); t7.status = .todo
+        var t8 = TaskItem(title: "Check free disk space", agentID: "atlas"); t8.recurrence = .init(everyMinutes: 120); t8.nextRun = now.addingTimeInterval(3000); t8.status = .scheduled
+        TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6, t7, t8])
+        let liveA = crew.subtaskSession(for: crew.chief); liveA.steps = [Step(icon: "puzzlepiece.extension", title: "notion › search · \"Q4 metrics\"", state: .running)]; liveA.phase = .acting
+        TaskBoard.shared.demoLive(t4.id, liveA)
+        let liveB = crew.subtaskSession(for: fred); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Acme renewal"); liveB.phase = .awaitingApproval
+        TaskBoard.shared.demoLive(t5.id, liveB)
+        liveA.hudVisible = false; liveB.hudVisible = false
+        let boardWin = TaskBoardWindowController()
+        boardWin.show(); await wait(1.6)
+        if let f = boardWin.frame { await shot(f, "12-mission-control.png") }
+        boardWin.close()
+
         let settings = SettingsWindowController()
         settings.show(tab: .crew); await wait(1.2)
         if let f = settings.frame { await shot(f, "10-settings-crew.png") }

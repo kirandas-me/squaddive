@@ -12,8 +12,9 @@ final class CommandBarController: ObservableObject {
     var slashMatches: [(String, String)] {
         guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
         let q = text.dropFirst().lowercased()
-        let builtins = [("goal", "Work autonomously until an objective is done"), ("every", "/every 30m <task> — recurring loop"),
-                        ("daily", "/daily 09:00 <task> — daily loop"), ("new", "Start a fresh conversation")]
+        let builtins = [("goal", "Work autonomously until an objective is done"), ("task", "/task <title> — add to the Task Board"),
+                        ("tasks", "Open Mission Control (task board)"), ("every", "/every 30m <task> — recurring task"),
+                        ("daily", "/daily 09:00 <task> — daily task"), ("new", "Start a fresh conversation")]
         let wf = Extensions.shared.skills.map { ($0.name, String($0.description.prefix(70))) }
         return (builtins + wf).filter { q.isEmpty || $0.0.lowercased().hasPrefix(q) }.prefix(6).map { $0 }
     }
@@ -88,20 +89,26 @@ enum CommandRouter {
             case "goal":
                 guard !rest.isEmpty else { return }
                 run(agent, rest, viaVoice: viaVoice, context: context, asGoal: true); return
-            case "every":
+            case "every", "daily":
                 let p = rest.split(separator: " ", maxSplits: 1).map(String.init)
-                if p.count == 2, let mins = parseInterval(p[0]) {
-                    let l = Automation.shared.add(agentID: agent.id, prompt: p[1], everyMinutes: mins, dailyAt: nil)
-                    toast(agent, "Scheduled \(l.scheduleLabel): \(p[1])")
-                }
+                guard p.count == 2 else { return }
+                var t = TaskItem(title: String(p[1].prefix(80)), notes: p[1], agentID: agent.id)
+                if cmd == "every", let mins = parseInterval(p[0]) { t.recurrence = .init(everyMinutes: mins) }
+                else if cmd == "daily", p[0].contains(":") { t.recurrence = .init(dailyAt: p[0]) }
+                else { return }
+                t.createdBy = "You"
+                TaskBoard.shared.add(t)
+                toast(agent, "On the board: \(t.recurrence!.label) — \(p[1])")
                 return
-            case "daily":
-                let p = rest.split(separator: " ", maxSplits: 1).map(String.init)
-                if p.count == 2, p[0].contains(":") {
-                    let l = Automation.shared.add(agentID: agent.id, prompt: p[1], everyMinutes: nil, dailyAt: p[0])
-                    toast(agent, "Scheduled \(l.scheduleLabel): \(p[1])")
-                }
+            case "task", "todo":
+                guard !rest.isEmpty else { return }
+                var t = TaskItem(title: String(rest.prefix(80)), notes: rest, agentID: explicitAgent?.id ?? (agent.isChief ? nil : agent.id))
+                t.createdBy = "You"
+                TaskBoard.shared.add(t)
+                toast(agent, "Added to the board: \(t.title)")
                 return
+            case "tasks", "board":
+                TaskBoard.shared.onOpenBoard?(); return
             default:
                 if Extensions.shared.skills.contains(where: { $0.name.lowercased() == cmd }) {
                     run(agent, "Use the `\(cmd)` workflow (load_skill it first). \(rest)", viaVoice: viaVoice, context: context, asGoal: false)

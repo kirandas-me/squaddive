@@ -12,6 +12,7 @@ A native macOS agent that operates your Mac for you: faster than you can, withou
   - Hand work to several agents at once.
 - **Voice:** hold Right ⌥ and talk. Transcription runs on-device (Parakeet), and replies can be spoken.
 - **Works like Claude Code:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself.
+- **Mission Control (⌃⌥T):** a task board to assign work to agents, schedule it, or set it to recur. Agents plan onto it too.
 - **Goals and automation:**
   - `/goal`: work autonomously until the goal is verified as done.
   - `/every 30m …` and `/daily 09:00 …`: recurring loops.

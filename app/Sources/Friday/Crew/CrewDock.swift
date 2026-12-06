@@ -17,6 +17,7 @@ final class DockController: ObservableObject {
     var onTalk: ((AgentProfile) -> Void)?
     var onDrop: ((AgentProfile, DropTarget, NSPoint) -> Void)?
     var onNewAgent: (() -> Void)?
+    var onBoard: (() -> Void)?
 
     private var panel: HUDPanel!
     private var anchor: CGPoint            // floating: top-left in Cocoa coords; edges: center along the edge (fraction 0…1 in x)
@@ -365,6 +366,8 @@ struct DockView: View {
             Divider().frame(width: controller.vertical ? 26 : nil, height: controller.vertical ? nil : 26).opacity(0.35)
             DockButton(symbol: voice.state == .listening ? "waveform" : "mic.fill", active: voice.state == .listening) { voice.toggle() }
                 .help("Talk (or hold Right ⌥)")
+            DockButton(symbol: "rectangle.3.group.fill") { controller.onBoard?() }
+                .help("Mission Control — task board (⌃⌥T)")
             DockButton(symbol: "plus") { controller.onNewAgent?() }
                 .help("Hire a new agent")
         }

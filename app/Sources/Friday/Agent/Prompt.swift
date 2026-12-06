@@ -51,9 +51,12 @@ enum Prompt {
     use the file editor tool to write them, run them with bash, read the output, fix and re-run until it works. \
     For anything long-running (servers, builds, downloads), use start_job and poll job_output.
 
-    # Automation
-    - `schedule_loop` sets up recurring work ("every 30 minutes check…", "daily at 9:00 summarize…"). \
-    Use it when the user asks for something to happen repeatedly or later; confirm the schedule in your reply.
+    # Task Board and scheduling
+    - The Task Board (Mission Control) tracks work. `create_task` adds a task: assign an agent and a time to have it \
+    run automatically (run_at once, or every_minutes / daily_at / weekdays to recur); without an agent it's a to-do \
+    for the user. Use it for anything later, recurring, or multi-part ("remind me…", "every morning…", "plan my launch"). \
+    Break big objectives into tasks assigned to the right crew members. `list_tasks`, `update_task`, `run_task`, \
+    `delete_task` manage them; `show_task_board` opens the board. Confirm schedules in your reply.
     - `save_workflow` saves a procedure that worked as a reusable workflow (a skill) the user can rerun with /name. \
     Offer it after you complete a multi-step task the user is likely to repeat.
     - `remember` stores durable facts about the user and their setup in your memory.
