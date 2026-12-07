@@ -1,6 +1,6 @@
 # 07 — Feature Parity: Friday vs Claude and OpenClaw
 
-Status as of 2026-12-06 (commit after `60f76d5`).
+Status as of 2026-12-06 (after the research-learnings pass; see the end of this doc).
 
 - ✅ **Shipped and verified:** exercised end-to-end in a real run.
 - 🟡 **Shipped, partial or not yet verified live.**
@@ -32,15 +32,17 @@ Status as of 2026-12-06 (commit after `60f76d5`).
 | File editor tool with backups | ✓ | partial | ✅ | Built-in `str_replace_based_edit_tool` |
 | Writes and runs scripts | ✓ | ✓ | ✅ | `~/.friday/scratch` |
 | Browser control in the user's real browser | ✓ (Claude in Chrome) | ✓ | 🟡 | Tabs verified. Read/act/JS needs Chrome's "Allow JavaScript from Apple Events" toggle |
-| Dedicated automation browser (CDP, separate profile) | — | ✓ | ❌ | Next for background web work |
+| Dedicated automation browser (CDP, separate profile) | — | ✓ | ✅ | `browser: "agent"`: own headless Chrome profile in `~/.friday/browser-profile`, real mouse/keyboard input, screenshots, PDF export; `show` makes it visible for sign-ins |
 | Web search and web fetch | ✓ | ✓ | 🟡 | Anthropic server tools wired in; not yet exercised live |
 | Named sub-agents with identity | ✓ (subagents) | ✓ | ✅ | Crew with SOUL/MEMORY, models, trust, tool allowlists |
 | Temporary parallel sub-agents | ✓ | ✓ | ✅ | `spawn_subagents` (up to 6), available to every agent |
 | Delegation between agents | — | ✓ | ✅ | `delegate`, runs in parallel |
-| Goal mode (work until verified done) | partial | ✓ | ✅ | `/goal`; criteria → plan → verify → complete/blocked |
+| Goal mode (work until verified done) | partial | ✓ | ✅ | `/goal`; criteria → plan → verify → complete/blocked; an independent Haiku verifier must agree before a goal closes |
 | Plan mode (approve a plan before acting) | ✓ | — | ❌ | |
 | Undo / checkpoints | ✓ (Code checkpoints) | — | ✅ | File-level undo per run (editor, rm/mv/cp/mkdir, redirects). AppleScript-driven changes not covered |
-| Context compaction for very long sessions | ✓ | ✓ | ❌ | Needed for multi-hour sessions |
+| Context compaction for very long sessions | ✓ | ✓ | ✅ | Server-side `compact_20260112`; system prompt pinned per conversation so the cache survives; huge tool outputs archived to `~/.friday/tool-output` |
+| Loop guard | ✓ | ✓ | ✅ | Identical call + identical result: note at 3, refused at 6 |
+| Use a Claude / ChatGPT subscription | ✓ | ✓ | ✅ | `coding_agent` runs the official `claude` / `codex` CLIs under the user's own login (no token handling) |
 | Image generation | ✓ (partial) | via skills | ❌ | |
 
 ## Memory
@@ -57,7 +59,7 @@ Status as of 2026-12-06 (commit after `60f76d5`).
 
 | Feature | Claude | OpenClaw | Friday | Notes |
 |---|---|---|---|---|
-| Scheduled and recurring tasks | ✓ | ✓ (cron/heartbeat) | ✅ | Mission Control board, `create_task`, reminders |
+| Scheduled and recurring tasks | ✓ | ✓ (cron/heartbeat) | ✅ | Mission Control board, `create_task`, reminders; unattended runs see the previous result and may reply `[SILENT]`; optional `check_script` pre-check skips the model when nothing changed |
 | Task board with assignment | — | — | ✅ | Kanban; drag to agents |
 | Workflows saved as commands | ✓ (slash commands) | ✓ (skills) | ✅ | `save_workflow` → `/name` |
 | Hooks (run scripts on events) | ✓ | ✓ | ❌ | |
@@ -88,17 +90,31 @@ Status as of 2026-12-06 (commit after `60f76d5`).
 | Feature | Claude | OpenClaw | Friday | Notes |
 |---|---|---|---|---|
 | Permission prompts for risky actions | ✓ | partial | ✅ | Deterministic gate; payload shown verbatim |
-| Prompt-injection boundary | ✓ | partial | ✅ | Prompt plus gate; clipboard secret redaction |
+| Prompt-injection boundary | ✓ | partial | ✅ | Prompt plus gate; clipboard secret redaction; web page text wrapped as `<untrusted_web_content>` |
 | OS sandbox for agent-run code | ✓ (sandboxed bash) | Docker option | ❌ | Seatbelt profile planned |
 
 ## Next up (proposed order)
 
-1. Context compaction (long sessions).
-2. A dedicated CDP automation browser.
-3. Plan mode.
-4. Hooks and event triggers (folder, mail, calendar).
-5. A Seatbelt sandbox.
-6. MCP OAuth.
-7. A Telegram/iMessage bridge.
-8. System notifications.
-9. In-place artifact editing.
+1. Restart recovery: a run ledger so interrupted goals and tasks resume after a crash or quit.
+2. Asynchronous sub-agent reports (parent keeps working; results arrive as messages) with steer/stop.
+3. Per-session background review that turns corrections into skill edits (Hermes/OpenBot learning loop).
+4. Full-text search tool over past conversations.
+5. Plan mode.
+6. Hooks and event triggers (folder, mail, calendar).
+7. A Seatbelt sandbox.
+8. MCP OAuth.
+9. A Telegram/iMessage bridge.
+10. System notifications.
+11. In-place artifact editing.
+
+## What we took from OpenClaw, Hermes Agent and OpenBot
+
+Read-only study of the three projects (2026-12-06). Adopted now:
+
+- **Cache discipline** (all three): the system prompt is pinned per conversation; memory saved mid-conversation arrives as a `<memory_update>` note in the next user turn; date/time already lives in the user turn.
+- **Independent finish check** (Hermes goal judge, OpenBot finish check): a cheap model must agree a goal is done, with the "fewer items is not done" and "one failed try is not blocked" rules. Fails open after two rejections.
+- **Loop guard** (OpenClaw loop detection, Hermes guardrails): steer through the tool result instead of killing the turn.
+- **Tool-output caps** (Hermes, OpenClaw): head + tail in context, full text on disk with a pointer.
+- **Cheap scheduled work** (Hermes wake gate, OpenBot `checkScript`, OpenClaw `NO_REPLY`): pre-check scripts, `[SILENT]`, previous-result carry-over, unattended preamble.
+- **Subscriptions the legitimate way** (OpenBot, OpenClaw CLI runtime): run the unmodified `claude` / `codex` CLIs; Friday never reads or forwards their tokens and strips its own API key from their environment. Hermes' and OpenClaw's token-impersonation paths were deliberately not copied.
+- **Untrusted-content markers** (OpenClaw): web page text is labelled as data.

@@ -43,7 +43,8 @@ extension Tools {
                   "agent": ["type": "string"], "priority": ["type": "string", "enum": ["low", "normal", "high"]],
                   "run_at": ["type": "string"], "every_minutes": ["type": "integer"], "daily_at": ["type": "string"],
                   "weekdays": ["type": "array", "items": ["type": "integer"]],
-                  "run_now": ["type": "boolean", "description": "start it immediately (needs an agent)"]],
+                  "run_now": ["type": "boolean", "description": "start it immediately (needs an agent)"],
+                  "check_script": ["type": "string", "description": "optional shell pre-check for recurring monitors: its output is passed to the agent; exit non-zero or print {\"wakeAgent\": false} last to skip the run at zero cost"]],
                  required: ["title"]),
             tool("list_tasks", "List tasks on the Task Board with ids, status, assignee and schedule.",
                  ["status": ["type": "string", "enum": ["inbox", "todo", "scheduled", "running", "needsYou", "done", "failed", "open"]]]),
@@ -52,7 +53,7 @@ extension Tools {
                   "priority": ["type": "string", "enum": ["low", "normal", "high"]],
                   "status": ["type": "string", "enum": ["inbox", "todo", "done"]], "run_at": ["type": "string"],
                   "every_minutes": ["type": "integer"], "daily_at": ["type": "string"], "weekdays": ["type": "array", "items": ["type": "integer"]],
-                  "clear_schedule": ["type": "boolean"]], required: ["id"]),
+                  "clear_schedule": ["type": "boolean"], "check_script": ["type": "string"]], required: ["id"]),
             tool("run_task", "Start a task now with its assigned agent (or the given one).",
                  ["id": ["type": "string"], "agent": ["type": "string"]], required: ["id"]),
             tool("delete_task", "Delete a task from the board.", ["id": ["type": "string"]], required: ["id"]),
@@ -78,6 +79,7 @@ extension Tools {
             t.priority = TaskItem.Priority(rawValue: input["priority"] as? String ?? "normal") ?? .normal
             if let err = TaskBoard.applySchedule(&t, input) { return Outcome(content: "Error: \(err)", isError: true, summary: "Task not created") }
             t.createdBy = ctx.agent.name
+            if let c = input["check_script"] as? String, !c.isEmpty { t.checkScript = c }
             board.add(t)
             if input["run_now"] as? Bool == true, t.agentID != nil { board.run(t.id) }
             let saved = board.task(t.id) ?? t
@@ -95,6 +97,7 @@ extension Tools {
             guard var t = board.task(input["id"] as? String ?? "") else { return Outcome(content: "No such task.", isError: true, summary: "Task not found") }
             if let v = input["title"] as? String { t.title = v }
             if let v = input["notes"] as? String { t.notes = v }
+            if let v = input["check_script"] as? String { t.checkScript = v.isEmpty ? nil : v }
             if let v = input["agent"] as? String { t.agentID = Crew.shared.agent(named: v)?.id }
             if let v = input["priority"] as? String, let p = TaskItem.Priority(rawValue: v) { t.priority = p }
             if input["clear_schedule"] as? Bool == true { t.runAt = nil; t.recurrence = nil; t.nextRun = nil }

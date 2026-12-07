@@ -40,6 +40,56 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if let i = args.firstIndex(of: "--worker-probe") {
+        app.setActivationPolicy(.prohibited)
+        let engine = i + 1 < args.count ? args[i + 1] : "claude"
+        Task { @MainActor in
+            print("available:", Workers.available)
+            guard let e = Workers.find(engine) else { print("\(engine) not found"); exit(1) }
+            let dir = NSTemporaryDirectory() + "friday-worker-probe"
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? "def add(a, b):\n    return a - b\n".write(toFile: dir + "/calc.py", atomically: true, encoding: .utf8)
+            let t0 = Date()
+            let (out, ok) = await Workers.run(engine: e, task: "Read calc.py and say in one sentence what bug it has. Do not edit anything.",
+                                              cwd: dir, edit: false, model: nil) { print("  ·", $0) }
+            print(String(format: "ok=%@ in %.1fs:\n%@", ok ? "true" : "false", Date().timeIntervalSince(t0), String(out.prefix(600))))
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
+    if args.contains("--compaction-probe") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            guard let key = Settings.shared.apiKey else { print("no key"); exit(1) }
+            // ~170K tokens of filler with one fact buried early, then a question about it.
+            var lines: [String] = ["Remember this: the vault code is 4417-AZURE."]
+            for i in 0..<9000 { lines.append("Log line \(i): sensor \(i % 37) reported value \(i * 7 % 1000) at tick \(i * 3).") }
+            var messages: [[String: Any]] = [["role": "user", "content": lines.joined(separator: "\n") + "\n\nReply with just: noted."]]
+            let client = AnthropicClient()
+            for turn in 1...2 {
+                let body: [String: Any] = ["model": "claude-haiku-5-5", "max_tokens": 4000, "messages": messages]
+                do {
+                    let t0 = Date()
+                    let r = try await client.stream(body, apiKey: key) { ev in if case .compacting = ev { print("  · compaction block started") } }
+                    let content = r["content"] as? [[String: Any]] ?? []
+                    let types = content.map { $0["type"] as? String ?? "?" }
+                    let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
+                    let u = r["usage"] as? [String: Any] ?? [:]
+                    print(String(format: "turn %d (%.1fs): blocks=%@ stop=%@ in=%@ out=%@ compaction=%@", turn, Date().timeIntervalSince(t0),
+                                 types.description, r["stop_reason"] as? String ?? "", "\(u["input_tokens"] ?? 0)", "\(u["output_tokens"] ?? 0)",
+                                 client.useCompaction ? "on" : "OFF"))
+                    print("  text:", text.prefix(200))
+                    if let c = content.first(where: { $0["type"] as? String == "compaction" }) {
+                        print("  compaction summary chars:", ((c["content"] as? String) ?? "").count)
+                    }
+                    messages.append(["role": "assistant", "content": content])
+                    messages.append(["role": "user", "content": "What is the vault code? Answer with the code only."])
+                } catch { print("error:", error.localizedDescription); break }
+            }
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
     if args.contains("--agent-browser-probe") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

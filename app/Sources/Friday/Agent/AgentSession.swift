@@ -29,6 +29,7 @@ final class AgentSession: ObservableObject, Identifiable {
         var started = Date()
         var maxMinutes: Double = 60
         var file: URL? = nil
+        var judgeRejections = 0
     }
 
     let id = UUID()
@@ -63,6 +64,11 @@ final class AgentSession: ObservableObject, Identifiable {
     let tools: ToolContext
 
     private var messages: [[String: Any]] = []
+    /// The system prompt is pinned per conversation so the cached prefix stays byte-identical across turns;
+    /// memory saved mid-conversation is delivered as a note in the next user turn instead.
+    /// Loop guard: identical call + identical result counts per run (key = tool + canonical input).
+    private var repeats: [String: (result: Int, count: Int)] = [:]
+    private var pinned: (key: String, system: String, core: String, notes: String)?
     private var lastActivity = Date.distantPast
     private var task: Task<Void, Never>?
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
@@ -234,7 +240,21 @@ final class AgentSession: ObservableObject, Identifiable {
         let recent = MemoryStore.shared.recentActivity(for: agent)
         if !recent.isEmpty { world += "\nrecent_crew_activity:\n\(recent)" }
         trace(String(format: "world state %.2fs", Date().timeIntervalSince(tWorld)), nil)
-        var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\n</context>"]]
+        // Pin the system prompt for this conversation (see `pinned`).
+        let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)|\(agent.soul.count)"
+        let mem = Prompt.memorySnapshot(for: agent)
+        var memoryNote = ""
+        if let p = pinned, p.key == pinKey {
+            if mem.notes != p.notes {
+                let added = mem.notes.hasPrefix(p.notes) ? String(mem.notes.dropFirst(p.notes.count)) : String(mem.notes.suffix(3000))
+                memoryNote += "\n<memory_update>Notes saved since this conversation started:\n\(added.trimmingCharacters(in: .whitespacesAndNewlines).suffix(3000))\n</memory_update>"
+            }
+            if mem.core != p.core { memoryNote += "\n<core_memory_update>\n\(mem.core.prefix(2000))\n</core_memory_update>" }
+            pinned = (p.key, p.system, mem.core, mem.notes)
+        } else {
+            pinned = (pinKey, Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil), mem.core, mem.notes)
+        }
+        var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(memoryNote)\n</context>"]]
         if let g = goal {
             userContent.append(["type": "text", "text": "<goal>\n\(g.objective)\n</goal>\nWork autonomously until this goal is achieved and verified. Start by stating success criteria and a short plan with update_goal."])
         } else {
@@ -244,10 +264,11 @@ final class AgentSession: ObservableObject, Identifiable {
         appendUser(userContent)
         if !isSubtask { WorldState.shared.reactivateUserApp() }
 
-        let system = Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
+        let system = pinned?.system ?? Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
         let model = agent.model ?? settings.model
         let effort = agent.effort ?? (goal != nil ? "medium" : settings.effort)
         var nudges = 0
+        repeats = [:]
 
         for _ in 0..<maxSteps {
             if Task.isCancelled { return }
@@ -427,6 +448,20 @@ final class AgentSession: ObservableObject, Identifiable {
             var g = goal ?? Goal(objective: lastCommand)
             let text = (input["progress"] as? String) ?? (input["summary"] as? String) ?? ""
             if !text.isEmpty { g.progress.append(text) }
+            if name == "complete_goal", (input["status"] as? String) != "blocked", g.judgeRejections < 2 {
+                // An independent judge checks the claim against the work actually done before the goal can close.
+                let stepIndex = addStep(icon: "checkmark.seal", title: "Verifying the goal is really done…", state: .running)
+                if let missing = await judgeGoal(g, summary: input["summary"] as? String ?? "", evidence: input["evidence"] as? String ?? "") {
+                    g.judgeRejections += 1
+                    g.progress.append("Verifier: not done yet — \(missing)")
+                    goal = g; writeGoalFile()
+                    updateStep(stepIndex, title: "Not done yet · \(missing.prefix(70))", state: .failed, ms: 0)
+                    result["is_error"] = true
+                    result["content"] = "An independent verifier reviewed your claim and the work log and judged the goal NOT done yet:\n\(missing)\nContinue working on what is missing, verify it, then call complete_goal again with concrete evidence."
+                    return result
+                }
+                updateStep(stepIndex, title: "Verified", state: .ok, ms: 0)
+            }
             if name == "complete_goal" {
                 g.outcome = (input["status"] as? String) == "blocked" ? "blocked" : "done"
                 if let ev = input["evidence"] as? String, !ev.isEmpty { g.progress.append("Evidence: \(ev)") }
@@ -456,14 +491,85 @@ final class AgentSession: ObservableObject, Identifiable {
         case .allow: break
         }
 
+        // Loop guard: a call that keeps returning the same thing is not making progress.
+        let callKey = name + "|" + Self.canonical(use["input"] ?? [:])
+        if let r = repeats[callKey], r.count >= 6 {
+            addStep(icon: "arrow.triangle.2.circlepath", title: "Stopped a repeating \(name) call", state: .blocked)
+            return fail("Not run again: this exact call returned the same result \(r.count) times. Change your approach (different input, another tool, or ask the user) — do not repeat it.")
+        }
+
         if phase != .acting { setPhase(.acting) }
         let stepIndex = addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input), state: .running)
         let t0 = Date()
-        let out = await Tools.run(name, input, ctx: tools)
+        var out = name == "coding_agent"
+            ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
+            : await Tools.run(name, input, ctx: tools)
         updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: Int(Date().timeIntervalSince(t0) * 1000))
+        if let text = out.content as? String {
+            out.content = Self.capped(text, id: id)
+            let h = text.hashValue
+            let n = repeats[callKey].map { $0.result == h ? $0.count + 1 : 1 } ?? 1
+            repeats[callKey] = (h, n)
+            if n >= 3 { out.content = (out.content as? String ?? "") + "\n\n[Friday note: this identical call has now returned the same result \(n) times. Try a different approach instead of repeating it.]" }
+        }
         result["content"] = out.content
         if out.isError { result["is_error"] = true; if toolset != nil { exec.computerBatchFailed = true } }
         return result
+    }
+
+    /// Asks a cheap model whether the goal is truly achieved. Returns what is missing, or nil if done
+    /// (or if the verifier can't be reached — it fails open so it never traps the agent).
+    private func judgeGoal(_ g: Goal, summary: String, evidence: String) async -> String? {
+        guard let key = Settings.shared.apiKey else { return nil }
+        let log = steps.suffix(40).map { "- [\($0.state)] \($0.title)" }.joined(separator: "\n")
+        let prompt = """
+        You verify whether an autonomous agent really finished a goal. Judge strictly from the record below.
+        Rules: "done" requires the deliverable to actually exist and the success criteria to be met with evidence. \
+        A plan, a partial batch, or a claim without evidence is "continue". If the goal names a number of items, fewer is \
+        "continue". A single failed step with no retry is "continue". Do not demand things outside the goal.
+
+        <goal>\(g.objective)</goal>
+        <progress_notes>
+        \(g.progress.suffix(20).joined(separator: "\n"))
+        </progress_notes>
+        <work_log>
+        \(log)
+        </work_log>
+        <final_claim>\(summary)\nEvidence: \(evidence)</final_claim>
+        """
+        let schema: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["verdict", "missing"],
+                                     "properties": ["verdict": ["type": "string", "enum": ["done", "continue"]],
+                                                    "missing": ["type": "string", "description": "What is still missing (empty if done)"]]]
+        let body: [String: Any] = [
+            "model": "claude-haiku-5-5", "max_tokens": 2000,
+            "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": schema]],
+            "messages": [["role": "user", "content": prompt]],
+        ]
+        guard let resp = try? await AnthropicClient().stream(body, apiKey: key, onEvent: { _ in }) else { return nil }
+        tallyCost(resp, model: "claude-haiku-5-5")
+        let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
+        guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              out["verdict"] as? String == "continue" else { return nil }
+        let missing = (out["missing"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return missing.isEmpty ? "the success criteria are not yet shown to be met" : missing
+    }
+
+    /// Stable text form of a tool input (sorted keys) for repeat detection.
+    static func canonical(_ v: Any) -> String {
+        guard JSONSerialization.isValidJSONObject(v),
+              let d = try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys]) else { return "\(v)" }
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    /// Keeps huge tool outputs out of the context: the full text goes to ~/.friday/tool-output, the model gets
+    /// the head and tail plus the path (it can read more with bash if needed).
+    static func capped(_ text: String, id: String, limit: Int = 40_000) -> String {
+        guard text.count > limit else { return text }
+        let dir = Brand.dataDir.appendingPathComponent("tool-output", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("\(id.isEmpty ? UUID().uuidString : id).txt")
+        try? text.write(to: file, atomically: true, encoding: .utf8)
+        return String(text.prefix(limit * 2 / 3)) + "\n\n…[\(text.count - limit) characters omitted — full output: \(file.path)]…\n\n" + String(text.suffix(limit / 4))
     }
 
     private func askApproval(_ a: Approval) async -> Bool {

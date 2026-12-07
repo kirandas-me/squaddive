@@ -105,6 +105,7 @@ enum Tools {
         ]
         defs += automationDefinitions()
         defs += browserDefinitions()
+        defs += workerDefinitions()
         let skills = Extensions.shared.skills
         if !skills.isEmpty {
             defs.append(tool("load_skill",

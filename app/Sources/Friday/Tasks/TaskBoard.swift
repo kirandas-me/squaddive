@@ -56,6 +56,9 @@ struct TaskItem: Identifiable, Codable, Equatable {
     var createdBy: String? = nil
     var lastResult: String? = nil
     var history: [Run] = []
+    /// Optional shell pre-check for scheduled runs. Its output is handed to the agent; if it exits non-zero or its
+    /// last line is `{"wakeAgent": false}`, the run is skipped without calling the model (cheap monitoring).
+    var checkScript: String? = nil
 
     var isScheduled: Bool { nextRun != nil }
 
@@ -284,13 +287,71 @@ final class TaskBoard: ObservableObject {
         let session = Crew.shared.subtaskSession(for: agent)
         live[id] = session
         session.$phase.sink { [weak self] p in self?.phaseChanged(id, p) }.store(in: &bag)
-        let brief = "Task from the Task Board (\(t.id)): \(t.title)" + (t.notes.isEmpty ? "" : "\n\n\(t.notes)")
-            + "\n\nDo it completely, then report the outcome in 1–3 sentences."
+        var brief = "Task from the Task Board (\(t.id)): \(t.title)" + (t.notes.isEmpty ? "" : "\n\n\(t.notes)")
+        let recurring = t.recurrence != nil
+        if recurring {
+            // Unattended runs: each one is self-contained, sees the previous result, and may stay quiet.
+            brief += "\n\nThis is an unattended scheduled run — nobody is watching. Your final reply is the deliverable, not a plan."
+            if let prev = t.history.first {
+                brief += "\n\n<previous_run at=\"\(TaskItem.short(prev.at))\">\n\(prev.result.prefix(1500))\n</previous_run>"
+            }
+            brief += "\nIf nothing changed or there is nothing worth telling the user, reply exactly [SILENT]."
+        } else {
+            brief += "\n\nDo it completely, then report the outcome in 1–3 sentences."
+        }
+        let script = t.checkScript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         Task {
-            let result = await session.runAndWait(brief, origin: "Task · \(t.title.prefix(24))")
+            if !script.isEmpty {
+                let (out, wake) = await Self.runCheck(script)
+                if !wake {
+                    self.skipped(id, session: session, note: "Pre-check: nothing to do" + (out.isEmpty ? "" : " — \(out.suffix(200))"))
+                    return
+                }
+                if !out.isEmpty { brief += "\n\n<check_output>\n\(out.suffix(8000))\n</check_output>" }
+            }
+            var result = await session.runAndWait(brief, origin: "Task · \(t.title.prefix(24))")
+            if recurring, result.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("[SILENT]") || result.contains("[SILENT]") {
+                session.dismissHUD()
+                result = "(no update)"
+            }
             self.finished(id, session: session, result: result)
         }
         return nil
+    }
+
+    /// Runs a task's pre-check script (zsh, 60 s limit). Returns its output and whether the agent should run.
+    nonisolated static func runCheck(_ script: String) async -> (String, Bool) {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global().async {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+                p.arguments = ["-lc", script]
+                let pipe = Pipe()
+                p.standardOutput = pipe; p.standardError = pipe
+                do { try p.run() } catch { cont.resume(returning: ("check failed to start: \(error.localizedDescription)", true)); return }
+                let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: killer)
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit(); killer.cancel()
+                let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                let last = out.split(separator: "\n").last.map(String.init)?.replacingOccurrences(of: " ", with: "") ?? ""
+                let wake = p.terminationStatus == 0 && !last.contains("\"wakeAgent\":false")
+                cont.resume(returning: (String(out.prefix(20_000)), wake))
+            }
+        }
+    }
+
+    private func skipped(_ id: String, session: AgentSession, note: String) {
+        live[id] = nil
+        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
+        var t = tasks[i]
+        t.history.insert(.init(at: Date(), ok: true, result: note, costUSD: 0), at: 0)
+        if t.history.count > 20 { t.history.removeLast(t.history.count - 20) }
+        t.updatedAt = Date()
+        if let r = t.recurrence, t.enabled { t.nextRun = r.next(after: Date()); t.status = .scheduled }
+        else { t.runAt = nil; t.nextRun = nil; t.status = .done }
+        tasks[i] = t
+        save()
     }
 
     private func phaseChanged(_ id: String, _ p: AgentSession.Phase) {

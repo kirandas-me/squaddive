@@ -35,7 +35,18 @@ enum Policy {
     ]
 
     static func check(tool: String, input: [String: Any], trust: TrustMode) -> Decision {
+        // A task's pre-check script later runs unattended, so it is gated now like a shell command (and always shown).
+        if tool == "create_task" || tool == "update_task", let script = input["check_script"] as? String, !script.isEmpty {
+            switch check(tool: "bash", input: ["command": script], trust: trust) {
+            case .deny(let why): return .deny(why)
+            case .ask, .allow: return trust == .autonomous ? .allow : .ask("Save a pre-check script that runs on every scheduled run")
+            }
+        }
         switch tool {
+        case "coding_agent":
+            if trust == .autonomous || (input["mode"] as? String) == "read_only" { return .allow }
+            let engine = (input["engine"] as? String) == "codex" ? "Codex" : "Claude Code"
+            return .ask("Let \(engine) change files in \(input["cwd"] as? String ?? "the current folder")")
         case "run_shell", "bash", "start_job":
             let cmd = input["command"] as? String ?? ""
             for pat in hardDenyShell where cmd.range(of: pat, options: [.regularExpression, .caseInsensitive]) != nil {

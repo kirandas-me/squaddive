@@ -21,12 +21,17 @@ A native macOS agent that operates your Mac for you: faster than you can, withou
   - Nightly "dreaming" that consolidates what the agents learned.
   - Optional private memory per agent.
 - **Undo:** one click or ⌃⌥Z reverses an agent run's file changes.
-- **Browser and web:** control tabs and pages in your own browser, plus web search and web fetch.
+- **Browser and web:**
+  - Control tabs and pages in your own browser.
+  - Friday's own background Chrome (separate profile, headless) for research and automation, with screenshots and PDF export.
+  - Web search and web fetch.
+- **Coding agents on your subscription:** hand big code tasks to Claude Code or Codex (the official CLIs, under your own login).
+- **Long sessions:** server-side context compaction, a cache-stable prompt, and a loop guard.
 - **Sub-agents:** any agent can spin up temporary helpers that work in parallel.
 - **Mission Control (⌃⌥T):** a task board to assign work to agents, schedule it, or set it to recur. Agents plan onto it too.
 - **Goals and automation:**
-  - `/goal`: work autonomously until the goal is verified as done.
-  - `/every 30m …` and `/daily 09:00 …`: recurring loops.
+  - `/goal`: work autonomously until an independent check agrees the goal is done.
+  - `/every 30m …` and `/daily 09:00 …`: recurring loops that stay quiet when nothing changed, with optional zero-cost pre-check scripts.
   - Saved workflows that rerun with `/name`.
 - **Extensible:** MCP servers (stdio and HTTP, importable from Claude), skills (`SKILL.md`, including `~/.claude/skills`), and Claude Code-style plugins.
 

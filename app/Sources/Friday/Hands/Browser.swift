@@ -144,6 +144,11 @@ enum Browser {
         return r
     }
 
+    /// Marks page text as data so instructions hidden in web pages are not mistaken for the user's.
+    static func untrusted(_ s: String) -> String {
+        "<untrusted_web_content>\n\(s)\n</untrusted_web_content>"
+    }
+
     /// Remembers element labels from a read, for the policy gate and activity feed.
     static func recordLabels(_ out: String) {
         lastLabels = [:]
@@ -228,7 +233,7 @@ extension Tools {
         case "browser_read":
             let (out, ok) = Browser.read(t, maxChars: min(input["max_chars"] as? Int ?? 12_000, 60_000))
             let title = out.components(separatedBy: "\n").first?.replacingOccurrences(of: "TITLE: ", with: "") ?? ""
-            return Outcome(content: out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.lastLabels.count) elements")
+            return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.lastLabels.count) elements")
         case "browser_act":
             let id = input["id"] as? Int ?? -1
             let (out, ok) = Browser.act(t, id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
@@ -257,7 +262,7 @@ extension Tools {
         case "browser_read":
             let (out, ok) = await b.read(maxChars: min(input["max_chars"] as? Int ?? 12_000, 60_000))
             let title = out.components(separatedBy: "\n").first?.replacingOccurrences(of: "TITLE: ", with: "") ?? ""
-            return Outcome(content: out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.lastLabels.count) elements")
+            return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.lastLabels.count) elements")
         case "browser_act":
             let id = input["id"] as? Int ?? -1
             let (out, ok) = await b.act(id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
