@@ -170,6 +170,7 @@ struct GeneralTab: View {
                      : "Everything runs instantly. Still blocked: typing passwords, reading the keychain or ~/.ssh, sudo, and disabling system security.")
                 Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
                 Toggle("Web search and web fetch (Anthropic-hosted)", isOn: $settings.webSearch)
+                Toggle("Resume interrupted work after a restart", isOn: $settings.resumeInterrupted)
             }
         }
         SettingsSection(title: "Voice") {

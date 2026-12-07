@@ -115,11 +115,19 @@ final class TaskBoard: ObservableObject {
     func start() {
         load()
         migrateLegacyLoops()
-        // Tasks that were running when Friday quit go back to their natural column.
+        // Tasks that were running when Friday quit or crashed: recent ones resume (if enabled), the rest go back
+        // to their natural column.
+        var interrupted: [String] = []
         for i in tasks.indices where tasks[i].status == .running || tasks[i].status == .needsYou {
+            if Date().timeIntervalSince(tasks[i].updatedAt) < RunLedger.maxAge, tasks[i].agentID != nil { interrupted.append(tasks[i].id) }
             tasks[i].status = tasks[i].nextRun != nil ? .scheduled : (tasks[i].agentID != nil ? .todo : .inbox)
         }
         save()
+        if Settings.shared.resumeInterrupted, !interrupted.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                for id in interrupted { TaskBoard.shared.run(id, resumed: true) }
+            }
+        }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Task { @MainActor in TaskBoard.shared.tick() } }
         tick()
@@ -274,7 +282,7 @@ final class TaskBoard: ObservableObject {
 
     /// Starts a task with its agent in its own session. Returns an error message, or nil.
     @discardableResult
-    func run(_ id: String) -> String? {
+    func run(_ id: String, resumed: Bool = false) -> String? {
         guard var t = task(id) else { return "No such task." }
         guard t.status != .running && t.status != .needsYou else { return "Already running." }
         let agent = t.agent ?? Crew.shared.chief
@@ -289,6 +297,10 @@ final class TaskBoard: ObservableObject {
         session.$phase.sink { [weak self] p in self?.phaseChanged(id, p) }.store(in: &bag)
         var brief = "Task from the Task Board (\(t.id)): \(t.title)" + (t.notes.isEmpty ? "" : "\n\n\(t.notes)")
         let recurring = t.recurrence != nil
+        if resumed {
+            brief += "\n\nA previous attempt at this task was interrupted when Friday restarted. Check what was already done " +
+                     "(files, messages, state) before acting — do not repeat work or deliveries that already completed."
+        }
         if recurring {
             // Unattended runs: each one is self-contained, sees the previous result, and may stay quiet.
             brief += "\n\nThis is an unattended scheduled run — nobody is watching. Your final reply is the deliverable, not a plan."

@@ -57,6 +57,8 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var attachments: [String] = []      // files attached to the current turn
     private var created = Date()
     private var recordTurn = false
+    /// Set while a run resumes work interrupted by a restart (see RunLedger).
+    private var resumingRun: RunLedger.Entry?
     @Published var hudHovering = false { didSet { if !hudHovering { scheduleHide() } } }
 
     var viaVoice = false
@@ -90,25 +92,35 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// Runs a command. `context` is extra situational info (e.g. what an orb was dropped on).
     func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "",
-             attachments: [String] = [], keepThread: Bool = false) {
+             attachments: [String] = [], keepThread: Bool = false, resuming: RunLedger.Entry? = nil) {
         guard !isBusy else { return }
         // Quick commands continue the thread for 5 minutes; the chat window always keeps it.
-        if asGoal || (!keepThread && Date().timeIntervalSince(lastActivity) > 300) { startNewConversation() }
+        if resuming == nil, asGoal || (!keepThread && Date().timeIntervalSince(lastActivity) > 300) { startNewConversation() }
+        resumingRun = resuming
         self.attachments = attachments
-        if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: command) }
-        transcript.append(ChatItem(role: .user, text: command, attachments: attachments))
+        if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: resuming?.command ?? command) }
+        transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : command, attachments: attachments))
         recordTurn = true
         self.viaVoice = viaVoice
         self.origin = origin
-        lastCommand = command
+        lastCommand = resuming?.command ?? command
         steps.removeAll(); finalText = ""; note = ""; liveText = ""
-        goal = asGoal ? Goal(objective: command, file: Self.goalFile(for: command)) : nil
+        if let objective = resuming?.goalObjective {
+            goal = Goal(objective: objective, file: Self.goalFile(for: objective))
+        } else {
+            goal = asGoal && resuming == nil ? Goal(objective: command, file: Self.goalFile(for: command)) : nil
+        }
         startedAt = Date()
         tools.agent = agent
         let gid = "u-" + UUID().uuidString.prefix(8).lowercased()
         undoGroupID = gid; canUndo = false
         tools.undoGroup = gid
-        UndoJournal.shared.begin(gid, agent: agent.name, title: command)
+        UndoJournal.shared.begin(gid, agent: agent.name, title: lastCommand)
+        if !isSubtask {
+            RunLedger.shared.begin(.init(id: gid, agentID: agent.id, conversationID: conversationID, command: lastCommand,
+                                         goalObjective: goal?.objective, origin: origin, startedAt: startedAt, updatedAt: Date(),
+                                         resumes: (resuming?.resumes ?? -1) + 1))
+        }
         setPhase(.thinking)
         task = Task { await self.loop(command, context: context) }
     }
@@ -161,6 +173,20 @@ final class AgentSession: ObservableObject, Identifiable {
         lastActivity = Date()
     }
 
+    /// Saves the raw history after every model turn and tool batch, so a crash loses at most one step.
+    private func checkpoint() {
+        saveConversation()
+        if !isSubtask, let gid = undoGroupID { RunLedger.shared.touch(gid) }
+    }
+
+    /// Resumes a run that a restart interrupted: reopens its conversation and continues it.
+    func resume(_ e: RunLedger.Entry) {
+        guard !isBusy else { return }
+        open(e.conversationID)
+        guard conversationID == e.conversationID else { return }
+        run(RunLedger.resumeNote(for: e), origin: e.origin, keepThread: true, resuming: e)
+    }
+
     private func saveConversation() {
         ConversationStore.shared.save(id: conversationID, agentID: agent.parentID ?? agent.id, title: title, created: created,
                                       origin: isSubtask ? (origin.isEmpty ? "Delegated" : origin) : origin,
@@ -196,7 +222,10 @@ final class AgentSession: ObservableObject, Identifiable {
         if p == .done || p == .failed, let gid = undoGroupID, !canUndo {
             canUndo = UndoJournal.shared.finish(gid)
         }
-        if p == .done || p == .failed { recordOutcome() }
+        if p == .done || p == .failed {
+            recordOutcome()
+            if let gid = undoGroupID { RunLedger.shared.end(gid) }
+        }
         if p == .done || p == .failed {
             completions.forEach { $0.resume(returning: finalText) }
             completions.removeAll()
@@ -255,13 +284,28 @@ final class AgentSession: ObservableObject, Identifiable {
             pinned = (pinKey, Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil), mem.core, mem.notes)
         }
         var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(memoryNote)\n</context>"]]
-        if let g = goal {
+        if resumingRun != nil {
+            // Close any tool calls the restart cut off, then explain the situation.
+            if let last = messages.last, last["role"] as? String == "assistant" {
+                let open = (last["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "tool_use" }
+                if !open.isEmpty {
+                    appendUser(open.map { u in
+                        var r: [String: Any] = ["type": "tool_result", "tool_use_id": u["id"] as? String ?? "", "is_error": true,
+                                                "content": "Interrupted by a restart before the result was recorded — this action may or may not have happened."]
+                        if let ts = u["toolset_name"] { r["toolset_name"] = ts }
+                        return r
+                    })
+                }
+            }
+            userContent.append(["type": "text", "text": command])
+        } else if let g = goal {
             userContent.append(["type": "text", "text": "<goal>\n\(g.objective)\n</goal>\nWork autonomously until this goal is achieved and verified. Start by stating success criteria and a short plan with update_goal."])
         } else {
             userContent += Self.attachmentBlocks(attachments)
             userContent.append(["type": "text", "text": command])
         }
         appendUser(userContent)
+        checkpoint()
         if !isSubtask { WorldState.shared.reactivateUserApp() }
 
         let system = pinned?.system ?? Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
@@ -342,6 +386,7 @@ final class AgentSession: ObservableObject, Identifiable {
             tallyCost(resp, model: model)
             let content = resp["content"] as? [[String: Any]] ?? []
             messages.append(["role": "assistant", "content": content])
+            checkpoint()
             let stop = resp["stop_reason"] as? String ?? ""
             if stop == "refusal" { finalText = "Claude declined this request."; setPhase(.failed); return }
 
@@ -376,6 +421,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 return r
             }
             messages.append(["role": "user", "content": results])
+            checkpoint()
             if Task.isCancelled { return }
 
             if let g = goal, let outcome = g.outcome {

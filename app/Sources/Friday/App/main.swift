@@ -90,6 +90,11 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--resume-interrupted") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in await Headless.resumeInterrupted(); exit(0) }
+        app.run()
+    }
     if args.contains("--agent-browser-probe") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

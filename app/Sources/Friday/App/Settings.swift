@@ -33,6 +33,8 @@ final class Settings: ObservableObject {
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
     @Published var neuralVoice: Bool { didSet { d.set(neuralVoice, forKey: "neuralVoice") } }
     @Published var webSearch: Bool { didSet { d.set(webSearch, forKey: "webSearch") } }
+    /// Resume agent runs and board tasks that a crash, quit or reboot interrupted.
+    @Published var resumeInterrupted: Bool { didSet { d.set(resumeInterrupted, forKey: "resumeInterrupted") } }
     @Published var ttsVoice: String { didSet { d.set(ttsVoice, forKey: "ttsVoice") } }
 
     private init() {
@@ -43,6 +45,7 @@ final class Settings: ObservableObject {
         speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
         neuralVoice = d.object(forKey: "neuralVoice") as? Bool ?? true
         webSearch = d.object(forKey: "webSearch") as? Bool ?? true
+        resumeInterrupted = d.object(forKey: "resumeInterrupted") as? Bool ?? true
         ttsVoice = d.string(forKey: "ttsVoice") ?? "en_gb_Maeve"
     }
 

@@ -59,6 +59,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Crew.shared.onPhaseChange = { [weak self] _, _ in self?.crewChanged() }
 
+        // Work a crash, quit or reboot interrupted picks up where it left off (Settings › Resume interrupted work).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            let interrupted = RunLedger.shared.takeInterrupted()
+            guard Settings.shared.resumeInterrupted else { return }
+            for e in interrupted {
+                guard let agent = Crew.shared.agents.first(where: { $0.id == e.agentID }) else { continue }
+                Crew.shared.session(for: agent).resume(e)
+            }
+        }
+
         // Voice: hold Right ⌥ anywhere. If a drop bubble is open, the words go to that agent and target.
         ptt.onStart = { VoiceEngine.shared.start() }
         ptt.onStop = { submit in VoiceEngine.shared.stop(submit: submit) }

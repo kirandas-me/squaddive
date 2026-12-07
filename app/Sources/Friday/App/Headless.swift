@@ -4,6 +4,32 @@ import AppKit
 /// agent involved (delegated sub-tasks included). Approvals are declined unless FRIDAY_HEADLESS_APPROVE=1.
 @MainActor
 enum Headless {
+    /// `Friday --resume-interrupted`: resumes whatever the run ledger says was interrupted, then waits for it.
+    static func resumeInterrupted() async {
+        func out(_ s: String) { print(s); fflush(stdout) }
+        Extensions.shared.reload(); Crew.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        let entries = RunLedger.shared.takeInterrupted()
+        out("interrupted runs: \(entries.count)")
+        var sessions: [AgentSession] = []
+        for e in entries {
+            guard let agent = Crew.shared.agents.first(where: { $0.id == e.agentID }) else { continue }
+            out("↻ [\(agent.name)] \(e.goalObjective ?? e.command)  (conversation \(e.conversationID))")
+            let s = Crew.shared.session(for: agent)
+            s.resume(e)
+            sessions.append(s)
+        }
+        let t0 = Date()
+        while sessions.contains(where: { $0.isBusy }), Date().timeIntervalSince(t0) < 900 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            for s in sessions where s.phase == .awaitingApproval { s.resolveApproval(ProcessInfo.processInfo.environment["FRIDAY_HEADLESS_APPROVE"] == "1") }
+        }
+        for s in sessions {
+            for st in s.steps { out("   \(st.state == .ok ? "✓" : "✗") \(st.title)") }
+            out("■ \(s.phase == .done ? "DONE" : "FAILED") — \(s.finalText)")
+        }
+        out("ledger after: \(RunLedger.shared.entries.count) entries")
+    }
+
     static func run(_ command: String, goal: Bool) async {
         func out(_ s: String) { print(s); fflush(stdout) }
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
