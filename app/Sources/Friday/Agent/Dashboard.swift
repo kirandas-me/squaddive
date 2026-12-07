@@ -8,6 +8,8 @@ struct DashWidget: Codable, Identifiable, Equatable {
     var title: String
     var kind: String                 // see Dashboard.kinds
     var size: String = "m"           // s, m, l, wide, full
+    var cols: Int? = nil             // free resize: width in grid columns (1–4), overrides size
+    var rows: Int? = nil             // free resize: height in grid rows (1–4), overrides size
     var icon: String? = nil          // SF Symbol
     var accent: String? = nil        // hex colour
     var owner: String? = nil         // agent id that made it
@@ -18,6 +20,22 @@ struct DashWidget: Codable, Identifiable, Equatable {
     var updated = Date()
     var lastRefresh: Date? = nil
     var error: String? = nil
+    /// When a refresh is blocked on something the user must do (sign in, allow access): the one-click fix.
+    var fix: Offer? = nil
+
+    /// When the widget's own items say something must be set up first (badge "Setup", "Sign in"…), that message.
+    var setupNeeded: String? {
+        guard let items = dataObject["items"] as? [[String: Any]] else { return nil }
+        let keys = ["setup", "set up", "sign in", "sign-in", "connect", "blocked", "not connected", "needs access"]
+        for i in items {
+            let badge = ((i["badge"] as? String) ?? "").lowercased()
+            guard keys.contains(where: { badge.contains($0) }) else { continue }
+            let t = (i["title"] as? String) ?? ""
+            let sub = (i["subtitle"] as? String) ?? (i["detail"] as? String) ?? ""
+            return sub.isEmpty ? t : "\(t) — \(sub)"
+        }
+        return nil
+    }
 
     var dataObject: [String: Any] {
         (try? JSONSerialization.jsonObject(with: Data(data.utf8))) as? [String: Any] ?? [:]
@@ -83,7 +101,7 @@ final class Dashboard: ObservableObject {
     /// Ready-made programmable widgets. The prompt is a starting point; agents and the user can rewrite it.
     static let recipes: [Recipe] = [
         Recipe(id: "meetings", title: "Upcoming meetings", kind: "events", icon: "calendar", size: "l",
-               prompt: "List my meetings for the next 36 hours from my calendar (a connected calendar MCP if there is one, else the Calendar app via AppleScript). For each: title, start, end, location/link. In `note`, write a short prep: who the attendees are (check people and the knowledge graph), what we last discussed, what to bring or decide. Save fuller prep docs under ~/.friday/prep/ and link them in `url`.",
+               prompt: "List my meetings for the next 36 hours from my calendar (the `calendar` tool). For each: title, start, end, location/link. In `note`, write a short prep: who the attendees are (check people and the knowledge graph), what we last discussed, what to bring or decide. Save fuller prep docs under ~/.friday/prep/ and link them in `url`.",
                every: 1800),
         Recipe(id: "meeting-notes", title: "Meeting notes", kind: "list", icon: "note.text", size: "m",
                prompt: "Show my 6 most recent meeting notes (Apple Notes, Notion or files — whatever I use; check memory) with a one-line summary in `subtitle`, the date in `time` and a link in `url`.",
@@ -187,7 +205,7 @@ final class Dashboard: ObservableObject {
     func setData(_ id: String, _ obj: Any) {
         update(id) { w in
             w.data = Self.json(Self.normalize(obj, kind: w.kind))
-            w.error = nil; w.lastRefresh = Date()
+            w.error = nil; w.fix = nil; w.lastRefresh = Date()
         }
     }
 
@@ -299,9 +317,19 @@ final class Dashboard: ObservableObject {
         Current data (for continuity, e.g. trends): \(w.data.prefix(4000))
         Reply with ONLY one JSON object for the widget's data, no prose, in this shape:
         \(Self.kinds[w.kind] ?? "{}")
+        If you can't get real data because something must be connected, signed in or allowed first, don't invent data: reply \
+        {"_blocked": "<what's missing, one sentence>"} and call offer_options with the fix (sign_in / install / settings / prompt). \
+        Never return placeholder items that only describe missing setup — that is what _blocked is for.
         """
-        let reply = await crew.subtaskSession(for: agent).runAndWait(brief, origin: "Dashboard · \(w.title)")
-        guard let obj = Self.extractJSON(reply) else { throw SourceError(errorDescription: "Agent didn't return JSON: \(reply.prefix(160))") }
+        let session = crew.subtaskSession(for: agent)
+        let reply = await session.runAndWait(brief, origin: "Dashboard · \(w.title)")
+        let fix = session.offers.first
+        if let fix { update(w.id) { $0.fix = fix } }
+        let obj = Self.extractJSON(reply)
+        if let blocked = (obj as? [String: Any])?["_blocked"] as? String { throw SourceError(errorDescription: blocked) }
+        guard let obj else {
+            throw SourceError(errorDescription: fix.map { "\($0.title) — needed before this widget can load." } ?? "Agent didn't return JSON: \(reply.prefix(160))")
+        }
         return obj
     }
 
@@ -323,7 +351,13 @@ final class Dashboard: ObservableObject {
     }
 
     private func callMCP(_ s: DashSource) async throws -> Any {
-        guard let name = s.tool, let (client, t) = MCPHub.shared.resolve(name) else { throw SourceError(errorDescription: "MCP tool \(s.tool ?? "?") isn't connected.") }
+        guard let name = s.tool, let (client, t) = MCPHub.shared.resolve(name) else {
+            let server = (s.tool ?? "").hasPrefix("mcp__") ? String((s.tool ?? "").dropFirst(5).components(separatedBy: "__").first ?? "") : ""
+            if let c = MCPHub.shared.clients.first(where: { $0.key == server })?.value {
+                throw SourceError(errorDescription: c.needsAuth ? "\(server) needs sign-in" : "\(server) is \(c.status)\(c.lastError.map { ": \($0)" } ?? "")")
+            }
+            throw SourceError(errorDescription: server.isEmpty ? "No MCP tool set for this widget." : "The \(server) connector isn't installed.")
+        }
         let args = (s.args.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]) ?? [:]
         let r = try await client.call(t.name, arguments: args)
         let text = r.blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
@@ -483,6 +517,8 @@ extension Tools {
                   "recipe": ["type": "string", "description": "add from a recipe id; `prompt` overrides its prompt"],
                   "title": ["type": "string"], "kind": ["type": "string"],
                   "size": ["type": "string", "enum": ["s", "m", "l", "wide", "full"]],
+                  "cols": ["type": "integer", "description": "exact width in grid columns 1–4 (overrides size)"],
+                  "rows": ["type": "integer", "description": "exact height in grid rows 1–4 (overrides size)"],
                   "icon": ["type": "string", "description": "SF Symbol name"], "accent": ["type": "string", "description": "hex colour"],
                   "data": ["type": "object", "description": "widget data (shape per kind)"],
                   "replace_data": ["type": "boolean"],
@@ -493,7 +529,7 @@ extension Tools {
                       "tool": ["type": "string"], "args": ["type": "object"],
                       "every": ["type": "integer", "description": "seconds between refreshes (min 60)"]]],
                   "prompt": ["type": "string"],
-                  "actions": ["type": "array", "description": "buttons on the widget that run an agent prompt",
+                  "actions": ["type": "array", "description": "buttons on the widget that run an agent prompt. Only add ones tied to what the widget shows and useful now (e.g. Rebook on a delayed flight, Book on a fare that dropped); no generic Refresh/Check buttons. Clear them (empty array) when they stop being relevant.",
                               "items": ["type": "object", "properties": ["label": ["type": "string"], "prompt": ["type": "string"], "agent": ["type": "string"]], "required": ["label", "prompt"]]],
                   "position": ["type": "integer"]],
                  required: ["action"]),
@@ -553,6 +589,8 @@ extension Tools {
             guard Dashboard.kinds[kind] != nil else { return fail("Unknown kind \(kind). Kinds: \(Dashboard.kinds.keys.sorted().joined(separator: ", "))") }
             var w = DashWidget(id: input["id"] as? String ?? "", title: title, kind: kind)
             w.size = input["size"] as? String ?? (kind == "html" ? "l" : "m")
+            w.cols = (input["cols"] as? Int).map { max(1, min(4, $0)) }
+            w.rows = (input["rows"] as? Int).map { max(1, min(4, $0)) }
             w.icon = input["icon"] as? String; w.accent = input["accent"] as? String; w.owner = agent?.id
             if let data = input["data"] { w.data = Dashboard.json(Dashboard.normalize(data, kind: kind)) }
             w.source = source(input["source"])
@@ -571,7 +609,9 @@ extension Tools {
             d.update(w.id) { x in
                 if let v = input["title"] as? String { x.title = v }
                 if let v = input["kind"] as? String, Dashboard.kinds[v] != nil { x.kind = v }
-                if let v = input["size"] as? String { x.size = v }
+                if let v = input["size"] as? String { x.size = v; x.cols = nil; x.rows = nil }
+                if let v = input["cols"] as? Int { x.cols = max(1, min(4, v)) }
+                if let v = input["rows"] as? Int { x.rows = max(1, min(4, v)) }
                 if let v = input["icon"] as? String { x.icon = v }
                 if let v = input["accent"] as? String { x.accent = v }
                 if let s = source(input["source"]) { x.source = s }

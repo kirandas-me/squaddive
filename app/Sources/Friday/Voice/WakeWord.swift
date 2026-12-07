@@ -1,161 +1,353 @@
 import AVFoundation
 import AppKit
-import Speech
+import os
 
-/// Hands-free voice: listens on-device for "Hey Friday" (or "Hey <agent name>"), then takes the command that follows
-/// until you pause, and runs it like a push-to-talk command. Recognition stays on the Mac (on-device Apple speech).
+/// Hands-free voice: always listening for "Hey Friday" (or "Hey <agent name>"), then runs the request that follows,
+/// exactly like push-to-talk.
+///
+/// How it works: a voice-activity detector on the microphone cuts speech into utterances; each utterance is
+/// transcribed on-device by the same Parakeet model push-to-talk uses (Neural Engine, nothing leaves the Mac), and
+/// the transcript is checked for the wake phrase. It does NOT depend on Siri/Dictation or Apple's speech service —
+/// those are often switched off, which made the previous implementation fail silently.
+///
+/// "Hey Friday, what's on my calendar" runs in one go; "Hey Friday" … (pause) … "what's on my calendar" also works:
+/// after a bare wake phrase the next utterance (within 8 s) is the request.
 @MainActor
 final class WakeWord: ObservableObject {
     static let shared = WakeWord()
+    static let log = Logger(subsystem: "com.agentos.shell", category: "wake")
 
     enum State: Equatable { case off, listening, heard(String), unavailable(String) }
     @Published private(set) var state: State = .off
+    /// Last thing heard (shown in Settings so you can see it's really listening).
+    @Published private(set) var lastHeard = ""
+    @Published private(set) var detail = ""
 
-    private let engine = AVAudioEngine()
-    private var recognizer: SFSpeechRecognizer?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private var restartTimer: Timer?
-    private var pauseTimer: Timer?
-    /// Set once a wake phrase is heard: the transcript up to and including it.
-    private var wakeEnd: String.Index?
-    private var wakeAgent: String?
-    private var lastText = ""
+    private var engine = AVAudioEngine()
+    private var watchdog: Timer?
+    private var configObserver: NSObjectProtocol?
     private var paused = false
+    private var statTicks = 0
+    private var busy = false
+    private var queue: [(samples: [Float], rate: Double)] = []
+    /// After a bare "Hey Friday": the agent waiting for the request, and until when.
+    private var awaiting: (agent: String?, until: Date)?
 
     var isHeard: Bool { if case .heard = state { return true }; return false }
+    var isListening: Bool { if case .listening = state { return true }; return isHeard }
 
-    var enabled: Bool { UserDefaults.standard.object(forKey: "wakeWord") as? Bool ?? false }
+    /// On by default: "always listening" is the expected behaviour. Turn off in Settings › Voice.
+    var enabled: Bool { UserDefaults.standard.object(forKey: "wakeWord") as? Bool ?? true }
 
     func setEnabled(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: "wakeWord")
         on ? start() : stop()
     }
 
-    /// Wake names: "friday" plus every crew agent's name and aliases.
+    /// Wake names: "friday" plus every crew agent's name and aliases (lower-case → display name).
     private var names: [String: String] {
         var out: [String: String] = ["friday": Crew.shared.agents.first(where: \.isChief)?.name ?? "Friday"]
         for a in Crew.shared.agents where !a.id.hasPrefix("plugin-") {
-            out[a.name.lowercased()] = a.name
-            for al in a.aliases { out[al.lowercased()] = a.name }
+            out[Self.norm(Substring(a.name))] = a.name
+            for al in a.aliases { out[Self.norm(Substring(al))] = a.name }
         }
         return out
     }
 
     func start() {
-        guard enabled, state == .off || { if case .unavailable = state { return true }; return false }() else { return }
-        switch SFSpeechRecognizer.authorizationStatus() {
+        guard enabled else { return }
+        if isListening { return }
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .notDetermined:
-            SFSpeechRecognizer.requestAuthorization { s in Task { @MainActor in s == .authorized ? self.start() : (self.state = .unavailable("Speech recognition was declined")) } }
+            AVCaptureDevice.requestAccess(for: .audio) { ok in
+                Task { @MainActor in ok ? self.start() : self.unavailable("Microphone access was declined — allow it in System Settings › Privacy & Security › Microphone.") }
+            }
             return
         case .denied, .restricted:
-            state = .unavailable("Allow Speech Recognition for Friday in System Settings › Privacy & Security.")
+            unavailable("Allow the Microphone for Friday in System Settings › Privacy & Security › Microphone.")
             return
         default: break
         }
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            AVCaptureDevice.requestAccess(for: .audio) { ok in Task { @MainActor in ok ? self.start() : (self.state = .unavailable("Microphone access was declined")) } }
-            return
+        VoiceEngine.shared.preload()   // the speech model (downloads once, ~0.5 GB)
+        WakeTap.shared.onUtterance = { samples, rate in
+            Task { @MainActor in WakeWord.shared.enqueue(samples, rate: rate) }
         }
-        let r = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) ?? SFSpeechRecognizer()
-        guard let r, r.isAvailable else { state = .unavailable("Speech recognition isn't available"); return }
-        recognizer = r
-        let input = engine.inputNode
-        let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0 else { state = .unavailable("No microphone found"); return }
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buf, _ in
-            self?.request?.append(buf)
-        }
-        engine.prepare()
-        do { try engine.start() } catch { state = .unavailable("Couldn't open the microphone: \(error.localizedDescription)"); return }
+        guard startEngine() else { return }
         state = .listening
-        beginTask()
-        // Recognition tasks are meant to be short: start a fresh one every 50 s.
-        restartTimer = Timer.scheduledTimer(withTimeInterval: 50, repeats: true) { [weak self] _ in
-            Task { @MainActor in if let self, self.wakeEnd == nil { self.beginTask() } }
+        Self.log.info("wake: listening on \(VoiceEngine.defaultInputName() ?? "default input", privacy: .public)")
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
+            Task { @MainActor in WakeWord.shared.checkHealth() }
         }
     }
 
     func stop() {
-        restartTimer?.invalidate(); restartTimer = nil
-        pauseTimer?.invalidate(); pauseTimer = nil
-        task?.cancel(); task = nil
-        request?.endAudio(); request = nil
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        wakeEnd = nil
+        watchdog?.invalidate(); watchdog = nil
+        teardownEngine()
+        queue.removeAll(); awaiting = nil
         state = .off
+        detail = ""
     }
 
     /// Push-to-talk takes the mic over while it records.
-    func pause() { guard state != .off, !paused else { return }; paused = true; task?.cancel(); request = nil }
-    func resume() { guard paused else { return }; paused = false; if state != .off { beginTask() } }
+    func pause() { guard state != .off, !paused else { return }; paused = true; WakeTap.shared.enabled = false; WakeTap.shared.reset() }
+    func resume() {
+        guard paused else { return }
+        paused = false
+        guard state != .off else { return }
+        if !engine.isRunning { restartEngine() } else { WakeTap.shared.reset(); WakeTap.shared.enabled = true }
+    }
 
-    private func beginTask() {
-        task?.cancel()
-        request?.endAudio()
-        guard let recognizer, !paused else { return }
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
-        req.taskHint = .search
-        req.contextualStrings = names.keys.map { "hey \($0)" }
-        request = req
-        wakeEnd = nil; wakeAgent = nil; lastText = ""
-        task = recognizer.recognitionTask(with: req) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let final = result?.isFinal ?? false
+    /// ✕ on the "I'm listening" pill: forget the wake phrase.
+    func cancelHeard() { awaiting = nil; if isHeard { state = .listening } }
+
+    private func unavailable(_ why: String) {
+        Self.log.error("wake: unavailable — \(why, privacy: .public)")
+        state = .unavailable(why)
+    }
+
+    // MARK: Audio
+
+    @discardableResult
+    private func startEngine() -> Bool {
+        let input = engine.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { unavailable("No microphone found."); return false }
+        WakeTap.shared.configure(rate: fmt.sampleRate)
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 2048, format: fmt, block: WakeTap.tapBlock)
+        engine.prepare()
+        do { try engine.start() } catch {
+            unavailable("Couldn't open the microphone: \(error.localizedDescription)")
+            return false
+        }
+        WakeTap.shared.enabled = !paused
+        if let o = configObserver { NotificationCenter.default.removeObserver(o) }
+        configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
             Task { @MainActor in
-                guard let self else { return }
-                if let text { self.handle(text) }
-                if (final || error != nil), self.request === req, self.wakeEnd == nil { self.beginTask() }
+                WakeWord.log.info("wake: audio device changed — restarting the microphone")
+                WakeWord.shared.restartEngine()
+            }
+        }
+        detail = "Mic: \(VoiceEngine.defaultInputName() ?? "default input")"
+        return true
+    }
+
+    private func teardownEngine() {
+        WakeTap.shared.enabled = false
+        WakeTap.shared.reset()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        if let o = configObserver { NotificationCenter.default.removeObserver(o); configObserver = nil }
+    }
+
+    private func restartEngine() {
+        guard state != .off else { return }
+        teardownEngine()
+        engine = AVAudioEngine()   // a fresh engine picks up the new default input cleanly
+        if startEngine(), !isHeard { state = .listening }
+    }
+
+    private func checkHealth() {
+        guard state != .off, !paused else { return }
+        if case .unavailable = state {
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { state = .off; start() }
+            return
+        }
+        statTicks += 1
+        if statTicks % 4 == 0 {
+            let st = WakeTap.shared.stats()
+            Self.log.debug("wake: level peak \(String(format: "%.4f", st.peak), privacy: .public) noise \(String(format: "%.4f", st.noise), privacy: .public) utterances \(st.utterances)")
+        }
+        if !engine.isRunning || Date().timeIntervalSince(WakeTap.shared.lastAudio) > 6 {
+            Self.log.info("wake: microphone stalled — restarting")
+            restartEngine()
+        }
+        if let a = awaiting, a.until < Date() { awaiting = nil; if isHeard { state = .listening } }
+    }
+
+    // MARK: Utterances
+
+    private func enqueue(_ samples: [Float], rate: Double) {
+        guard state != .off, !paused, !VoiceEngine.shared.isActive else { return }
+        queue.append((samples, rate))
+        if queue.count > 3 { queue.removeFirst(queue.count - 3) }
+        pump()
+    }
+
+    private func pump() {
+        guard !busy, !queue.isEmpty else { return }
+        busy = true
+        let u = queue.removeFirst()
+        Task { @MainActor in
+            defer { busy = false; pump() }
+            do {
+                let text = try await VoiceEngine.shared.transcribe(u.samples, rate: u.rate)
+                if !text.isEmpty { handle(text) }
+            } catch {
+                Self.log.error("wake: transcription failed — \(error.localizedDescription, privacy: .public)")
+                detail = "Speech model: \(error.localizedDescription)"
             }
         }
     }
 
     private func handle(_ text: String) {
-        lastText = text
-        if wakeEnd == nil {
-            let lower = text.lowercased()
-            // Look for "hey <name>" / "ok <name>" near the end of what was said.
-            for (key, agent) in names {
-                for lead in ["hey ", "hi ", "ok ", "okay "] {
-                    if let r = lower.range(of: lead + key, options: .backwards) {
-                        wakeEnd = text.index(text.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))
-                        wakeAgent = agent
-                        state = .heard("")
-                        NSSound(named: "Tink")?.play()
-                        Speaker.shared.stop()
-                        break
-                    }
-                }
-                if wakeEnd != nil { break }
-            }
-            guard wakeEnd != nil else { return }
+        lastHeard = String(text.suffix(100))
+        Self.log.info("wake: heard \(text.count) chars")
+        if let a = awaiting, a.until > Date() {
+            awaiting = nil
+            submit(text, agent: a.agent)
+            return
         }
-        guard let end = wakeEnd, end <= text.endIndex else { return }
-        let command = String(text[end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
-        state = .heard(command)
-        // Submit after a pause: 1.4 s once something was said, 6 s if nothing follows the wake phrase.
-        pauseTimer?.invalidate()
-        pauseTimer = Timer.scheduledTimer(withTimeInterval: command.isEmpty ? 6 : 1.4, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.submit() }
+        let table = names
+        guard let hit = Self.findWake(in: text, names: Array(table.keys)) else { return }
+        let agent = table[hit.key]
+        Self.log.info("wake: wake phrase for \(hit.key, privacy: .public)")
+        NSSound(named: "Tink")?.play()
+        Speaker.shared.stop()
+        let command = String(text[hit.end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?;:"))
+        if command.count >= 3 {
+            submit(command, agent: agent)
+        } else {
+            awaiting = (agent, Date().addingTimeInterval(8))
+            state = .heard("")
         }
     }
 
-    private func submit() {
-        let command: String
-        if let end = wakeEnd, end <= lastText.endIndex {
-            command = String(lastText[end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
-        } else { command = "" }
-        let agent = wakeAgent
-        pauseTimer?.invalidate(); pauseTimer = nil
-        wakeEnd = nil
-        state = .listening
-        beginTask()
-        guard !command.isEmpty else { return }
+    private func submit(_ command: String, agent: String?) {
+        state = .heard(command)
+        let cmd = command.trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?;:"))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            if self?.isHeard == true { self?.state = .listening }
+        }
+        guard !cmd.isEmpty else { return }
+        Self.log.info("wake: request → \(agent ?? "chief", privacy: .public)")
         let explicit = agent.flatMap { n in Crew.shared.agents.first { $0.name == n } }
-        CommandRouter.handle(command, explicitAgent: explicit?.isChief == true ? nil : explicit, viaVoice: true)
+        CommandRouter.handle(cmd, explicitAgent: explicit?.isChief == true ? nil : explicit, viaVoice: true)
+    }
+
+    // MARK: Matching (pure, tested in --selftest)
+
+    /// Lower-case letters only.
+    nonisolated static func norm(_ s: Substring) -> String {
+        String(s.lowercased().unicodeScalars.filter { CharacterSet.letters.contains($0) }.map(Character.init))
+    }
+
+    nonisolated static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        if a.isEmpty { return b.count }; if b.isEmpty { return a.count }
+        var prev = Array(0...b.count)
+        for i in 1...a.count {
+            var cur = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)) }
+            prev = cur
+        }
+        return prev[b.count]
+    }
+
+    /// A heard word matches a wake name exactly, or within one edit for names of 4+ letters ("maia" → "maya").
+    nonisolated static func matches(_ heard: String, _ name: String) -> Bool {
+        if heard == name { return true }
+        guard name.count >= 4, abs(heard.count - name.count) <= 1 else { return false }
+        return distance(heard, name) <= 1
+    }
+
+    /// Finds "hey/hi/ok/okay <name>" (punctuation ignored) in a transcript; returns where the request starts.
+    nonisolated static func findWake(in text: String, names: [String]) -> (end: String.Index, key: String)? {
+        var words: [(Range<String.Index>, String)] = []
+        var i = text.startIndex
+        while i < text.endIndex {
+            while i < text.endIndex, text[i].isWhitespace { i = text.index(after: i) }
+            let s = i
+            while i < text.endIndex, !text[i].isWhitespace { i = text.index(after: i) }
+            if s < i { let w = norm(text[s..<i]); if !w.isEmpty { words.append((s..<i, w)) } }
+        }
+        let leads: Set<String> = ["hey", "hi", "ok", "okay", "hay", "heyy", "yo"]
+        var best: (String.Index, String)?
+        for k in words.indices where leads.contains(words[k].1) && k + 1 < words.count {
+            for key in names {
+                let one = words[k + 1].1
+                if matches(one, key) { best = (words[k + 1].0.upperBound, key); break }
+                // "fry day" / "fri day" heard as two words.
+                if k + 2 < words.count, matches(one + words[k + 2].1, key) { best = (words[k + 2].0.upperBound, key); break }
+            }
+        }
+        // "Friday, …" said on its own at the very start also counts for the chief.
+        if best == nil, let first = words.first, matches(first.1, "friday"), words.count >= 3 {
+            best = (first.0.upperBound, "friday")
+        }
+        return best.map { (end: $0.0, key: $0.1) }
+    }
+}
+
+/// Realtime side of the wake word: energy-based voice-activity detection that cuts the mic stream into utterances.
+/// Runs on the audio thread; hands finished utterances to `onUtterance`.
+final class WakeTap: @unchecked Sendable {
+    static let shared = WakeTap()
+    private let lock = NSLock()
+    private var rate: Double = 48_000
+    private var preroll: [Float] = []
+    private var current: [Float] = []
+    private var inSpeech = false
+    private var loudRun = 0
+    private var quiet: Double = 0
+    private var noise: Float = 0.004
+    private var _last = Date.distantPast
+    private var _enabled = false
+    private var peak: Float = 0
+    private var utterances = 0
+    /// (peak level, noise floor, utterances) since the last call — for diagnostics.
+    func stats() -> (peak: Float, noise: Float, utterances: Int) {
+        lock.lock(); defer { peak = 0; utterances = 0; lock.unlock() }
+        return (peak, noise, utterances)
+    }
+    var onUtterance: (([Float], Double) -> Void)?
+
+    var enabled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _enabled }
+        set { lock.lock(); _enabled = newValue; lock.unlock() }
+    }
+    var lastAudio: Date { lock.lock(); defer { lock.unlock() }; return _last }
+
+    func configure(rate r: Double) { lock.lock(); rate = r; lock.unlock(); reset() }
+    func reset() { lock.lock(); preroll = []; current = []; inSpeech = false; loudRun = 0; quiet = 0; lock.unlock() }
+
+    static let tapBlock: AVAudioNodeTapBlock = { buf, _ in WakeTap.shared.process(buf) }
+
+    func process(_ buf: AVAudioPCMBuffer) {
+        guard let ch = buf.floatChannelData?[0] else { return }
+        let n = Int(buf.frameLength)
+        let frame = Array(UnsafeBufferPointer(start: ch, count: n))
+        var sum: Float = 0
+        for v in frame { sum += v * v }
+        let rms = (sum / Float(max(n, 1))).squareRoot()
+        var emit: [Float]?
+        var r: Double = 0
+        lock.lock()
+        _last = Date()
+        guard _enabled else { lock.unlock(); return }
+        r = rate
+        peak = max(peak, rms)
+        let dur = Double(n) / rate
+        let threshold = max(noise * 3.2, 0.006)
+        if !inSpeech {
+            // Track the room's noise floor while nobody is talking.
+            noise = noise * 0.97 + min(rms, 0.05) * 0.03
+            preroll.append(contentsOf: frame)
+            let keep = Int(rate * 0.45)
+            if preroll.count > keep { preroll.removeFirst(preroll.count - keep) }
+            loudRun = rms > threshold ? loudRun + 1 : 0
+            if loudRun >= 2 { inSpeech = true; current = preroll; quiet = 0 }
+        } else {
+            current.append(contentsOf: frame)
+            quiet = rms < threshold * 0.75 ? quiet + dur : 0
+            let length = Double(current.count) / rate
+            if quiet >= 0.8 || length >= 12 {
+                if length >= 0.45 { emit = current; utterances += 1 }
+                current = []; preroll = []; inSpeech = false; loudRun = 0; quiet = 0
+            }
+        }
+        lock.unlock()
+        if let emit { onUtterance?(emit, r) }
     }
 }

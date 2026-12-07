@@ -44,18 +44,24 @@ struct DashboardPage: View {
             Spacer()
             if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 240) }
             HStack(spacing: 8) {
-                Button { Task { note = "Checking in…"; note = await beat.beat() } } label: {
-                    Label(beat.running ? "Checking…" : "Check in now", systemImage: "waveform.path.ecg")
+                if beat.running {
+                    HStack(spacing: 5) { ProgressView().controlSize(.mini); Text("Checking in…") }.font(.system(size: 11)).foregroundStyle(.secondary)
+                } else if let why = beat.dueReason {
+                    Button { Task { flash(await beat.beat()) } } label: { Label("Check in now", systemImage: "waveform.path.ecg") }
+                        .help("\(why) — run the proactive check: the chief looks at what's coming up and acts")
                 }
-                .disabled(beat.running)
-                .help("Run the proactive heartbeat now: the chief looks at what's coming up and acts")
                 addMenu
-                Button { showConnect.toggle() } label: { Label("Connect", systemImage: "point.3.connected.trianglepath.dotted") }
                     .popover(isPresented: $showConnect, arrowEdge: .bottom) { ConnectPopover() }
             }
             .controlSize(.small)
         }
         .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 14)
+    }
+
+    /// A status line that clears itself.
+    private func flash(_ text: String) {
+        note = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if note == text { note = "" } }
     }
 
     private var subtitle: String {
@@ -79,7 +85,8 @@ struct DashboardPage: View {
             }
             Divider()
             Button { creating = true } label: { Label("Custom widget…", systemImage: "slider.horizontal.3") }
-            Button { connectAccounts() } label: { Label("Connect calendar, contacts & email (MCP)…", systemImage: "link.badge.plus") }
+            Button { showConnect = true } label: { Label("Connect another agent (API / MCP)…", systemImage: "point.3.connected.trianglepath.dotted") }
+            Button { connectAccounts() } label: { Label("Connect accounts (email, Slack, Notion…)…", systemImage: "link.badge.plus") }
         } label: { Label("Add", systemImage: "plus") }
         .fixedSize()
     }
@@ -103,12 +110,13 @@ struct DashboardPage: View {
 
     private func connectAccounts() {
         guard let chief = Crew.shared.agents.first(where: \.isChief) else { return }
-        note = "\(chief.name) is finding connectors — see Chats"
+        flash("\(chief.name) is finding connectors — see Chats")
         Crew.shared.session(for: chief).run("""
-        Connect my calendar, contacts and email to you through MCP so the dashboard and briefings can use them. Check memory for \
-        which accounts I use (Google, Microsoft 365, iCloud, Fastmail…). Search the extensions catalog for well-maintained servers \
-        for those, compare the options briefly (who publishes it, what access it needs), install the ones I pick, and walk me \
-        through any sign-in. Until then, use Calendar, Contacts and Mail via AppleScript.
+        Set up my accounts so the dashboard and briefings use real data. Calendar, reminders and contacts are native — check the \
+        `calendar` and `contacts` tools work (if macOS needs permission, give me the button). For email, chat and other services \
+        I use (check memory: Gmail/Google, Microsoft 365, Slack, Notion, Linear…), search the extensions catalog for the official or \
+        best-maintained connectors and put them in front of me with offer_options (install / sign_in buttons). Once I've signed in, \
+        verify each one works with a real call.
         """, origin: "Dashboard")
     }
 
@@ -116,7 +124,7 @@ struct DashboardPage: View {
         let text = ask.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let chief = Crew.shared.agents.first(where: \.isChief) else { return }
         ask = ""
-        note = "\(chief.name) is on it…"
+        flash("\(chief.name) is on it…")
         Crew.shared.session(for: chief).run("For my Dashboard page (use the `dashboard` tool; give it a source so it stays fresh): \(text)", origin: "Dashboard")
     }
 
@@ -165,47 +173,110 @@ private struct DashChips: View {
     }
 }
 
-// MARK: Grid (4 columns; s=1, m=2, l=2 tall, wide=4, full=4 tall)
+// MARK: Grid (4 columns). Drag a card to reorder; drag its corner to resize. Every change autosaves.
 
 private struct DashGrid: View {
     let widgets: [DashWidget]
     let onEdit: (DashWidget) -> Void
+    @State private var dragging: String?
 
+    static let gap: CGFloat = 14
+    static let rowUnit: CGFloat = 173
     static func span(_ size: String) -> Int { ["s": 1, "m": 2, "l": 2, "wide": 4, "full": 4][size] ?? 2 }
     static func tall(_ size: String) -> Bool { size == "l" || size == "full" }
+    static func cols(_ w: DashWidget) -> Int { max(1, min(4, w.cols ?? span(w.size))) }
+    static func rows(_ w: DashWidget) -> Int { max(1, min(4, w.rows ?? (tall(w.size) ? 2 : 1))) }
+    static func height(rows: Int) -> CGFloat { CGFloat(rows) * rowUnit + CGFloat(rows - 1) * gap }
 
     var body: some View {
-        let rows = pack()
-        VStack(spacing: 14) {
-            ForEach(0..<rows.count, id: \.self) { i in
-                let row = rows[i]
-                let height: CGFloat = row.contains { Self.tall($0.size) } ? 360 : 190
-                GeometryReader { geo in
-                    let unit = (geo.size.width - 14 * 3) / 4
-                    HStack(alignment: .top, spacing: 14) {
+        GeometryReader { geo in
+            let unit = (geo.size.width - Self.gap * 3) / 4
+            VStack(spacing: Self.gap) {
+                ForEach(pack(), id: \.first?.id) { row in
+                    let height = Self.height(rows: row.map(Self.rows).max() ?? 1)
+                    HStack(alignment: .top, spacing: Self.gap) {
                         ForEach(row) { w in
-                            let span = CGFloat(Self.span(w.size))
-                            WidgetCard(widget: w, onEdit: { onEdit(w) })
-                                .frame(width: unit * span + 14 * (span - 1), height: height)
+                            let span = CGFloat(Self.cols(w))
+                            WidgetCard(widget: w, onEdit: { onEdit(w) }, unit: unit)
+                                .frame(width: unit * span + Self.gap * (span - 1), height: Self.height(rows: Self.rows(w)))
+                                .opacity(dragging == w.id ? 0.45 : 1)
+                                .onDrag {
+                                    dragging = w.id
+                                    return NSItemProvider(object: w.id as NSString)
+                                }
+                                .onDrop(of: [.text], delegate: WidgetDrop(target: w.id, dragging: $dragging))
                         }
                         Spacer(minLength: 0)
                     }
+                    .frame(height: height, alignment: .top)
                 }
-                .frame(height: height)
             }
+            .animation(.spring(response: 0.32, dampingFraction: 0.85), value: widgets.map(\.id))
+            .background(GeometryReader { g in Color.clear.preference(key: GridHeight.self, value: g.size.height) })
         }
+        .frame(height: gridHeight)
+        .onPreferenceChange(GridHeight.self) { gridHeight = max(10, $0) }
     }
+    @State private var gridHeight: CGFloat = 400
 
     private func pack() -> [[DashWidget]] {
         var rows: [[DashWidget]] = []
         var cur: [DashWidget] = [], used = 0
         for w in widgets {
-            let s = Self.span(w.size)
-            if used + s > 4 { rows.append(cur); cur = []; used = 0 }
+            let s = Self.cols(w)
+            if used + s > 4, !cur.isEmpty { rows.append(cur); cur = []; used = 0 }
             cur.append(w); used += s
         }
         if !cur.isEmpty { rows.append(cur) }
         return rows
+    }
+}
+
+private struct GridHeight: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Live reorder while dragging a card over another; the order is saved as it changes.
+private struct WidgetDrop: DropDelegate {
+    let target: String
+    @Binding var dragging: String?
+    func dropEntered(info: DropInfo) {
+        guard let d = dragging, d != target, let to = Dashboard.shared.widgets.firstIndex(where: { $0.id == target }) else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { Dashboard.shared.move(d, to: to) }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
+    func dropExited(info: DropInfo) {}
+}
+
+/// Bottom-right corner grip: drag to resize in grid steps (1–4 columns × 1–4 rows).
+private struct ResizeGrip: View {
+    let widget: DashWidget
+    let unit: CGFloat
+    @State private var start: (cols: Int, rows: Int)?
+    @State private var hover = false
+
+    var body: some View {
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.white.opacity(hover ? 0.9 : 0.4))
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(.white.opacity(hover ? 0.16 : 0.06)))
+            .contentShape(Rectangle())
+            .onHover { h in hover = h; if h { NSCursor.crosshair.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { g in
+                    let s = start ?? (DashGrid.cols(widget), DashGrid.rows(widget))
+                    if start == nil { start = s }
+                    let c = max(1, min(4, s.cols + Int((g.translation.width / (unit + DashGrid.gap)).rounded())))
+                    let r = max(1, min(4, s.rows + Int((g.translation.height / (DashGrid.rowUnit + DashGrid.gap)).rounded())))
+                    if c != DashGrid.cols(widget) || r != DashGrid.rows(widget) {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { Dashboard.shared.update(widget.id) { $0.cols = c; $0.rows = r } }
+                    }
+                }
+                .onEnded { _ in start = nil })
+            .help("Drag to resize")
     }
 }
 
@@ -214,6 +285,7 @@ private struct DashGrid: View {
 private struct WidgetCard: View {
     let widget: DashWidget
     let onEdit: () -> Void
+    var unit: CGFloat = 200
     @ObservedObject var dash = Dashboard.shared
     @State private var hover = false
 
@@ -232,6 +304,7 @@ private struct WidgetCard: View {
             }
             WidgetBody(widget: widget, accent: accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let e = widget.error ?? widget.setupNeeded, !dash.refreshing.contains(widget.id) { WidgetFix(widget: widget, error: e) }
             if let acts = widget.actions, !acts.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(acts, id: \.self) { a in
@@ -245,6 +318,7 @@ private struct WidgetCard: View {
         .padding(14)
         .glass(shape)
         .overlay(BorderBeam(shape: shape, intensity: dash.refreshing.contains(widget.id) ? 1 : 0))
+        .overlay(alignment: .bottomTrailing) { ResizeGrip(widget: widget, unit: unit).padding(5).opacity(hover ? 1 : 0) }
         .onHover { hover = $0 }
         .contextMenu { menuItems }
     }
@@ -271,7 +345,7 @@ private struct WidgetCard: View {
         Button { onEdit() } label: { Label("Edit…", systemImage: "slider.horizontal.3") }
         Menu("Size") {
             ForEach([("s", "Small"), ("m", "Medium"), ("l", "Large"), ("wide", "Wide"), ("full", "Full")], id: \.0) { k, label in
-                Button { dash.update(widget.id) { $0.size = k } } label: { Text(label + (widget.size == k ? " ✓" : "")) }
+                Button { dash.update(widget.id) { $0.size = k; $0.cols = nil; $0.rows = nil } } label: { Text(label + (widget.size == k ? " ✓" : "")) }
             }
         }
         Button { move(-1) } label: { Label("Move earlier", systemImage: "arrow.left") }
@@ -315,7 +389,7 @@ private struct WidgetBody: View {
         let d = widget.dataObject
         switch widget.kind {
         case "notes": NotesBody(widget: widget)
-        case "markdown": ScrollView { Text((try? AttributedString(markdown: str(d, "text") ?? "", options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(str(d, "text") ?? "")).font(.system(size: 12.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+        case "markdown": ScrollView { MarkdownView(text: str(d, "text") ?? "", fontSize: 12.5) }
         case "list": ListBody(items: d["items"] as? [[String: Any]] ?? [], accent: accent)
         case "events": EventsBody(items: d["items"] as? [[String: Any]] ?? [], accent: accent)
         case "checklist": ChecklistBody(widget: widget, accent: accent)
@@ -952,5 +1026,65 @@ private struct ConnectPopover: View {
             }
             .padding(8).background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.05)))
         }
+    }
+}
+
+/// Shown on a widget whose source fails: the one-click fix (sign in, allow access) or "Fix with Friday".
+struct WidgetFix: View {
+    let widget: DashWidget
+    let error: String
+    @State private var busy = false
+    @State private var note = ""
+
+    private var server: String? {
+        guard let t = widget.source?.tool, t.hasPrefix("mcp__") else { return nil }
+        return t.dropFirst(5).components(separatedBy: "__").first
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if widget.error != nil { Text(error).font(.system(size: 10.5)).foregroundStyle(Palette.amber).lineLimit(2) }
+            HStack(spacing: 6) {
+                if let fix = widget.fix, let a = fix.actions.first {
+                    pill(a.label, primary: true) {
+                        let r = await Offers.perform(a, offer: fix, session: nil)
+                        _ = await Dashboard.shared.refresh(widget.id)
+                        return r
+                    }
+                } else if let server, error.contains("sign-in") || error.lowercased().contains("unauthorized") {
+                    pill("Sign in to \(server)", primary: true) {
+                        let r = await Offers.perform(Offer.Action(label: "", kind: "sign_in", value: server), offer: Offer(title: "", actions: []), session: nil)
+                        _ = await Dashboard.shared.refresh(widget.id)
+                        return r
+                    }
+                } else if let server, error.contains("isn't installed") {
+                    pill("Install \(server)", primary: true) {
+                        await Offers.perform(Offer.Action(label: "", kind: "install", value: server), offer: Offer(title: "", actions: []), session: nil)
+                    }
+                } else if let o = Offers.fromError(tool: widget.source?.tool ?? "", text: error), let a = o.actions.first {
+                    pill(a.label, primary: true) { await Offers.perform(a, offer: o, session: nil) }
+                }
+                pill(widget.error == nil ? "Set up with \(Brand.appName)" : "Fix with \(Brand.appName)", primary: widget.fix == nil && widget.error == nil) {
+                    await Offers.perform(Offer.Action(label: "", kind: "prompt",
+                        value: "The dashboard widget “\(widget.title)” (id \(widget.id)) can't show real data yet: \(error). Fix it end to end — install/sign in to what it needs (use offer_options if I have to click something) or repair its source — then refresh it and confirm it shows data."),
+                        offer: Offer(title: "", actions: []), session: nil)
+                }
+            }
+            if !note.isEmpty { Text(note).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2) }
+        }
+    }
+
+    private func pill(_ label: String, primary: Bool = false, _ act: @escaping () async -> String) -> some View {
+        Button {
+            guard !busy else { return }
+            busy = true
+            Task { note = await act(); busy = false }
+        } label: {
+            Text(label).font(.system(size: 10.5, weight: .medium))
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(Capsule().fill(primary ? Palette.accent.opacity(0.8) : Color.white.opacity(0.1)))
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain).disabled(busy)
     }
 }

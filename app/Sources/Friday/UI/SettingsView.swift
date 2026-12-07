@@ -212,9 +212,13 @@ struct GeneralTab: View {
                     Text(voice.modelsReady ? "On-device speech model ready (Parakeet v3)" : "Preparing on-device speech model (first launch downloads it)…")
                 }
                 .font(.system(size: 12.5))
+                Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { BackgroundMode.shared.isOn }, set: { BackgroundMode.shared.set($0) }))
                 Toggle("Wake word: say “Hey Friday” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
                 if case .unavailable(let why) = wake.state { Hint(why) }
-                else if wake.enabled { Hint("Listening on-device with Apple speech recognition; nothing leaves your Mac. Pause to send.") }
+                else if wake.enabled {
+                    Hint("Always listening, fully on-device (Parakeet on the Neural Engine) — works even with Siri/Dictation off. Say “Hey Friday, …” or “Hey Friday” then your request. \(wake.detail)")
+                    if !wake.lastHeard.isEmpty { Hint("Last heard: “\(wake.lastHeard)”") }
+                }
                 Toggle("Speak replies to voice commands", isOn: $settings.speakReplies)
                 Toggle("Neural voice (Phonon, on-device)", isOn: $settings.neuralVoice)
                     .onChange(of: settings.neuralVoice) { _, on in if on { speaker.preload() } }

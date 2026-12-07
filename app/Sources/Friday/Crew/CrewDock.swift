@@ -350,6 +350,7 @@ extension NSRect { var center: NSPoint { NSPoint(x: midX, y: midY) } }
 // MARK: Views
 
 struct DockView: View {
+    @ObservedObject var bg = BackgroundMode.shared
     @ObservedObject var controller: DockController
     @ObservedObject var crew = Crew.shared
     @ObservedObject var voice = VoiceEngine.shared
@@ -375,6 +376,8 @@ struct DockView: View {
                 .help("Chats & canvas (⌃⌥F)")
             DockButton(symbol: "rectangle.3.group.fill") { controller.onBoard?() }
                 .help("Mission Control — task board (⌃⌥T)")
+            DockButton(symbol: bg.isOn ? "moon.fill" : "moon", active: bg.isOn) { bg.toggle() }
+                .help(bg.isOn ? "Background mode is ON — agents work silently, no pop-ups (⌃⌥B)" : "Background mode — agents work without pop-ups (⌃⌥B)")
             DockButton(symbol: "plus") { controller.onNewAgent?() }
                 .help("Hire a new agent")
         }

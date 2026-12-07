@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 
 /// `--personal-probe` (run with FRIDAY_DATA_DIR pointing at a scratch folder): dashboard, API, MCP server, reminders,
@@ -197,5 +198,199 @@ extension Probes {
         let data = d.widget(added.id)?.dataObject ?? [:]
         line("widget data: \(d.widget(added.id)?.data ?? "") error: \(d.widget(added.id)?.error ?? "none")")
         check(data["value"] != nil && data["unit"] as? String == "files", "an agent refreshed a widget with JSON")
+    }
+}
+
+// MARK: - Wake word
+
+extension Probes {
+    /// `--wake-probe`: wake-phrase matching, plus the real pipeline end to end — speech synthesised to a file, cut into
+    /// utterances by the voice-activity detector, transcribed by the on-device model, wake phrase found.
+    static func wake() async {
+        let names = ["friday", "maya", "atlas", "fred"]
+        func hit(_ s: String) -> (String, String)? {
+            WakeWord.findWake(in: s, names: names).map { ($0.key, String(s[$0.end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))) }
+        }
+        check(hit("Hey Friday, what time is it?")?.0 == "friday" && hit("Hey Friday, what time is it?")?.1 == "what time is it", "“Hey Friday, …” splits wake and request")
+        check(hit("hey, Maya. Open my notes")?.0 == "maya", "punctuation between hey and the name is ignored")
+        check(hit("Hey Maia check the weather")?.0 == "maya", "one-letter mishearing of a name still matches")
+        check(hit("Okay fry day play music")?.0 == "friday", "“fry day” heard as two words matches")
+        check(hit("Friday, set a timer for ten minutes")?.0 == "friday", "a leading “Friday, …” addresses the chief")
+        check(hit("I think Friday is a good day") == nil, "the name inside a sentence doesn't trigger")
+        check(hit("hey fred") != nil && hit("hey ted") == nil, "short names need an exact match")
+
+        // End to end through the real model.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("friday-wake-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("say.aiff")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        p.arguments = ["-o", file.path, "[[slnc 600]] Hey Friday, what's the weather like tomorrow? [[slnc 1200]]"]
+        try? p.run(); p.waitUntilExit()
+        guard let f = try? AVAudioFile(forReading: file),
+              let pcm = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+              (try? f.read(into: pcm)) != nil else { check(false, "synthesised a test utterance"); return }
+        let tap = WakeTap()
+        var utterances: [([Float], Double)] = []
+        tap.onUtterance = { s, r in utterances.append((s, r)) }
+        tap.configure(rate: f.processingFormat.sampleRate)
+        tap.enabled = true
+        // Feed it as the mic would: 2048-frame buffers.
+        let total = Int(pcm.frameLength)
+        var off = 0
+        while off < total {
+            let n = min(2048, total - off)
+            guard let chunk = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(n)) else { break }
+            chunk.frameLength = AVAudioFrameCount(n)
+            memcpy(chunk.floatChannelData![0], pcm.floatChannelData![0].advanced(by: off), n * MemoryLayout<Float>.size)
+            tap.process(chunk)
+            off += n
+        }
+        check(utterances.count == 1, "voice-activity detector cut exactly one utterance (got \(utterances.count))")
+        guard let u = utterances.first else { return }
+        do {
+            let t0 = Date()
+            let text = try await VoiceEngine.shared.transcribe(u.0, rate: u.1)
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            print("  transcript (\(ms) ms): \(text)")
+            let h = WakeWord.findWake(in: text, names: names)
+            check(h?.key == "friday", "on-device model heard the wake phrase")
+            if let h { check(String(text[h.end...]).lowercased().contains("weather"), "request after the wake phrase survives") }
+        } catch { check(false, "transcription: \(error.localizedDescription)") }
+    }
+}
+
+// MARK: - Markdown rendering
+
+extension Probes {
+    /// `--render-probe`: the block Markdown parser used by chat, canvas and dashboard.
+    static func render() async {
+        let md = """
+        # Title
+        Some **bold** and `code`.
+        Next line kept.
+
+        - one
+          - nested
+        - [x] done
+        - [ ] todo
+        1. first
+        2. second
+
+        > quoted
+
+        | Name | Qty |
+        |:-----|----:|
+        | a | 1 |
+        | b | 2 |
+
+        ```swift
+        let x = 1
+        ```
+        ---
+        ```python
+        print("streaming…")
+        """
+        let b = MD.parse(md)
+        check(b.first == .heading(1, "Title"), "heading")
+        check(b.contains(.paragraph("Some **bold** and `code`.\nNext line kept.")), "paragraph keeps line breaks")
+        if case .list(let items)? = b.first(where: { if case .list = $0 { return true }; return false }) {
+            check(items.count == 6, "list items parsed (\(items.count))")
+            check(items[1].indent == 1, "nested list indent")
+            check(items[2].task == true && items[3].task == false, "task list checkboxes")
+            check(items[4].marker == "1.", "ordered list marker")
+        } else { check(false, "list parsed") }
+        check(b.contains(.quote("quoted")), "block quote")
+        check(b.contains(.table(header: ["Name", "Qty"], rows: [["a", "1"], ["b", "2"]], align: [.leading, .trailing])), "table with alignment")
+        check(b.contains(.code(lang: "swift", text: "let x = 1", closed: true)), "fenced code with language")
+        check(b.contains(.rule), "horizontal rule")
+        check(b.last == .code(lang: "python", text: "print(\"streaming…\")", closed: false), "unclosed fence while streaming still renders as code")
+        check(MD.languageName("py") == "Python" && MD.languageName("bash") == "Shell", "fence language aliases")
+        check(!MD.highlighted("let x = \"s\"", fence: "swift").characters.isEmpty, "code highlighting produces text")
+    }
+}
+
+// MARK: - Connections, offers, background mode
+
+extension Probes {
+    /// `--connect-probe`: one-click fixes, offer buttons, widget suggestions, background mode, show_ui, MCP OAuth discovery.
+    static func connect() async {
+        Crew.shared.load()
+        Dashboard.shared.load()
+        let chief = Crew.shared.chief
+        let s = Crew.shared.session(for: chief)
+        let ctx = ToolContext(agent: chief, isSubtask: false)
+        ctx.session = s
+
+        // Dead ends → fixes.
+        let ae = Offers.fromError(tool: "run_applescript", text: "execution error: Not authorized to send Apple events to Calendar. (-1743)")
+        check(ae?.actions.first?.kind == "settings" && ae?.actions.first?.value == "automation", "Apple Events -1743 → Automation settings button")
+        check(ae?.title.contains("Calendar") == true, "…names the blocked app (\(ae?.title ?? "nil"))")
+        let si = Offers.fromError(tool: "mcp__linear__list_issues", text: "needs sign-in (401) — connect it")
+        check(si?.actions.first?.kind == "sign_in" && si?.actions.first?.value == "linear", "MCP 401 → Sign in to linear button")
+        let cal = Offers.fromError(tool: "calendar", text: NativePIM.Denied(what: "Calendars").localizedDescription)
+        check(cal?.actions.first?.value == "calendars", "Calendar denied → Calendars privacy button")
+        check(Offers.fromError(tool: "bash", text: "file not found") == nil, "ordinary errors don't produce cards")
+
+        // offer_options.
+        var r = Tools.runOffer(["title": "Track it?", "options": [["label": "Add widget", "do": "add_widget"]]], ctx: ctx)
+        check(r.isError, "add_widget without a spec is refused")
+        let spec: [String: Any] = ["title": "NVDA watch", "kind": "metric", "data": ["value": "138.81", "label": "NVDA"]]
+        r = Tools.runOffer(["title": "Want NVDA on your dashboard?", "options": [["label": "Add to dashboard", "do": "add_widget", "widget": spec],
+                                                                                 ["label": "No thanks", "do": "prompt", "value": "No widget, thanks"]]], ctx: ctx)
+        check(!r.isError && s.offers.count == 1 && s.offers[0].actions.count == 2, "offer_options attaches buttons to the run")
+        let before = Dashboard.shared.widgets.count
+        let res = await Offers.perform(s.offers[0].actions[0], offer: s.offers[0], session: s)
+        check(Dashboard.shared.widgets.count == before + 1 && Dashboard.shared.widgets.contains { $0.title == "NVDA watch" }, "clicking “Add to dashboard” adds the widget (\(res))")
+        s.resolveOffer(s.offers[0].id, with: "Add to dashboard")
+        check(s.offers[0].resolved == "Add to dashboard", "the choice is recorded on the card")
+        let item = ChatItem(role: .assistant, text: "x", offers: s.offers)
+        let round = try? JSONDecoder().decode(ChatItem.self, from: JSONEncoder().encode(item))
+        check(round?.offers?.first?.actions.count == 2, "offers persist with the conversation")
+        let old = try? JSONDecoder().decode(ChatItem.self, from: Data(#"{"id":"1","role":"assistant","text":"hi","at":0,"steps":[],"attachments":[],"costUSD":0,"seconds":0,"failed":false}"#.utf8))
+        check(old != nil && old?.offers == nil, "older saved conversations still load")
+
+        // Background mode + show_ui.
+        BackgroundMode.shared.set(false)
+        check(BackgroundMode.mayInterrupt(s), "foreground: a user run may bring Friday forward")
+        s.origin = "Heartbeat"
+        check(!BackgroundMode.mayInterrupt(s), "proactive runs never grab the screen")
+        s.origin = ""
+        BackgroundMode.shared.set(true)
+        check(!BackgroundMode.mayInterrupt(s), "background mode blocks pop-ups")
+        r = Tools.showUI(["view": "dashboard"], ctx: ctx)
+        check(!r.isError && (r.content as? String ?? "").contains("Background mode"), "show_ui respects background mode")
+        check(HUDController.shownSessions.isEmpty, "HUD shows no agent pills in background mode")
+        BackgroundMode.shared.set(false)
+        r = Tools.showUI(["view": "warp drive"], ctx: ctx)
+        check(r.isError, "show_ui rejects unknown views")
+
+        // Native calendar date parsing.
+        check(NativePIM.date("2026-12-24T09:30") != nil && NativePIM.date("tomorrow") != nil && NativePIM.date("+3d") != nil, "calendar date parsing (ISO, tomorrow, +3d)")
+
+        // MCP OAuth discovery helpers.
+        check(MCPAuth.param("resource_metadata", in: #"Bearer error="invalid_token", resource_metadata="https://x.dev/.well-known/oauth-protected-resource", scope="read write""#) == "https://x.dev/.well-known/oauth-protected-resource", "WWW-Authenticate resource_metadata parsed")
+        check(MCPAuth.protectedResourceCandidates(URL(string: "https://mcp.example.com/v1/mcp")!, hinted: nil).first?.absoluteString == "https://mcp.example.com/.well-known/oauth-protected-resource/v1/mcp", "protected-resource metadata path for a server with a path")
+        check(MCPAuth.authServerCandidates(URL(string: "https://auth.example.com/tenant")!).first?.absoluteString == "https://auth.example.com/.well-known/oauth-authorization-server/tenant", "authorization-server metadata path insertion")
+
+        // Live discovery against a real OAuth-protected MCP server (read-only: no registration, no sign-in).
+        let mcp = URL(string: "https://mcp.linear.app/mcp")!
+        var found = false
+        for u in MCPAuth.protectedResourceCandidates(mcp, hinted: nil) {
+            if let (d, resp) = try? await URLSession.shared.data(from: u), (resp as? HTTPURLResponse)?.statusCode == 200,
+               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let a = (o["authorization_servers"] as? [String])?.first,
+               let issuer = URL(string: a) {
+                for m in MCPAuth.authServerCandidates(issuer) {
+                    if let (d2, r2) = try? await URLSession.shared.data(from: m), (r2 as? HTTPURLResponse)?.statusCode == 200,
+                       let meta = (try? JSONSerialization.jsonObject(with: d2)) as? [String: Any], meta["authorization_endpoint"] != nil {
+                        found = meta["registration_endpoint"] != nil && (meta["code_challenge_methods_supported"] as? [String])?.contains("S256") != false
+                        print("  live: \(mcp.host!) → \(a) (registration: \(meta["registration_endpoint"] != nil))")
+                        break
+                    }
+                }
+                break
+            }
+        }
+        check(found, "live OAuth discovery: protected resource → auth server → registration + PKCE")
     }
 }

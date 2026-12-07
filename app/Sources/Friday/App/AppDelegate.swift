@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.bubble.open(agent: agent, target: .dropped(urls), at: m)
         }
         dock.onNewAgent = { [weak self] in ChatWindowController.shared.go(.agents) }
-        dock.onBoard = { Self.toggleBoard() }
+        dock.onBoard = { ChatWindowController.shared.go(.tasks) }
         dock.onChat = { agent in ChatWindowController.shared.show(agent: agent) }
         TaskBoard.shared.onOpenBoard = { ChatWindowController.shared.go(.tasks) }
         if !UserDefaults.standard.bool(forKey: "dock.hidden") { dock.show() }
@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.bar.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_D, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.dock.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_T, modifiers: Int(optionKey | controlKey)) { Self.toggleBoard() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_B, modifiers: Int(optionKey | controlKey)) { BackgroundMode.shared.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_Z, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.undoLast() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_F, modifiers: Int(optionKey | controlKey)) { ChatWindowController.shared.show() }
 
@@ -143,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Tasks  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show / Hide Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "").target = self
+        let bgItem = menu.addItem(withTitle: "Background Mode — no pop-ups  (⌃⌥B)", action: #selector(toggleBackground), keyEquivalent: "")
+        bgItem.target = self
+        bgItem.tag = 4242
+        menu.delegate = self
         menu.addItem(withTitle: "Undo Last Agent Action  (⌃⌥Z)", action: #selector(undoLast), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Conversation", action: #selector(newConversation), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -164,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openBar() { bar.show() }
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
+    @objc private func toggleBackground() { BackgroundMode.shared.toggle() }
     @objc private func openBoard() { ChatWindowController.shared.go(.tasks) }
 
     /// ⌃⌥T: show the task board in the main window, or hide the window if the board is already in front.
@@ -181,4 +187,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func newConversation() { Crew.shared.session(for: Crew.shared.chief).reset(); bar.show() }
     @objc private func openSettings() { ChatWindowController.shared.go(.settings) }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.item(withTag: 4242)?.state = BackgroundMode.shared.isOn ? .on : .off
+    }
 }

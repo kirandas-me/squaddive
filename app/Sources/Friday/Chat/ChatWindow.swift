@@ -21,7 +21,7 @@ final class ChatWindowController: ObservableObject {
     func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) {
         if let t = settingsTab { settingsModel.tab = t == .crew ? .general : t }
         withAnimation(.easeOut(duration: 0.15)) { route = settingsTab == .crew ? .agents : settingsTab == .extensions ? .extensions : r }
-        if window?.isVisible != true { show() }
+        show()
     }
 
     var frame: NSRect? { window?.frame }
@@ -30,10 +30,14 @@ final class ChatWindowController: ObservableObject {
     var session: AgentSession { Crew.shared.session(for: agent) }
 
     init() {
-        CanvasModel.shared.onShow = { [weak self] in
+        CanvasModel.shared.onShow = { [weak self] reveal in
             guard let self else { return }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self.canvasVisible = true }
-            if self.window?.isVisible != true { self.show() }
+            // The canvas lives beside the chat: switch there and bring the window forward so the result is in
+            // front of the user — unless background mode is on or this came from a background run.
+            guard reveal else { return }
+            if self.route != .chat { withAnimation(.easeOut(duration: 0.15)) { self.route = .chat } }
+            self.show()
         }
     }
 
@@ -63,9 +67,39 @@ final class ChatWindowController: ObservableObject {
             window = w
             ConversationStore.shared.reloadIndex()
         }
+        bringToFront()
+    }
+
+    /// Reliably brings the window in front of other apps, onto the current Space. Called from non-activating panels
+    /// (the crew dock), hotkeys and agents — cases where a plain `makeKeyAndOrderFront` leaves it behind.
+    func bringToFront() {
+        guard let w = window else { return }
         MainMenu.shared.activate()
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        w.collectionBehavior.insert(.moveToActiveSpace)
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        w.orderFrontRegardless()
+        w.makeKeyAndOrderFront(nil)
+        Self.activateApp()
+        // Activation can be refused in the same turn the activation policy flips to .regular; retry next turn.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if !NSApp.isActive { Self.activateApp() }
+            w.makeKeyAndOrderFront(nil)
+            guard !NSApp.isActive else { return }
+            // macOS can refuse activation (cooperative activation). Still put the window on top of
+            // everything: lift it for a moment, then drop back to normal level once it is in front.
+            w.level = .floating
+            w.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                w.level = .normal
+                w.orderFrontRegardless()
+                if !NSApp.isActive { Self.activateApp() }
+            }
+        }
+    }
+
+    static func activateApp() {
+        if #available(macOS 14.0, *) { NSApp.activate() }
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
     }
 
     func close() { window?.orderOut(nil) }
@@ -300,7 +334,7 @@ struct ConversationView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         if session.transcript.isEmpty && !session.isBusy { emptyState }
-                        ForEach(session.transcript) { item in ChatItemView(item: item, agent: session.agent).id(item.id) }
+                        ForEach(session.transcript) { item in ChatItemView(item: item, agent: session.agent, session: session).id(item.id) }
                         if session.isBusy { LiveTurnView(session: session).id("live") }
                         Color.clear.frame(height: 1).id("bottom")
                     }
@@ -359,6 +393,7 @@ enum PathFinder {
 struct ChatItemView: View {
     let item: ChatItem
     let agent: AgentProfile
+    var session: AgentSession? = nil
     @State private var showSteps = false
 
     var body: some View {
@@ -406,6 +441,7 @@ struct ChatItemView: View {
                     Button { _ = UndoJournal.shared.undo(g) } label: { Label("Undo these changes", systemImage: "arrow.uturn.backward").font(.system(size: 11.5)) }
                         .buttonStyle(.bordered).controlSize(.small)
                 }
+                ForEach(item.offers ?? []) { OfferCard(offer: $0, session: session) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .notice:
@@ -416,10 +452,7 @@ struct ChatItemView: View {
 
 struct MarkdownText: View {
     let text: String
-    var body: some View {
-        let attr = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-        Text(attr).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-    }
+    var body: some View { MarkdownView(text: text) }
 }
 
 struct AttachmentChips: View {
@@ -476,6 +509,7 @@ struct LiveTurnView: View {
                 .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.amber.opacity(0.5), lineWidth: 1))
             }
             if !session.liveText.isEmpty { MarkdownText(text: session.liveText) }
+            if session.isBusy { ForEach(session.offers) { OfferCard(offer: $0, session: session) } }
         }
     }
 }

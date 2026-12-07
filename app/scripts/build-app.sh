@@ -34,6 +34,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSMicrophoneUsageDescription</key><string>Friday listens while you hold the push-to-talk key, or for its wake word when you turn that on.</string>
   <key>NSCameraUsageDescription</key><string>Friday looks through the camera only when you or an agent asks who's in front of it (face recognition stays on your Mac).</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Friday recognises its wake word (“Hey Friday”) on your Mac.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Friday reads and adds calendar events when you ask (meetings, prep, trips).</string>
+  <key>NSCalendarsUsageDescription</key><string>Friday reads and adds calendar events when you ask.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Friday reads and adds reminders when you ask.</string>
+  <key>NSRemindersUsageDescription</key><string>Friday reads and adds reminders when you ask.</string>
+  <key>NSContactsUsageDescription</key><string>Friday looks people up in your contacts when you ask (phone, email, birthday).</string>
   <key>NSScreenCaptureUsageDescription</key><string>Friday looks at the screen when an app can't be read directly.</string>
 </dict></plist>
 PLIST

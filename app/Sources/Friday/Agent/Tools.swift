@@ -90,6 +90,10 @@ enum Tools {
                  "Create and show a rich artifact in the canvas: a self-contained HTML page (dashboards, charts with inline JS/SVG, reports, mini apps), a Markdown document, or an SVG. Saved under ~/.friday/artifacts.",
                  ["title": ["type": "string"], "kind": ["type": "string", "enum": ["html", "markdown", "svg"]], "content": ["type": "string"]],
                  required: ["title", "kind", "content"]),
+            tool("show_ui",
+                 "Bring Friday's own window to the front on a view, so the user sees it without touching the mouse: `canvas` (what you showed or created — the canvas opens beside the chat), `chat`, `dashboard`, `tasks` (board), `memory` (knowledge graph), `people`, `agents`, `extensions`, `usage`, `channels`, `vault`, `settings`, or `hide` to put the window away. Use it when the user says \"show me\", \"open the board\", \"pull up the dashboard\". To bring another app to the front use `open` with the app's name instead.",
+                 ["view": ["type": "string"], "agent": ["type": "string", "description": "for `chat`: whose conversation to show"]],
+                 required: ["view"]),
             tool("undo_last_action",
                  "Undo the most recent agent run that changed files (restores edited files from backups, moves files back, sends created files to the Trash). Use when the user says \"undo that\".",
                  [:]),
@@ -117,7 +121,9 @@ enum Tools {
         if !ctx.agent.id.hasPrefix("guest-") {
             defs += dashboardDefinitions
             defs += [remindersDefinition, peopleDefinition, selfImproveDefinition]
+            defs += pimDefinitions
         }
+        defs += offerDefinitions
         defs += automationDefinitions()
         defs += browserDefinitions()
         defs += workerDefinitions()
@@ -166,7 +172,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -274,13 +280,22 @@ enum Tools {
             return Outcome(content: WorldState.safeClipboard() ?? "(clipboard empty or concealed)", summary: "Read clipboard")
 
         case "show_in_canvas":
-            let r = CanvasModel.shared.open(input["target"] as? String ?? "", title: input["title"] as? String)
+            let r = CanvasModel.shared.open(input["target"] as? String ?? "", title: input["title"] as? String, reveal: BackgroundMode.mayInterrupt(ctx.session))
             return Outcome(content: r, isError: r.hasPrefix("Error"), summary: "Canvas · \((input["target"] as? String ?? "").split(separator: "/").last ?? "")")
 
         case "create_artifact":
             let r = CanvasModel.shared.createArtifact(title: input["title"] as? String ?? "Artifact", kind: input["kind"] as? String ?? "html",
-                                                      content: input["content"] as? String ?? "")
+                                                      content: input["content"] as? String ?? "", reveal: BackgroundMode.mayInterrupt(ctx.session))
             return Outcome(content: r, isError: r.hasPrefix("Error"), summary: "Artifact · \(input["title"] as? String ?? "")")
+
+        case "show_ui":
+            return showUI(input, ctx: ctx)
+
+        case "offer_options": return runOffer(input, ctx: ctx)
+        case "connect_account": return await runConnect(input, ctx: ctx)
+        case "calendar", "contacts":
+            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
+            return name == "calendar" ? await NativePIM.calendarTool(input) : await NativePIM.contactsTool(input)
 
         case "undo_last_action":
             let r = UndoJournal.shared.undoLast(excluding: ctx.undoGroup)
@@ -375,5 +390,33 @@ enum Tools {
             if computerToolsetMembers.contains(name) { return await runComputer(name, input) }
             return Outcome(content: "Unknown tool \(name)", isError: true, summary: "Unknown tool \(name)")
         }
+    }
+}
+
+extension Tools {
+    /// `show_ui`: switch Friday's window to a view and bring it forward.
+    @MainActor static func showUI(_ input: [String: Any], ctx: ToolContext) -> Outcome {
+        let view = (input["view"] as? String ?? "").lowercased().trimmingCharacters(in: .whitespaces)
+        let c = ChatWindowController.shared
+        if view == "hide" || view == "close" {
+            c.close()
+            return Outcome(content: "Put Friday's window away.", summary: "Hid the window")
+        }
+        let aliases: [String: MainRoute] = ["board": .tasks, "task board": .tasks, "kanban": .tasks, "chats": .chat, "conversation": .chat,
+                                            "graph": .memory, "knowledge": .memory, "knowledge graph": .memory, "home": .dashboard,
+                                            "widgets": .dashboard, "contacts": .people, "crew": .agents, "plugins": .extensions,
+                                            "spend": .usage, "costs": .usage, "secrets": .vault, "preferences": .settings]
+        let route: MainRoute? = view == "canvas" ? .chat : MainRoute.allCases.first { $0.rawValue.lowercased() == view || "\($0)" == view } ?? aliases[view]
+        guard let route else {
+            return Outcome(content: "Unknown view “\(view)”. Use canvas, chat, dashboard, tasks, memory, people, agents, extensions, usage, channels, vault, settings or hide.", isError: true, summary: "Unknown view")
+        }
+        guard BackgroundMode.mayInterrupt(ctx.session) else {
+            let why = BackgroundMode.shared.isOn ? "Background mode is on" : "This is a background run"
+            return Outcome(content: "\(why), so I didn't bring Friday forward. Tell the user it's ready under \(route.rawValue)\(view == "canvas" ? " (canvas)" : "").", summary: "Stayed in the background")
+        }
+        if route == .chat, let name = input["agent"] as? String, let a = Crew.shared.agent(named: name) { c.agentID = a.id }
+        if view == "canvas" { c.canvasVisible = true }
+        c.go(route)
+        return Outcome(content: "Friday is in front showing \(view == "canvas" ? "the canvas" : route.rawValue).", summary: "Showing \(view == "canvas" ? "canvas" : route.rawValue)")
     }
 }

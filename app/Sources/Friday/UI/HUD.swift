@@ -17,7 +17,7 @@ final class HUDController: ObservableObject {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
         // Show/hide the panel whenever anything visible changes.
-        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange)
+        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange, BackgroundMode.shared.objectWillChange)
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &bag)
@@ -27,7 +27,13 @@ final class HUDController: ObservableObject {
     var frame: NSRect { panel.frame }
 
     var hasContent: Bool {
-        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || Self.voiceError != nil || Crew.shared.sessions.contains { $0.hudVisible }
+        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || Self.voiceError != nil || !Self.shownSessions.isEmpty
+    }
+
+    /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
+    static var shownSessions: [AgentSession] {
+        if BackgroundMode.shared.isOn { return [] }
+        return Crew.shared.sessions.filter { $0.hudVisible && ($0.origin.isEmpty || $0.approval != nil) }
     }
 
     static var voiceError: String? {
@@ -36,7 +42,7 @@ final class HUDController: ObservableObject {
     }
 
     func refresh() {
-        let ids = Crew.shared.sessions.filter(\.hudVisible).map(\.id)
+        let ids = Self.shownSessions.map(\.id)
         if ids != visibleIDs { visibleIDs = ids; DispatchQueue.main.async { [weak self] in self?.layout() } }
         if ProcessInfo.processInfo.environment["FRIDAY_HUD_TRACE"] == "1" {
             let line = "\(Date().timeIntervalSince1970) content=\(hasContent) visible=\(panel.isVisible) frame=\(panel.frame) onScreen=\(panel.isOnActiveSpace) sessions=\(Crew.shared.sessions.map { "\($0.agent.name):\($0.phase):\($0.hudVisible)" })\n"
@@ -120,6 +126,7 @@ struct WakePill: View {
                 Text("Pause to send").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
             }
             Spacer(minLength: 8)
+            CloseX { WakeWord.shared.cancelHeard() }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(width: 440)
@@ -244,6 +251,8 @@ struct SessionPill: View {
             }
             Spacer(minLength: 6)
             if session.isBusy {
+                Button { session.cancel() } label: { Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)) }
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.55)).help("Stop (⌥⎋)")
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                     Text(String(format: "%.1fs", session.elapsed))
                         .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
@@ -252,6 +261,7 @@ struct SessionPill: View {
             } else if session.costUSD > 0 {
                 Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.4))
             }
+            CloseX { session.dismissHUD() }.help(session.isBusy ? "Hide (keeps working)" : "Dismiss")
         }
     }
 
@@ -271,6 +281,7 @@ struct SessionPill: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .lineLimit(10)
                 .textSelection(.enabled)
+            ForEach(session.offers) { OfferCard(offer: $0, session: session, compact: true) }
             if session.canUndo, let g = UndoJournal.shared.group(session.undoGroupID) {
                 HStack(spacing: 8) {
                     Button { session.undo() } label: {
@@ -342,5 +353,21 @@ struct TintedIconLabel: LabelStyle {
     var color: Color
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 5) { configuration.icon.foregroundStyle(color); configuration.title }
+    }
+}
+
+/// The small round ✕ used to dismiss overlays.
+struct CloseX: View {
+    var action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(.white.opacity(hover ? 0.95 : 0.55))
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(.white.opacity(hover ? 0.18 : 0.08)))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }

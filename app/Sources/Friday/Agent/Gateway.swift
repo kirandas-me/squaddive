@@ -120,6 +120,8 @@ final class Gateway: ObservableObject {
         restartChannels()
     }
 
+    func startServerIfNeeded() { if server == nil { startServer() } }
+
     func startServer() {
         server?.stop()
         do {
@@ -508,6 +510,7 @@ final class Gateway: ObservableObject {
         if parts.first == "hook", parts.count >= 2 { return await webhook(parts[1], req) }
         if parts.first == "twilio" { return await twilioRoute(Array(parts.dropFirst()), req) }
         if parts.first == "api" { return await Dashboard.shared.api(Array(parts.dropFirst()), req) }
+        if req.method == "GET", parts == ["oauth", "callback"] { return await MCPAuth.handleCallback(req.query) }
         return .text("Not found", status: 404)
     }
 
@@ -679,6 +682,7 @@ final class HTTPServer: @unchecked Sendable {
         var type = "text/plain; charset=utf-8"
         var body = Data()
         static func text(_ s: String, status: Int = 200) -> Response { Response(status: status, body: Data(s.utf8)) }
+        static func html(_ s: String) -> Response { Response(type: "text/html; charset=utf-8", body: Data(s.utf8)) }
         static func xml(_ s: String) -> Response { Response(type: "text/xml; charset=utf-8", body: Data(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + s).utf8)) }
         static func json(_ o: [String: Any], status: Int = 200) -> Response {
             Response(status: status, type: "application/json", body: (try? JSONSerialization.data(withJSONObject: o)) ?? Data())

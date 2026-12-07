@@ -47,6 +47,8 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var goal: Goal?
     @Published var origin: String = ""            // e.g. "loop: daily inbox"
     @Published var hudVisible = false
+    /// Action cards offered during the current run (attached to the reply when it finishes).
+    @Published var offers: [Offer] = []
     @Published var undoGroupID: String?
     @Published var canUndo = false
     /// Per-chat model and effort (nil = the agent's / app default). Saved per conversation.
@@ -166,7 +168,7 @@ final class AgentSession: ObservableObject, Identifiable {
         self.viaVoice = viaVoice
         self.origin = origin
         lastCommand = resuming?.command ?? command
-        steps.removeAll(); finalText = ""; note = ""; liveText = ""
+        steps.removeAll(); finalText = ""; note = ""; liveText = ""; offers = []
         inbox.removeAll()
         if let objective = resuming?.goalObjective {
             goal = Goal(objective: objective, file: Self.goalFile(for: objective))
@@ -286,7 +288,8 @@ final class AgentSession: ObservableObject, Identifiable {
         recordTurn = false
         let records = steps.map { ChatItem.StepRecord(icon: $0.icon, title: $0.title, ok: $0.state == .ok, ms: $0.ms) }
         transcript.append(ChatItem(role: .assistant, text: finalText, steps: records, costUSD: costUSD,
-                                   seconds: elapsed, undoGroup: canUndo ? undoGroupID : nil, failed: phase == .failed))
+                                   seconds: elapsed, undoGroup: canUndo ? undoGroupID : nil, failed: phase == .failed,
+                                   offers: offers.isEmpty ? nil : offers))
         saveConversation()
         let channel = goal != nil ? "goal" : isSubtask ? (origin.isEmpty ? "delegated" : origin.lowercased()) : viaVoice ? "voice" : "chat"
         var logAs = agent
@@ -327,6 +330,21 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         if p == .idle { withAnimation(.easeIn(duration: 0.2)) { hudVisible = false } }
         onPhaseChange?(p)
+    }
+
+    func addOffer(_ o: Offer) {
+        guard !offers.contains(where: { $0.title == o.title }) else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { offers.append(o) }
+        if !isBusy, recordTurn == false, let i = transcript.lastIndex(where: { $0.role == .assistant }) {
+            transcript[i].offers = (transcript[i].offers ?? []) + [o]
+            saveConversation()
+        }
+    }
+
+    func resolveOffer(_ id: String, with label: String) {
+        if let i = offers.firstIndex(where: { $0.id == id }) { offers[i].resolved = label }
+        for t in transcript.indices { if let j = transcript[t].offers?.firstIndex(where: { $0.id == id }) { transcript[t].offers?[j].resolved = label } }
+        saveConversation()
     }
 
     func dismissHUD() { hideWork?.cancel(); withAnimation(.easeIn(duration: 0.22)) { hudVisible = false }; if isSubtask { setPhase(.idle) } }
@@ -723,6 +741,12 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         result["content"] = out.content
         if out.isError { result["is_error"] = true; if toolset != nil { exec.computerBatchFailed = true } }
+        // Dead ends (permission, sign-in) become a one-click fix under the reply instead of "not connected".
+        if out.isError || (out.content as? String)?.localizedCaseInsensitiveContains("not authorized") == true,
+           let o = Offers.fromError(tool: name, text: (out.content as? String) ?? "\(out.content)") {
+            addOffer(o)
+            result["content"] = ((result["content"] as? String) ?? "") + "\n\n[Friday: the user now sees a “\(o.actions.first?.label ?? "")” button for this. Tell them briefly; don't just report failure. Friday resumes the task when they've fixed it.]"
+        }
         return result
     }
 
@@ -787,6 +811,9 @@ final class AgentSession: ObservableObject, Identifiable {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { approval = a }
             setPhase(.awaitingApproval)
             NSSound(named: "Tink")?.play()
+            if BackgroundMode.shared.isOn {
+                Tools.notify(title: "\(agent.name) needs your OK", body: "Open \(Brand.appName) to approve or decline (background mode is on).", speak: false)
+            }
         }
     }
 
@@ -855,6 +882,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "remember", "recall", "kg_upsert", "kg_search", "dream": return "brain"
         case "undo_last_action": return "arrow.uturn.backward"
         case "show_in_canvas", "create_artifact": return "rectangle.on.rectangle"
+        case "show_ui": return "macwindow"
         case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js": return "globe"
         case "load_skill": return "book.closed"
         case "delegate", "spawn_subagents": return "person.2.wave.2"

@@ -31,6 +31,18 @@ final class Heartbeat: ObservableObject {
 
     func start() { schedule() }
 
+    /// Why a manual check-in makes sense right now, or nil. The heartbeat normally runs by itself, so the button only
+    /// appears when one is overdue (missed while asleep, blocked by budget/key, or heartbeat off) outside quiet hours.
+    var dueReason: String? {
+        guard !running, !isQuietHour else { return nil }
+        let interval = Double(max(10, minutes)) * 60
+        guard let last = lastBeat else { return "No check-in yet today" }
+        let since = Date().timeIntervalSince(last)
+        if since > interval + 600 { return "Last check-in \(last.formatted(.relative(presentation: .named)))" }
+        if !Calendar.current.isDateInToday(last), Calendar.current.component(.hour, from: Date()) >= 7 { return "No check-in yet today" }
+        return nil
+    }
+
     private func schedule() {
         timer?.invalidate()
         guard enabled else { return }

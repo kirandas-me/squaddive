@@ -16,6 +16,8 @@ struct ChatItem: Identifiable, Codable, Equatable {
     var seconds: Double = 0
     var undoGroup: String? = nil
     var failed = false
+    /// Buttons offered under this reply (sign in, allow access, add widget, …).
+    var offers: [Offer]? = nil
 }
 
 /// Saved conversations live under each agent: ~/.friday/agents/<id>/sessions/<sid>.json (+ .messages.json).

@@ -37,13 +37,14 @@ final class CanvasModel: ObservableObject {
     static let shared = CanvasModel()
     @Published var items: [CanvasItem] = []
     @Published var selected: UUID?
-    var onShow: (() -> Void)?
+    /// Called when something is shown; `reveal` = bring the window forward (false in background mode).
+    var onShow: ((Bool) -> Void)?
 
     var current: CanvasItem? { items.first { $0.id == selected } ?? items.last }
 
     /// Opens a path or URL; re-selects it if already open.
     @discardableResult
-    func open(_ raw: String, title: String? = nil) -> String {
+    func open(_ raw: String, title: String? = nil, reveal: Bool = true) -> String {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let url: URL
         if s.hasPrefix("http://") || s.hasPrefix("https://") || s.hasPrefix("file://") {
@@ -59,7 +60,7 @@ final class CanvasModel: ObservableObject {
             let item = CanvasItem(title: title ?? (url.isFileURL ? url.lastPathComponent : (url.host ?? s)), url: url, kind: CanvasItem.kind(for: url))
             items.append(item); selected = item.id
         }
-        onShow?()
+        onShow?(reveal && !BackgroundMode.shared.isOn)
         return "Showing \(url.isFileURL ? url.lastPathComponent : s) in the canvas."
     }
 
@@ -69,7 +70,7 @@ final class CanvasModel: ObservableObject {
     }
 
     /// Writes an artifact (HTML, Markdown or SVG) under ~/.friday/artifacts and opens it.
-    func createArtifact(title: String, kind: String, content: String) -> String {
+    func createArtifact(title: String, kind: String, content: String, reveal: Bool = true) -> String {
         let dir = Brand.dataDir.appendingPathComponent("artifacts", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let slug = title.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }.reduce("") { $0 + String($1) }
@@ -77,7 +78,7 @@ final class CanvasModel: ObservableObject {
         let ext = ["markdown": "md", "md": "md", "svg": "svg"][kind.lowercased()] ?? "html"
         let url = dir.appendingPathComponent("\(slug.isEmpty ? "artifact" : slug)-\(UUID().uuidString.prefix(4).lowercased()).\(ext)")
         do { try content.write(to: url, atomically: true, encoding: .utf8) } catch { return "Error: \(error.localizedDescription)" }
-        open(url.path, title: title)
+        open(url.path, title: title, reveal: reveal)
         return "Created artifact at \(url.path) and opened it in the canvas."
     }
 }
@@ -166,7 +167,7 @@ struct CanvasContent: View {
         case .doc: DocumentViewer(url: item.url)
         case .code: CodeFileViewer(url: item.url)
         case .web: WebViewer(url: item.url, html: nil)
-        case .markdown: WebViewer(url: item.url, html: Markdown.html((try? String(contentsOf: item.url, encoding: .utf8)) ?? "", title: item.title))
+        case .markdown: MarkdownDocView(url: item.url)
         case .text: TextViewer(url: item.url)
         case .document: QuickLookViewer(url: item.url)
         }

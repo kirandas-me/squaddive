@@ -8,6 +8,8 @@ final class MCPClient: @unchecked Sendable {
     private(set) var tools: [Tool] = []
     private(set) var status: String = "starting"
     private(set) var lastError: String?
+    /// True when the server answered 401/403: it needs the user to sign in (MCPAuth) or an auth header.
+    private(set) var needsAuth = false
 
     private var process: Process?
     private var stdin: FileHandle?
@@ -28,7 +30,7 @@ final class MCPClient: @unchecked Sendable {
             try await listTools()
             status = "ready"
         } catch {
-            status = "error"
+            status = needsAuth ? "needs sign-in" : "error"
             lastError = error.localizedDescription
             stop()
         }
@@ -200,8 +202,10 @@ final class MCPClient: @unchecked Sendable {
         return m["result"] as? [String: Any] ?? [:]
     }
 
-    private func postHTTP(_ body: [String: Any]) async throws -> ([[String: Any]], HTTPURLResponse?) {
+    private func postHTTP(_ body: [String: Any], retried: Bool = false) async throws -> ([[String: Any]], HTTPURLResponse?) {
         guard let s = config.url, let url = URL(string: s) else { throw MCPError("bad url") }
+        let hasAuthHeader = config.headers.keys.contains { $0.lowercased() == "authorization" }
+        let token = hasAuthHeader ? nil : await MCPAuth.validToken(for: config.name)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 180
@@ -210,12 +214,19 @@ final class MCPClient: @unchecked Sendable {
         req.setValue("2025-06-18", forHTTPHeaderField: "MCP-Protocol-Version")
         if let sid = sessionID { req.setValue(sid, forHTTPHeaderField: "Mcp-Session-Id") }
         for (k, v) in config.headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let token { req.setValue("Bearer \(token.access)", forHTTPHeaderField: "Authorization") }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await http.data(for: req)
         let h = resp as? HTTPURLResponse
         if let sid = h?.value(forHTTPHeaderField: "Mcp-Session-Id") { sessionID = sid }
         if let code = h?.statusCode, code == 401 || code == 403 {
-            throw MCPError("unauthorized (\(code)) — this server needs OAuth or an auth header")
+            // Expired access token: refresh once and retry.
+            if code == 401, !retried, let token, token.refresh != nil, (try? await MCPAuth.refresh(config.name, token)) != nil {
+                return try await postHTTP(body, retried: true)
+            }
+            needsAuth = true
+            throw MCPError(hasAuthHeader ? "unauthorized (\(code)) — the auth header in Extensions was rejected"
+                                         : "needs sign-in (\(code)) — connect it with the Sign in button or the connect_account tool")
         }
         if let code = h?.statusCode, code >= 400 { throw MCPError("HTTP \(code): \(String(decoding: data.prefix(200), as: UTF8.self))") }
         if (h?.value(forHTTPHeaderField: "Content-Type") ?? "").contains("text/event-stream") {
@@ -253,6 +264,16 @@ final class MCPHub: ObservableObject {
     }
 
     func stopAll() { clients.values.forEach { $0.stop() } }
+
+    /// Reconnects one server (after signing in).
+    func reconnect(_ name: String) {
+        clients[name]?.stop()
+        clients[name] = nil
+        sync()
+    }
+
+    /// Servers that need the user to sign in.
+    var needingSignIn: [String] { clients.filter { $0.value.needsAuth }.map(\.key).sorted() }
 
     private static func sanitize(_ s: String) -> String {
         String(s.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" ? $0 : "_" })
