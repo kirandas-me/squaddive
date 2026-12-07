@@ -28,6 +28,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>FridayProjectDir</key><string>__PROJECT_DIR__</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Friday controls apps on your behalf when you ask it to.</string>
   <key>NSMicrophoneUsageDescription</key><string>Friday listens while you hold the push-to-talk key.</string>
@@ -39,6 +40,10 @@ PLIST
 if [[ -z "${FRIDAY_SIGN_ID:-}" ]] && security find-identity -p codesigning 2>/dev/null | grep -q '"Friday Local Dev"'; then
   FRIDAY_SIGN_ID="Friday Local Dev"
 fi
+# Let the app find the project's .env (API key) even when launched from Finder.
+PROJECT_DIR="$(cd "$ROOT/.." && pwd)"
+/usr/bin/sed -i '' "s|__PROJECT_DIR__|$PROJECT_DIR|" "$APP/Contents/Info.plist"
+
 SIGN_ID="${FRIDAY_SIGN_ID:--}"
 codesign --force --deep --sign "$SIGN_ID" --identifier com.agentos.shell "$APP" >/dev/null
 echo "Built $APP (signed: $SIGN_ID)"

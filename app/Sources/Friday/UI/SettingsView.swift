@@ -147,6 +147,9 @@ struct GeneralTab: View {
                         .textFieldStyle(.roundedBorder)
                     Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }.disabled(keyDraft.isEmpty)
                 }
+                Text(settings.keySource.isEmpty ? "Tip: put ANTHROPIC_API_KEY=… in a .env file in your project folder or ~/.friday/.env to skip Keychain prompts."
+                     : "Using the key from \(settings.keySource == "Keychain" ? "the Keychain" : (settings.keySource as NSString).abbreviatingWithTildeInPath).")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                 Picker("Default model", selection: $settings.model) { ForEach(Settings.models, id: \.id) { Text($0.label).tag($0.id) } }
                 HStack {
                     Text("Effort")

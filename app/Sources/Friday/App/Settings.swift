@@ -48,11 +48,50 @@ final class Settings: ObservableObject {
 
     private var cachedKey: String?
 
+    /// Where the API key came from (shown in Settings).
+    @Published private(set) var keySource = ""
+
+    /// .env files checked for ANTHROPIC_API_KEY / FRIDAY_ANTHROPIC_KEY, in order.
+    var envFiles: [URL] {
+        var out: [URL] = []
+        if let project = Bundle.main.object(forInfoDictionaryKey: "FridayProjectDir") as? String, !project.isEmpty {
+            out.append(URL(fileURLWithPath: project).appendingPathComponent(".env"))
+            out.append(URL(fileURLWithPath: project).appendingPathComponent("app/.env"))
+        }
+        out.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friday/.env"))
+        return out
+    }
+
+    /// Reads the key from the environment or a .env file — no Keychain prompt.
+    private func keyFromEnvironment() -> (String, String)? {
+        let env = ProcessInfo.processInfo.environment
+        for name in ["FRIDAY_ANTHROPIC_KEY", "ANTHROPIC_API_KEY"] {
+            if let v = env[name]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { return (v, "$\(name)") }
+        }
+        for f in envFiles {
+            guard let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
+            for line in text.components(separatedBy: .newlines) {
+                var l = line.trimmingCharacters(in: .whitespaces)
+                if l.hasPrefix("export ") { l = String(l.dropFirst(7)) }
+                guard let eq = l.firstIndex(of: "=") else { continue }
+                let name = l[..<eq].trimmingCharacters(in: .whitespaces)
+                guard name == "ANTHROPIC_API_KEY" || name == "FRIDAY_ANTHROPIC_KEY" else { continue }
+                let v = l[l.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+                if !v.isEmpty { return (v, f.path) }
+            }
+        }
+        return nil
+    }
+
     var apiKey: String? {
-        if let env = ProcessInfo.processInfo.environment["FRIDAY_ANTHROPIC_KEY"], !env.isEmpty { return env }
+        if let (k, src) = keyFromEnvironment() {
+            if keySource != src { DispatchQueue.main.async { self.keySource = src } }
+            return k
+        }
         if let cachedKey { return cachedKey }
         guard let key = readKeychain() else { return nil }
         cachedKey = key
+        DispatchQueue.main.async { self.keySource = "Keychain" }
         // An item created by another tool (e.g. `security add-generic-password`) makes macOS ask on every read.
         // Re-saving it from Friday makes Friday the owner, so later reads are silent (the signature is stable).
         if !d.bool(forKey: "keyOwnedByFriday") {
@@ -76,7 +115,7 @@ final class Settings: ObservableObject {
     }
 
     var hasAPIKey: Bool {
-        if cachedKey != nil { return true }
+        if cachedKey != nil || keyFromEnvironment() != nil { return true }
         // Check existence without reading the secret (no Keychain prompt).
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
