@@ -78,8 +78,7 @@ final class VoiceEngine: ObservableObject {
         preferBuiltInMicIfBluetooth()
 
         let input = engine.inputNode
-        let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { fail("No microphone found."); return }
+        guard let fmt = Self.tapFormat(input) else { fail("No microphone found — connect or select one in System Settings › Sound › Input."); return }
         sampleRate = fmt.sampleRate
         deviceName = Self.defaultInputName() ?? "Microphone"
         buffer.reset()
@@ -187,6 +186,28 @@ final class VoiceEngine: ObservableObject {
         var id = AudioDeviceID(0); var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         return AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id) == noErr && id != 0 ? id : nil
+    }
+
+    /// True when the default input device exists and actually has input channels. AVAudioEngine raises an
+    /// Objective-C exception (which crashes the app) if a tap is installed with no usable microphone.
+    static func hasUsableInput() -> Bool {
+        guard let id = defaultInputDevice() else { return false }
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else { return false }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, raw) == noErr else { return false }
+        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return list.reduce(0) { $0 + Int($1.mNumberChannels) } > 0
+    }
+
+    /// A tap format that matches the live hardware, or nil when there's no usable microphone.
+    static func tapFormat(_ input: AVAudioInputNode) -> AVAudioFormat? {
+        guard hasUsableInput() else { return nil }
+        let hw = input.inputFormat(forBus: 0), out = input.outputFormat(forBus: 0)
+        guard hw.sampleRate > 0, hw.channelCount > 0, out.sampleRate > 0, out.channelCount > 0 else { return nil }
+        return out.sampleRate == hw.sampleRate ? out : nil
     }
 
     static func defaultInputName() -> String? {

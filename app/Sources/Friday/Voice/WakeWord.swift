@@ -72,13 +72,14 @@ final class WakeWord: ObservableObject {
         WakeTap.shared.onUtterance = { samples, rate in
             Task { @MainActor in WakeWord.shared.enqueue(samples, rate: rate) }
         }
-        guard startEngine() else { return }
-        state = .listening
-        Self.log.info("wake: listening on \(VoiceEngine.defaultInputName() ?? "default input", privacy: .public)")
+        // The watchdog runs even when there's no mic yet, so listening starts by itself once one is connected.
         watchdog?.invalidate()
         watchdog = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
             Task { @MainActor in WakeWord.shared.checkHealth() }
         }
+        guard startEngine() else { return }
+        state = .listening
+        Self.log.info("wake: listening on \(VoiceEngine.defaultInputName() ?? "default input", privacy: .public)")
     }
 
     func stop() {
@@ -111,8 +112,12 @@ final class WakeWord: ObservableObject {
     @discardableResult
     private func startEngine() -> Bool {
         let input = engine.inputNode
-        let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { unavailable("No microphone found."); return false }
+        guard let fmt = VoiceEngine.tapFormat(input) else {
+            // No usable mic right now (unplugged, or the device is switching). Keep waiting: the watchdog and the
+            // device-change observer start listening again as soon as one appears.
+            unavailable("No microphone found — connect one or pick it in System Settings › Sound › Input.")
+            return false
+        }
         WakeTap.shared.configure(rate: fmt.sampleRate)
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 2048, format: fmt, block: WakeTap.tapBlock)
@@ -151,7 +156,7 @@ final class WakeWord: ObservableObject {
     private func checkHealth() {
         guard state != .off, !paused else { return }
         if case .unavailable = state {
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { state = .off; start() }
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, VoiceEngine.hasUsableInput() { state = .off; start() }
             return
         }
         statTicks += 1

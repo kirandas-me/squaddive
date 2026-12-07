@@ -410,11 +410,7 @@ struct ChatItemView: View {
             }
         case .assistant:
             VStack(alignment: .leading, spacing: 8) {
-                if !item.steps.isEmpty {
-                    ChainOfThoughtView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) },
-                                       seconds: item.seconds, costUSD: item.costUSD)
-                }
-                MarkdownText(text: item.text).foregroundStyle(item.failed ? Palette.red.opacity(0.9) : .primary)
+                TurnView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) }, text: item.text, failed: item.failed)
                 let paths = PathFinder.paths(in: item.text)
                 if !paths.isEmpty { AttachmentChips(paths: paths, label: "Open") }
                 if let g = item.undoGroup, UndoJournal.shared.canUndo(g) {
@@ -423,7 +419,7 @@ struct ChatItemView: View {
                 }
                 ForEach(item.offers ?? []) { OfferCard(offer: $0, session: session) }
                 if !item.text.isEmpty {
-                    MessageActions(text: item.text).opacity(hovering ? 1 : 0).padding(.leading, -6)
+                    MessageActions(text: item.text, seconds: item.seconds, costUSD: item.costUSD).opacity(hovering ? 1 : 0).padding(.leading, -4)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -472,16 +468,14 @@ struct LiveTurnView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                AgentAvatar(agent: session.agent, phase: session.phase, size: 20, colored: false)
-                ShimmerText(text: activity, font: .system(size: 12.5, weight: .medium))
-                Spacer()
-                Text(ChainOfThoughtView.duration(session.elapsed)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
-                Button("Stop") { session.cancel() }.buttonStyle(.bordered).controlSize(.small)
-            }
-            if !session.steps.isEmpty {
-                ChainOfThoughtView(steps: session.steps.suffix(40).map(TraceStep.init), live: true, currentActivity: "\(session.steps.count) step\(session.steps.count == 1 ? "" : "s") so far")
-                    .padding(.leading, 2)
+            TurnView(steps: session.steps.suffix(60).map(TraceStep.init), text: "", live: true)
+            // Nothing visibly running yet (waiting on the model): a shimmering status line, like the Claude app.
+            if session.approval == nil, session.liveText.isEmpty, !session.steps.contains(where: { $0.state == .running }) {
+                HStack(spacing: 6) {
+                    AgentAvatar(agent: session.agent, phase: session.phase, size: 16, colored: false).frame(width: 16)
+                    ShimmerText(text: activity, font: .system(size: 12.5))
+                    Text(MessageActions.duration(session.elapsed)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
+                }
             }
             if let a = session.approval {
                 VStack(alignment: .leading, spacing: 8) {

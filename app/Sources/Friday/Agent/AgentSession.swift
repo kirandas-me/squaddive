@@ -3,7 +3,7 @@ import SwiftUI
 
 struct Step: Identifiable, Equatable {
     enum State { case running, ok, failed, blocked }
-    enum Kind: String { case tool, thought, note }
+    enum Kind: String { case tool, thought, note, text }
     let id = UUID()
     var icon: String
     var title: String
@@ -465,7 +465,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 setPhase(.failed); return
             }
             setPhase(.thinking)
-            liveText = ""
+            flushText()
             var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots) + Tools.webTools(model: model)
             if goal != nil { defs.insert(contentsOf: Self.goalTools, at: 0) }
             let body: [String: Any] = [
@@ -494,6 +494,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         withAnimation(.easeOut(duration: 0.15)) { self.note = String(exec.thinking.suffix(220)) }
                     case .serverTool(let name):
                         self.closeThought(exec)
+                        self.flushText()
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }
                         self.addStep(icon: name == "web_fetch" ? "doc.richtext" : "magnifyingglass", title: name == "web_fetch" ? "Reading a web page" : "Searching the web", state: .ok)
@@ -501,6 +502,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         self.addStep(icon: "rectangle.compress.vertical", title: "Compacting older context", state: .ok)
                     case .toolStarted:
                         self.closeThought(exec)
+                        self.flushText()
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }
                     case .blockDone(let block, let invalid):
@@ -685,6 +687,15 @@ final class AgentSession: ObservableObject, Identifiable {
             steps[i].kind = .thought; steps[i].detail = exec.thinking
             exec.thought = i
         }
+    }
+
+    /// Text the model wrote before acting becomes its own step, so the chat shows it in order between tool calls.
+    private func flushText() {
+        let t = liveText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        let i = addStep(icon: "text.alignleft", title: String(t.prefix(80)), state: .ok)
+        steps[i].kind = .text; steps[i].detail = t
+        liveText = ""
     }
 
     private func closeThought(_ exec: ExecState) {

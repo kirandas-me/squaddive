@@ -1,13 +1,16 @@
 import SwiftUI
 import AppKit
 
-// Chat building blocks in the spirit of Vercel's AI Elements (Reasoning, Tool, Chain of Thought, Shimmer, Actions),
-// written natively in SwiftUI. Used by the chat transcript for both finished replies and the live run.
+// Chat building blocks in the spirit of Vercel's AI Elements (Reasoning, Tool, Shimmer, Actions), laid out like the
+// Claude app's chat: each agent turn reads top to bottom in the order it happened — "Thought for 4s", compact tool
+// rows you can expand, the agent's in-between messages, then the answer.
+
+private let reasoningTint = Color(red: 0.68, green: 0.58, blue: 1.0)
 
 /// One step of an agent turn, from either a live `Step` or a saved `ChatItem.StepRecord`.
 struct TraceStep: Identifiable, Equatable {
     enum State { case running, ok, failed, blocked }
-    enum Kind { case tool, thought, note }
+    enum Kind { case tool, thought, note, text }
     var id: String
     var kind: Kind
     var icon: String
@@ -21,143 +24,82 @@ struct TraceStep: Identifiable, Equatable {
 
     init(_ s: Step) {
         id = s.id.uuidString
-        kind = s.kind == .tool ? .tool : s.kind == .thought ? .thought : .note
+        switch s.kind { case .tool: kind = .tool; case .thought: kind = .thought; case .note: kind = .note; case .text: kind = .text }
         icon = s.icon; title = s.title; ms = s.ms; tool = s.tool; input = s.input; output = s.output; detail = s.detail
         switch s.state { case .running: state = .running; case .ok: state = .ok; case .failed: state = .failed; case .blocked: state = .blocked }
     }
 
     init(_ r: ChatItem.StepRecord, index: Int) {
         id = "r\(index)"
-        kind = r.kind == "tool" ? .tool : r.kind == "thought" ? .thought : (r.kind == nil && r.input == nil ? .tool : .note)
+        switch r.kind {
+        case "tool": kind = .tool
+        case "thought": kind = .thought
+        case "text": kind = .text
+        case "note": kind = .note
+        default: kind = .tool          // older transcripts: steps were (almost all) tool calls
+        }
         icon = r.icon; title = r.title; ms = r.ms; tool = r.tool; input = r.input; output = r.output; detail = r.detail
         state = r.blocked == true ? .blocked : r.ok ? .ok : .failed
     }
 }
 
-// MARK: - Chain of thought
+// MARK: - A whole agent turn
 
-/// The collapsible trace above a reply: reasoning blocks and tool calls on a timeline.
-struct ChainOfThoughtView: View {
+/// An agent's turn, inline and in order: thoughts, tool calls, in-between messages, then the answer.
+struct TurnView: View {
     let steps: [TraceStep]
+    let text: String
     var live = false
-    var seconds: Double = 0
-    var costUSD: Double = 0
-    var currentActivity: String = ""
-    @State private var open: Bool? = nil
+    var failed = false
+    @State private var showAll = false
 
-    private var isOpen: Bool { open ?? live }
-    private var toolCount: Int { steps.filter { $0.kind == .tool }.count }
-    private var failures: Int { steps.filter { $0.state == .failed }.count }
+    /// Finished turns with many steps fold the middle ones away.
+    private var rows: (head: [TraceStep], hidden: Int, tail: [TraceStep]) {
+        let visible = steps.filter { !($0.kind == .text && ($0.detail ?? "").isEmpty) }
+        guard !live, !showAll, visible.count > 12 else { return (visible, 0, []) }
+        return (Array(visible.prefix(3)), visible.count - 9, Array(visible.suffix(6)))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { open = !isOpen } } label: { header }
-                .buttonStyle(.plain)
-            if isOpen {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { i, s in
-                        TimelineRow(step: s, isLast: i == steps.count - 1, live: live)
+        let r = rows
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(r.head) { StepLine(step: $0, live: live) }
+            if r.hidden > 0 {
+                Button { withAnimation(.easeOut(duration: 0.2)) { showAll = true } } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "ellipsis").font(.system(size: 10, weight: .bold)).frame(width: 16)
+                        Text("Show \(r.hidden) more steps").font(.system(size: 12.5))
                     }
+                    .foregroundStyle(.secondary).padding(.vertical, 2).contentShape(Rectangle())
                 }
-                .padding(.top, 8)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .buttonStyle(.plain)
+                ForEach(r.tail) { StepLine(step: $0, live: live) }
+            }
+            if !text.isEmpty {
+                MarkdownView(text: text)
+                    .foregroundStyle(failed ? Palette.red.opacity(0.9) : .primary)
+                    .padding(.top, steps.isEmpty ? 0 : 4)
             }
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 7) {
-            if live {
-                ProgressView().controlSize(.mini).scaleEffect(0.8)
-                ShimmerText(text: currentActivity.isEmpty ? "Working…" : currentActivity, font: .system(size: 12, weight: .medium))
-            } else {
-                Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.cyan.opacity(0.85))
-                Text(summary).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-            }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(isOpen ? 90 : 0))
-            Spacer(minLength: 0)
-        }
-        .contentShape(Rectangle())
-    }
-
-    private var summary: String {
-        var parts: [String] = []
-        parts.append(seconds >= 1 ? "Worked for \(Self.duration(seconds))" : "Worked")
-        if toolCount > 0 { parts.append("\(toolCount) tool call\(toolCount == 1 ? "" : "s")") }
-        if failures > 0 { parts.append("\(failures) failed") }
-        if costUSD > 0 { parts.append(String(format: "$%.3f", costUSD)) }
-        return parts.joined(separator: " · ")
-    }
-
-    static func duration(_ s: Double) -> String {
-        s < 60 ? String(format: "%.0fs", s) : "\(Int(s) / 60)m \(Int(s) % 60)s"
     }
 }
 
-/// One row on the timeline: a status node, a connector line, and the step's content.
-private struct TimelineRow: View {
+/// One step, rendered by kind.
+private struct StepLine: View {
     let step: TraceStep
-    let isLast: Bool
     let live: Bool
-
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 0) {
-                StepNode(step: step)
-                if !isLast {
-                    Rectangle().fill(Color.white.opacity(0.09)).frame(width: 1).frame(maxHeight: .infinity)
-                        .padding(.vertical, 3)
-                }
+        switch step.kind {
+        case .text: MarkdownView(text: step.detail ?? step.title).padding(.vertical, 2)
+        case .thought: ReasoningView(step: step)
+        case .tool: ToolCallView(step: step)
+        case .note:
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: step.state == .blocked ? "hand.raised" : step.icon)
+                    .font(.system(size: 10.5)).frame(width: 16)
+                Text(step.title).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 20)
-            Group {
-                switch step.kind {
-                case .thought: ReasoningView(step: step)
-                case .tool: ToolCallView(step: step)
-                case .note:
-                    Text(step.title).font(.system(size: 12)).foregroundStyle(step.state == .blocked ? Palette.amber : .secondary)
-                        .fixedSize(horizontal: false, vertical: true).padding(.top, 2)
-                }
-            }
-            .padding(.bottom, isLast ? 0 : 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-private struct StepNode: View {
-    let step: TraceStep
-    var body: some View {
-        ZStack {
-            Circle().fill(fill).frame(width: 20, height: 20)
-            if step.state == .running {
-                ProgressView().controlSize(.mini).scaleEffect(0.62)
-            } else {
-                Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(tint)
-            }
-        }
-    }
-    private var symbol: String {
-        switch step.state {
-        case .failed: return "xmark"
-        case .blocked: return "hand.raised.fill"
-        default: return step.kind == .thought ? "brain" : step.icon
-        }
-    }
-    private var tint: Color {
-        switch step.state {
-        case .failed: return Palette.red
-        case .blocked: return Palette.amber
-        default: return step.kind == .thought ? Color(red: 0.68, green: 0.58, blue: 1.0) : .white.opacity(0.75)
-        }
-    }
-    private var fill: Color {
-        switch step.state {
-        case .failed: return Palette.red.opacity(0.16)
-        case .blocked: return Palette.amber.opacity(0.16)
-        default: return Color.white.opacity(0.07)
+            .foregroundStyle(step.state == .blocked ? Palette.amber : .secondary)
         }
     }
 }
@@ -177,24 +119,26 @@ struct ReasoningView: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(.easeOut(duration: 0.2)) { open = !isOpen } } label: {
                 HStack(spacing: 6) {
-                    if running { ShimmerText(text: "Thinking…", font: .system(size: 12, weight: .medium)) }
-                    else { Text(step.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary) }
+                    Image(systemName: "brain").font(.system(size: 10.5)).frame(width: 16)
+                        .foregroundStyle(running ? reasoningTint : .secondary)
+                    if running { ShimmerText(text: "Thinking…", font: .system(size: 12.5)) }
+                    else { Text(step.title).font(.system(size: 12.5)).foregroundStyle(.secondary) }
                     if !text.isEmpty {
-                        Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
                     }
+                    Spacer(minLength: 0)
                 }
-                .padding(.top, 2)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(text.isEmpty)
             if isOpen, !text.isEmpty {
-                let shown = running ? String(text.suffix(900)) : text
-                MarkdownView(text: shown, fontSize: 12)
+                MarkdownView(text: running ? String(text.suffix(900)) : text, fontSize: 12.5)
                     .foregroundStyle(.secondary)
-                    .padding(.leading, 10)
-                    .overlay(alignment: .leading) { Rectangle().fill(Color(red: 0.68, green: 0.58, blue: 1.0).opacity(0.35)).frame(width: 2) }
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) { Rectangle().fill(reasoningTint.opacity(0.35)).frame(width: 2) }
+                    .padding(.leading, 7)
                     .transition(.opacity)
             }
         }
@@ -203,63 +147,86 @@ struct ReasoningView: View {
 
 // MARK: - Tool call
 
-/// A tool call: name, status badge and duration; expands to its parameters and result.
+/// A compact tool row (icon, what it did, duration); expands to IN / OUT like the Claude app.
 struct ToolCallView: View {
     let step: TraceStep
     @State private var open = false
     @State private var hovering = false
 
     private var expandable: Bool { step.input != nil || step.output != nil }
+    private var running: Bool { step.state == .running }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { if expandable { withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) { open.toggle() } } } label: {
-                HStack(spacing: 8) {
-                    Text(step.title)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(step.state == .failed ? Palette.red.opacity(0.95) : .primary.opacity(0.88))
-                        .lineLimit(open ? nil : 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let tool = step.tool {
-                        Text(Self.toolLabel(tool))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(.tertiary)
-                            .lineLimit(1)
+        VStack(alignment: .leading, spacing: 6) {
+            Button { if expandable { withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) { open.toggle() } } } label: {
+                HStack(spacing: 6) {
+                    ZStack {
+                        if running { ProgressView().controlSize(.mini).scaleEffect(0.7) }
+                        else {
+                            Image(systemName: step.state == .failed ? "exclamationmark.triangle" : step.state == .blocked ? "hand.raised" : step.icon)
+                                .font(.system(size: 10.5))
+                        }
                     }
-                    StatusBadge(state: step.state)
-                    if let ms = step.ms, step.state != .running {
-                        Text(ms < 1000 ? "\(ms) ms" : String(format: "%.1fs", Double(ms) / 1000))
-                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
-                            .frame(minWidth: 38, alignment: .trailing)
+                    .frame(width: 16)
+                    .foregroundStyle(tint)
+                    if running { ShimmerText(text: step.title, font: .system(size: 12.5)) }
+                    else {
+                        Text(step.title).font(.system(size: 12.5)).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
                     }
-                    if expandable {
-                        Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.tertiary)
+                    if expandable, hovering || open {
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
+                    Spacer(minLength: 8)
+                    if let tool = step.tool, hovering || open {
+                        Text(Self.toolLabel(tool)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                    if let ms = step.ms, !running, ms >= 1000 || hovering {
+                        Text(ms < 1000 ? "\(ms) ms" : String(format: "%.1fs", Double(ms) / 1000))
+                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
+                    }
                 }
-                .padding(.horizontal, 10).padding(.vertical, 6)
+                .padding(.vertical, 2)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering = $0 }
             if open {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let input = step.input { section("Parameters", input) }
-                    if let output = step.output { section(step.state == .failed ? "Error" : "Result", output) }
+                VStack(alignment: .leading, spacing: 0) {
+                    if let input = step.input { io("IN", input) }
+                    if step.input != nil, step.output != nil { Divider().opacity(0.5) }
+                    if let output = step.output { io(step.state == .failed ? "ERR" : "OUT", output) }
                 }
-                .padding(.horizontal, 10).padding(.bottom, 10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.22)))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                .padding(.leading, 22)
                 .transition(.opacity)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(hovering || open ? 0.05 : 0.03)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(open ? 0.1 : 0.06), lineWidth: 1))
-        .onHover { hovering = $0 }
     }
 
-    @ViewBuilder private func section(_ label: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label.uppercased()).font(.system(size: 9.5, weight: .semibold)).tracking(0.6).foregroundStyle(.tertiary)
-            CodeBlockView(language: Self.looksJSON(text) ? "json" : "text", code: text, fontSize: 11)
-                .frame(maxHeight: 260)
+    private var tint: Color {
+        switch step.state {
+        case .failed: return Palette.red.opacity(0.95)
+        case .blocked: return Palette.amber
+        default: return .secondary
         }
+    }
+
+    @ViewBuilder private func io(_ label: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(label).font(.system(size: 9.5, weight: .semibold, design: .monospaced)).foregroundStyle(.tertiary)
+                .frame(width: 26, alignment: .leading).padding(.top, 1)
+            ScrollView([.vertical, .horizontal]) {
+                Text(Self.looksJSON(text) ? MD.highlighted(text, fence: "json", size: 11) : MD.highlighted(text, fence: "text", size: 11))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 220)
+            CopyButton(text: text)
+        }
+        .padding(10)
     }
 
     static func looksJSON(_ s: String) -> Bool {
@@ -275,53 +242,50 @@ struct ToolCallView: View {
     }
 }
 
-private struct StatusBadge: View {
-    let state: TraceStep.State
+private struct CopyButton: View {
+    let text: String
+    @State private var copied = false
     var body: some View {
-        let (label, color): (String, Color) = {
-            switch state {
-            case .running: return ("Running", Palette.cyan)
-            case .ok: return ("Done", Palette.mint)
-            case .failed: return ("Error", Palette.red)
-            case .blocked: return ("Blocked", Palette.amber)
-            }
-        }()
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 5, height: 5)
-                .opacity(state == .running ? 0.5 : 1)
-                .animation(state == .running ? .easeInOut(duration: 0.7).repeatForever() : .default, value: state)
-            Text(label).font(.system(size: 10, weight: .medium))
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10))
         }
-        .foregroundStyle(color.opacity(0.95))
-        .padding(.horizontal, 6).padding(.vertical, 2)
-        .background(Capsule().fill(color.opacity(0.12)))
+        .buttonStyle(.plain).foregroundStyle(copied ? Palette.mint : .secondary).help("Copy")
     }
 }
 
 // MARK: - Message actions
 
-/// Hover actions under a reply (Copy, Retry).
+/// Hover actions under a reply: Copy, plus how long it took and what it cost.
 struct MessageActions: View {
     let text: String
-    var onRetry: (() -> Void)? = nil
+    var seconds: Double = 0
+    var costUSD: Double = 0
     @State private var copied = false
 
     var body: some View {
-        HStack(spacing: 2) {
-            action(copied ? "checkmark" : "doc.on.doc", copied ? "Copied" : "Copy") {
+        HStack(spacing: 8) {
+            Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 copied = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 11)).frame(width: 22, height: 20).contentShape(Rectangle())
             }
-            if let onRetry { action("arrow.clockwise", "Retry", onRetry) }
+            .buttonStyle(.plain).foregroundStyle(copied ? Palette.mint : .secondary).help("Copy")
+            if seconds >= 1 || costUSD > 0 {
+                Text([seconds >= 1 ? Self.duration(seconds) : nil, costUSD > 0 ? String(format: "$%.3f", costUSD) : nil].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
+            }
         }
     }
 
-    private func action(_ symbol: String, _ help: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Image(systemName: symbol).font(.system(size: 11)).frame(width: 24, height: 22).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).foregroundStyle(.secondary).help(help)
+    static func duration(_ s: Double) -> String {
+        s < 60 ? String(format: "%.0fs", s) : "\(Int(s) / 60)m \(Int(s) % 60)s"
     }
 }
