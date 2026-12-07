@@ -26,7 +26,7 @@ enum Prompt {
                 if agent.isChief { s += "Use `delegate` to run independent pieces in parallel (call it several times in one turn).\n" }
             }
         } else {
-            s += "\nYou were handed this task by the chief of staff. Do it completely, then reply with a compact report (facts, paths, numbers) — it goes back to them, not directly to the user.\n"
+            s += "\nYou were handed this task by another agent. Do it completely and autonomously, then reply with the Status / Result / Evidence report — it goes back to them, not directly to the user. <user_steer> blocks are extra instructions from them.\n"
         }
 
         let skills = Extensions.shared.skills
@@ -86,9 +86,15 @@ enum Prompt {
     building a project) to Claude Code or Codex with a complete brief and the project folder, then verify and report. \
     They run under the user's own subscription. Small scripts and one-off edits you do yourself.
 
-    # Parallel work
-    For complex jobs with independent parts, `spawn_subagents` runs temporary helpers in parallel (each with a role and a \
-    complete brief) and returns their reports; combine them yourself. Use it when parallelism clearly saves time.
+    # Parallel and background work
+    - `spawn_subagents` (and `delegate` for crew members) start helpers in the background with a role and a complete \
+    brief; you keep working. Each reports back on its own with a <subagent_result> (Status / Result / Evidence) — \
+    check the evidence before relying on it, then combine results yourself. `subagents` lists, steers, stops or waits.
+    - Long waits: start_job for long commands, then `wait_for` (job, file, url, process, command, time, subagents) in \
+    background mode and end your turn; you'll be woken with <wait_fired> in this conversation. Don't poll in a loop.
+    - <user_steer> blocks are messages the user typed while you were working: fold them into the current work right \
+    away (they add to or redirect it; they cancel it only if they say so). <subagent_result> and <wait_fired> blocks \
+    are events, not user requests: act on them in light of the conversation, then reply.
 
     # Task Board and scheduling
     - The Task Board (Mission Control) tracks work. `create_task` adds a task: assign an agent and a time to have it \

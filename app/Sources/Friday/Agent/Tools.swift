@@ -7,6 +7,8 @@ final class ToolContext {
     var undoGroup: String?
     var agent: AgentProfile
     var isSubtask: Bool
+    /// The session these tools run for (to deliver background events back to it).
+    weak var session: AgentSession?
     init(agent: AgentProfile, isSubtask: Bool) { self.agent = agent; self.isSubtask = isSubtask }
 }
 
@@ -24,6 +26,7 @@ enum Tools {
         if computerToolsetMembers.contains(name) { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
+        case "spawn_subagents", "delegate", "subagents": return "agents"
         case "str_replace_based_edit_tool": return "files"
         case "run_applescript": return "applescript"
         case "ax_snapshot", "ax_act", "menu": return "ui"
@@ -116,18 +119,29 @@ enum Tools {
             let crew = Crew.shared.agents.filter { !$0.isChief }.map(\.name)
             if !crew.isEmpty {
                 defs.append(tool("delegate",
-                                 "Hand a self-contained task to a crew member, who works on it in parallel in their own session (visible to the user) and returns the result. Call several in one turn to run them concurrently. Give each a complete brief: they don't see this conversation.",
-                                 ["agent": ["type": "string", "enum": crew], "task": ["type": "string"]], required: ["agent", "task"]))
+                                 "Hand a self-contained task to a crew member, who works on it in the background in their own session (visible to the user) while you keep going; they report back with a <subagent_result>. wait=true blocks until they finish instead. Give a complete brief: they don't see this conversation.",
+                                 ["agent": ["type": "string", "enum": crew], "task": ["type": "string"], "wait": ["type": "boolean"]], required: ["agent", "task"]))
             }
         }
         if !ctx.isSubtask {
             defs.append(tool("spawn_subagents",
-                             "Spin up temporary sub-agents that work in parallel on independent pieces of a complex task (research several sources, process many files, compare options, try alternatives), then get all their reports back. Each needs a short role and a complete, self-contained brief — they don't see this conversation. Max 6. Sub-agents have the same hands and tools as you but can't spawn more agents.",
+                             "Spin up temporary sub-agents that work in the background, in parallel, on independent pieces of a task (research several sources, process many files, compare options, try alternatives). Returns their ids at once; you keep working, and each reports back with a <subagent_result> (Status/Result/Evidence). wait=true blocks until all finish instead. Each needs a short role and a complete, self-contained brief — they don't see this conversation. Max 8. They have your hands and tools but can't spawn more agents.",
                              ["tasks": ["type": "array", "items": ["type": "object", "properties": [
                                 "role": ["type": "string", "description": "e.g. 'pricing researcher'"],
-                                "brief": ["type": "string"]], "required": ["role", "brief"]]]],
+                                "brief": ["type": "string"],
+                                "model": ["type": "string", "description": "optional model override, e.g. claude-haiku-5-5 for cheap bulk work"]], "required": ["role", "brief"]]],
+                              "wait": ["type": "boolean"]],
                              required: ["tasks"]))
         }
+        defs += backgroundDefinitions(for: ctx)
+        defs += catalogDefinitions() + avatarDefinitions()
+        defs.append(tool("search_chats",
+                         "Search past conversations (yours and the crew's, every channel) by keywords. Returns matching chats with ids, dates and snippets. Use for 'what did we decide about…', 'that thing I asked last week', or to pick up earlier work; then read_chat for the full text.",
+                         ["query": ["type": "string"], "agent": ["type": "string", "description": "only this agent's chats"],
+                          "days": ["type": "integer", "description": "only chats updated in the last N days"]], required: ["query"]))
+        defs.append(tool("read_chat", "Read a past conversation's transcript by id (from search_chats).",
+                         ["id": ["type": "string"], "max_chars": ["type": "integer", "description": "default 20000; the newest part is kept"]], required: ["id"]))
+        defs.append(tool("usage", "Report Claude API spend: today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user on the Usage page).", [:]))
         defs += MCPHub.shared.toolDefinitions()
 
         // Fine-grained streaming of tool inputs: large inputs (file contents, scripts) arrive as they're generated.
@@ -282,48 +296,38 @@ enum Tools {
             if let s = Extensions.shared.loadSkill(n) { return Outcome(content: s, summary: "Loaded skill · \(n)") }
             return Outcome(content: "No skill named '\(n)'. Available: \(Extensions.shared.skills.map(\.name).joined(separator: ", "))", isError: true, summary: "Skill not found")
 
-        case "spawn_subagents":
-            let tasks = (input["tasks"] as? [[String: Any]] ?? []).prefix(6)
-            guard !tasks.isEmpty else { return Outcome(content: "No tasks given.", isError: true, summary: "No sub-agents") }
-            let parent = ctx.agent
-            var sessions: [(String, AgentSession, String)] = []
-            for (i, t) in tasks.enumerated() {
-                let role = t["role"] as? String ?? "helper"
-                var p = AgentProfile(id: "\(parent.id)-sub-\(UUID().uuidString.prefix(4).lowercased())", name: "\(parent.name) · \(role.capitalized)",
-                                     color: parent.color, icon: "person.fill", role: "Temporary sub-agent (\(role)) working for \(parent.name).",
-                                     model: parent.model, effort: parent.effort, trust: parent.trust, tools: parent.tools,
-                                     soul: "You are a temporary sub-agent (#\(i + 1)) spun up by \(parent.name) for one focused job: \(role). Do it thoroughly and fast, then report findings compactly with paths and numbers.")
-                p.parentID = parent.id
-                p.privateMemory = parent.privateMemory
-                let s = Crew.shared.subtaskSession(for: p)
-                sessions.append((role, s, t["brief"] as? String ?? ""))
-            }
-            let results = await withTaskGroup(of: (Int, String, Bool).self) { group -> [(Int, String, Bool)] in
-                for (i, entry) in sessions.enumerated() {
-                    let (_, s, brief) = entry
-                    group.addTask { @MainActor in
-                        let r = await s.runAndWait(brief, origin: "Sub-agent")
-                        return (i, r, s.phase == .done)
-                    }
-                }
-                var out: [(Int, String, Bool)] = []
-                for await r in group { out.append(r) }
-                return out.sorted { $0.0 < $1.0 }
-            }
-            let report = results.map { r in "## \(sessions[r.0].0)\(r.2 ? "" : " (did not finish)")\n\(r.1)" }.joined(separator: "\n\n")
-            let ok = results.filter(\.2).count
-            return Outcome(content: report, isError: ok == 0, summary: "\(ok)/\(results.count) sub-agents finished")
-
-        case "delegate":
-            guard let agent = Crew.shared.agent(named: input["agent"] as? String ?? "") else {
-                return Outcome(content: "Unknown agent.", isError: true, summary: "Delegate failed")
-            }
-            let task = input["task"] as? String ?? ""
-            let sub = Crew.shared.subtaskSession(for: agent)
-            let result = await sub.runAndWait(task)
-            return Outcome(content: "\(agent.name) reports: \(result)", isError: sub.phase == .failed, summary: "\(agent.name) finished · \(result.prefix(50))")
-
         default:
+            if name == "extensions" { return await runCatalog(input) }
+            if name == "search_chats" {
+                let store = ConversationStore.shared
+                let aid = (input["agent"] as? String).flatMap { Crew.shared.agent(named: $0)?.id }
+                let since = (input["days"] as? Int).map { Date().addingTimeInterval(-Double($0) * 86400) }
+                let hits = store.searchWithSnippets(input["query"] as? String ?? "", agentID: aid, since: since)
+                let text = hits.map { m, s in
+                    "• \(m.id) · \(m.title) · \(Crew.shared.agents.first { $0.id == m.agentID }?.name ?? m.agentID) · \(m.updated.formatted(date: .abbreviated, time: .shortened))\(m.origin.isEmpty ? "" : " · \(m.origin)")\n" + s.map { "    \($0)" }.joined(separator: "\n")
+                }.joined(separator: "\n")
+                return Outcome(content: text.isEmpty ? "No matching chats." : text, summary: "Searched chats · \(hits.count) found")
+            }
+            if name == "read_chat" {
+                let store = ConversationStore.shared
+                guard let m = store.find(input["id"] as? String ?? ""), let f = store.load(m.id, agentID: m.agentID) else {
+                    return Outcome(content: "No chat with that id.", isError: true, summary: "Chat not found")
+                }
+                let full = f.transcript.map { "[\($0.role == .user ? "user" : "agent")] \($0.text)" }.joined(separator: "\n\n")
+                let limit = input["max_chars"] as? Int ?? 20_000
+                return Outcome(content: "\(m.title) (\(m.created.formatted(date: .abbreviated, time: .shortened)))\n\n" + String(full.suffix(limit)),
+                               summary: "Read chat · \(m.title.prefix(50))")
+            }
+            if name == "usage" {
+                let s = Spend.shared
+                var lines = [String(format: "Today $%.2f%@ · month $%.2f%@ · projected $%.2f", s.today, s.dailyBudget > 0 ? String(format: " (daily budget $%.2f)", s.dailyBudget) : "",
+                                    s.thisMonth, s.monthlyBudget > 0 ? String(format: " (budget $%.2f)", s.monthlyBudget) : "", s.projectedMonth)]
+                for a in Crew.shared.agents { let c = s.month(agent: a.id).cost; if c > 0 || a.budgetUSD != nil { lines.append(String(format: "- %@: $%.2f", a.name, c) + (a.budgetUSD.map { String(format: " of $%.2f", $0) } ?? "")) } }
+                for (m, c) in s.monthByModel.sorted(by: { $0.value > $1.value }) { lines.append(String(format: "- %@: $%.2f", m, c)) }
+                return Outcome(content: lines.joined(separator: "\n"), summary: String(format: "Spend · $%.2f this month", s.thisMonth))
+            }
+            if name == "set_avatar" { return runSetAvatar(input, ctx: ctx) }
+            if let r = await runBackground(name, input, ctx: ctx) { return r }
             if let r = runAutomation(name, input, ctx: ctx) { return r }
             if let r = await runBrowser(name, input) { return r }
             if name.hasPrefix("mcp__") {

@@ -171,6 +171,11 @@ struct GeneralTab: View {
                 Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
                 Toggle("Web search and web fetch (Anthropic-hosted)", isOn: $settings.webSearch)
                 Toggle("Resume interrupted work after a restart", isOn: $settings.resumeInterrupted)
+                Toggle("When a model is overloaded or rate-limited, continue on the next one (Opus → Sonnet → Haiku)", isOn: $settings.autoFallback)
+                Picker("Keep long chats' prompt cache warm while you're away", selection: $settings.keepWarmMinutes) {
+                    Text("Off").tag(0); Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60)
+                }
+                .frame(maxWidth: 460)
             }
         }
         SettingsSection(title: "Voice") {
@@ -272,7 +277,7 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            FridayOrb(phase: .idle, size: 30, tint: agent.tint, colored: true)
+            AvatarMenu(agent: agent, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(agent.name).font(.system(size: 13.5, weight: .semibold, design: .rounded))
@@ -528,5 +533,47 @@ struct MemorySection: View {
                 Hint("Each agent keeps dated logs in its memory/ folder. Dreaming (nightly, or after lots of activity) consolidates them into the shared knowledge graph and a core memory every agent starts with. Lock an agent below to keep its memory private.")
             }
         }
+    }
+}
+
+
+/// Click an agent's face to pick an image/GIF, have the crew design one, or go back to the orb.
+struct AvatarMenu: View {
+    let agent: AgentProfile
+    var size: CGFloat = 34
+    @State private var generating = false
+    @State private var prompt = ""
+    @State private var error = ""
+
+    var body: some View {
+        Menu {
+            Button("Choose image or GIF…") { choose() }
+            Button("Design one with AI…") { generating = true }
+            if agent.avatar != nil { Divider(); Button("Use the orb") { Crew.shared.setAvatar(agent.id, from: nil) } }
+        } label: {
+            AgentAvatar(agent: agent, size: size)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .disabled(agent.id.hasPrefix("plugin-"))
+        .help("Change \(agent.name)'s avatar")
+        .popover(isPresented: $generating) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Design an avatar for \(agent.name)").font(.system(size: 13, weight: .semibold))
+                TextField("e.g. a calm robot owl in neon cyan, animated blink", text: $prompt, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(2...4).frame(width: 300)
+                Hint("\(Crew.shared.chief.name) makes the image (with any image tool you've connected, or by drawing it in code) and sets it.")
+                HStack { Spacer(); Button("Design") { Crew.shared.generateAvatar(for: agent, description: prompt); prompt = ""; generating = false }.buttonStyle(.borderedProminent) }
+            }
+            .padding(14)
+        }
+        .alert("Couldn't set avatar", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) { Button("OK") {} } message: { Text(error) }
+    }
+
+    private func choose() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.png, .jpeg, .gif, .heic, .webP, .tiff]
+        p.allowsMultipleSelection = false
+        p.message = "Pick an image or animated GIF for \(agent.name)"
+        if p.runModal() == .OK, let url = p.url { error = Crew.shared.setAvatar(agent.id, from: url.path) ?? "" }
     }
 }

@@ -36,6 +36,18 @@ final class Settings: ObservableObject {
     /// Resume agent runs and board tasks that a crash, quit or reboot interrupted.
     @Published var resumeInterrupted: Bool { didSet { d.set(resumeInterrupted, forKey: "resumeInterrupted") } }
     @Published var ttsVoice: String { didSet { d.set(ttsVoice, forKey: "ttsVoice") } }
+    /// On overload / rate limits, continue the turn on the next model down (Opus → Sonnet → Haiku).
+    @Published var autoFallback: Bool { didSet { d.set(autoFallback, forKey: "autoFallback") } }
+    /// Keep a long chat's prompt cache warm for this many minutes after the agent finishes (0 = off).
+    @Published var keepWarmMinutes: Int { didSet { d.set(keepWarmMinutes, forKey: "keepWarmMinutes") } }
+
+    /// Next model to try when one is overloaded or rate-limited.
+    static func fallback(after model: String) -> String? {
+        if model.contains("fable") || model.contains("mythos") { return "claude-opus-5-5" }
+        if model.contains("opus") { return "claude-sonnet-5-5" }
+        if model.contains("sonnet") { return "claude-haiku-5-5" }
+        return nil
+    }
 
     private init() {
         model = d.string(forKey: "model") ?? "claude-opus-5-5"
@@ -47,6 +59,8 @@ final class Settings: ObservableObject {
         webSearch = d.object(forKey: "webSearch") as? Bool ?? true
         resumeInterrupted = d.object(forKey: "resumeInterrupted") as? Bool ?? true
         ttsVoice = d.string(forKey: "ttsVoice") ?? "en_gb_Maeve"
+        autoFallback = d.object(forKey: "autoFallback") as? Bool ?? true
+        keepWarmMinutes = d.object(forKey: "keepWarmMinutes") as? Int ?? 15
     }
 
     // MARK: API key (macOS Keychain; never written to disk in plain text)

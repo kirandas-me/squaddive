@@ -143,7 +143,7 @@ struct AgentDropAvatar: View {
     @State private var targeted = false
 
     var body: some View {
-        FridayOrb(phase: busy ? .acting : .idle, size: 24, tint: agent.tint, colored: true)
+        AgentAvatar(agent: agent, phase: busy ? .acting : .idle, size: 24)
             .padding(3)
             .background(Circle().fill(agent.tint.opacity(selected || targeted ? 0.3 : 0)))
             .overlay(Circle().strokeBorder(agent.tint.opacity(selected || targeted ? 0.9 : 0), lineWidth: 1.2))

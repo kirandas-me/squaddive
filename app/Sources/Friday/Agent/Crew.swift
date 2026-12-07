@@ -21,8 +21,15 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     var parentID: String? = nil
     var soul: String = ""
     var memory: String = ""
+    /// Path to an image or GIF shown instead of the orb (nil = animated orb).
+    var avatar: String? = nil
+    /// Monthly spend cap in USD for this agent (nil = no cap of its own).
+    var budgetUSD: Double? = nil
+    /// Speaking voice (identifier for AVSpeech / neural voice) and tone instructions.
+    var voice: String? = nil
+    var tone: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory }
+    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone }
 
     init(id: String, name: String, aliases: [String] = [], color: String, icon: String, role: String,
          model: String? = nil, effort: String? = nil, trust: String? = nil, tools: [String]? = nil, isChief: Bool = false, soul: String = "") {
@@ -44,6 +51,10 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
         tools = try c.decodeIfPresent([String].self, forKey: .tools)
         isChief = try c.decodeIfPresent(Bool.self, forKey: .isChief) ?? false
         privateMemory = try c.decodeIfPresent(Bool.self, forKey: .privateMemory) ?? false
+        avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
+        budgetUSD = try c.decodeIfPresent(Double.self, forKey: .budgetUSD)
+        voice = try c.decodeIfPresent(String.self, forKey: .voice)
+        tone = try c.decodeIfPresent(String.self, forKey: .tone)
     }
 
     var tint: Color { Color(hex: color) ?? Palette.cyan }

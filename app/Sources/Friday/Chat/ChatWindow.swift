@@ -20,7 +20,7 @@ final class ChatWindowController: ObservableObject {
     /// Switches the main window to a section (opening the window if needed).
     func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) {
         if let t = settingsTab { settingsModel.tab = t == .crew ? .general : t }
-        withAnimation(.easeOut(duration: 0.15)) { route = (settingsTab == .crew) ? .agents : r }
+        withAnimation(.easeOut(duration: 0.15)) { route = settingsTab == .crew ? .agents : settingsTab == .extensions ? .extensions : r }
         if window?.isVisible != true { show() }
     }
 
@@ -72,9 +72,11 @@ final class ChatWindowController: ObservableObject {
 
     func send(asGoal: Bool = false) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !pendingAttachments.isEmpty, !session.isBusy else { return }
+        guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
         let files = pendingAttachments
         draft = ""; pendingAttachments = []
+        // While the agent works, a message steers the current run (after the current step).
+        if session.isBusy { session.steer(text.isEmpty ? "See the attached files." : text, attachments: files); return }
         session.run(text.isEmpty ? "Take a look at the attached file\(files.count == 1 ? "" : "s")." : text,
                     asGoal: asGoal, attachments: files, keepThread: true)
     }
@@ -112,6 +114,8 @@ struct ChatRootView: View {
                 case .tasks: TaskBoardView()
                 case .memory: MemoryPage()
                 case .agents: AgentsPage()
+                case .extensions: ExtensionsPage()
+                case .usage: UsagePage()
                 case .settings: SettingsPage(model: controller.settingsModel)
                 }
             }
@@ -158,6 +162,8 @@ struct ChatSidebar: View {
                 SidebarNavItem(route: .tasks, badge: TaskBoard.shared.openCount, controller: controller)
                 SidebarNavItem(route: .memory, controller: controller)
                 SidebarNavItem(route: .agents, controller: controller)
+                SidebarNavItem(route: .extensions, controller: controller)
+                SidebarNavItem(route: .usage, controller: controller)
             }
             .padding(.horizontal, 8).padding(.bottom, 10)
 
@@ -180,7 +186,7 @@ struct ChatSidebar: View {
                             let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
                             Button { controller.agentID = a.id; controller.go(.chat) } label: {
                                 HStack(spacing: 8) {
-                                    Circle().fill(a.tint).frame(width: 8, height: 8)
+                                    if a.avatar != nil { AgentAvatar(agent: a, size: 18) } else { Circle().fill(a.tint).frame(width: 8, height: 8) }
                                     Text(a.name).font(.system(size: 13, weight: .medium))
                                     Spacer()
                                     if busy { ProgressView().controlSize(.mini) }
@@ -319,7 +325,7 @@ struct ConversationView: View {
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            FridayOrb(phase: .idle, size: 40, tint: session.agent.tint, colored: true)
+            AgentAvatar(agent: session.agent, size: 40)
             Text("Chat with \(session.agent.name)").font(.system(size: 17, weight: .semibold))
             Text(session.agent.role).font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440)
         }
@@ -436,7 +442,7 @@ struct LiveTurnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                FridayOrb(phase: session.phase, size: 20)
+                AgentAvatar(agent: session.agent, phase: session.phase, size: 20, colored: false)
                 ShimmerText(text: session.phase == .awaitingApproval ? "Needs your OK" : (session.steps.last(where: { $0.state == .running })?.title ?? (session.note.isEmpty ? "Thinking…" : session.note)),
                             font: .system(size: 12.5, weight: .medium))
                 Spacer()
@@ -498,11 +504,17 @@ struct Composer: View {
                 Button { pickFiles() } label: { Image(systemName: "paperclip") }.buttonStyle(.borderless).help("Attach files")
                 Button { goal.toggle() } label: { Label("Goal", systemImage: "target").labelStyle(.titleAndIcon).font(.system(size: 11.5)) }
                     .buttonStyle(.borderless).foregroundStyle(goal ? Palette.accent : .secondary)
+                ModelEffortMenu(session: session)
                     .help("Goal mode: keep working until it's verifiably done")
                 Spacer()
                 Button { voice.toggle() } label: { Image(systemName: voice.state == .listening ? "waveform" : "mic") }
                     .buttonStyle(.borderless).foregroundStyle(voice.state == .listening ? Palette.accent : .secondary).help("Talk (or hold Right ⌥)")
                 if session.isBusy {
+                    if !controller.draft.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button { controller.send() } label: { Image(systemName: "arrow.turn.down.right") }
+                            .buttonStyle(.bordered).controlSize(.small).help("Steer the current run (⌘↩)")
+                            .keyboardShortcut(.return, modifiers: .command)
+                    }
                     Button { session.cancel() } label: { Image(systemName: "stop.fill") }.buttonStyle(.borderedProminent).controlSize(.small)
                 } else {
                     Button { controller.send(asGoal: goal); goal = false } label: { Image(systemName: "arrow.up") }
@@ -525,5 +537,45 @@ struct Composer: View {
         p.allowsMultipleSelection = true
         p.canChooseDirectories = true
         if p.runModal() == .OK { controller.attach(p.urls) }
+    }
+}
+
+
+/// Per-chat model and effort, like the model picker in Claude and Codex. Applies to this conversation only.
+struct ModelEffortMenu: View {
+    @ObservedObject var session: AgentSession
+    static let efforts = ["low", "medium", "high", "xhigh", "max"]
+
+    var body: some View {
+        Menu {
+            Section("Model for this chat") {
+                Button { session.modelOverride = nil } label: { check(session.modelOverride == nil, "Default (\(SidebarFooter.modelName(session.agent.model ?? Settings.shared.model)))") }
+                ForEach(Settings.models, id: \.id) { m in
+                    Button { session.modelOverride = m.id } label: { check(session.modelOverride == m.id, m.label) }
+                }
+            }
+            Section("Effort") {
+                Button { session.effortOverride = nil } label: { check(session.effortOverride == nil, "Default (\(session.agent.effort ?? Settings.shared.effort))") }
+                ForEach(Self.efforts, id: \.self) { e in
+                    Button { session.effortOverride = e } label: { check(session.effortOverride == e, e.capitalized) }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(SidebarFooter.modelName(session.effectiveModel))
+                if let e = session.effortOverride { Text("· \(e)").foregroundStyle(.tertiary) }
+                if !session.lastModel.isEmpty, session.lastModel != session.effectiveModel {
+                    Image(systemName: "arrow.triangle.branch").help("The last turn fell back to \(SidebarFooter.modelName(session.lastModel))")
+                }
+            }
+            .font(.system(size: 11.5))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
+        .foregroundStyle(session.modelOverride != nil || session.effortOverride != nil ? Palette.accent : .secondary)
+        .help("Model and effort for this chat")
+    }
+
+    @ViewBuilder private func check(_ on: Bool, _ title: String) -> some View {
+        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 }

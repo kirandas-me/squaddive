@@ -451,7 +451,7 @@ struct DockOrb: View {
         let phase = session?.phase ?? .idle
         let busy = session?.isBusy ?? false
         ZStack {
-            FridayOrb(phase: busy ? phase : .idle, size: 40, tint: agent.tint, colored: true)
+            AgentAvatar(agent: agent, phase: busy ? phase : .idle, size: 40)
             Image(systemName: agent.icon)
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.white)
@@ -511,7 +511,7 @@ struct GhostOrb: View {
         ZStack {
             Circle().fill(RadialGradient(colors: [agent.tint.opacity(0.55), .clear], center: .center, startRadius: 0, endRadius: 52))
                 .frame(width: 110, height: 110).blur(radius: 6)
-            FridayOrb(phase: .acting, size: 56, tint: agent.tint, colored: true)
+            AgentAvatar(agent: agent, phase: .acting, size: 56)
             Text(agent.name)
                 .font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)

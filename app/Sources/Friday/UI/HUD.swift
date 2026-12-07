@@ -182,7 +182,7 @@ struct SessionPill: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            FridayOrb(phase: session.phase, size: 24)
+            AgentAvatar(agent: session.agent, phase: session.phase, size: 24, colored: false)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     AgentMark(agent: session.agent)

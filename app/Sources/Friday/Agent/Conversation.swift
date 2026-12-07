@@ -45,7 +45,10 @@ final class ConversationStore: ObservableObject {
     private var enc: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
     private var dec: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 
+    private var loaded = false
+
     func reloadIndex() {
+        loaded = true
         var out: [String: [Meta]] = [:]
         for a in Crew.shared.agents {
             let files = (try? FileManager.default.contentsOfDirectory(at: dir(a.id), includingPropertiesForKeys: nil)) ?? []
@@ -92,6 +95,37 @@ final class ConversationStore: ObservableObject {
         let d = dir(agentID)
         for name in ["\(id).json", "\(id).messages.json"] { try? FileManager.default.trashItem(at: d.appendingPathComponent(name), resultingItemURL: nil) }
         index[agentID]?.removeAll { $0.id == id }
+    }
+
+    /// Finds a conversation by id in any agent's history.
+    func find(_ id: String) -> Meta? { if !loaded { reloadIndex() }; return index.values.flatMap { $0 }.first { $0.id == id } }
+
+    /// Search hits with short snippets around each match, newest first (for agents' `search_chats`).
+    func searchWithSnippets(_ q: String, agentID: String? = nil, since: Date? = nil, limit: Int = 12) -> [(Meta, [String])] {
+        let terms = q.lowercased().split(separator: " ").map(String.init).filter { $0.count > 1 }
+        guard !terms.isEmpty else { return [] }
+        if !loaded { reloadIndex() }
+        var out: [(Meta, [String], Int)] = []
+        for (aid, metas) in index where agentID == nil || aid == agentID {
+            for m in metas where since == nil || m.updated >= since! {
+                guard let f = load(m.id, agentID: aid) else { continue }
+                var snippets: [String] = []
+                var score = terms.filter { m.title.lowercased().contains($0) }.count * 3
+                for item in f.transcript {
+                    let t = item.text, lower = t.lowercased()
+                    let hits = terms.filter { lower.contains($0) }
+                    guard !hits.isEmpty else { continue }
+                    score += hits.count
+                    if snippets.count < 3, let r = lower.range(of: hits[0]) {
+                        let start = t.index(r.lowerBound, offsetBy: -min(90, t.distance(from: t.startIndex, to: r.lowerBound)))
+                        let end = t.index(r.upperBound, offsetBy: min(160, t.distance(from: r.upperBound, to: t.endIndex)))
+                        snippets.append("\(item.role == .user ? "user" : "agent"): …\(t[start..<end].replacingOccurrences(of: "\n", with: " "))…")
+                    }
+                }
+                if score > 0 { out.append((m, snippets, score)) }
+            }
+        }
+        return out.sorted { $0.2 != $1.2 ? $0.2 > $1.2 : $0.0.updated > $1.0.updated }.prefix(limit).map { ($0.0, $0.1) }
     }
 
     /// Full-text search across every agent's saved conversations.

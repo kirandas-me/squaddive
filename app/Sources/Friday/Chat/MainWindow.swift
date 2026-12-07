@@ -4,7 +4,7 @@ import SwiftUI
 /// Sections of the single main window. Chat (with history) is home; everything else is one click or ⌘-number away,
 /// the way Claude and Codex keep chats central and open settings, tasks and memory in the same window.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", settings = "Settings"
+    case chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", extensions = "Extensions", usage = "Usage", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -12,6 +12,8 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .tasks: return "rectangle.3.group"
         case .memory: return "brain"
         case .agents: return "person.3"
+        case .extensions: return "puzzlepiece.extension"
+        case .usage: return "chart.bar.xaxis"
         case .settings: return "gearshape"
         }
     }
@@ -21,6 +23,8 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .tasks: return "2"
         case .memory: return "3"
         case .agents: return "4"
+        case .extensions: return "5"
+        case .usage: return "6"
         case .settings: return ","
         }
     }
@@ -60,6 +64,7 @@ struct SidebarFooter: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var settings = Settings.shared
     @ObservedObject var crew = Crew.shared
+    @ObservedObject var spend = Spend.shared
 
     var body: some View {
         HStack(spacing: 8) {
@@ -70,6 +75,11 @@ struct SidebarFooter: View {
                     .font(.system(size: 10.5)).foregroundStyle(.secondary)
             }
             Spacer()
+            Button { controller.go(.usage) } label: {
+                Text(String(format: "$%.2f", spend.today)).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? Palette.red : .secondary)
+            }
+            .buttonStyle(.borderless).help("Spent today — open Usage")
             Button { controller.go(.settings) } label: { Image(systemName: "gearshape") }
                 .buttonStyle(.borderless).help("Settings (⌘,)")
         }
@@ -117,7 +127,7 @@ struct PageScaffold<Content: View, Actions: View>: View {
 
 struct SettingsPage: View {
     @ObservedObject var model: SettingsModel
-    static let tabs: [SettingsTab] = [.general, .extensions, .automations, .permissions]
+    static let tabs: [SettingsTab] = [.general, .automations, .permissions]
 
     var body: some View {
         PageScaffold(title: "Settings", actions: {

@@ -259,6 +259,7 @@ final class MemoryStore: ObservableObject {
         ]
         do {
             let resp = try await AnthropicClient().stream(body, apiKey: key) { _ in }
+            Spend.shared.record(resp, model: Settings.shared.model, agentID: "dreaming", kind: "dream")
             let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
             guard let data = text.data(using: .utf8), let out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 return "Dream output wasn't valid JSON."

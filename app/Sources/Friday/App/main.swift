@@ -57,6 +57,28 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--catalog-probe") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            Extensions.shared.reload()
+            let c = Catalog.shared
+            let t0 = Date()
+            await c.refreshPlugins(); print("plugins: \(c.plugins.count) in \(String(format: "%.1f", Date().timeIntervalSince(t0)))s; kinds: \(Dictionary(grouping: c.plugins, by: { $0.source["kind"] ?? "" }).mapValues(\.count))")
+            await c.searchMCP("notion"); print("mcp 'notion': \(c.mcpResults.count) → " + c.mcpResults.prefix(4).map { "\($0.name) [\($0.config.command ?? $0.config.url ?? "")] inputs=\($0.inputs.map(\.key)) oauth=\($0.needsOAuth)" }.joined(separator: " | "))
+            let t1 = Date()
+            await c.refreshSkills(); print("skills: \(c.remoteSkills.count) in \(String(format: "%.1f", Date().timeIntervalSince(t1)))s: " + c.remoteSkills.prefix(8).map(\.name).joined(separator: ", "))
+            var flagged = 0
+            for s in c.remoteSkills { let w = Catalog.vet(s.dir); if !w.isEmpty { flagged += 1; if flagged <= 4 { print("  vet \(s.name): \(w.prefix(3))") } } }
+            print("skills with warnings: \(flagged)/\(c.remoteSkills.count)")
+            if let p = c.plugins.first(where: { $0.source["kind"] == "path" && $0.name == "agent-sdk-dev" }) {
+                let tmpName = p.name
+                let (err, w) = await c.install(p); print("install plugin \(tmpName): err=\(err ?? "none") warnings=\(w.count) skills now=\(Extensions.shared.skills.filter { $0.source == "plugin:\(tmpName)" }.map(\.name))")
+                if let inst = Extensions.shared.plugins.first(where: { $0.name == tmpName }) { Extensions.shared.uninstallPlugin(inst); print("uninstalled") }
+            }
+            exit(0)
+        }
+        app.run()
+    }
     if args.contains("--compaction-probe") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

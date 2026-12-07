@@ -134,8 +134,10 @@ enum CommandRouter {
     private static func run(_ agent: AgentProfile, _ text: String, viaVoice: Bool, context: String?, asGoal: Bool, attachments: [String] = []) {
         let crew = Crew.shared
         var s = crew.session(for: agent)
-        // If that agent is already busy, spin up a parallel session for it rather than dropping the command.
+        // A message to a busy agent steers its current run (after the current step); "new:" or a goal starts a parallel session.
+        if s.isBusy, !asGoal, !text.lowercased().hasPrefix("new:") { s.steer(text, attachments: attachments); return }
         if s.isBusy { s = crew.subtaskSession(for: agent) }
+        let text = text.lowercased().hasPrefix("new:") ? String(text.dropFirst(4)).trimmingCharacters(in: .whitespaces) : text
         s.run(text, context: context, viaVoice: viaVoice, asGoal: asGoal, attachments: attachments)
     }
 

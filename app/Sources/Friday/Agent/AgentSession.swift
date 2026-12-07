@@ -49,6 +49,11 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var hudVisible = false
     @Published var undoGroupID: String?
     @Published var canUndo = false
+    /// Per-chat model and effort (nil = the agent's / app default). Saved per conversation.
+    @Published var modelOverride: String? { didSet { saveOverrides() } }
+    @Published var effortOverride: String? { didSet { saveOverrides() } }
+    /// The model the last turn actually ran on (differs from the chosen one after a fallback).
+    @Published var lastModel = ""
 
     // Conversation (persisted under the agent; see ConversationStore)
     @Published var conversationID = "c-" + UUID().uuidString.prefix(8).lowercased()
@@ -78,11 +83,66 @@ final class AgentSession: ObservableObject, Identifiable {
     private var hideWork: DispatchWorkItem?
     private let client = AnthropicClient()
     private var startedAt = Date()
+    /// The last request, re-sent with max_tokens 0 to keep its prompt cache warm while the user is away.
+    private var lastBody: [String: Any]?
+    private var lastContextTokens = 0
+    private var keepWarm: Task<Void, Never>?
+    private var loadingOverrides = false
 
     init(agent: AgentProfile, isSubtask: Bool = false) {
         self.agent = agent
         self.isSubtask = isSubtask
         self.tools = ToolContext(agent: agent, isSubtask: isSubtask)
+        self.tools.session = self
+    }
+
+    // MARK: Inbox (steering + background events)
+
+    /// Text that arrived while the agent was working: user steers and background events
+    /// (finished helpers, fired waiters). Delivered after the current tool batch.
+    private var inbox: [String] = []
+    /// Events for another conversation of this agent, or that arrived while busy elsewhere; run once idle.
+    private var pendingWakes: [(conversationID: String, text: String, display: String)] = []
+
+    /// A message typed while the agent is busy steers the current run (after the current step) instead of waiting.
+    func steer(_ text: String, attachments: [String] = []) {
+        guard isBusy else { run(text, attachments: attachments, keepThread: true); return }
+        transcript.append(ChatItem(role: .user, text: text, attachments: attachments))
+        var t = "<user_steer>\n\(text)\n</user_steer>"
+        if !attachments.isEmpty { t += "\nAttached files:\n" + attachments.map { "- \($0)" }.joined(separator: "\n") }
+        inbox.append(t)
+        addStep(icon: "arrow.turn.down.right", title: "Steer · \(text.prefix(60))", state: .ok)
+    }
+
+    /// A background event (a helper finished, a waiter fired). Joins the current run if it is working on that
+    /// conversation; otherwise wakes the agent in the conversation the event belongs to.
+    func deliver(_ text: String, display: String, conversationID cid: String) {
+        if isBusy {
+            if cid == conversationID { inbox.append(text); addStep(icon: "bell", title: display, state: .ok) }
+            else { pendingWakes.append((cid, text, display)) }
+            return
+        }
+        wake(cid, text: text, display: display)
+    }
+
+    private func wake(_ cid: String, text: String, display: String) {
+        if cid != conversationID { open(cid) }
+        run(text, origin: origin.isEmpty ? "Wake" : origin, keepThread: true, display: "⏰ " + display)
+    }
+
+    private func drainInbox() -> [[String: Any]] {
+        defer { inbox.removeAll() }
+        return inbox.map { ["type": "text", "text": $0] }
+    }
+
+    private func flushPendingWakes() {
+        guard !isBusy, !pendingWakes.isEmpty else { return }
+        let w = pendingWakes.removeFirst()
+        // Merge further events for the same conversation into this wake.
+        let same = pendingWakes.filter { $0.conversationID == w.conversationID }
+        pendingWakes.removeAll { $0.conversationID == w.conversationID }
+        let text = ([w.text] + same.map(\.text)).joined(separator: "\n\n")
+        wake(w.conversationID, text: text, display: same.isEmpty ? w.display : "\(same.count + 1) events")
     }
 
     var isBusy: Bool { phase == .thinking || phase == .acting || phase == .awaitingApproval }
@@ -92,25 +152,27 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// Runs a command. `context` is extra situational info (e.g. what an orb was dropped on).
     func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "",
-             attachments: [String] = [], keepThread: Bool = false, resuming: RunLedger.Entry? = nil) {
+             attachments: [String] = [], keepThread: Bool = false, resuming: RunLedger.Entry? = nil, display: String? = nil) {
         guard !isBusy else { return }
         // Quick commands continue the thread for 5 minutes; the chat window always keeps it.
         if resuming == nil, asGoal || (!keepThread && Date().timeIntervalSince(lastActivity) > 300) { startNewConversation() }
         resumingRun = resuming
         self.attachments = attachments
         if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: resuming?.command ?? command) }
-        transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : command, attachments: attachments))
+        transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : (display ?? command), attachments: attachments))
         recordTurn = true
         self.viaVoice = viaVoice
         self.origin = origin
         lastCommand = resuming?.command ?? command
         steps.removeAll(); finalText = ""; note = ""; liveText = ""
+        inbox.removeAll()
         if let objective = resuming?.goalObjective {
             goal = Goal(objective: objective, file: Self.goalFile(for: objective))
         } else {
             goal = asGoal && resuming == nil ? Goal(objective: command, file: Self.goalFile(for: command)) : nil
         }
         startedAt = Date()
+        keepWarm?.cancel()
         tools.agent = agent
         let gid = "u-" + UUID().uuidString.prefix(8).lowercased()
         undoGroupID = gid; canUndo = false
@@ -163,6 +225,27 @@ final class AgentSession: ObservableObject, Identifiable {
     func startNewConversation() {
         conversationID = "c-" + UUID().uuidString.prefix(8).lowercased()
         title = ""; transcript = []; messages = []; costUSD = 0; created = Date(); lastActivity = .distantPast
+        keepWarm?.cancel(); lastBody = nil
+        loadOverrides()
+    }
+
+    var effectiveModel: String { modelOverride ?? agent.model ?? Settings.shared.model }
+
+    private func saveOverrides() {
+        guard !loadingOverrides else { return }
+        var all = UserDefaults.standard.dictionary(forKey: "chatOverrides") as? [String: [String: String]] ?? [:]
+        var o: [String: String] = [:]
+        if let m = modelOverride { o["model"] = m }
+        if let e = effortOverride { o["effort"] = e }
+        all[conversationID] = o.isEmpty ? nil : o
+        UserDefaults.standard.set(all, forKey: "chatOverrides")
+    }
+
+    private func loadOverrides() {
+        loadingOverrides = true
+        let o = (UserDefaults.standard.dictionary(forKey: "chatOverrides") as? [String: [String: String]])?[conversationID]
+        modelOverride = o?["model"]; effortOverride = o?["effort"]
+        loadingOverrides = false
     }
 
     /// Opens a saved conversation so the next message continues it.
@@ -171,6 +254,8 @@ final class AgentSession: ObservableObject, Identifiable {
         conversationID = c.meta.id; title = c.meta.title; transcript = c.transcript; messages = c.messages
         created = c.meta.created; steps = []; finalText = ""; note = ""; liveText = ""; costUSD = 0
         lastActivity = Date()
+        keepWarm?.cancel(); lastBody = nil
+        loadOverrides()
     }
 
     /// Saves the raw history after every model turn and tool batch, so a crash loses at most one step.
@@ -230,6 +315,7 @@ final class AgentSession: ObservableObject, Identifiable {
             completions.forEach { $0.resume(returning: finalText) }
             completions.removeAll()
             scheduleHide()
+            if !pendingWakes.isEmpty { DispatchQueue.main.async { [weak self] in self?.flushPendingWakes() } }
         } else {
             hideWork?.cancel()
         }
@@ -309,13 +395,17 @@ final class AgentSession: ObservableObject, Identifiable {
         if !isSubtask { WorldState.shared.reactivateUserApp() }
 
         let system = pinned?.system ?? Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
-        let model = agent.model ?? settings.model
-        let effort = agent.effort ?? (goal != nil ? "medium" : settings.effort)
+        var model = effectiveModel
+        let effort = effortOverride ?? agent.effort ?? (goal != nil ? "medium" : settings.effort)
         var nudges = 0
         repeats = [:]
 
         for _ in 0..<maxSteps {
             if Task.isCancelled { return }
+            if let stop = Spend.shared.blocked(agentID: agent.id) {
+                finalText = stop + " Raise it in Usage to continue — say \"continue\" afterwards."
+                setPhase(.failed); return
+            }
             setPhase(.thinking)
             liveText = ""
             var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots) + Tools.webTools(model: model)
@@ -372,6 +462,13 @@ final class AgentSession: ObservableObject, Identifiable {
                 }
             } catch {
                 if Task.isCancelled { return }
+                // Overloaded or rate-limited even after retries: continue this turn on the next model down.
+                if let e = error as? AnthropicClient.APIError, e.retryable, settings.autoFallback, exec.results.isEmpty,
+                   let next = Settings.fallback(after: model) {
+                    addStep(icon: "arrow.triangle.branch", title: "\(SidebarFooter.modelName(model)) is busy — continuing on \(SidebarFooter.modelName(next))", state: .ok)
+                    model = next
+                    continue
+                }
                 finalText = "Couldn't reach Claude — \(error.localizedDescription)"
                 setPhase(.failed); return
             }
@@ -384,6 +481,11 @@ final class AgentSession: ObservableObject, Identifiable {
 
             lastActivity = Date()
             tallyCost(resp, model: model)
+            lastModel = model
+            lastBody = body
+            if let u = resp["usage"] as? [String: Any] {
+                lastContextTokens = (u["input_tokens"] as? Int ?? 0) + (u["cache_read_input_tokens"] as? Int ?? 0) + (u["cache_creation_input_tokens"] as? Int ?? 0)
+            }
             let content = resp["content"] as? [[String: Any]] ?? []
             messages.append(["role": "assistant", "content": content])
             checkpoint()
@@ -395,6 +497,8 @@ final class AgentSession: ObservableObject, Identifiable {
 
             if toolUses.isEmpty {
                 if stop == "pause_turn" { continue }
+                // Something arrived while the model was answering (a steer, a finished helper): keep going.
+                if !inbox.isEmpty { appendUser(drainInbox()); continue }
                 let reply = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 // Goal mode: an agent that stops talking before proving the goal is done gets nudged to keep going.
                 if var g = goal, g.outcome == nil, nudges < 8, Date().timeIntervalSince(g.started) < g.maxMinutes * 60 {
@@ -421,6 +525,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 return r
             }
             messages.append(["role": "user", "content": results])
+            if !inbox.isEmpty { appendUser(drainInbox()) }
             checkpoint()
             if Task.isCancelled { return }
 
@@ -438,6 +543,36 @@ final class AgentSession: ObservableObject, Identifiable {
     private func finishTurn() {
         if viaVoice, Settings.shared.speakReplies, !isSubtask { Speaker.shared.say(finalText) }
         if goal != nil { writeGoalFile() }
+        scheduleKeepWarm()
+    }
+
+    /// While the user is away, re-send the last request with max_tokens 0 just before the 5-minute cache expires,
+    /// so their next message reads the long context from cache (≈0.05× input price) instead of re-writing it (1.25×).
+    /// Only for big contexts, only for a limited idle window, and never for one-off sub-tasks.
+    private func scheduleKeepWarm() {
+        keepWarm?.cancel()
+        let minutes = Settings.shared.keepWarmMinutes
+        let minTokens = Int(ProcessInfo.processInfo.environment["FRIDAY_KEEPWARM_MIN"] ?? "") ?? 30_000
+        guard !isSubtask, minutes > 0, lastContextTokens > minTokens, var body = lastBody, let key = Settings.shared.apiKey else { return }
+        // Re-send the last request as it was (it ends on a user turn; ending on the reply would be a prefill).
+        // Its cached prefix is a prefix of the next real request, so that request reads it.
+        body["max_tokens"] = 0
+        let cid = conversationID, model = body["model"] as? String ?? effectiveModel
+        let interval = Double(ProcessInfo.processInfo.environment["FRIDAY_KEEPWARM_SECONDS"] ?? "") ?? 270
+        let pings = max(1, minutes * 60 / 270)
+        keepWarm = Task { @MainActor [weak self] in
+            for _ in 0..<pings {
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1e9))
+                guard let self, !Task.isCancelled, !self.isBusy, self.conversationID == cid,
+                      Spend.shared.blocked(agentID: self.agent.id) == nil else { return }
+                let resp: [String: Any]
+                do { resp = try await self.client.send(body, apiKey: key) } catch {
+                    self.trace("keep-warm failed: \(error.localizedDescription)", nil); return
+                }
+                Spend.shared.record(resp, model: model, agentID: self.agent.parentID ?? self.agent.id, kind: "keep-warm")
+                self.trace("keep-warm", resp["usage"] as? [String: Any])
+            }
+        }
     }
 
     /// Consecutive user turns are merged so the transcript always alternates.
@@ -494,6 +629,12 @@ final class AgentSession: ObservableObject, Identifiable {
             var g = goal ?? Goal(objective: lastCommand)
             let text = (input["progress"] as? String) ?? (input["summary"] as? String) ?? ""
             if !text.isEmpty { g.progress.append(text) }
+            let running = SubagentHub.shared.children(of: self).filter { $0.status == "running" }
+            if name == "complete_goal", (input["status"] as? String) != "blocked", !running.isEmpty {
+                result["is_error"] = true
+                result["content"] = "\(running.count) helper(s) are still running: \(running.map { "\($0.id) \($0.name)" }.joined(separator: ", ")). Wait for them (subagents action wait) or stop them before completing the goal."
+                return result
+            }
             if name == "complete_goal", (input["status"] as? String) != "blocked", g.judgeRejections < 2 {
                 // An independent judge checks the claim against the work actually done before the goal can close.
                 let stepIndex = addStep(icon: "checkmark.seal", title: "Verifying the goal is really done…", state: .running)
@@ -592,7 +733,7 @@ final class AgentSession: ObservableObject, Identifiable {
             "messages": [["role": "user", "content": prompt]],
         ]
         guard let resp = try? await AnthropicClient().stream(body, apiKey: key, onEvent: { _ in }) else { return nil }
-        tallyCost(resp, model: "claude-haiku-5-5")
+        tallyCost(resp, model: "claude-haiku-5-5", kind: "goal-judge")
         let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
         guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               out["verdict"] as? String == "continue" else { return nil }
@@ -639,19 +780,8 @@ final class AgentSession: ObservableObject, Identifiable {
         withAnimation(.easeOut(duration: 0.2)) { steps[i].title = title; steps[i].state = state; steps[i].ms = ms }
     }
 
-    private func tallyCost(_ resp: [String: Any], model: String) {
-        guard let u = resp["usage"] as? [String: Any] else { return }
-        let inTok = Double(u["input_tokens"] as? Int ?? 0)
-        let outTok = Double(u["output_tokens"] as? Int ?? 0)
-        let cacheW = Double(u["cache_creation_input_tokens"] as? Int ?? 0)
-        let cacheR = Double(u["cache_read_input_tokens"] as? Int ?? 0)
-        let (pin, pout, pcr): (Double, Double, Double) = switch model {
-        case let m where m.contains("haiku"): (0.10, 0.50, 0.01)
-        case let m where m.contains("sonnet"): (2, 10, 0.10)
-        case let m where m.contains("fable"): (8, 40, 0.20)
-        default: (4, 20, 0.20)
-        }
-        costUSD += (inTok * pin + cacheW * pin * 1.25 + cacheR * pcr + outTok * pout) / 1_000_000
+    private func tallyCost(_ resp: [String: Any], model: String, kind: String = "chat") {
+        costUSD += Spend.shared.record(resp, model: model, agentID: agent.parentID ?? agent.id, kind: kind)
     }
 
     private func trace(_ what: String, _ usage: [String: Any]?) {

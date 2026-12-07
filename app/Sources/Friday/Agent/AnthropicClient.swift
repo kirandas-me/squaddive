@@ -79,6 +79,10 @@ final class AnthropicClient: @unchecked Sendable {
     /// Returns the complete message (content, stop_reason, usage) once the stream ends.
     func stream(_ body: [String: Any], apiKey: String, onEvent: @escaping @MainActor (Event) -> Void) async throws -> [String: Any] {
         var attempt = 0
+        // Test hook: FRIDAY_TEST_OVERLOAD=<model> makes that model answer 529 (exercises the fallback chain).
+        if let m = ProcessInfo.processInfo.environment["FRIDAY_TEST_OVERLOAD"], m == body["model"] as? String {
+            throw APIError(status: 529, message: "overloaded_error: Overloaded (test)")
+        }
         while true {
             attempt += 1
             let req = try request(body, apiKey: apiKey, stream: true)
@@ -194,6 +198,18 @@ final class AnthropicClient: @unchecked Sendable {
                 throw error
             }
         }
+    }
+
+    /// One non-streaming request (used for max_tokens: 0 cache keep-alives). No retries.
+    func send(_ body: [String: Any], apiKey: String) async throws -> [String: Any] {
+        let req = try request(body, apiKey: apiKey, stream: false)
+        let (data, resp) = try await session.data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            throw APIError(status: status, message: ((json["error"] as? [String: Any])?["message"] as? String) ?? "HTTP \(status)")
+        }
+        return json
     }
 
     private func backoff(_ attempt: Int, _ retryAfter: Double?) async throws {
