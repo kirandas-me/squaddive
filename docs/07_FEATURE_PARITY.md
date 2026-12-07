@@ -40,7 +40,7 @@ Status as of 2026-12-06 (after the research-learnings pass; see the end of this 
 | Goal mode (work until verified done) | partial | ✓ | ✅ | `/goal`; criteria → plan → verify → complete/blocked; an independent Haiku verifier must agree before a goal closes |
 | Plan mode (approve a plan before acting) | ✓ | — | ❌ | |
 | Undo / checkpoints | ✓ (Code checkpoints) | — | ✅ | File-level undo per run (editor, rm/mv/cp/mkdir, redirects). AppleScript-driven changes not covered |
-| Context compaction for very long sessions | ✓ | ✓ | ✅ | Server-side `compact_20260112`; system prompt pinned per conversation so the cache survives; huge tool outputs archived to `~/.friday/tool-output` |
+| Context compaction for very long sessions | ✓ | ✓ | ✅ | Server-side `compact_20260112`; system prompt pinned per conversation so the cache survives; huge tool outputs archived to `~/.friday/tool-output`. Verified: a ~170K-token conversation compacted to a 705-character summary; the next turn cost 469 input tokens and still recalled a fact from the start |
 | Loop guard | ✓ | ✓ | ✅ | Identical call + identical result: note at 3, refused at 6 |
 | Use a Claude / ChatGPT subscription | ✓ | ✓ | ✅ | `coding_agent` runs the official `claude` / `codex` CLIs under the user's own login (no token handling) |
 | Image generation | ✓ (partial) | via skills | ❌ | |
