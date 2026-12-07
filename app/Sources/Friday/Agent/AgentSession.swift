@@ -281,6 +281,8 @@ final class AgentSession: ObservableObject, Identifiable {
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }
                         self.addStep(icon: name == "web_fetch" ? "doc.richtext" : "magnifyingglass", title: name == "web_fetch" ? "Reading a web page" : "Searching the web", state: .ok)
+                    case .compacting:
+                        self.addStep(icon: "rectangle.compress.vertical", title: "Compacting older context", state: .ok)
                     case .toolStarted:
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }

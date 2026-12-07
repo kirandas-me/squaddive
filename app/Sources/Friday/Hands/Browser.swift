@@ -118,8 +118,8 @@ enum Browser {
     }
 
     /// Readable text plus a numbered list of visible interactive elements (tagged with data-friday-id for `act`).
-    static func read(_ t: Target, maxChars: Int) -> (String, Bool) {
-        let code = """
+    static func readScript(maxChars: Int) -> String {
+        return """
         var vis=function(e){var r=e.getBoundingClientRect();var s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
         document.querySelectorAll('[data-friday-id]').forEach(function(e){e.removeAttribute('data-friday-id');});
         var sel='a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true],summary';
@@ -136,17 +136,23 @@ enum Browser {
         var text=(main.innerText||'').replace(/\\n{3,}/g,'\\n\\n').slice(0,\(maxChars));
         return 'TITLE: '+document.title+'\\nURL: '+location.href+'\\n\\n--- TEXT ---\\n'+text+'\\n\\n--- ELEMENTS ---\\n'+lines.join('\\n');
         """
-        let r = js(t, code)
-        if r.1 {
-            lastLabels = [:]
-            for line in r.0.components(separatedBy: "\n") where line.hasPrefix("[") {
-                if let close = line.firstIndex(of: "]"), let id = Int(line[line.index(after: line.startIndex)..<close]) { lastLabels[id] = String(line[close...].prefix(100)) }
-            }
-        }
+    }
+
+    static func read(_ t: Target, maxChars: Int) -> (String, Bool) {
+        let r = js(t, readScript(maxChars: maxChars))
+        if r.1 { recordLabels(r.0) }
         return r
     }
 
-    static func act(_ t: Target, id: Int, action: String, value: String?) -> (String, Bool) {
+    /// Remembers element labels from a read, for the policy gate and activity feed.
+    static func recordLabels(_ out: String) {
+        lastLabels = [:]
+        for line in out.components(separatedBy: "\n") where line.hasPrefix("[") {
+            if let close = line.firstIndex(of: "]"), let id = Int(line[line.index(after: line.startIndex)..<close]) { lastLabels[id] = String(line[close...].prefix(100)) }
+        }
+    }
+
+    static func actScript(id: Int, action: String, value: String?) -> String? {
         let v = (value ?? "").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'").replacingOccurrences(of: "\n", with: "\\n")
         let body: String
         switch action {
@@ -165,34 +171,47 @@ enum Browser {
         case "press_enter": body = "e.focus(); ['keydown','keypress','keyup'].forEach(function(t){e.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));}); if(e.form&&e.form.requestSubmit){e.form.requestSubmit();} return 'pressed enter';"
         case "submit": body = "var f=e.form||e.closest('form'); if(!f) return 'JS error: not in a form'; f.requestSubmit?f.requestSubmit():f.submit(); return 'submitted';"
         case "scroll_to": body = "e.scrollIntoView({block:'center'}); return 'scrolled';"
-        default: return ("Error: unknown action \(action)", false)
+        default: return nil
         }
-        return js(t, "var e=document.querySelector('[data-friday-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(body)")
+        return "var e=document.querySelector('[data-friday-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(body)"
+    }
+
+    static func act(_ t: Target, id: Int, action: String, value: String?) -> (String, Bool) {
+        guard let code = actScript(id: id, action: action, value: value) else { return ("Error: unknown action \(action)", false) }
+        return js(t, code)
     }
 }
 
 extension Tools {
     static func browserDefinitions() -> [[String: Any]] {
-        [
-            tool("browser_tabs", "List, switch to, open or close tabs in the user's browser (their real profile and logins).",
-                 ["action": ["type": "string", "enum": ["list", "activate", "open", "close"]], "index": ["type": "integer"],
-                  "url": ["type": "string"], "browser": ["type": "string", "description": "Chrome, Arc, Brave, Edge or Safari; default: the one in use"]],
-                 required: ["action"]),
+        let which: [String: Any] = ["type": "string", "description": "\"agent\" = Friday's own background Chrome (separate profile, never disturbs the user; default for research and automation). Or the user's browser: Chrome, Arc, Brave, Edge, Safari (their real logins and tabs)."]
+        return [
+            tool("browser_tabs", "List, switch to, open or close tabs. With browser=agent also: show (make the agent browser visible so the user can sign in; logins persist) and hide (back to headless).",
+                 ["action": ["type": "string", "enum": ["list", "activate", "open", "close", "show", "hide"]], "index": ["type": "integer"],
+                  "url": ["type": "string"], "browser": which], required: ["action"]),
             tool("browser_navigate", "Load a URL in the active tab (or a new tab) and wait for it to finish loading.",
-                 ["url": ["type": "string"], "new_tab": ["type": "boolean"], "browser": ["type": "string"]], required: ["url"]),
+                 ["url": ["type": "string"], "new_tab": ["type": "boolean"], "browser": which], required: ["url"]),
             tool("browser_read", "Read the active tab: title, URL, readable text and a numbered list of visible links, buttons, inputs and selects. Use the numbers with browser_act.",
-                 ["max_chars": ["type": "integer", "description": "text budget, default 12000"], "browser": ["type": "string"]]),
-            tool("browser_act", "Act on an element number from the latest browser_read: click, fill (text), select (option text), check, uncheck, focus, press_enter, submit, scroll_to.",
-                 ["id": ["type": "integer"], "action": ["type": "string", "enum": ["click", "fill", "select", "check", "uncheck", "focus", "press_enter", "submit", "scroll_to"]],
-                  "value": ["type": "string"], "browser": ["type": "string"]], required: ["id", "action"]),
-            tool("browser_js", "Run JavaScript in the active tab and return its result (use `return`). Ideal for extracting structured data (tables, lists, JSON) at once.",
-                 ["code": ["type": "string"], "browser": ["type": "string"]], required: ["code"]),
+                 ["max_chars": ["type": "integer", "description": "text budget, default 12000"], "browser": which]),
+            tool("browser_act", "Act on an element number from the latest browser_read: click, fill (set value), type (real keystrokes, agent browser), select (option text), check, uncheck, focus, press_enter, submit, scroll_to.",
+                 ["id": ["type": "integer"], "action": ["type": "string", "enum": ["click", "fill", "type", "select", "check", "uncheck", "focus", "press_enter", "submit", "scroll_to"]],
+                  "value": ["type": "string"], "browser": which], required: ["id", "action"]),
+            tool("browser_js", "Run JavaScript in the active tab and return its result (use `return`; await works in the agent browser). Ideal for extracting structured data (tables, lists, JSON) at once.",
+                 ["code": ["type": "string"], "browser": which], required: ["code"]),
+            tool("browser_screenshot", "Screenshot the agent browser's active tab (viewport or full page) to see layout, charts or images.",
+                 ["full_page": ["type": "boolean"]]),
+            tool("browser_pdf", "Save the agent browser's active tab as a PDF (default ~/Downloads/<title>.pdf) and show it in the canvas.",
+                 ["path": ["type": "string"]]),
         ]
     }
 
     @MainActor
     static func runBrowser(_ name: String, _ input: [String: Any]) async -> Outcome? {
         guard name.hasPrefix("browser_") else { return nil }
+        let hint = (input["browser"] as? String ?? "").lowercased()
+        if ["browser_screenshot", "browser_pdf"].contains(name) || ["agent", "friday", "own", "background", "headless"].contains(hint) {
+            return await runAgentBrowser(name, input)
+        }
         guard let t = Browser.target(input["browser"] as? String) else {
             return Outcome(content: "No supported browser is running (Chrome, Arc, Brave, Edge or Safari). Open one with `open`.", isError: true, summary: "No browser")
         }
@@ -220,6 +239,42 @@ extension Tools {
             return Outcome(content: out.count > 30_000 ? String(out.prefix(30_000)) + "…(truncated)" : out, isError: !ok, summary: "JS in \(t.name)")
         default:
             return nil
+        }
+    }
+
+    @MainActor
+    static func runAgentBrowser(_ name: String, _ input: [String: Any]) async -> Outcome {
+        let b = AgentBrowser.shared
+        switch name {
+        case "browser_tabs":
+            let action = input["action"] as? String ?? "list"
+            let (out, ok) = await b.tabs(action: action, index: input["index"] as? Int, url: input["url"] as? String)
+            return Outcome(content: out, isError: !ok, summary: "Agent browser tabs · \(action)")
+        case "browser_navigate":
+            let url = input["url"] as? String ?? ""
+            let (out, ok) = input["new_tab"] as? Bool == true ? await b.tabs(action: "open", index: nil, url: url) : await b.navigate(url)
+            return Outcome(content: out, isError: !ok, summary: "Agent browser → \(url.prefix(60))")
+        case "browser_read":
+            let (out, ok) = await b.read(maxChars: min(input["max_chars"] as? Int ?? 12_000, 60_000))
+            let title = out.components(separatedBy: "\n").first?.replacingOccurrences(of: "TITLE: ", with: "") ?? ""
+            return Outcome(content: out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.lastLabels.count) elements")
+        case "browser_act":
+            let id = input["id"] as? Int ?? -1
+            let (out, ok) = await b.act(id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
+            return Outcome(content: out, isError: !ok, summary: "\(input["action"] as? String ?? "") \(Browser.lastLabels[id]?.prefix(40) ?? "[\(id)]")")
+        case "browser_js":
+            let (out, ok) = await b.js(input["code"] as? String ?? "")
+            return Outcome(content: out.count > 30_000 ? String(out.prefix(30_000)) + "…(truncated)" : out, isError: !ok, summary: "JS in agent browser")
+        case "browser_screenshot":
+            let (data, err) = await b.screenshot(fullPage: input["full_page"] as? Bool == true)
+            guard let data else { return Outcome(content: "Screenshot failed: \(err)", isError: true, summary: "Screenshot failed") }
+            return Outcome(content: [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data]]], summary: "Agent browser screenshot")
+        case "browser_pdf":
+            let (out, ok) = await b.pdf(to: input["path"] as? String)
+            if ok { _ = CanvasModel.shared.open(out) }
+            return Outcome(content: ok ? "Saved PDF: \(out)" : out, isError: !ok, summary: ok ? "Saved \((out as NSString).lastPathComponent)" : "PDF failed")
+        default:
+            return Outcome(content: "Unknown browser tool", isError: true, summary: "?")
         }
     }
 }

@@ -40,6 +40,28 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--agent-browser-probe") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            let b = AgentBrowser.shared
+            var t0 = Date()
+            print("navigate:", await b.navigate("https://example.com"), String(format: "%.0f ms", Date().timeIntervalSince(t0) * 1000))
+            t0 = Date()
+            let (page, ok) = await b.read(maxChars: 400)
+            print("read ok=\(ok) \(String(format: "%.0f ms", Date().timeIntervalSince(t0) * 1000)):\n" + page.prefix(700))
+            print("js:", await b.js("return await Promise.resolve(document.links.length + ' links')"))
+            let (shot, err) = await b.screenshot(fullPage: false)
+            print("screenshot:", shot.map { "\($0.count) b64 chars" } ?? err)
+            print("pdf:", await b.pdf(to: NSTemporaryDirectory() + "friday-probe.pdf"))
+            print("act click [1]:", await b.act(id: 1, action: "click", value: nil))
+            await b.waitForLoad()
+            print("after click:", await b.js("return location.href"))
+            print(await b.tabs(action: "list", index: nil, url: nil).0)
+            await b.shutdown()
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
     if args.contains("--dream") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

@@ -65,10 +65,13 @@ enum Prompt {
     charts (inline SVG/JS, no external CDNs needed), Markdown reports, SVG diagrams. Prefer an artifact over a long reply.
 
     # Browser
-    For web work in the user's own browser (their logins and tabs) use browser_tabs / browser_navigate / browser_read / \
-    browser_act / browser_js. Read first, then act on element numbers; re-read after the page changes. Use browser_js to \
-    extract tables or lists in one call. If JavaScript from Apple Events is off, tell the user how to enable it and fall \
-    back to ax_snapshot on the browser.
+    Two browsers. browser="agent" is your own background Chrome (separate profile, headless, never disturbs the user): \
+    use it by default for research, scraping, form-filling and automation; it also has browser_screenshot and \
+    browser_pdf, and real click/type input. If a site needs the user's login, use browser_tabs action "show" so they \
+    can sign in there once (it remembers), or use the user's own browser (omit `browser`) when the task is about tabs \
+    they have open. Read first, then act on element numbers; re-read after the page changes. Use browser_js to extract \
+    tables or lists in one call. If JavaScript from Apple Events is off in the user's browser, tell them how to enable \
+    it and fall back to the agent browser or ax_snapshot.
 
     # Parallel work
     For complex jobs with independent parts, `spawn_subagents` runs temporary helpers in parallel (each with a role and a \

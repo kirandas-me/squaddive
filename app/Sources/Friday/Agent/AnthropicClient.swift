@@ -14,6 +14,8 @@ final class AnthropicClient: @unchecked Sendable {
         case thinkingDelta(String)
         case toolStarted(id: String, name: String)
         case serverTool(name: String)
+        /// The server began summarizing older context (compaction).
+        case compacting
         /// A content block finished streaming. For tool_use blocks, `input` is parsed; `invalidJSON` flags a bad input.
         case blockDone(block: [String: Any], invalidJSON: Bool)
     }
@@ -28,6 +30,7 @@ final class AnthropicClient: @unchecked Sendable {
     /// Optional features turned off for the rest of the process if the API rejects them.
     private(set) var useFallbacks = true
     private(set) var useProgressUpdates = true
+    private(set) var useCompaction = true
 
     private func request(_ body: [String: Any], apiKey: String, stream: Bool) throws -> URLRequest {
         var b = body
@@ -42,6 +45,13 @@ final class AnthropicClient: @unchecked Sendable {
             betas.append("thinking-display-updates-2026-08-18")
         } else {
             b["thinking"] = ["type": "adaptive"]
+        }
+        // Server-side compaction: once the context nears the trigger, the API summarizes older turns into a
+        // `compaction` block. We echo the full content back; the API drops everything before that block.
+        let structured = (b["output_config"] as? [String: Any])?["format"] != nil
+        if useCompaction, !structured, b["context_management"] == nil {
+            b["context_management"] = ["edits": [["type": "compact_20260112"]]]
+            betas.append("compact-2026-01-12")
         }
         if stream { b["stream"] = true }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
@@ -59,6 +69,7 @@ final class AnthropicClient: @unchecked Sendable {
         let m = message.lowercased()
         if useFallbacks, m.contains("fallback") { useFallbacks = false; return true }
         if useProgressUpdates, m.contains("display") || m.contains("thinking-display") { useProgressUpdates = false; return true }
+        if useCompaction, m.contains("context_management") || m.contains("compact") { useCompaction = false; return true }
         return false
     }
 
@@ -115,6 +126,7 @@ final class AnthropicClient: @unchecked Sendable {
                             }
                         }
                         if block["type"] as? String == "text", block["text"] == nil { block["text"] = "" }
+                        if block["type"] as? String == "compaction" { await onEvent(.compacting) }
                         blocks[i] = block
                     case "content_block_delta":
                         let i = ev["index"] as? Int ?? 0
@@ -137,7 +149,11 @@ final class AnthropicClient: @unchecked Sendable {
                             if let c = delta["citation"] { cites.append(c) }
                             block["citations"] = cites
                         default:
-                            break
+                            // Unknown delta kinds (e.g. compaction): append string fields, set the rest,
+                            // so the block can be echoed back verbatim.
+                            for (k, v) in delta where k != "type" {
+                                if let t = v as? String { block[k] = (block[k] as? String ?? "") + t } else { block[k] = v }
+                            }
                         }
                         blocks[i] = block
                     case "content_block_stop":

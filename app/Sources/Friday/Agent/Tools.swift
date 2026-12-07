@@ -27,7 +27,7 @@ enum Tools {
         case "str_replace_based_edit_tool": return "files"
         case "run_applescript": return "applescript"
         case "ax_snapshot", "ax_act", "menu": return "ui"
-        case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js": return "browser"
+        case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js", "browser_screenshot", "browser_pdf": return "browser"
         default: return name
         }
     }
