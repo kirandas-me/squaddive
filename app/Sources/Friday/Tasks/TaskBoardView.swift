@@ -89,7 +89,7 @@ struct TaskBoardView: View {
             }
         }
         .padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 16)
-        .frame(minWidth: 880, minHeight: 520)
+        .frame(minWidth: 560, minHeight: 420)
         .preferredColorScheme(.dark)
     }
 
@@ -104,7 +104,7 @@ struct TaskBoardView: View {
         HStack(spacing: 14) {
             Image(systemName: "rectangle.3.group").font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.8))
             VStack(alignment: .leading, spacing: 1) {
-                Text("Mission Control").font(.system(size: 20, weight: .semibold, design: .rounded))
+                Text("Tasks").font(.system(size: 20, weight: .semibold, design: .rounded))
                 Text("\(board.openCount) open · \(board.live.count) running · \(board.column(.scheduled).count) scheduled")
                     .font(.system(size: 11.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
             }
@@ -131,7 +131,6 @@ struct TaskBoardView: View {
                     .background(Capsule().fill(Palette.accent.opacity(0.22)))
             }
             .buttonStyle(.plain)
-            .keyboardShortcut("n", modifiers: .command)
         }
     }
 }

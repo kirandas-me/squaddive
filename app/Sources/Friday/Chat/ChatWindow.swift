@@ -10,7 +10,19 @@ final class ChatWindowController: ObservableObject {
     @Published var canvasVisible = false
     @Published var draft = ""
     @Published var pendingAttachments: [String] = []
+    @Published var route: MainRoute = .chat
+    @Published var sidebarVisible = true
+    let settingsModel = SettingsModel()
     private var window: NSWindow?
+    var isVisible: Bool { window?.isVisible ?? false }
+    var windowNumber: Int? { window?.windowNumber }
+
+    /// Switches the main window to a section (opening the window if needed).
+    func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) {
+        if let t = settingsTab { settingsModel.tab = t == .crew ? .general : t }
+        withAnimation(.easeOut(duration: 0.15)) { route = (settingsTab == .crew) ? .agents : r }
+        if window?.isVisible != true { show() }
+    }
 
     var frame: NSRect? { window?.frame }
     var isKey: Bool { window?.isKeyWindow ?? false }
@@ -46,9 +58,12 @@ final class ChatWindowController: ObservableObject {
                 w.setFrame(NSRect(x: vf.midX - s.width / 2, y: vf.midY - s.height / 2, width: s.width, height: s.height), display: false)
             }
             w.setFrameAutosaveName("FridayChatWindow")
+            w.delegate = MainMenu.shared
+            MainMenu.shared.controller = self
             window = w
             ConversationStore.shared.reloadIndex()
         }
+        MainMenu.shared.activate()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -75,16 +90,41 @@ struct ChatRootView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ChatSidebar(controller: controller)
-                .frame(width: 250)
-            Divider()
-            ConversationView(controller: controller, session: controller.session)
-                .frame(minWidth: 420, maxWidth: .infinity)
-            if controller.canvasVisible {
+            if controller.sidebarVisible {
+                ChatSidebar(controller: controller)
+                    .frame(width: 250)
+                    .transition(.move(edge: .leading))
                 Divider()
-                CanvasView { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
-                    .frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            Group {
+                switch controller.route {
+                case .chat:
+                    HStack(spacing: 0) {
+                        ConversationView(controller: controller, session: controller.session)
+                            .frame(minWidth: 420, maxWidth: .infinity)
+                        if controller.canvasVisible {
+                            Divider()
+                            CanvasView { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
+                                .frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                case .tasks: TaskBoardView()
+                case .memory: MemoryPage()
+                case .agents: AgentsPage()
+                case .settings: SettingsPage(model: controller.settingsModel)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                // With the sidebar hidden, keep a way back next to the window buttons.
+                if !controller.sidebarVisible {
+                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller.sidebarVisible = true } } label: {
+                        Image(systemName: "sidebar.left")
+                    }
+                    .buttonStyle(.borderless).help("Show sidebar (⌃⌘S)")
+                    .padding(.leading, 84).padding(.top, 14)
+                }
             }
         }
         .background(Color(white: 0.11))
@@ -102,13 +142,24 @@ struct ChatSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(Brand.appName).font(.system(size: 15, weight: .semibold))
+            HStack(spacing: 10) {
                 Spacer()
-                Button { controller.newChat() } label: { Image(systemName: "square.and.pencil") }
-                    .buttonStyle(.borderless).help("New chat (⌘N)").keyboardShortcut("n", modifiers: .command)
+                Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller.sidebarVisible = false } } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .buttonStyle(.borderless).help("Hide sidebar (⌃⌘S)")
+                Button { controller.go(.chat); controller.newChat() } label: { Image(systemName: "square.and.pencil") }
+                    .buttonStyle(.borderless).help("New chat (⌘N)")
             }
-            .padding(.horizontal, 14).padding(.top, 38).padding(.bottom, 10)
+            .padding(.horizontal, 14).padding(.top, 12).frame(height: 40)
+
+            VStack(spacing: 1) {
+                SidebarNavItem(route: .chat, controller: controller)
+                SidebarNavItem(route: .tasks, badge: TaskBoard.shared.openCount, controller: controller)
+                SidebarNavItem(route: .memory, controller: controller)
+                SidebarNavItem(route: .agents, controller: controller)
+            }
+            .padding(.horizontal, 8).padding(.bottom, 10)
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -127,7 +178,7 @@ struct ChatSidebar: View {
                         SectionLabel("Crew")
                         ForEach(crew.agents) { a in
                             let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
-                            Button { controller.agentID = a.id } label: {
+                            Button { controller.agentID = a.id; controller.go(.chat) } label: {
                                 HStack(spacing: 8) {
                                     Circle().fill(a.tint).frame(width: 8, height: 8)
                                     Text(a.name).font(.system(size: 13, weight: .medium))
@@ -149,6 +200,7 @@ struct ChatSidebar: View {
                 }
                 .padding(.horizontal, 8).padding(.bottom, 12)
             }
+            SidebarFooter(controller: controller)
         }
         .background(Color(white: 0.085))
     }
@@ -185,7 +237,7 @@ struct ConversationRow: View {
     @State private var newTitle = ""
 
     var body: some View {
-        let active = controller.agentID == meta.agentID && controller.session.conversationID == meta.id
+        let active = controller.route == .chat && controller.agentID == meta.agentID && controller.session.conversationID == meta.id
         VStack(alignment: .leading, spacing: 2) {
             if renaming {
                 TextField("Title", text: $newTitle, onCommit: {
@@ -210,6 +262,7 @@ struct ConversationRow: View {
         .onTapGesture {
             controller.agentID = meta.agentID
             controller.session.open(meta.id)
+            controller.go(.chat)
         }
         .contextMenu {
             Button("Rename") { newTitle = meta.title; renaming = true }

@@ -12,6 +12,7 @@ Status as of 2026-12-06 (after the research-learnings pass; see the end of this 
 |---|---|---|---|---|
 | Chat window with full history | ✓ | ✓ | ✅ | Per-agent sessions saved with transcript and raw API history; continue any session |
 | Multiple sessions per agent; search; rename/delete | ✓ | partial | ✅ | Sidebar grouped by date; full-text search across all chats |
+| One main window (chats central; tasks, memory, agents, settings in the sidebar) | ✓ | ✓ | ✅ | ⌘1–4, ⌘, ; real menu bar and Dock icon while it is open; collapsible sidebar |
 | Quick launcher (hotkey bar) | — | — | ✅ | ⌥Space / ⌃⌥Space command bar, HUD pills |
 | Streaming replies, live tool steps | ✓ | ✓ | ✅ | Tools start as soon as their input finishes streaming |
 | File attachments (images, PDFs) | ✓ | ✓ | ✅ | Sent as content blocks; other files passed as paths for tools |
@@ -41,6 +42,7 @@ Status as of 2026-12-06 (after the research-learnings pass; see the end of this 
 | Plan mode (approve a plan before acting) | ✓ | — | ❌ | |
 | Undo / checkpoints | ✓ (Code checkpoints) | — | ✅ | File-level undo per run (editor, rm/mv/cp/mkdir, redirects). AppleScript-driven changes not covered |
 | Context compaction for very long sessions | ✓ | ✓ | ✅ | Server-side `compact_20260112`; system prompt pinned per conversation so the cache survives; huge tool outputs archived to `~/.friday/tool-output`. Verified: a ~170K-token conversation compacted to a 705-character summary; the next turn cost 469 input tokens and still recalled a fact from the start |
+| Restart recovery | ✓ | ✓ | 🟡 | Run ledger + per-step checkpoints; interrupted chats, goals and tasks resume on launch. Live crash test pending |
 | Loop guard | ✓ | ✓ | ✅ | Identical call + identical result: note at 3, refused at 6 |
 | Use a Claude / ChatGPT subscription | ✓ | ✓ | ✅ | `coding_agent` runs the official `claude` / `codex` CLIs under the user's own login (no token handling) |
 | Image generation | ✓ (partial) | via skills | ❌ | |
@@ -95,7 +97,6 @@ Status as of 2026-12-06 (after the research-learnings pass; see the end of this 
 
 ## Next up (proposed order)
 
-1. Restart recovery: a run ledger so interrupted goals and tasks resume after a crash or quit.
 2. Asynchronous sub-agent reports (parent keeps working; results arrive as messages) with steer/stop.
 3. Per-session background review that turns corrections into skill edits (Hermes/OpenBot learning loop).
 4. Full-text search tool over past conversations.

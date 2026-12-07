@@ -14,6 +14,10 @@ enum UIDemo {
         Crew.shared.load()
         let crew = Crew.shared
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func winShot(_ name: String) async {
+            guard let n = ChatWindowController.shared.windowNumber else { return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+        }
         func shot(_ rect: NSRect, _ name: String) async {
             do { try await capture(rect, to: dir.appendingPathComponent(name)); print("saved \(name)  frame=\(rect)") }
             catch { print("capture \(name) failed: \(error.localizedDescription)") }
@@ -107,10 +111,6 @@ enum UIDemo {
         let liveB = crew.subtaskSession(for: fred); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Acme renewal"); liveB.phase = .awaitingApproval
         TaskBoard.shared.demoLive(t5.id, liveB)
         liveA.hudVisible = false; liveB.hudVisible = false
-        let boardWin = TaskBoardWindowController()
-        boardWin.show(); await wait(1.6)
-        if let f = boardWin.frame { await shot(f, "12-mission-control.png") }
-        boardWin.close()
 
         // Chat window with a sample conversation and the canvas showing an artifact and a PDF.
         let chat = ChatWindowController.shared
@@ -145,16 +145,33 @@ enum UIDemo {
         CanvasModel.shared.open(pdfURL.path)
         CanvasModel.shared.createArtifact(title: "Deal Room pricing summary", kind: "markdown", content: md)
         await wait(2.0)
-        if let f = chat.frame { await shot(f, "13-chat-and-canvas.png") }
+        await winShot("13-chat-and-canvas.png")
+        // The same window's other sections.
+        chat.go(.tasks); await wait(1.4)
+        await winShot("12-tasks.png")
+        chat.go(.memory); await wait(1.0)
+        await winShot("14-memory.png")
+        chat.go(.agents); await wait(1.0)
+        await winShot("10-agents.png")
+        chat.go(.settings, settingsTab: .extensions); await wait(1.0)
+        await winShot("11-settings.png")
+        chat.go(.chat)
         chat.close()
-
-        let settings = SettingsWindowController()
-        settings.show(tab: .crew); await wait(1.2)
-        if let f = settings.frame { await shot(f, "10-settings-crew.png") }
-        settings.show(tab: .extensions); await wait(0.8)
-        if let f = settings.frame { await shot(f, "11-settings-extensions.png") }
-        settings.close()
         print("dir \(dir.path)")
+    }
+
+    /// Captures one window by itself (works even when other windows cover it).
+    static func captureWindow(_ number: Int, to url: URL) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let w = content.windows.first(where: { $0.windowID == CGWindowID(number) }) else { print("window not found"); return }
+        let filter = SCContentFilter(desktopIndependentWindow: w)
+        let cfg = SCStreamConfiguration()
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        cfg.width = Int(w.frame.width * scale); cfg.height = Int(w.frame.height * scale)
+        cfg.showsCursor = false
+        let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        try NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: url)
+        print("saved \(url.lastPathComponent)")
     }
 
     private static func capture(_ rect: NSRect, to url: URL) async throws {

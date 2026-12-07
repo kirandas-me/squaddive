@@ -272,7 +272,7 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            FridayOrb(phase: .idle, size: 30, tint: agent.tint)
+            FridayOrb(phase: .idle, size: 30, tint: agent.tint, colored: true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(agent.name).font(.system(size: 13.5, weight: .semibold, design: .rounded))
