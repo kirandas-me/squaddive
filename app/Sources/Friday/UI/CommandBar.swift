@@ -14,7 +14,7 @@ final class CommandBarController: ObservableObject {
         let q = text.dropFirst().lowercased()
         let builtins = [("goal", "Work autonomously until an objective is done"), ("task", "/task <title> — add to the Task Board"),
                         ("tasks", "Open Mission Control (task board)"), ("every", "/every 30m <task> — recurring task"),
-                        ("daily", "/daily 09:00 <task> — daily task"), ("undo", "Undo the last agent action"), ("new", "Start a fresh conversation")]
+                        ("daily", "/daily 09:00 <task> — daily task"), ("undo", "Undo the last agent action"), ("dream", "Consolidate memory into the knowledge graph now"), ("new", "Start a fresh conversation")]
         let wf = Extensions.shared.skills.map { ($0.name, String($0.description.prefix(70))) }
         return (builtins + wf).filter { q.isEmpty || $0.0.lowercased().hasPrefix(q) }.prefix(6).map { $0 }
     }
@@ -110,6 +110,9 @@ enum CommandRouter {
             case "undo":
                 if let s = crew.sessions.last(where: { $0.canUndo }) { s.undo(); s.hudVisible = true }
                 else { toast(agent, UndoJournal.shared.undoLast()) }
+                return
+            case "dream":
+                Task { let r = await MemoryStore.shared.dream(); toast(agent, "🌙 " + r) }
                 return
             case "chat", "chats":
                 ChatWindowController.shared.show(agent: agent); return

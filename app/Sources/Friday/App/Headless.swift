@@ -11,6 +11,7 @@ enum Headless {
         Crew.shared.load()
         MCPHub.shared.sync()
         UndoJournal.shared.start()
+        MemoryStore.shared.start()
         TaskBoard.shared.start()
         if !Extensions.shared.servers.isEmpty { try? await Task.sleep(nanoseconds: 2_500_000_000) } // let MCP servers connect
 

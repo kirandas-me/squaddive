@@ -80,6 +80,15 @@ enum Tools {
             tool("undo_last_action",
                  "Undo the most recent agent run that changed files (restores edited files from backups, moves files back, sends created files to the Trash). Use when the user says \"undo that\".",
                  [:]),
+            tool("recall",
+                 "Search memory: the crew's dated activity logs, saved notes and the shared knowledge graph (people, projects, files, preferences). Use for 'what did we…', 'who is…', 'last time…'.",
+                 ["query": ["type": "string"], "days": ["type": "integer", "description": "how far back in daily logs, default 60"]], required: ["query"]),
+            tool("kg_upsert",
+                 "Add or update knowledge in the shared graph: entities (people, projects, files, apps, places, topics, preferences, facts) and relations between them.",
+                 ["entities": ["type": "array", "items": ["type": "object", "properties": ["name": ["type": "string"], "type": ["type": "string"],
+                                                                                         "summary": ["type": "string"], "attrs": ["type": "object"]], "required": ["name"]]],
+                  "relations": ["type": "array", "items": ["type": "object", "properties": ["from": ["type": "string"], "relation": ["type": "string"],
+                                                                                          "to": ["type": "string"]], "required": ["from", "relation", "to"]]]]),
             tool("remember",
                  "Save a durable note to your own MEMORY.md (user preferences, facts about their setup, app quirks that worked). Keep notes short and reusable. Never store secrets.",
                  ["note": ["type": "string"]], required: ["note"]),
@@ -111,7 +120,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "remember" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "remember" || n == "recall" || n == "kg_upsert" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -229,10 +238,21 @@ enum Tools {
             let r = UndoJournal.shared.undoLast(excluding: ctx.undoGroup)
             return Outcome(content: r, isError: r == "Nothing to undo.", summary: "Undo · \(r.prefix(60))")
 
+        case "recall":
+            let r = MemoryStore.shared.recall(input["query"] as? String ?? "", viewer: ctx.agent, days: input["days"] as? Int ?? 60)
+            return Outcome(content: r, summary: "Recall · \(input["query"] as? String ?? "")")
+
+        case "kg_upsert":
+            let ents = input["entities"] as? [[String: Any]] ?? [], rels = input["relations"] as? [[String: Any]] ?? []
+            if ents.contains(where: { WorldState.looksSecret("\($0)") }) { return Outcome(content: "Refused: looks like a secret.", isError: true, summary: "Knowledge refused") }
+            let r = MemoryStore.shared.upsert(entities: ents, relations: rels, by: ctx.agent)
+            return Outcome(content: r, summary: "Knowledge · \(ents.compactMap { $0["name"] as? String }.prefix(3).joined(separator: ", "))")
+
         case "remember":
             let note = (input["note"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if WorldState.looksSecret(note) { return Outcome(content: "Refused: that looks like a secret.", isError: true, summary: "Memory refused") }
             Crew.shared.appendMemory(ctx.agent.id, note)
+            MemoryStore.shared.logFact(agent: ctx.agent, note)
             return Outcome(content: "Saved.", summary: "Remembered: \(note.prefix(50))")
 
         case "load_skill":

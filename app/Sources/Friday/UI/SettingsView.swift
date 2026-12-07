@@ -231,6 +231,7 @@ struct CrewTab: View {
                 ForEach(crew.agents) { a in AgentRow(agent: a) }
             }
         }
+        MemorySection()
         SettingsSection(title: "Hire an agent") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -283,7 +284,13 @@ struct AgentRow: View {
             .labelsHidden().frame(width: 150)
             .onChange(of: model) { _, v in var a = agent; a.model = v.isEmpty ? nil : v; Crew.shared.save(a); Crew.shared.load() }
             .disabled(agent.id.hasPrefix("plugin-"))
-            Button { Crew.shared.openFolder(agent.id) } label: { Image(systemName: "folder") }.help("Open SOUL.md / MEMORY.md")
+            Toggle(isOn: Binding(get: { agent.privateMemory }, set: { Crew.shared.setPrivateMemory(agent.id, $0) })) {
+                Image(systemName: agent.privateMemory ? "lock.fill" : "lock.open").font(.system(size: 11))
+            }
+            .toggleStyle(.button).controlSize(.small)
+            .help(agent.privateMemory ? "Private memory: other agents can't see this agent's logs or knowledge" : "Shared memory: the crew can recall this agent's work")
+            .disabled(agent.id.hasPrefix("plugin-"))
+            Button { Crew.shared.openFolder(agent.id) } label: { Image(systemName: "folder") }.help("Open SOUL.md / MEMORY.md / memory/")
                 .disabled(agent.id.hasPrefix("plugin-"))
         }
     }
@@ -487,6 +494,34 @@ struct PermissionsTab: View {
             }
             Spacer()
             if !granted { Button("Grant…", action: grant) }
+        }
+    }
+}
+
+struct MemorySection: View {
+    @ObservedObject var memory = MemoryStore.shared
+    @State private var result = ""
+    var body: some View {
+        SettingsSection(title: "Memory & knowledge") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 16) {
+                    Label("\(memory.nodes.filter { $0.owner == nil }.count) shared facts", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label("\(memory.edges.count) links", systemImage: "link")
+                    Label(memory.lastDream.map { "dreamt \($0.formatted(.relative(presentation: .named)))" } ?? "hasn't dreamt yet", systemImage: "moon")
+                }
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                if !memory.coreMemory.isEmpty {
+                    Text(memory.coreMemory).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(6)
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.04)))
+                }
+                HStack {
+                    Button(memory.dreaming ? "Dreaming…" : "Dream now") { Task { result = await memory.dream() } }.disabled(memory.dreaming)
+                    Button("Open knowledge folder") { NSWorkspace.shared.open(memory.knowledgeDir) }
+                    Text(result).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Hint("Each agent keeps dated logs in its memory/ folder. Dreaming (nightly, or after lots of activity) consolidates them into the shared knowledge graph and a core memory every agent starts with. Lock an agent below to keep its memory private.")
+            }
         }
     }
 }

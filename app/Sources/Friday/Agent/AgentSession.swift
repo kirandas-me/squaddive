@@ -169,6 +169,8 @@ final class AgentSession: ObservableObject, Identifiable {
         transcript.append(ChatItem(role: .assistant, text: finalText, steps: records, costUSD: costUSD,
                                    seconds: elapsed, undoGroup: canUndo ? undoGroupID : nil, failed: phase == .failed))
         saveConversation()
+        let channel = goal != nil ? "goal" : isSubtask ? (origin.isEmpty ? "delegated" : origin.lowercased()) : viaVoice ? "voice" : "chat"
+        MemoryStore.shared.logTurn(agent: agent, channel: channel, request: lastCommand, outcome: finalText, ok: phase == .done)
     }
 
     func resolveApproval(_ ok: Bool) {
@@ -225,7 +227,9 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         let settings = Settings.shared
         let tWorld = Date()
-        let world = WorldState.shared.snapshot()
+        var world = WorldState.shared.snapshot()
+        let recent = MemoryStore.shared.recentActivity(for: agent)
+        if !recent.isEmpty { world += "\nrecent_crew_activity:\n\(recent)" }
         trace(String(format: "world state %.2fs", Date().timeIntervalSince(tWorld)), nil)
         var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\n</context>"]]
         if let g = goal {
@@ -535,7 +539,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "menu": return "menubar.rectangle"
         case "open": return "arrow.up.forward.app"
         case "clipboard": return "doc.on.clipboard"
-        case "remember": return "brain"
+        case "remember", "recall", "kg_upsert", "kg_search", "dream": return "brain"
         case "undo_last_action": return "arrow.uturn.backward"
         case "show_in_canvas", "create_artifact": return "rectangle.on.rectangle"
         case "load_skill": return "book.closed"

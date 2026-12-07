@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ConversationStore.shared.reloadIndex()
         MCPHub.shared.sync()
         UndoJournal.shared.start()
+        MemoryStore.shared.start()
         TaskBoard.shared.start()
         Speaker.shared.preload()
         VoiceEngine.shared.preload()

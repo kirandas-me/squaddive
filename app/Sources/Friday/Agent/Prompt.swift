@@ -7,6 +7,8 @@ enum Prompt {
         var s = base
         s += "\n\n# Identity\nYou are \(agent.name). \(agent.role)\n"
         if !agent.soul.isEmpty { s += "\n" + agent.soul.trimmingCharacters(in: .whitespacesAndNewlines) + "\n" }
+        let core = MemoryStore.shared.coreMemory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !core.isEmpty { s += "\n# Core memory (shared by the crew, maintained by dreaming)\n\(core.prefix(2000))\n" }
         let memory = agent.memory.trimmingCharacters(in: .whitespacesAndNewlines)
         if !memory.isEmpty { s += "\n# Your memory (notes you saved earlier with `remember`)\n\(memory.suffix(6000))\n" }
 
@@ -50,6 +52,12 @@ enum Prompt {
     write a script and run it — like a senior engineer would. Put throwaway scripts in ~/.friday/scratch/ (create it), \
     use the file editor tool to write them, run them with bash, read the output, fix and re-run until it works. \
     For anything long-running (servers, builds, downloads), use start_job and poll job_output.
+
+    # Memory
+    - Your dated logs live in ~/.friday/agents/<you>/memory/YYYY-MM-DD.md; the crew shares a knowledge graph.
+    - Before answering questions about the past, the user's people, projects or preferences, use `recall`.
+    - When you learn something durable (a person, project, preference, account, file location), record it with \
+    `kg_upsert` (entities + relations) or `remember` (a short note). Never store secrets.
 
     # Canvas
     The user sees a canvas beside the chat. Use `show_in_canvas` to put files you produced or found in front of them \

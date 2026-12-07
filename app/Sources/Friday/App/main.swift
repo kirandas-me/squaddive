@@ -21,6 +21,17 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--dream") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            Extensions.shared.reload(); Crew.shared.load(); MemoryStore.shared.start()
+            print(await MemoryStore.shared.dream())
+            print("core memory:\n" + MemoryStore.shared.coreMemory)
+            print("graph: \(MemoryStore.shared.nodes.count) nodes, \(MemoryStore.shared.edges.count) edges")
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
     if let i = args.firstIndex(of: "--say"), i + 1 < args.count {
         // --say "<text>" [--voice en_us_Zoey] [--out file.wav]: render with the neural voice and report timing.
         app.setActivationPolicy(.prohibited)

@@ -15,10 +15,12 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     var trust: String? = nil
     var tools: [String]? = nil
     var isChief: Bool = false
+    /// When true, this agent's logs and knowledge-graph writes are visible only to itself.
+    var privateMemory: Bool = false
     var soul: String = ""
     var memory: String = ""
 
-    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief }
+    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory }
 
     init(id: String, name: String, aliases: [String] = [], color: String, icon: String, role: String,
          model: String? = nil, effort: String? = nil, trust: String? = nil, tools: [String]? = nil, isChief: Bool = false, soul: String = "") {
@@ -39,6 +41,7 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
         trust = try c.decodeIfPresent(String.self, forKey: .trust)
         tools = try c.decodeIfPresent([String].self, forKey: .tools)
         isChief = try c.decodeIfPresent(Bool.self, forKey: .isChief) ?? false
+        privateMemory = try c.decodeIfPresent(Bool.self, forKey: .privateMemory) ?? false
     }
 
     var tint: Color { Color(hex: color) ?? Palette.cyan }
@@ -129,6 +132,11 @@ final class Crew: ObservableObject {
     func reorder(_ ids: [String]) { UserDefaults.standard.set(ids, forKey: "crewOrder"); load() }
 
     func openFolder(_ id: String) { NSWorkspace.shared.open(dir.appendingPathComponent(id)) }
+
+    func setPrivateMemory(_ id: String, _ on: Bool) {
+        guard var a = agents.first(where: { $0.id == id }), !a.id.hasPrefix("plugin-") else { return }
+        a.privateMemory = on; save(a); load()
+    }
 
     func appendMemory(_ id: String, _ note: String) {
         let url = dir.appendingPathComponent(id).appendingPathComponent("MEMORY.md")
