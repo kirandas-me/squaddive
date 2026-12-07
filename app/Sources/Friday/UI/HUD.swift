@@ -17,7 +17,7 @@ final class HUDController: ObservableObject {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
         // Show/hide the panel whenever anything visible changes.
-        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange, BackgroundMode.shared.objectWillChange)
+        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange, BackgroundMode.shared.objectWillChange, MeetingCopilot.shared.objectWillChange, ScreenRecorder.shared.objectWillChange, Demonstration.shared.objectWillChange)
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &bag)
@@ -27,7 +27,7 @@ final class HUDController: ObservableObject {
     var frame: NSRect { panel.frame }
 
     var hasContent: Bool {
-        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || Self.voiceError != nil || !Self.shownSessions.isEmpty
+        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || MeetingCopilot.shared.recording || ScreenRecorder.shared.recording || Demonstration.shared.recording || Self.voiceError != nil || !Self.shownSessions.isEmpty
     }
 
     /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
@@ -88,9 +88,21 @@ struct HUDStackView: View {
     @ObservedObject var crew = Crew.shared
     @ObservedObject var voice = VoiceEngine.shared
     @ObservedObject var wake = WakeWord.shared
+    @ObservedObject var meeting = MeetingCopilot.shared
+    @ObservedObject var recorder = ScreenRecorder.shared
+    @ObservedObject var demo = Demonstration.shared
 
     var body: some View {
         VStack(spacing: 10) {
+            if demo.recording {
+                DemonstrationPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+            }
+            if recorder.recording {
+                RecordingPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+            }
+            if meeting.recording {
+                MeetingPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+            }
             if case .heard(let text) = wake.state {
                 WakePill(text: text)
                     .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
@@ -110,6 +122,9 @@ struct HUDStackView: View {
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: controller.visibleIDs)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: voice.isActive)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: wake.isHeard)
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: meeting.recording)
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: recorder.recording)
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: demo.recording)
         .reportSize { controller.resize(to: $0) }
         .preferredColorScheme(.dark)
     }
@@ -318,6 +333,7 @@ struct SessionPill: View {
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.30)))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.amber.opacity(0.25), lineWidth: 0.7))
             }
+            ApprovalPreview(a: a)
             HStack(spacing: 8) {
                 Button { session.resolveApproval(true) } label: {
                     HStack(spacing: 6) { Text("Approve"); Keycap(text: "⌥↩") }

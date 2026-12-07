@@ -100,7 +100,10 @@ final class WakeWord: ObservableObject {
     }
 
     /// ✕ on the "I'm listening" pill: forget the wake phrase.
-    func cancelHeard() { awaiting = nil; if isHeard { state = .listening } }
+    func cancelHeard() { awaiting = nil; VoiceConversation.shared.closeFollowUp(); if isHeard { state = .listening } }
+
+    /// After a spoken reply: show the listening pill while a follow-up needs no wake phrase.
+    func followUpOpened() { if state == .listening { state = .heard("") } }
 
     private func unavailable(_ why: String) {
         Self.log.error("wake: unavailable — \(why, privacy: .public)")
@@ -169,6 +172,8 @@ final class WakeWord: ObservableObject {
             restartEngine()
         }
         if let a = awaiting, a.until < Date() { awaiting = nil; if isHeard { state = .listening } }
+        if awaiting == nil, isHeard, !VoiceConversation.shared.isListeningForFollowUp,
+           case .heard(let c) = state, c.isEmpty { state = .listening }
     }
 
     // MARK: Utterances
@@ -188,7 +193,7 @@ final class WakeWord: ObservableObject {
             defer { busy = false; pump() }
             do {
                 let text = try await VoiceEngine.shared.transcribe(u.samples, rate: u.rate)
-                if !text.isEmpty { handle(text) }
+                if !text.isEmpty { await handle(text, samples: u.samples, rate: u.rate) }
             } catch {
                 Self.log.error("wake: transcription failed — \(error.localizedDescription, privacy: .public)")
                 detail = "Speech model: \(error.localizedDescription)"
@@ -196,20 +201,52 @@ final class WakeWord: ObservableObject {
         }
     }
 
-    private func handle(_ text: String) {
+    private func handle(_ text: String, samples: [Float], rate: Double) async {
         lastHeard = String(text.suffix(100))
         Self.log.info("wake: heard \(text.count) chars")
+        let table = names
+        let hit = Self.findWake(in: text, names: Array(table.keys))
+        let convo = VoiceConversation.shared
+
+        // While Friday is talking (or just finished): its own echo, "stop", "cancel", or you talking over it.
+        switch convo.classify(text) {
+        case .echo:
+            Self.log.info("wake: ignored own voice (echo)")
+            return
+        case .stop:
+            Speaker.shared.stop(); convo.closeFollowUp(); awaiting = nil
+            return
+        case .cancel:
+            Speaker.shared.stop(); convo.closeFollowUp(); awaiting = nil
+            Crew.shared.busySessions.last?.cancel()
+            return
+        case .followUp(let agent):
+            guard await VoiceID.shared.check(samples, rate: rate) else { Self.log.info("wake: not the owner's voice"); return }
+            Speaker.shared.stop(); convo.closeFollowUp()
+            NSSound(named: "Tink")?.play()
+            let rest = hit.map { String(text[$0.end...]) } ?? text
+            submit(rest, agent: hit.flatMap { table[$0.key] } ?? (agent?.isEmpty == false ? agent : nil))
+            return
+        case .none:
+            break
+        }
+
         if let a = awaiting, a.until > Date() {
             awaiting = nil
+            guard await VoiceID.shared.check(samples, rate: rate) else { return }
             submit(text, agent: a.agent)
             return
         }
-        let table = names
-        guard let hit = Self.findWake(in: text, names: Array(table.keys)) else { return }
+        guard let hit else { return }
+        guard await VoiceID.shared.check(samples, rate: rate) else {
+            Self.log.info("wake: wake phrase, but not the owner's voice — ignored")
+            return
+        }
         let agent = table[hit.key]
         Self.log.info("wake: wake phrase for \(hit.key, privacy: .public)")
         NSSound(named: "Tink")?.play()
         Speaker.shared.stop()
+        convo.closeFollowUp()
         let command = String(text[hit.end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?;:"))
         if command.count >= 3 {
             submit(command, agent: agent)

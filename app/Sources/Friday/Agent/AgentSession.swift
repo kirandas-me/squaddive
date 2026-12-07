@@ -37,6 +37,9 @@ struct Step: Identifiable, Equatable {
 struct Approval: Equatable {
     let title: String
     let detail: String
+    /// What the action would actually do (files touched, diff) and, for clicks, where it lands.
+    var preview: String = ""
+    var image: Data? = nil
 }
 
 /// One agent's conversation. Streams Claude's reply, starts each tool the moment its input is complete,
@@ -92,6 +95,9 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var hudHovering = false { didSet { if !hudHovering { scheduleHide() } } }
 
     var viaVoice = false
+    /// Spoken requests: the reply is read aloud sentence by sentence as it streams.
+    private var speech = VoiceConversation.SentenceChunker()
+    private var speaksAloud: Bool { viaVoice && Settings.shared.speakReplies && !isSubtask && origin.isEmpty }
     var onPhaseChange: ((Phase) -> Void)?
     let tools: ToolContext
 
@@ -189,6 +195,7 @@ final class AgentSession: ObservableObject, Identifiable {
         transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : (display ?? command), attachments: attachments))
         recordTurn = true
         self.viaVoice = viaVoice
+        speech = VoiceConversation.SentenceChunker()
         self.origin = origin
         lastCommand = resuming?.command ?? command
         steps.removeAll(); finalText = ""; note = ""; liveText = ""; offers = []
@@ -205,6 +212,7 @@ final class AgentSession: ObservableObject, Identifiable {
         undoGroupID = gid; canUndo = false
         tools.undoGroup = gid
         UndoJournal.shared.begin(gid, agent: agent.name, title: lastCommand)
+        audit("start", title: lastCommand)
         if !isSubtask {
             RunLedger.shared.begin(.init(id: gid, agentID: agent.id, conversationID: conversationID, command: lastCommand,
                                          goalObjective: goal?.objective, origin: origin, startedAt: startedAt, updatedAt: Date(),
@@ -344,6 +352,7 @@ final class AgentSession: ObservableObject, Identifiable {
             canUndo = UndoJournal.shared.finish(gid)
         }
         if p == .done || p == .failed {
+            audit("end", title: p == .done ? "Finished" : "Failed", output: String(finalText.prefix(4000)), ok: p == .done)
             recordOutcome()
             if let gid = undoGroupID { RunLedger.shared.end(gid) }
         }
@@ -396,18 +405,31 @@ final class AgentSession: ObservableObject, Identifiable {
         let tStart = Date()
         let apiKey = Settings.shared.apiKey
         trace(String(format: "keychain %.2fs", Date().timeIntervalSince(tStart)), nil)
+        // Fast path: Apple's on-device model answers simple standalone messages itself (~0.3 s, free, private).
+        if apiKey != nil, !isSubtask, goal == nil, resumingRun == nil, attachments.isEmpty, origin.isEmpty, context == nil, messages.isEmpty {
+            let t0 = Date()
+            if let local = await LocalModel.fastReply(command, style: Personality.shared.compactStyle) {
+                completeLocally(command, answer: local, note: String(format: "Answered on-device · %.1f s", Date().timeIntervalSince(t0)))
+                return
+            }
+        }
         guard let key = apiKey else {
+            if LocalModel.available, let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac. You have no tools; say so if the request needs them.") {
+                completeLocally(command, answer: local, note: "No Claude API key — answered by the on-device model")
+                return
+            }
             finalText = "Add your Anthropic API key in Settings (menu bar ◉ › Settings…)."
             setPhase(.failed); return
         }
         let settings = Settings.shared
         let tWorld = Date()
         var world = WorldState.shared.snapshot()
+        if let m = Personality.shared.moment { world += "\n" + m + (viaVoice ? " · speaking aloud" : "") }
         let recent = MemoryStore.shared.recentActivity(for: agent)
         if !recent.isEmpty { world += "\nrecent_crew_activity:\n\(recent)" }
         trace(String(format: "world state %.2fs", Date().timeIntervalSince(tWorld)), nil)
         // Pin the system prompt for this conversation (see `pinned`).
-        let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)"
+        let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)|\(Personality.shared.signature)"
         let mem = Prompt.memorySnapshot(for: agent)
         var memoryNote = ""
         if let p = pinned, p.key == pinKey {
@@ -488,6 +510,11 @@ final class AgentSession: ObservableObject, Identifiable {
                     case .textDelta(let t):
                         if exec.thought != nil { self.closeThought(exec); exec.thinking = "" }
                         self.liveText += t
+                        if self.speaksAloud {
+                            let sentences = self.speech.feed(t)
+                            if !sentences.isEmpty, self.speech.emitted == sentences.count { VoiceConversation.shared.replyStarted(agent: self.agent) }
+                            for s in sentences { Speaker.shared.enqueue(s, voice: self.agent.voice) }
+                        }
                     case .thinkingDelta(let t):
                         exec.thinking += t
                         self.thinkingChunk(exec)
@@ -532,6 +559,14 @@ final class AgentSession: ObservableObject, Identifiable {
                     addStep(icon: "arrow.triangle.branch", title: "\(SidebarFooter.modelName(model)) is busy — continuing on \(SidebarFooter.modelName(next))", state: .ok)
                     model = next
                     continue
+                }
+                // Offline: the on-device model answers what it can, so you're never left with nothing.
+                if error is URLError, exec.results.isEmpty, LocalModel.available,
+                   let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac that is offline right now. You have no tools. Answer if you can from general knowledge; otherwise say briefly that it needs a connection.") {
+                    finalText = local
+                    addStep(icon: "wifi.slash", title: "Offline — answered by the on-device model", state: .ok)
+                    messages.append(["role": "assistant", "content": [["type": "text", "text": local]]])
+                    setPhase(.done); finishTurn(); return
                 }
                 finalText = "Couldn't reach Claude — \(error.localizedDescription)"
                 setPhase(.failed); return
@@ -605,8 +640,31 @@ final class AgentSession: ObservableObject, Identifiable {
         setPhase(.failed)
     }
 
+    private func completeLocally(_ command: String, answer: String, note: String) {
+        appendUser([["type": "text", "text": command]])
+        messages.append(["role": "assistant", "content": [["type": "text", "text": answer]]])
+        addStep(icon: "cpu", title: note, state: .ok)
+        finalText = answer; liveText = ""; self.note = ""
+        setPhase(.done)
+        finishTurn()
+    }
+
+    /// Every run, action, approval and refusal goes to the on-disk audit log (Audit page).
+    func audit(_ kind: String, title: String, tool: String? = nil, input: String? = nil, output: String? = nil, ok: Bool = true, ms: Int? = nil) {
+        guard let gid = undoGroupID else { return }
+        Audit.shared.log(.init(run: gid, agent: agent.name + (isSubtask ? " (helper)" : ""), agentID: agent.id, kind: kind, title: String(title.prefix(300)),
+                               tool: tool, input: input, output: output, ok: ok, ms: ms, origin: origin.isEmpty ? nil : origin))
+    }
+
     private func finishTurn() {
-        if viaVoice, Settings.shared.speakReplies, !isSubtask { Speaker.shared.say(finalText, voice: agent.voice) }
+        if speaksAloud {
+            if speech.emitted == 0 {
+                VoiceConversation.shared.replyStarted(agent: agent)
+                Speaker.shared.say(finalText, voice: agent.voice)
+            } else {
+                for s in speech.flush() { Speaker.shared.enqueue(s, voice: agent.voice) }
+            }
+        }
         if goal != nil { writeGoalFile() }
         scheduleKeepWarm()
     }
@@ -761,10 +819,14 @@ final class AgentSession: ObservableObject, Identifiable {
         switch Policy.check(tool: name, input: input, trust: trust) {
         case .deny(let why):
             addStep(icon: "hand.raised.fill", title: why, state: .blocked)
+            audit("blocked", title: why, tool: name, input: Step.pretty(use["input"], cap: 4000), ok: false)
             if toolset != nil { exec.computerBatchFailed = true }
             return fail(why)
         case .ask(let what):
-            let ok = await askApproval(Approval(title: what, detail: Self.describe(name, input)))
+            let pv = await ActionPreview.make(name, input)
+            let ok = await askApproval(Approval(title: what, detail: Self.describe(name, input), preview: pv.text, image: pv.image))
+            audit("approval", title: (ok ? "Approved: " : "Declined: ") + what, tool: name,
+                  input: Step.pretty(use["input"], cap: 4000), output: pv.text.isEmpty ? nil : pv.text, ok: ok)
             if !ok {
                 addStep(icon: "xmark.circle.fill", title: "Declined: \(what)", state: .blocked)
                 if toolset != nil { exec.computerBatchFailed = true }
@@ -793,6 +855,8 @@ final class AgentSession: ObservableObject, Identifiable {
             : await Tools.run(name, input, ctx: tools)
         updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: Int(Date().timeIntervalSince(t0) * 1000))
         if steps.indices.contains(stepIndex) { steps[stepIndex].output = Step.pretty(out.content, cap: 6000) }
+        audit("tool", title: out.summary, tool: name, input: steps.indices.contains(stepIndex) ? steps[stepIndex].input : nil,
+              output: steps.indices.contains(stepIndex) ? steps[stepIndex].output : nil, ok: !out.isError, ms: Int(Date().timeIntervalSince(t0) * 1000))
         if !Vault.shared.entries.isEmpty, name != "vault" {
             if let text = out.content as? String { out.content = Vault.shared.redact(text) }
             else if let blocks = out.content as? [[String: Any]] {
@@ -875,7 +939,7 @@ final class AgentSession: ObservableObject, Identifiable {
         return String(text.prefix(limit * 2 / 3)) + "\n\n…[\(text.count - limit) characters omitted — full output: \(file.path)]…\n\n" + String(text.suffix(limit / 4))
     }
 
-    private func askApproval(_ a: Approval) async -> Bool {
+    func askApproval(_ a: Approval) async -> Bool {
         await withCheckedContinuation { c in
             approvalContinuation = c
             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { approval = a }
@@ -946,6 +1010,8 @@ final class AgentSession: ObservableObject, Identifiable {
         case "run_applescript": return "applescript"
         case "ax_snapshot": return "eye"
         case "ax_act": return "hand.tap"
+        case "shortcuts": return "square.stack.3d.up"
+        case "personality": return "theatermasks"
         case "menu": return "menubar.rectangle"
         case "open": return "arrow.up.forward.app"
         case "clipboard": return "doc.on.clipboard"
@@ -959,6 +1025,11 @@ final class AgentSession: ObservableObject, Identifiable {
         case "schedule_loop", "list_loops", "cancel_loop", "create_task", "list_tasks", "update_task", "run_task", "delete_task", "show_task_board": return "rectangle.3.group"
         case "save_workflow": return "square.stack.3d.up"
         case "screenshot", "zoom": return "viewfinder"
+        case "screen_capture": return "camera.viewfinder"
+        case "search_personal": return "magnifyingglass.circle"
+        case "proactive": return "bell.badge"
+        case "learn_by_watching": return "eye"
+        case "meeting": return "person.2.wave.2"
         case "type": return "keyboard"
         case "key", "hold_key": return "command"
         case "scroll": return "scroll"

@@ -30,6 +30,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSUIElement</key><true/>
   <key>FridayProjectDir</key><string>__PROJECT_DIR__</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Friday</string><key>CFBundleURLSchemes</key><array><string>friday</string></array></dict></array>
   <key>NSAppleEventsUsageDescription</key><string>Friday controls apps on your behalf when you ask it to.</string>
   <key>NSMicrophoneUsageDescription</key><string>Friday listens while you hold the push-to-talk key, or for its wake word when you turn that on.</string>
   <key>NSCameraUsageDescription</key><string>Friday looks through the camera only when you or an agent asks who's in front of it (face recognition stays on your Mac).</string>

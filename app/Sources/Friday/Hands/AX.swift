@@ -26,6 +26,45 @@ enum AX {
         return attr(win, kAXTitleAttribute)
     }
 
+    /// What the user is looking at in an app: selected text, the open document, and the window's visible text.
+    struct Focus { var selection: String?; var document: String?; var visibleText: String? }
+
+    static func focus(pid: pid_t, maxText: Int = 1500) -> Focus {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var f = Focus()
+        if let el: AXUIElement = attr(app, kAXFocusedUIElementAttribute) {
+            let role: String? = attr(el, kAXRoleAttribute)
+            let subrole: String? = attr(el, kAXSubroleAttribute)
+            if role != "AXSecureTextField", subrole != "AXSecureTextField",
+               let sel: String = attr(el, kAXSelectedTextAttribute), !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                f.selection = String(sel.prefix(4000))
+            }
+        }
+        guard let win: AXUIElement = attr(app, kAXFocusedWindowAttribute) else { return f }
+        if let doc: String = attr(win, kAXDocumentAttribute), let u = URL(string: doc) {
+            f.document = u.isFileURL ? u.path : doc
+        }
+        // Visible text: static text and text-area values in reading order, skipping secure fields.
+        var out: [String] = [], total = 0, seen = 0
+        func walk(_ el: AXUIElement, depth: Int) {
+            guard total < maxText, seen < 400, depth < 40 else { return }
+            seen += 1
+            let role: String? = attr(el, kAXRoleAttribute)
+            if role == "AXSecureTextField" { return }
+            if role == "AXStaticText" || role == "AXTextArea" || role == "AXHeading" || role == "AXLink" {
+                let v: String? = attr(el, kAXValueAttribute) ?? attr(el, kAXTitleAttribute) ?? attr(el, kAXDescriptionAttribute)
+                if let v, case let t = v.trimmingCharacters(in: .whitespacesAndNewlines), t.count > 1, out.last != t {
+                    let piece = String(t.prefix(400)); out.append(piece); total += piece.count
+                }
+            }
+            if let kids: [AXUIElement] = attr(el, kAXChildrenAttribute) { for k in kids { walk(k, depth: depth + 1) } }
+        }
+        walk(win, depth: 0)
+        if !out.isEmpty { f.visibleText = String(out.joined(separator: " · ").prefix(maxText)) }
+        return f
+    }
+
     // MARK: Snapshot
 
     struct SnapshotOptions {

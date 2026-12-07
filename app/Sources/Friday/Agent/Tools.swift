@@ -160,6 +160,14 @@ enum Tools {
         defs.append(tool("read_chat", "Read a past conversation's transcript by id (from search_chats).",
                          ["id": ["type": "string"], "max_chars": ["type": "integer", "description": "default 20000; the newest part is kept"]], required: ["id"]))
         defs.append(tool("usage", "Report Claude API spend: today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user on the Usage page).", [:]))
+        defs.append(MeetingCopilot.toolDefinition)
+        defs.append(ScreenRecorder.toolDefinition)
+        defs.append(PersonalIndexer.toolDefinition)
+        defs.append(Proactive.toolDefinition)
+        defs.append(Demonstration.toolDefinition)
+        defs.append(ShortcutsBridge.toolDefinition)
+        defs.append(Personality.toolDefinition)
+        if LocalModel.available { defs.append(LocalModel.toolDefinition) }
         defs += MCPHub.shared.toolDefinitions()
 
         // Fine-grained streaming of tool inputs: large inputs (file contents, scripts) arrive as they're generated.
@@ -293,6 +301,34 @@ enum Tools {
 
         case "offer_options": return runOffer(input, ctx: ctx)
         case "connect_account": return await runConnect(input, ctx: ctx)
+        case "on_device_model":
+            return await LocalModel.runTool(input)
+
+        case "learn_by_watching":
+            return await Demonstration.shared.runTool(input)
+
+        case "proactive":
+            return await Proactive.shared.runTool(input)
+
+        case "search_personal":
+            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
+            return await PersonalIndexer.shared.runTool(input)
+
+        case "personality":
+            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
+            return Personality.shared.runTool(input)
+
+        case "shortcuts":
+            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
+            return await ShortcutsBridge.runTool(input)
+
+        case "screen_capture":
+            return await ScreenRecorder.shared.runTool(input, reveal: BackgroundMode.mayInterrupt(ctx.session))
+
+        case "meeting":
+            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
+            return await MeetingCopilot.shared.runTool(input)
+
         case "calendar", "contacts":
             if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
             return name == "calendar" ? await NativePIM.calendarTool(input) : await NativePIM.contactsTool(input)

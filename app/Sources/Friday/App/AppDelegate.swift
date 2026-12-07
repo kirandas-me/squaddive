@@ -78,6 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Dashboard.shared.start()
         Alarms.shared.start()
         Heartbeat.shared.start()
+        MeetingCopilot.shared.startWatching()
+        PersonalIndexer.shared.start()
+        Proactive.shared.start()
+        AwayMode.shared.start()
         // Hands-free: "Hey Friday" / "Hey <agent>" (Settings › General › Voice).
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() }
         ptt.install()
@@ -110,6 +114,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
         }
         if !Settings.shared.hasAPIKey || !AXIsProcessTrusted() { ChatWindowController.shared.go(.settings, settingsTab: .general) }
+    }
+
+    /// friday:// links (from Shortcuts, Siri, automations, other apps).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for u in urls { ShortcutsBridge.handle(url: u, bar: bar) }
     }
 
     func applicationWillTerminate(_ notification: Notification) { MCPHub.shared.stopAll() }
@@ -155,6 +164,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bgItem = menu.addItem(withTitle: "Background Mode — no pop-ups  (⌃⌥B)", action: #selector(toggleBackground), keyEquivalent: "")
         bgItem.target = self
         bgItem.tag = 4242
+        let meetItem = menu.addItem(withTitle: "Take Meeting Notes", action: #selector(toggleMeeting), keyEquivalent: "")
+        meetItem.target = self
+        meetItem.tag = 4245
+        let recItem = menu.addItem(withTitle: "Record Screen", action: #selector(toggleRecording), keyEquivalent: "")
+        recItem.target = self
+        recItem.tag = 4246
+        let teachItem = menu.addItem(withTitle: "Teach \(Brand.appName) a Task…", action: #selector(toggleTeach), keyEquivalent: "")
+        teachItem.target = self
+        teachItem.tag = 4247
         menu.delegate = self
         menu.addItem(withTitle: "Undo Last Agent Action  (⌃⌥Z)", action: #selector(undoLast), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Conversation", action: #selector(newConversation), keyEquivalent: "").target = self
@@ -178,6 +196,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
     @objc private func toggleCapture() { ScreenPrivacy.shared.toggleHideFromCapture() }
+    @objc private func toggleTeach() {
+        let d = Demonstration.shared
+        if d.recording { Task { _ = await d.finishAndLearn() } }
+        else {
+            let r = d.start()
+            if r.hasPrefix("Error") { Tools.notify(title: "Teach \(Brand.appName)", body: r, speak: false) }
+        }
+    }
+    @objc private func toggleRecording() {
+        let r = ScreenRecorder.shared
+        Task { @MainActor in
+            let msg = r.recording ? await r.stop() : await r.start(kind: "screen", app: nil, window: nil, display: nil, audio: true, mic: false, seconds: nil, path: nil)
+            if msg.hasPrefix("Error") || !r.recording, let file = r.file, !msg.hasPrefix("Error") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            if msg.hasPrefix("Error") { Tools.notify(title: "Screen recording", body: msg, speak: false) }
+        }
+    }
+    @objc private func toggleMeeting() {
+        let m = MeetingCopilot.shared
+        Task { @MainActor in
+            if m.recording { _ = await m.stop() }
+            else {
+                let r = await m.start(source: m.detected ?? "Manual")
+                if !m.recording { Tools.notify(title: "Meeting notes", body: r, speak: false) }
+            }
+        }
+    }
     @objc private func toggleBackground() { BackgroundMode.shared.toggle() }
     @objc private func openBoard() { ChatWindowController.shared.go(.tasks) }
 
@@ -203,5 +247,9 @@ extension AppDelegate: NSMenuDelegate {
         menu.item(withTag: 4242)?.state = BackgroundMode.shared.isOn ? .on : .off
         menu.item(withTag: 4243)?.state = dock.isVisible ? .on : .off
         menu.item(withTag: 4244)?.state = ScreenPrivacy.shared.hideFromCapture ? .on : .off
+        menu.item(withTag: 4247)?.title = Demonstration.shared.recording ? "Done — Learn This Task" : "Teach \(Brand.appName) a Task…"
+        menu.item(withTag: 4246)?.title = ScreenRecorder.shared.recording ? "Stop Screen Recording" : "Record Screen"
+        let m = MeetingCopilot.shared
+        menu.item(withTag: 4245)?.title = m.recording ? "Stop Meeting Notes (\(m.source))" : m.detected.map { "Take Notes on \($0) Call" } ?? "Take Meeting Notes"
     }
 }

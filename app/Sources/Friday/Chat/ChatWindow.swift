@@ -150,6 +150,7 @@ struct ChatRootView: View {
                 case .agents: AgentsPage()
                 case .extensions: ExtensionsPage()
                 case .usage: UsagePage()
+                case .audit: AuditPage()
                 case .channels: ChannelsPage()
                 case .vault: VaultPage()
                 case .dashboard: DashboardPage()
@@ -204,6 +205,7 @@ struct ChatSidebar: View {
                 SidebarNavItem(route: .agents, controller: controller)
                 SidebarNavItem(route: .extensions, controller: controller)
                 SidebarNavItem(route: .usage, controller: controller)
+                SidebarNavItem(route: .audit, controller: controller)
                 SidebarNavItem(route: .channels, badge: Gateway.shared.pending.count, controller: controller)
                 SidebarNavItem(route: .vault, controller: controller)
             }
@@ -483,6 +485,7 @@ struct LiveTurnView: View {
                     Text(a.detail).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(14)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.3)))
+                    ApprovalPreview(a: a)
                     HStack {
                         Button("Approve") { session.resolveApproval(true) }.buttonStyle(.borderedProminent).tint(Palette.amber)
                         Button("Deny") { session.resolveApproval(false) }.buttonStyle(.bordered)

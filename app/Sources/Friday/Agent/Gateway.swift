@@ -192,6 +192,7 @@ final class Gateway: ObservableObject {
         let origin = "\(Self.label(channel)) · \(c.name)"
         let framed: String
         if c.owner {
+            if let handled = AwayMode.shared.handle(text) { return handled }
             framed = text
         } else {
             framed = """

@@ -142,7 +142,7 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
-    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect)] where args.contains(flag) {
+    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect), ("--meeting-probe", Probes.meeting), ("--capture-probe", Probes.capture), ("--index-probe", Probes.personalIndex), ("--proactive-probe", Probes.proactive), ("--away-probe", Probes.away), ("--teach-probe", Probes.demonstration), ("--local-probe", Probes.localModel), ("--audit-probe", Probes.audit), ("--shortcuts-probe", Probes.shortcuts), ("--personality-probe", Probes.personality), ("--briefing-probe", Probes.liveBriefing)] where args.contains(flag) {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in await probe(); exit(0) }
         app.run()
@@ -210,6 +210,11 @@ MainActor.assumeIsolated {
             }
             exit(0)
         }
+        app.run()
+    }
+    if args.contains("--demo-trust") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.trust(); exit(0) }
         app.run()
     }
     if args.contains("--demo-ui") {

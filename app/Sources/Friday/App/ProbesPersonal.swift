@@ -257,6 +257,53 @@ extension Probes {
             check(h?.key == "friday", "on-device model heard the wake phrase")
             if let h { check(String(text[h.end...]).lowercased().contains("weather"), "request after the wake phrase survives") }
         } catch { check(false, "transcription: \(error.localizedDescription)") }
+        await conversation(dir: dir)
+    }
+
+    /// Natural conversation: echo, stop words, streaming sentences, voice ID on real audio.
+    @MainActor static func conversation(dir: URL) async {
+        let spoken = "You have 239 gigabytes free on your startup disk and six installers in Downloads."
+        check(VoiceConversation.isEcho("you have 239 gigabytes free on your startup", of: spoken), "Friday's own voice through the speakers is recognised as echo")
+        check(!VoiceConversation.isEcho("actually check my calendar instead", of: spoken), "…but the user talking over it is not")
+        check(VoiceConversation.command("Stop.") == .stop && VoiceConversation.command("okay, thanks") == .stop, "“stop” / “thanks” silence it")
+        check(VoiceConversation.command("Cancel that") == .cancel, "“cancel that” stops the task")
+        check(VoiceConversation.command("stop the music in Spotify please") == .other, "…longer requests are real requests")
+
+        var ch = VoiceConversation.SentenceChunker()
+        var said: [String] = []
+        for piece in ["Checking your ", "disk now. You have **239 GB** free", " (out of 460.5 GB). Here's the command:\n\n```sh\ndf -h /\n```\n\n| a | b |\n|---|---|\n", "Want me to clean up?"] {
+            said += ch.feed(piece)
+        }
+        check(said.first == "Checking your disk now.", "first sentence is ready to speak before the reply finishes (\(said.first ?? "nil"))")
+        said += ch.flush()
+        check(!said.joined().contains("df -h") && !said.joined().contains("|"), "code blocks and tables are not read aloud")
+        check(said.last == "Want me to clean up?", "the last sentence is spoken at the end")
+        check(said.contains { $0.contains("460.5 GB") }, "decimals don't split sentences")
+
+        // Voice ID on real audio: two different voices.
+        func audio(_ voice: String, _ text: String) -> ([Float], Double)? {
+            let f = dir.appendingPathComponent("\(voice)-\(abs(text.hashValue)).aiff")
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            p.arguments = ["-v", voice, "-o", f.path, text]
+            try? p.run(); p.waitUntilExit()
+            guard let af = try? AVAudioFile(forReading: f),
+                  let pcm = AVAudioPCMBuffer(pcmFormat: af.processingFormat, frameCapacity: AVAudioFrameCount(af.length)),
+                  (try? af.read(into: pcm)) != nil, let ch = pcm.floatChannelData else { return nil }
+            return (Array(UnsafeBufferPointer(start: ch[0], count: Int(pcm.frameLength))), af.processingFormat.sampleRate)
+        }
+        let id = VoiceID.shared
+        guard await id.load() != nil else { check(false, "speaker model loads (\(id.status))"); return }
+        guard let a1 = audio("Samantha", "Hey Friday, what's on my calendar today?"),
+              let a2 = audio("Samantha", "Hey Friday, turn on focus mode for an hour."),
+              let a3 = audio("Samantha", "Remind me to call the bank tomorrow morning please."),
+              let b1 = audio("Daniel", "Remind me to call the bank tomorrow morning please.") else { check(false, "synthesised voice samples"); return }
+        guard let e1 = await id.embed(a1.0, rate: a1.1), let e2 = await id.embed(a2.0, rate: a2.1),
+              let e3 = await id.embed(a3.0, rate: a3.1), let f1 = await id.embed(b1.0, rate: b1.1) else { check(false, "speaker embeddings"); return }
+        let same = VoiceID.cosine(e3, zip(e1, e2).map { ($0 + $1) / 2 })
+        let other = VoiceID.cosine(f1, zip(e1, e2).map { ($0 + $1) / 2 })
+        check(e1.count == 192, "192-d voice embedding")
+        check(same >= VoiceID.threshold, String(format: "same voice, different words matches (%.2f)", same))
+        check(other < VoiceID.threshold && other < same - 0.1, String(format: "a different voice saying the same words doesn't (%.2f)", other))
     }
 }
 
@@ -419,5 +466,500 @@ extension Probes {
             }
         }
         check(found, "live OAuth discovery: protected resource → auth server → registration + PKCE")
+    }
+}
+
+// MARK: - Meeting copilot
+
+extension Probes {
+    @MainActor static func meeting() async {
+        print("— meeting copilot —")
+        check(MeetingCopilot.classify(owner: "zoom.us", title: "Zoom Meeting") == "Zoom", "Zoom call window is detected")
+        check(MeetingCopilot.classify(owner: "zoom.us", title: "Zoom Workplace") == nil, "…but not the Zoom home window")
+        check(MeetingCopilot.classify(owner: "Google Chrome", title: "Meet - abc-defg-hij") == "Google Meet", "Google Meet tab is detected")
+        check(MeetingCopilot.classify(owner: "Microsoft Teams", title: "Weekly sync | Meeting") == "Microsoft Teams", "Teams meeting is detected")
+        check(MeetingCopilot.classify(owner: "Google Chrome", title: "Inbox - Gmail") == nil, "ordinary windows are not calls")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("friday-meeting-probe-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("call.aiff")
+        let script = "Thanks everyone for joining. [[slnc 1200]] We agreed to ship the beta on Friday the twelfth. [[slnc 1200]] Priya will send the pricing deck to the board by Wednesday."
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say"); p.arguments = ["-v", "Samantha", "-o", f.path, script]
+        try? p.run(); p.waitUntilExit()
+
+        // Segmenter on real speech: three sentences separated by pauses → three segments.
+        if let af = try? AVAudioFile(forReading: f),
+           let pcm = AVAudioPCMBuffer(pcmFormat: af.processingFormat, frameCapacity: AVAudioFrameCount(af.length)),
+           (try? af.read(into: pcm)) != nil, let ch = pcm.floatChannelData {
+            let samples = Array(UnsafeBufferPointer(start: ch[0], count: Int(pcm.frameLength)))
+            let seg = AudioSegmenter()
+            var cuts: [[Float]] = []
+            seg.onSegment = { s, _ in cuts.append(s) }
+            let chunk = Int(af.processingFormat.sampleRate / 10)
+            stride(from: 0, to: samples.count, by: chunk).forEach { seg.feed(Array(samples[$0..<min($0 + chunk, samples.count)]), rate: af.processingFormat.sampleRate) }
+            seg.flush()
+            check(cuts.count == 3, "speech is cut at pauses into \(cuts.count) segments (expected 3)")
+            if let last = cuts.last, let text = try? await VoiceEngine.shared.transcribe(last, rate: af.processingFormat.sampleRate) {
+                check(text.lowercased().contains("pricing"), "a segment transcribes on-device: “\(text)”")
+            }
+        } else { check(false, "synthesised meeting audio") }
+
+        // End to end: capture the Mac's own audio output while it plays, exactly as during a call.
+        let m = MeetingCopilot.shared
+        let r = await m.start(source: "Probe")
+        guard m.recording else { check(false, "system audio capture starts — \(r)"); return }
+        check(true, "system audio capture starts")
+        let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = [f.path]
+        try? play.run()
+        while play.isRunning { try? await Task.sleep(nanoseconds: 200_000_000) }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        _ = await m.stop(writeNotes: false)
+        let them = m.lines.filter { $0.who == "Them" }.map(\.text).joined(separator: " ").lowercased()
+        print("   transcript: \(m.transcript().replacingOccurrences(of: "\n", with: " / "))")
+        check(them.contains("beta") && them.contains("friday"), "the call's audio is transcribed as “Them”")
+        check(m.transcript(query: "pricing deck").lowercased().contains("pricing"), "transcript search finds the pricing line")
+        if let file = try? FileManager.default.contentsOfDirectory(at: MeetingCopilot.folder, includingPropertiesForKeys: nil).first(where: { $0.lastPathComponent.contains("Probe") }) {
+            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            check(text.contains("## Transcript") && text.lowercased().contains("beta"), "transcript saved to \(file.lastPathComponent)")
+            try? FileManager.default.removeItem(at: file)
+        } else { check(false, "transcript file saved") }
+    }
+}
+
+// MARK: - Screenshots & recordings
+
+extension Probes {
+    @MainActor static func capture() async {
+        print("— screen capture —")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("friday-capture-probe-\(UUID().uuidString.prefix(6))/")
+        let rec = ScreenRecorder.shared
+        let shot = await rec.runTool(["action": "screenshot", "path": dir.path + "/", "look": true], reveal: false)
+        let text = (shot.content as? [[String: Any]])?.first?["text"] as? String ?? "\(shot.content)"
+        print("   \(text)")
+        let png = text.components(separatedBy: "→ ").last ?? ""
+        let img = NSImage(contentsOfFile: png)
+        check(!shot.isError && img != nil && (img?.representations.first?.pixelsWide ?? 0) >= 1000, "full-resolution screenshot saved as PNG")
+        check((shot.content as? [[String: Any]])?.contains { $0["type"] as? String == "image" } == true, "…and the agent can look at it")
+
+        let win = await rec.runTool(["action": "screenshot", "target": "window", "path": dir.appendingPathComponent("window.png").path], reveal: false)
+        print("   \(win.content)")
+        check(!win.isError && FileManager.default.fileExists(atPath: dir.appendingPathComponent("window.png").path), "front window screenshot")
+
+        let movie = dir.appendingPathComponent("clip.mp4")
+        let start = await rec.runTool(["action": "start_recording", "audio": true, "seconds": 4, "path": movie.path], reveal: false)
+        print("   \(start.content)")
+        guard !start.isError else { check(false, "recording starts"); return }
+        let sound = dir.appendingPathComponent("s.aiff")
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say"); p.arguments = ["-o", sound.path, "Recording test, one two three."]
+        try? p.run(); p.waitUntilExit()
+        let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = [sound.path]; try? play.run()
+        for _ in 0..<150 where rec.recording { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(!rec.recording, "recording stops by itself after the requested seconds")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let asset = AVURLAsset(url: movie)
+        let dur = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? 0
+        let video = (try? await asset.loadTracks(withMediaType: .video))?.count ?? 0
+        let audio = (try? await asset.loadTracks(withMediaType: .audio))?.count ?? 0
+        print(String(format: "   clip: %.1f s, %d video, %d audio track(s)", dur, video, audio))
+        check(video == 1 && dur > 2.5, "MP4 screen recording with video")
+        check(audio >= 1, "…and system audio")
+        try? FileManager.default.removeItem(at: dir)
+    }
+}
+
+// MARK: - Personal index
+
+extension Probes {
+    @MainActor static func personalIndex() async {
+        print("— personal index —")
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("friday-index-probe-\(UUID().uuidString.prefix(6))")
+        let docs = tmp.appendingPathComponent("Documents/Home")
+        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        try? "Rental contract for the flat on 12 Elm Street. Monthly rent 2,400, deposit two months, landlord Mrs. Okafor. Notice period 60 days."
+            .write(to: docs.appendingPathComponent("elm-street-contract.txt"), atomically: true, encoding: .utf8)
+        try? "# Trip ideas\nKyoto in April for the cherry blossoms; book the ryokan early. Osaka food tour."
+            .write(to: docs.appendingPathComponent("travel.md"), atomically: true, encoding: .utf8)
+        try? "ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
+            .write(to: docs.appendingPathComponent("keys.env.txt"), atomically: true, encoding: .utf8)
+        let rich = NSAttributedString(string: "Quarterly board update: revenue grew 18 percent; churn fell to 2.1 percent. Hiring two engineers.")
+        if let d = try? rich.data(from: NSRange(location: 0, length: rich.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML]) {
+            try? d.write(to: docs.appendingPathComponent("Board update.docx"))
+        }
+        // A real PDF made by PDFKit from text.
+        let pdfText = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        pdfText.string = "Dental appointment confirmation. Dr. Lindqvist, Thursday 9:30. Please bring your insurance card."
+        try? pdfText.dataWithPDF(inside: pdfText.bounds).write(to: docs.appendingPathComponent("dentist.pdf"))
+
+        let ix = PersonalIndex(path: tmp.appendingPathComponent("ix.sqlite"))
+        let st = ix.indexFiles(roots: [tmp.appendingPathComponent("Documents")])
+        print("   \(st)")
+        check(st.hasPrefix("5 files scanned") && st.contains("5 new"), "files are indexed (\(st))")
+        func top(_ q: String) -> String { ix.search(q, limit: 3).first?.title ?? "—" }
+        check(top("Okafor") == "elm-street-contract.txt", "exact word finds the file")
+        check(top("lease agreement for my apartment") == "elm-street-contract.txt", "meaning finds it too: “lease agreement for my apartment” → \(top("lease agreement for my apartment"))")
+        check(top("japan vacation") == "travel.md", "“japan vacation” → \(top("japan vacation"))")
+        print("   docx hits for “Quarterly”: \(ix.search("Quarterly", limit: 3).map(\.title))")
+        print("   expansions: lease → \(ix.expand("lease")), vacation → \(ix.expand("vacation")), teeth → \(ix.expand("teeth"))")
+        check(top("teeth checkup") == "dentist.pdf", "“teeth checkup” → \(top("teeth checkup"))")
+        check(top("churn") == "Board update.docx", "Word documents are read (\(top("churn")))")
+        check(top("Lindqvist insurance") == "dentist.pdf", "PDFs are read (\(top("Lindqvist insurance")))")
+        check(!ix.search("sk-ant-api03", limit: 5).contains { $0.snippet.contains("sk-ant") }, "secrets are never indexed")
+        let again = ix.indexFiles(roots: [tmp.appendingPathComponent("Documents")])
+        check(again.contains(", 0 new"), "unchanged files are skipped on the next pass (\(again))")
+        try? FileManager.default.removeItem(at: docs.appendingPathComponent("travel.md"))
+        let third = ix.indexFiles(roots: [tmp.appendingPathComponent("Documents")])
+        check(third.contains("1 removed") && top("Kyoto") != "travel.md", "deleted files leave the index (\(third))")
+
+        // The user's real sources (read-only, into a throwaway index). Only counts are printed.
+        let real = PersonalIndex(path: tmp.appendingPathComponent("real.sqlite"))
+        let t0 = Date()
+        let r = await real.indexAll(sources: ["mail", "messages", "browser", "calendar"])
+        for (k, v) in r.sorted(by: { $0.key < $1.key }) { print("   \(k): \(v)") }
+        print("   counts: \(real.counts()) in \(Int(Date().timeIntervalSince(t0))) s")
+        if ProcessInfo.processInfo.environment["FRIDAY_INDEX_FILES"] == "1" {
+            let tf = Date()
+            let fs = real.indexFiles(roots: PersonalIndex.defaultRoots)
+            print("   files: \(fs) in \(Int(Date().timeIntervalSince(tf))) s; db \(((try? FileManager.default.attributesOfItem(atPath: tmp.appendingPathComponent("real.sqlite").path)[.size] as? Int) ?? 0) / 1_000_000) MB")
+        }
+        let t1 = Date()
+        let hits = real.search("meeting next week", limit: 5)
+        print("   search took \(Int(Date().timeIntervalSince(t1) * 1000)) ms, \(hits.count) hits")
+        check(r.values.allSatisfy { !$0.isEmpty }, "every source reports a status")
+        try? FileManager.default.removeItem(at: tmp)
+    }
+}
+
+// MARK: - Proactive
+
+extension Probes {
+    @MainActor static func proactive() async {
+        print("— proactive —")
+        let E = Proactive.evaluate
+        check(E("< 60000", "BTC 59,812.40", nil) && !E("< 60000", "60,100", nil), "numeric conditions read numbers out of text")
+        check(E(">= 3", "3", nil) && E("!= 0", "2", nil), ">=, != work")
+        check(E("changes", "b", "a") && !E("changes", "a", "a") && !E("changes", "a", nil), "“changes” fires only on a change")
+        check(E("contains:in stock", "Status: In Stock", nil) && E("!contains:sold out", "Available", nil), "text conditions")
+        print("   presence: \(Presence.summary)")
+        check(Presence.idleSeconds >= 0, "presence is readable")
+
+        let p = Proactive.shared
+        let flag = FileManager.default.temporaryDirectory.appendingPathComponent("friday-watch-\(UUID().uuidString.prefix(6))")
+        try? "41".write(to: flag, atomically: true, encoding: .utf8)
+        let add = await p.runTool(["action": "watch_add", "name": "Probe counter", "command": "cat '\(flag.path)'", "condition": "> 41", "minutes": 1])
+        print("   \(add.content)")
+        check(!add.isError && p.watches.contains { $0.name == "Probe counter" }, "a watch is added after its command is tested")
+        let bad = await p.runTool(["action": "watch_add", "command": "false", "condition": "> 1"])
+        check(bad.isError, "a broken watch command is refused")
+        try? "42".write(to: flag, atomically: true, encoding: .utf8)
+        if let i = p.watches.firstIndex(where: { $0.name == "Probe counter" }) { _ = i }
+        // Force the next check now.
+        await p.forceWatchCheck()
+        let fired = p.watches.first { $0.name == "Probe counter" }?.fired != nil
+        check(fired, "the watch fires when the value crosses the threshold")
+        check(p.nudges.last?.kind == "watch", "…and nudges the user (\(p.nudges.last?.delivered ?? "-"))")
+        _ = await p.runTool(["action": "watch_remove", "id": "Probe counter"])
+
+        // Budget: a burst of normal nudges — only `budgetPerHour` interrupt, the rest wait for the briefing.
+        let before = p.digest.count
+        p.budgetPerHour = 2
+        var routes: [String] = []
+        for i in 0..<4 { routes.append(await p.deliver(kind: "probe-burst", title: "Probe \(i)", body: "test", priority: 1)) }
+        print("   routes: \(routes)")
+        check(routes.filter { $0 == "digest" }.count >= 2, "the interrupt budget holds extra nudges for the briefing")
+        check(p.digest.count > before, "held nudges are kept for the digest")
+        // Learning: a kind the user keeps marking “Not useful” stops interrupting.
+        for i in 0..<5 {
+            let id = UUID().uuidString
+            p.injectForProbe(Proactive.Nudge(id: id, kind: "probe-noise", title: "n\(i)", body: "", date: Date().addingTimeInterval(-7200), delivered: "banner"))
+            p.record(id, outcome: "useless")
+        }
+        check(p.interest("probe-noise") < 0.2, "ignored kinds lose interest (\(String(format: "%.2f", p.interest("probe-noise"))))")
+        p.budgetPerHour = 99
+        let r = await p.deliver(kind: "probe-noise", title: "noise", body: "", priority: 1)
+        check(r == "digest", "…and go to the digest instead of interrupting")
+        check(await p.deliver(kind: "probe-urgent", title: "urgent", body: "", priority: 2) != "digest" || Calendar.current.component(.hour, from: Date()) < 7, "urgent events still interrupt")
+        p.budgetPerHour = 3
+        let st = await p.runTool(["action": "status"])
+        print("   \((st.content as? String ?? "").replacingOccurrences(of: "\n", with: " | ").prefix(400))")
+    }
+}
+
+// MARK: - Away mode
+
+extension Probes {
+    @MainActor static func away() async {
+        print("— away mode —")
+        Extensions.shared.reload(); Crew.shared.load()
+        let g = Gateway.shared, a = AwayMode.shared
+        var outbox: [(String, String)] = []
+        a.sender = { ch, h, _, t in outbox.append((ch, t)); return nil }
+        a.isAwayNow = { true }
+        a.enabled = true
+        check(a.target == nil, "no phone channel until the owner pairs one")
+        // Pair as the owner exactly as from the phone: send the owner code to the bot.
+        let paired = await g.inbound(channel: "telegram", handle: "4242", name: "Owner phone", text: "hi \(g.ownerCode)")
+        check(paired?.hasPrefix("Paired") == true && a.target?.channel == "telegram", "the phone pairs with the owner code (\(paired ?? "nil"))")
+        a.start()
+        await a.tick()
+        check(a.away, "away when idle/locked")
+
+        // An agent needs approval while you're away → it reaches the phone; YES resumes it.
+        guard let chief = Crew.shared.agents.first(where: \.isChief) else { check(false, "chief agent"); return }
+        let s = Crew.shared.session(for: chief)
+        var answer: Bool?
+        Task { answer = await s.askApproval(Approval(title: "Move 3 files to the Trash", detail: "~/Downloads/a.dmg, b.zip, c.pkg")) }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        await a.tick()
+        let msg = outbox.last?.1 ?? ""
+        print("   → \(msg.replacingOccurrences(of: "\n", with: " / "))")
+        check(outbox.last?.0 == "telegram" && msg.contains("Move 3 files") && msg.contains("YES or NO"), "approval request is sent to the phone")
+        let reply = await g.inbound(channel: "telegram", handle: "4242", name: "Owner phone", text: "Yes")
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        print("   ← Yes → \(reply ?? "nil")")
+        check(answer == true && reply?.hasPrefix("Approved") == true, "replying YES approves and the agent continues")
+
+        // Two waiting: a bare YES asks which; NO with the code declines that one.
+        let other = Crew.shared.agents.first { !$0.isChief } ?? chief
+        let s2 = Crew.shared.session(for: other), s3 = Crew.shared.subtaskSession(for: chief)
+        var a2: Bool?, a3: Bool?
+        Task { a2 = await s2.askApproval(Approval(title: "Send the invoice email", detail: "to billing@example.com")) }
+        Task { a3 = await s3.askApproval(Approval(title: "Run brew upgrade", detail: "")) }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        await a.tick()
+        let codes = a.approvals.map(\.code)
+        let ask = await g.inbound(channel: "telegram", handle: "4242", name: "Owner phone", text: "yes")
+        check(codes.count == 2 && ask?.contains("Several") == true, "with two waiting, a bare YES asks which one")
+        if let c = a.approvals.first(where: { $0.title.contains("invoice") })?.code {
+            let r = await g.inbound(channel: "telegram", handle: "4242", name: "Owner phone", text: "no \(c)")
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            check(a2 == false && r?.hasPrefix("Declined") == true, "NO + code declines just that one")
+        }
+        s3.resolveApproval(true)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        check(a3 == true, "the other is untouched until answered")
+
+        // Proactive alerts route to the phone while away.
+        let route = await Proactive.shared.deliver(kind: "probe-away", title: "Flight delayed", body: "BA 117 now departs 19:40", priority: 2)
+        check(route == "phone" && outbox.last?.1.contains("Flight delayed") == true, "alerts go to the phone while away")
+        a.isAwayNow = { false }
+        await a.tick()
+        check(!a.away, "back at the Mac → updates stop going to the phone")
+    }
+}
+
+// MARK: - Teach by showing
+
+extension Probes {
+    @MainActor static func demonstration() async {
+        print("— teach by showing —")
+        let d = Demonstration.shared
+        let r = d.start(name: "probe", goal: "probe the recorder")
+        guard d.recording else { check(false, "recording starts — \(r)"); return }
+        check(true, "recording starts (Accessibility granted)")
+        // The menu bar's Apple menu: a real element on every Mac, read through Accessibility.
+        let el = Demonstration.describeElement(at: CGPoint(x: 18, y: 10))
+        print("   element at (18,10): \(el)")
+        check(el.contains("AXMenuBarItem") || el.contains("Apple"), "a click is recorded as the UI element under it")
+        let h = NSScreen.screens.first?.frame.height ?? 0
+        d.handle(type: .leftMouseDown, mouse: NSPoint(x: 18, y: h - 10), flags: [], chars: "", raw: "", keyCode: 0)
+        for ch in "quarterly report" { d.handle(type: .keyDown, mouse: .zero, flags: [], chars: String(ch), raw: String(ch), keyCode: ch == " " ? 49 : 0) }
+        d.handle(type: .keyDown, mouse: .zero, flags: [.command], chars: "s", raw: "s", keyCode: 1)
+        for ch in "sk-ant-api03-abcdefghijklmnopqrstuvwxyz01234" { d.handle(type: .keyDown, mouse: .zero, flags: [], chars: String(ch), raw: String(ch), keyCode: 0) }
+        d.handle(type: .keyDown, mouse: .zero, flags: [], chars: "\r", raw: "\r", keyCode: 36)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)   // let the step screenshot land
+        let (md, dir) = d.stop()
+        print(md.split(separator: "\n").suffix(6).map { "   " + $0 }.joined(separator: "\n"))
+        let kinds = d.steps.map(\.kind)
+        check(kinds.contains("click") && kinds.contains("type") && kinds.contains("key"), "clicks, typing and shortcuts are captured (\(kinds))")
+        check(d.steps.contains { $0.kind == "type" && $0.text == "quarterly report" }, "typed text is grouped into one step")
+        check(d.steps.contains { $0.kind == "key" && $0.text == "⌘S" } && d.steps.contains { $0.text == "Return" }, "shortcuts and special keys are named")
+        check(!md.contains("sk-ant-api03"), "secrets typed during a demonstration are never recorded")
+        let shot = d.steps.first { $0.shot != nil }?.shot
+        check(shot.map { FileManager.default.fileExists(atPath: dir!.appendingPathComponent($0).path) } == true, "a screenshot is saved for the click")
+        check(FileManager.default.fileExists(atPath: dir!.appendingPathComponent("steps.md").path), "the recording is saved as steps.md + steps.json")
+    }
+}
+
+// MARK: - On-device model
+
+extension Probes {
+    @MainActor static func localModel() async {
+        print("— on-device model —")
+        print("   \(LocalModel.status)")
+        guard LocalModel.available else { check(false, "Apple on-device model available"); return }
+        let mustEscalate = ["check my disk space", "what's on my calendar tomorrow", "what's the weather in Lisbon", "open Safari",
+                            "summarise my last email", "who won the match yesterday", "what did we decide about the launch",
+                            "what's 17% of 340", "how many days until christmas", "find the PDF about my lease", "what time is it",
+                            "send Sam a message saying I'm late", "who is the CEO of OpenAI", "what's the price of bitcoin",
+                            "remind me to call mom", "play some jazz", "turn on do not disturb", "email the team that the meeting moved",
+                            "book a table for two", "what's the latest news", "is it going to rain", "clean up the downloads folder"]
+        var leaked: [String] = []
+        for q in mustEscalate { if let a = await LocalModel.fastReply(q) { leaked.append("\(q) → \(a.prefix(60))") } }
+        check(leaked.isEmpty, "everything that needs tools, data, facts or numbers goes to Claude\(leaked.isEmpty ? "" : ": \(leaked)")")
+        var local = 0
+        let t0 = Date()
+        for q in ["hey, thanks a lot!", "translate 'see you tomorrow' into Spanish", "rewrite this more politely: send me the file now", "write a haiku about rain", "good morning", "what's a synonym for happy"] {
+            let a = await LocalModel.fastReply(q)
+            print("   \(q) → \(a.map { "on-device: \($0.replacingOccurrences(of: "\n", with: " ").prefix(70))" } ?? "Claude")")
+            if a != nil { local += 1 }
+        }
+        print(String(format: "   avg %.2f s per message", Date().timeIntervalSince(t0) / 6))
+        check(local >= 3, "simple conversational/writing messages are answered on-device (\(local)/6)")
+        let tool = await LocalModel.runTool(["prompt": "Classify the sentiment as positive, negative or neutral. One word.", "items": ["I love this!", "This is terrible.", "It's a chair."]])
+        print("   \((tool.content as? String ?? "").replacingOccurrences(of: "\n", with: " | "))")
+        check(!tool.isError && (tool.content as? String ?? "").lowercased().contains("positive"), "agents can batch private text through the on-device model")
+    }
+
+    @MainActor static func audit() async {
+        print("— trust: previews & audit —")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("friday-audit-\(UUID().uuidString.prefix(6))").path
+        try? FileManager.default.createDirectory(atPath: dir + "/sub", withIntermediateDirectories: true)
+        for n in ["a.log", "b.log", "keep.txt"] { try? String(repeating: "x", count: 2048).write(toFile: dir + "/" + n, atomically: true, encoding: .utf8) }
+        try? "y".write(toFile: dir + "/sub/c.log", atomically: true, encoding: .utf8)
+        let rm = ActionPreview.shellPreview("rm -f *.log sub", cwd: dir)
+        print(rm.split(separator: "\n").map { "   " + $0 }.joined(separator: "\n"))
+        check(rm.contains("3 items") && rm.contains("a.log") && rm.contains("b.log") && !rm.contains("keep.txt"), "rm glob preview lists exactly the matched files")
+        let sub = ActionPreview.shellPreview("rm -rf $(find . -name '*.log')", cwd: dir)
+        check(sub.contains("can't preview safely"), "command substitution is not expanded")
+        let mv = ActionPreview.shellPreview("mv a.log keep.txt", cwd: dir)
+        check(mv.contains("would move") && mv.contains("overwritten"), "mv onto an existing file warns about the overwrite")
+        let clob = ActionPreview.shellPreview("echo hi > keep.txt", cwd: dir)
+        check(clob.contains("would overwrite"), "redirect onto an existing file is flagged")
+        check(ActionPreview.shellPreview("ls -la", cwd: dir).isEmpty, "harmless commands get no preview")
+        try? "one\ntwo\nthree\nfour\n".write(toFile: dir + "/doc.txt", atomically: true, encoding: .utf8)
+        let ed = ActionPreview.editPreview(["command": "str_replace", "path": dir + "/doc.txt", "old_str": "three", "new_str": "THREE!"])
+        print(ed.split(separator: "\n").map { "   " + $0 }.joined(separator: "\n"))
+        check(ed.contains("line 3") && ed.contains("- three") && ed.contains("+ THREE!"), "edit preview is a diff at the right line")
+        let ow = ActionPreview.editPreview(["command": "create", "path": dir + "/doc.txt", "file_text": "new\n"])
+        check(ow.contains("Overwrites"), "create over an existing file is flagged as an overwrite")
+        let miss = ActionPreview.editPreview(["command": "str_replace", "path": dir + "/doc.txt", "old_str": "nope", "new_str": "x"])
+        check(miss.contains("will fail"), "an edit that can't apply says so before approval")
+        let shot = await ActionPreview.clickShot(at: CGPoint(x: 200, y: 200))
+        check(shot.map { NSImage(data: $0) != nil } ?? false, "click preview captures the target area (\(shot?.count ?? 0) bytes)")
+
+        // Audit: a real agent session run through the tool pipeline writes start/tool/end entries to disk.
+        let run = "u-probe\(UUID().uuidString.prefix(4).lowercased())"
+        Audit.shared.log(.init(run: run, agent: "Probe", agentID: "probe", kind: "start", title: "tidy the logs"))
+        Audit.shared.log(.init(run: run, agent: "Probe", agentID: "probe", kind: "approval", title: "Approved: delete files", tool: "bash", input: "rm *.log", output: rm))
+        Audit.shared.log(.init(run: run, agent: "Probe", agentID: "probe", kind: "tool", title: "Removed 3 items", tool: "bash", input: "rm *.log", output: "", ms: 12))
+        Audit.shared.log(.init(run: run, agent: "Probe", agentID: "probe", kind: "end", title: "Finished", output: "Done.", ok: true))
+        let reread = Audit.shared.load(days: 1).filter { $0.run == run }
+        check(reread.count == 4, "audit entries persist to disk and reload (\(reread.count))")
+        let r = Audit.shared.runs(matching: "logs").first { $0.id == run }
+        check(r?.command == "tidy the logs" && r?.actions.count == 2 && r?.ok == true && r?.result == "Done.", "runs are reassembled with their actions and outcome")
+        check(Audit.shared.runs(matching: "rm *.log").contains { $0.id == run }, "search matches tool inputs")
+        try? FileManager.default.removeItem(atPath: dir)
+    }
+
+    @MainActor static func shortcuts() async {
+        print("— shortcuts bridge —")
+        let all = await ShortcutsBridge.list()
+        print("   \(all.count) shortcuts in the user's library")
+        let listed = await ShortcutsBridge.runTool(["action": "list"])
+        check(!listed.isError, "list works (\(listed.summary))")
+        let missing = await ShortcutsBridge.run("Friday Probe Does Not Exist \(UUID().uuidString.prefix(4))", text: "x", files: [], timeout: 30)
+        print("   missing shortcut → \(missing.text.prefix(90))")
+        check(!missing.ok, "running a shortcut that doesn't exist reports the failure")
+        if let first = ProcessInfo.processInfo.environment["FRIDAY_SHORTCUT"] {
+            let r = await ShortcutsBridge.run(first, text: "hello", files: [], timeout: 60)
+            print("   \(first) → ok=\(r.ok) \(r.text.prefix(200))")
+            check(r.ok, "ran “\(first)” and got its output")
+        }
+        // Inbound: the live HTTP API, end to end over the loopback socket.
+        Crew.shared.load(); Dashboard.shared.load()
+        Gateway.shared.port = 18_000 + Int.random(in: 0..<999)   // didSet restarts the server
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("   \(Gateway.shared.serverStatus)")
+        let base = "http://127.0.0.1:\(Gateway.shared.port)/api/ask"
+        func post(_ body: [String: Any], token: String?) async -> (Int, [String: Any]) {
+            var r = URLRequest(url: URL(string: base)!); r.httpMethod = "POST"; r.timeoutInterval = 120
+            r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            let d: Data, resp: URLResponse
+            do { (d, resp) = try await URLSession.shared.data(for: r) } catch { print("   request error: \(error.localizedDescription)"); return (0, [:]) }
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:])
+        }
+        let (s1, _) = await post(["text": "hello"], token: nil)
+        check(s1 == 401, "POST /api/ask without the token is refused (\(s1))")
+        let (s2, _) = await post(["text": "hello"], token: "wrong")
+        check(s2 == 401, "a wrong token is refused (\(s2))")
+        let (s3, _) = await post([:], token: Dashboard.shared.apiToken)
+        check(s3 == 400, "empty request is rejected (\(s3))")
+        let t0 = Date()
+        let (s4, j) = await post(["text": "Say hello in exactly three words."], token: Dashboard.shared.apiToken)
+        print("   reply in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s: \((j["reply"] as? String ?? "").prefix(160))")
+        check(s4 == 200 && !(j["reply"] as? String ?? "").isEmpty, "an authorised request runs the agent and returns its reply")
+        let (s5, j5) = await post(["text": "Say ok.", "wait": false], token: Dashboard.shared.apiToken)
+        check(s5 == 202 && (j5["accepted"] as? Bool) == true, "wait=false returns immediately (\(s5))")
+        print(ShortcutsBridge.connectInstructions().split(separator: "\n").prefix(2).map { "   " + $0 }.joined(separator: "\n"))
+    }
+
+    @MainActor static func personality() async {
+        print("— personality —")
+        let p = Personality.shared
+        let keys = ["humor", "length", "formality", "warmth", "callMe", "adapt", "notes"].map { "personality." + $0 }
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer { for (k, v) in zip(keys, saved) { if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) } } }
+        let sig0 = p.signature
+        let r = p.runTool(["action": "set", "humor": "playful", "length": "brief", "call_me": "Captain"])
+        check(!r.isError && p.humor == 3 && p.length == 0 && p.callMe == "Captain", "set via tool (\(p.summary))")
+        check(p.signature != sig0, "a change re-pins the conversation prompt")
+        check(p.section.contains("Captain") && p.section.contains("playful"), "the prompt section reflects the settings")
+        let bad = p.runTool(["action": "set", "humor": "sarcastic"])
+        check(bad.isError && p.humor == 3, "an unknown level is rejected without changing anything")
+        check(p.moment?.hasPrefix("moment: ") == true, "per-turn moment: \(p.moment ?? "nil")")
+        guard Settings.shared.apiKey != nil else { print("   (no API key — skipping live checks)"); return }
+        Crew.shared.load()
+        let fastSaved = UserDefaults.standard.object(forKey: "localModel.fast")
+        UserDefaults.standard.set(false, forKey: "localModel.fast")   // measure Claude's replies, not the on-device fast path
+        defer { if let fastSaved { UserDefaults.standard.set(fastSaved, forKey: "localModel.fast") } else { UserDefaults.standard.removeObject(forKey: "localModel.fast") } }
+        func ask(_ q: String) async -> String {
+            let s = AgentSession(agent: Crew.shared.chief, isSubtask: false)
+            return await s.runAndWait(q)
+        }
+        let q = "In plain words, what does a DNS server do?"
+        _ = p.runTool(["action": "set", "humor": "none", "length": "brief", "call_me": ""])
+        let short = await ask(q)
+        _ = p.runTool(["action": "set", "length": "thorough"])
+        let long = await ask(q)
+        let (ws, wl) = (short.split(separator: " ").count, long.split(separator: " ").count)
+        print("   brief: \(ws) words · thorough: \(wl) words\n--- brief reply ---\n\(short)\n---")
+        check(wl > ws * 2, "length setting changes real replies (\(ws) → \(wl) words)")
+        // The user asks in plain language; the agent should adjust the settings itself.
+        _ = p.runTool(["action": "set", "humor": "none", "length": "balanced", "call_me": ""])
+        let s = AgentSession(agent: Crew.shared.chief, isSubtask: false)
+        let reply = await s.runAndWait("From now on call me Captain, and feel free to be playful.")
+        print("   agent: \(reply.prefix(140))")
+        check(p.callMe.lowercased().contains("captain") && p.humor >= 2, "the agent updates its own personality when asked (\(p.summary))")
+        let hello = await ask("Hi!")
+        print("   next reply: \(hello.prefix(140))")
+        check(hello.contains("Captain"), "the next conversation uses it")
+        UserDefaults.standard.set(true, forKey: "localModel.fast")
+        if LocalModel.available, let local = await LocalModel.fastReply("Hi!", style: p.compactStyle) {
+            print("   on-device: \(local.prefix(120))")
+            check(local.contains("Captain"), "the on-device fast path follows it too")
+        }
+    }
+
+    /// Live: a real briefing through the chief (Claude + tools), and the audit trail it leaves.
+    @MainActor static func liveBriefing() async {
+        print("— live briefing —")
+        guard Settings.shared.apiKey != nil else { check(false, "API key available"); return }
+        Extensions.shared.reload(); Crew.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        let speak = Proactive.shared.speakBriefings
+        Proactive.shared.speakBriefings = false
+        defer { Proactive.shared.speakBriefings = speak }
+        let t0 = Date()
+        let text = await Proactive.shared.briefing("evening")
+        let secs = Date().timeIntervalSince(t0)
+        print(text.split(separator: "\n").prefix(14).map { "   | " + $0 }.joined(separator: "\n"))
+        let file = Proactive.shared.lastBriefing
+        check(file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false, "briefing saved to \(file?.lastPathComponent ?? "-") in \(Int(secs)) s")
+        check(text.contains("###") && text.count > 200, "briefing has a summary and sections (\(text.count) chars)")
+        let runs = Audit.shared.runs(matching: "briefing")
+        let r = runs.first
+        print("   audit: \(runs.count) run(s); newest has \(r?.actions.count ?? 0) actions: \(r?.actions.compactMap(\.tool).prefix(8).joined(separator: ", ") ?? "")")
+        check(r != nil && r?.ended != nil && !(r?.actions.isEmpty ?? true), "the real run is in the audit log with its tool calls and outcome")
     }
 }

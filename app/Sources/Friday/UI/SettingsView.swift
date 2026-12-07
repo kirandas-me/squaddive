@@ -138,7 +138,15 @@ struct GeneralTab: View {
     @ObservedObject var voice = VoiceEngine.shared
     @ObservedObject var wake = WakeWord.shared
     @ObservedObject var privacy = ScreenPrivacy.shared
+    @ObservedObject var convo = VoiceConversation.shared
+    @ObservedObject var voiceID = VoiceID.shared
+    @AppStorage("meeting.detect") private var meetingDetect = true
+    @AppStorage("meeting.autoStart") private var meetingAuto = false
+    @AppStorage("screenAwareness") private var screenAware = true
+    @AppStorage("localModel.fast") private var localFast = true
     @ObservedObject var beat = Heartbeat.shared
+    @ObservedObject var pro = Proactive.shared
+    @ObservedObject var away = AwayMode.shared
     @AppStorage("autoExtract") private var autoExtract = true
     @ObservedObject var speaker = Speaker.shared
     @State private var keyDraft = ""
@@ -166,6 +174,7 @@ struct GeneralTab: View {
                 Hint("Each agent can override the model in the Crew tab. Goal mode uses at least Medium effort.")
             }
         }
+        SettingsSection(title: "Personality") { PersonalitySettings() }
         SettingsSection(title: "Autonomy") {
             VStack(alignment: .leading, spacing: 8) {
                 Picker("", selection: $settings.trust) { ForEach(TrustMode.allCases) { Text($0.label).tag($0) } }
@@ -203,7 +212,31 @@ struct GeneralTab: View {
                 .disabled(!beat.enabled)
                 Hint("Quiet from \(beat.quiet.first ?? 23):00 to \(beat.quiet.last ?? 7):00. During quiet hours, once a day, each agent reflects on its work and improves its own SOUL.md and skills (backed up, see the agent's history folder).\(beat.lastResult.isEmpty ? "" : " Last check: \(beat.lastResult.prefix(120))")")
                 Toggle("Learn from every conversation (a cheap model adds people, places, plans and preferences to the knowledge graph)", isOn: $autoExtract)
+                Divider().opacity(0.3)
+                HStack(spacing: 12) {
+                    Toggle("Morning & evening briefings", isOn: $pro.briefingsOn)
+                    TextField("08:00", text: $pro.morningAt).frame(width: 60)
+                    TextField("18:30", text: $pro.eveningAt).frame(width: 60)
+                    Toggle("Read the summary aloud", isOn: $pro.speakBriefings)
+                }
+                HStack(spacing: 12) {
+                    Stepper("Interrupt me at most \(pro.budgetPerHour)× an hour", value: $pro.budgetPerHour, in: 0...12)
+                    Stepper("Meeting prep \(pro.calendarLead) min before", value: $pro.calendarLead, in: 2...60)
+                }
+                Toggle("Triage new email and tell me only about what needs me now", isOn: $pro.mailTriage)
+                Toggle("Away mode: when I'm away from the Mac, send approvals, finished work and alerts to my phone (reply YES/NO to approve)", isOn: $away.enabled)
+                HStack(spacing: 12) {
+                    Stepper("Away after \(away.idleMinutes) min idle (or when locked)", value: $away.idleMinutes, in: 1...60)
+                    Picker("Phone channel", selection: $away.preferred) {
+                        Text("Automatic").tag("auto"); Text("Telegram").tag("telegram"); Text("WhatsApp").tag("whatsapp"); Text("SMS").tag("twilio-sms")
+                    }.frame(width: 220)
+                }
+                Hint(away.statusLine)
+                Hint("Everything else waits for the next briefing. \(Brand.appName) learns from what you open and what you mark “Not useful”, and stops interrupting for kinds you ignore. \(pro.digest.count) held back now; \(pro.watches.count) watch(es) active.")
             }
+        }
+        SettingsSection(title: "Personal index") {
+            PersonalIndexSettings()
         }
         SettingsSection(title: "Voice") {
             VStack(alignment: .leading, spacing: 8) {
@@ -222,6 +255,22 @@ struct GeneralTab: View {
                     Hint("Always listening, fully on-device (Parakeet on the Neural Engine) — works even with Siri/Dictation off. Say “Hey Friday, …” or “Hey Friday” then your request. \(wake.detail)")
                     if !wake.lastHeard.isEmpty { Hint("Last heard: “\(wake.lastHeard)”") }
                 }
+                Toggle("Conversation mode: after a spoken reply, keep listening ~8 s for a follow-up — no “Hey Friday” needed. Talk over \(Brand.appName) to interrupt; say “stop” to silence it or “cancel” to stop the task", isOn: Binding(get: { convo.enabled }, set: { convo.setEnabled($0) }))
+                HStack(spacing: 10) {
+                    Text("Voice ID: \(voiceID.status)").font(.system(size: 12.5))
+                    Spacer()
+                    if voiceID.enrolling > 0 { ProgressView().controlSize(.small) }
+                    Button(voiceID.isEnrolled ? "Re-train my voice" : "Train my voice") { voiceID.startEnrolment() }.controlSize(.small)
+                    if voiceID.isEnrolled { Button("Forget") { voiceID.reset() }.controlSize(.small) }
+                }
+                Toggle("Only respond to my voice (ignore other people and the TV)", isOn: Binding(get: { voiceID.onlyOwner }, set: { voiceID.setOnlyOwner($0) }))
+                    .disabled(!voiceID.isEnrolled)
+                if let s = voiceID.lastScore { Hint(String(format: "Last match: %.2f (needs %.2f)", s, VoiceID.threshold)) }
+                Toggle("Notice video calls (Zoom, Meet, Teams, Webex, FaceTime) and offer to take notes", isOn: $meetingDetect)
+                Toggle("Take meeting notes automatically when a call starts — both sides transcribed on this Mac; notes with decisions and action items when it ends", isOn: $meetingAuto)
+                Toggle("Screen awareness: agents see your selected text and the document in front (secure fields are never read)", isOn: $screenAware)
+                Toggle("Fast on-device replies: Apple's on-device model answers simple messages instantly and hands everything else to Claude", isOn: $localFast)
+                Hint(LocalModel.status)
                 Toggle("Speak replies to voice commands", isOn: $settings.speakReplies)
                 Toggle("Neural voice (Phonon, on-device)", isOn: $settings.neuralVoice)
                     .onChange(of: settings.neuralVoice) { _, on in if on { speaker.preload() } }

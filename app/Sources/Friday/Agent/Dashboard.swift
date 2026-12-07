@@ -444,7 +444,7 @@ final class Dashboard: ObservableObject {
 
     func api(_ parts: [String], _ req: HTTPServer.Request) async -> HTTPServer.Response {
         let given = req.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "") ?? req.headers["x-friday-token"] ?? req.query["token"]
-        guard let given, Gateway.constantTimeEqual(given, apiToken) else { return .json(["error": "unauthorized"], status: 401) }
+        guard let given, !apiToken.isEmpty, Gateway.constantTimeEqual(given, apiToken) else { return .json(["error": "unauthorized"], status: 401) }
         let body = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] ?? [:]
         switch (req.method, parts.first, parts.count) {
         case ("GET", "widgets", 1):
@@ -474,13 +474,15 @@ final class Dashboard: ObservableObject {
         case ("POST", "reminders", 1):
             let r = Tools.runRemindersAction(["action": "add"].merging(body) { $1 }, agent: nil)
             return .json(["ok": !r.isError, "result": r.content as? String ?? ""], status: r.isError ? 400 : 201)
+        case ("POST", "ask", 1):
+            return await ShortcutsBridge.ask(body)
         case ("POST", "notify", 1):
             Tools.notify(title: body["title"] as? String ?? Brand.appName, body: body["body"] as? String ?? "", speak: body["speak"] as? Bool ?? false)
             return .json(["ok": true])
         case ("GET", "kinds", 1):
             return .json(["kinds": Self.kinds, "recipes": Self.recipes.map { ["id": $0.id, "title": $0.title, "kind": $0.kind] }])
         default:
-            return .json(["error": "unknown endpoint", "endpoints": ["GET/POST /api/widgets", "GET/PATCH/DELETE /api/widgets/<id>", "POST /api/widgets/<id>/data", "POST /api/widgets/<id>/refresh", "GET/POST /api/reminders", "POST /api/notify", "GET /api/kinds"]], status: 404)
+            return .json(["error": "unknown endpoint", "endpoints": ["GET/POST /api/widgets", "GET/PATCH/DELETE /api/widgets/<id>", "POST /api/widgets/<id>/data", "POST /api/widgets/<id>/refresh", "GET/POST /api/reminders", "POST /api/notify", "POST /api/ask", "GET /api/kinds"]], status: 404)
         }
     }
 

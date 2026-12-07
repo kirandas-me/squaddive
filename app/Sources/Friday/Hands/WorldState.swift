@@ -39,6 +39,13 @@ final class WorldState {
                 lines.append("window_title: \(title)")
             }
             if let url = browserURL(for: app) { lines.append("browser_url: \(url)") }
+            // What "this" means: selection first, then the open document, then what's visible in the window.
+            if AXIsProcessTrusted(), ScreenAwareness.enabled {
+                let f = AX.focus(pid: app.processIdentifier)
+                if let s = f.selection, !Self.looksSecret(s) { lines.append("selected_text: \(s.replacingOccurrences(of: "\n", with: " ⏎ "))") }
+                if let d = f.document { lines.append("open_document: \(d)") }
+                if let v = f.visibleText, !Self.looksSecret(v) { lines.append("visible_in_window: \(v.replacingOccurrences(of: "\n", with: " "))") }
+            }
         }
         let running = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular }
@@ -62,7 +69,7 @@ final class WorldState {
         return clip
     }
 
-    static func looksSecret(_ s: String) -> Bool {
+    nonisolated static func looksSecret(_ s: String) -> Bool {
         let patterns = [
             #"sk-ant-[A-Za-z0-9_\-]{10,}"#, #"\bsk-[A-Za-z0-9_\-]{20,}"#, #"\bgh[pousr]_[A-Za-z0-9]{20,}"#, #"\bAKIA[0-9A-Z]{16}\b"#,
             #"\bxox[abpr]-[A-Za-z0-9\-]{10,}"#, #"\bAIza[0-9A-Za-z_\-]{30,}"#, #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
@@ -91,4 +98,10 @@ final class WorldState {
         let r = ScriptRunner.run(script, language: .appleScript)
         return r.ok ? r.output : nil
     }
+}
+
+/// Whether agents see what's on screen (selection, open document, visible window text) with each request.
+enum ScreenAwareness {
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "screenAwareness") as? Bool ?? true }
+    static func set(_ on: Bool) { UserDefaults.standard.set(on, forKey: "screenAwareness") }
 }

@@ -181,6 +181,65 @@ enum UIDemo {
         print("dir \(dir.path)")
     }
 
+    /// `Friday --demo-trust` (scratch FRIDAY_DATA_DIR only): approval card with an action preview, the Audit page, Personality settings.
+    static func trust() async {
+        guard ProcessInfo.processInfo.environment["FRIDAY_DATA_DIR"] != nil else { print("needs FRIDAY_DATA_DIR"); return }
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.shared.reload(); Crew.shared.load()
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("friday-demo-\(UUID().uuidString.prefix(4))").path
+        try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
+        for (n, kb) in [("export-1.csv", 340), ("export-2.csv", 512), ("notes.md", 4)] {
+            try? String(repeating: "x", count: kb * 1024).write(toFile: tmp + "/" + n, atomically: true, encoding: .utf8)
+        }
+        let hud = HUDController()
+        let s = Crew.shared.session(for: Crew.shared.chief)
+        s.lastCommand = "Clean up the old exports"
+        s.steps = [Step(icon: "magnifyingglass", title: "Found 2 exports older than 30 days", state: .ok, ms: 18)]
+        s.hudVisible = true
+        let cmd = "rm \(tmp)/export-*.csv"
+        s.approval = Approval(title: "Run a command that deletes files", detail: cmd, preview: ActionPreview.shellPreview(cmd, cwd: tmp))
+        s.phase = .awaitingApproval
+        hud.refresh(); await wait(1.4)
+        do { try await capture(hud.frame, to: dir.appendingPathComponent("30-approval-preview.png")) } catch { print("hud: \(error)") }
+        try? "line one\nline two\nthe price is 40\nline four\n".write(toFile: tmp + "/notes.md", atomically: true, encoding: .utf8)
+        s.approval = Approval(title: "Edit a file outside your projects", detail: tmp + "/notes.md",
+                              preview: ActionPreview.editPreview(["command": "str_replace", "path": tmp + "/notes.md", "old_str": "the price is 40", "new_str": "the price is 45 (updated)"]))
+        await wait(1.0)
+        do { try await capture(hud.frame, to: dir.appendingPathComponent("31-approval-diff.png")) } catch { print("hud: \(error)") }
+        s.approval = nil; s.phase = .idle; s.hudVisible = false; hud.refresh()
+
+        let a = Audit.shared
+        let runs: [(String, [(String, String, String, Bool)], String)] = [
+            ("Clean up the old exports", [("bash", "find ~/Downloads -name 'export-*.csv' -mtime +30", "Found 2 files", true),
+                                          ("approval", "Approved: Run a command that deletes files", "", true),
+                                          ("bash", "rm ~/Downloads/export-*.csv", "Removed 2 files (852 KB)", true)], "Removed **2 old exports** (852 KB) from Downloads."),
+            ("Reply to Dana about Thursday", [("search_personal", "Dana Thursday", "3 results", true),
+                                              ("blocked", "Sending to a new recipient needs approval", "", false)], "Drafted the reply — waiting for your OK to send."),
+        ]
+        for (cmd, acts, result) in runs.reversed() {
+            let id = "u-demo\(UUID().uuidString.prefix(4).lowercased())"
+            a.log(.init(run: id, agent: "Friday", agentID: Crew.shared.chief.id, kind: "start", title: cmd))
+            for (tool, input, out, ok) in acts {
+                let kind = tool == "approval" ? "approval" : tool == "blocked" ? "blocked" : "tool"
+                a.log(.init(run: id, agent: "Friday", agentID: Crew.shared.chief.id, kind: kind, title: kind == "tool" ? out : input,
+                            tool: kind == "tool" ? tool : "bash", input: kind == "tool" ? input : nil, output: out, ok: ok, ms: kind == "tool" ? 40 : nil))
+            }
+            a.log(.init(run: id, agent: "Friday", agentID: Crew.shared.chief.id, kind: "end", title: "Finished", output: result, ok: true))
+        }
+        let chat = ChatWindowController.shared
+        chat.show(agent: Crew.shared.chief)
+        AuditPage.demoOpenNewest = true
+        chat.go(.audit); await wait(1.6)
+        if let n = chat.windowNumber { try? await captureWindow(n, to: dir.appendingPathComponent("32-audit.png")) }
+        chat.go(.settings); await wait(1.2)
+        if let n = chat.windowNumber { try? await captureWindow(n, to: dir.appendingPathComponent("33-settings-personality.png")) }
+        chat.close()
+        try? FileManager.default.removeItem(atPath: tmp)
+        print("dir \(dir.path)")
+    }
+
     static func seedPersonal() {
         let d = Dashboard.shared
         let iso = ISO8601DateFormatter()
