@@ -161,11 +161,85 @@ enum UIDemo {
         await winShot("17-channels.png")
         chat.go(.vault); await wait(1.0)
         await winShot("18-vault.png")
+        // Personal layer — seeded only into a scratch data folder, never the user's real one.
+        if ProcessInfo.processInfo.environment["FRIDAY_DATA_DIR"] != nil {
+            Dashboard.shared.load(); Alarms.shared.load(); People.shared.load()
+            chat.go(.dashboard); await wait(1.2)
+            await winShot("19-dashboard-empty.png")
+            seedPersonal()
+            chat.go(.people); await wait(1.0)
+            await winShot("20-people.png")
+            chat.go(.dashboard); await wait(2.5)
+            await winShot("19-dashboard.png")
+            chat.go(.memory); await wait(3.0)
+            await winShot("21-memory-graph.png")
+        }
         chat.go(.settings); await wait(1.0)
         await winShot("11-settings.png")
         chat.go(.chat)
         chat.close()
         print("dir \(dir.path)")
+    }
+
+    static func seedPersonal() {
+        let d = Dashboard.shared
+        let iso = ISO8601DateFormatter()
+        func at(_ h: Double) -> String { iso.string(from: Date().addingTimeInterval(h * 3600)) }
+        func add(_ title: String, _ kind: String, _ size: String, _ icon: String, _ data: Any, prompt: String? = nil, every: Int = 3600) {
+            let w = d.add(DashWidget(id: "", title: title, kind: kind, size: size, icon: icon, owner: "friday", data: Dashboard.json(data)))
+            d.update(w.id) { x in
+                x.lastRefresh = Date().addingTimeInterval(-420)
+                if let prompt { x.source = DashSource(type: "agent", prompt: prompt, every: every) }
+            }
+        }
+        add("Upcoming meetings", "events", "l", "calendar", ["items": [
+            ["title": "Design review · Reload", "start": at(0.6), "end": at(1.3), "location": "Zoom", "badge": "prep ready",
+             "note": "Arjun and Mei. Last time you agreed to cut the onboarding to 3 steps; bring the new funnel numbers (+18% activation)."],
+            ["title": "1:1 with Sam", "start": at(3), "location": "Blue Bottle, Hayes Valley", "note": "Sam asked about the Q1 hiring plan — draft is in ~/.friday/prep/sam.md"],
+            ["title": "Dinner with Priya", "start": at(26), "location": "Dosa Point, Indiranagar", "note": "Her birthday is March 12 — she mentioned wanting a film camera."],
+        ]], prompt: "meetings")
+        add("Weather", "weather", "m", "cloud.sun", ["location": "Bengaluru", "place": "Bengaluru, IN",
+            "current": ["temperature_2m": 24.6, "apparent_temperature": 25.1, "weather_code": 2, "wind_speed_10m": 9, "relative_humidity_2m": 61],
+            "daily": ["time": (0..<5).map { MemoryStore.dayFormatter.string(from: Date().addingTimeInterval(Double($0) * 86400)) },
+                      "weather_code": [2, 61, 3, 0, 1], "temperature_2m_max": [28, 26, 27, 29, 29], "temperature_2m_min": [18, 18, 17, 18, 19]]])
+        add("BLR → SFO fares (Mar 14–28)", "metric", "m", "chart.line.downtrend.xyaxis",
+            ["value": "₹71,240", "label": "Cheapest round trip", "delta": "-9%", "trend": [84200, 82100, 80900, 79300, 78400, 77950, 74600, 71240],
+             "note": "Air India via DEL · 22h 40m · checked 7 min ago"], prompt: "fares", every: 21600)
+        add("Water", "counter", "s", "drop.fill", ["value": 5, "goal": 8, "unit": "glasses", "label": "today", "reset": "daily", "day": MemoryStore.dayFormatter.string(from: Date())])
+        add("To-do", "checklist", "s", "checklist", ["items": [["text": "Renew passport", "done": true], ["text": "Book SFO hotel", "done": false], ["text": "Send Q1 plan to Sam", "done": false]]])
+        add("Upcoming flights", "events", "m", "airplane", ["items": [
+            ["title": "BLR → SFO · AI 175", "start": at(24 * 98), "location": "T2 · seat 14A", "badge": "on time", "note": "Booking ref KX7P2Q"]]], prompt: "flights")
+        add("Trip hotels", "list", "m", "bed.double", ["items": [
+            ["title": "Hotel Zephyr, SFO", "subtitle": "Not booked yet · Mar 14–20", "detail": "$219/night · 4.4★ · 8 min to the office", "badge": "not booked"],
+            ["title": "The Hoxton, SF", "subtitle": "$245/night · 4.6★", "detail": "Closer to Hayes Valley meetings", "badge": "option"]]], prompt: "hotels")
+        add("Food ideas", "list", "m", "fork.knife", ["items": [
+            ["title": "Ghee roast masala dosa", "subtitle": "Rameshwaram Cafe · ₹180 · 25 min", "icon": "takeoutbag.and.cup.and.straw"],
+            ["title": "Mini tiffin + filter coffee", "subtitle": "CTR · ₹150 · 30 min", "icon": "cup.and.saucer"],
+            ["title": "Paneer kathi roll", "subtitle": "Rolls Mania · ₹210 · 20 min", "icon": "takeoutbag.and.cup.and.straw"]]], prompt: "food", every: 10800)
+        add("Social", "list", "m", "bell.badge", ["items": [
+            ["title": "Mei replied to your thread", "badge": "X", "time": at(-0.3)],
+            ["title": "3 people viewed your profile", "badge": "LinkedIn", "time": at(-2)],
+            ["title": "Arjun tagged you in a photo", "badge": "Instagram", "time": at(-5)]]], prompt: "social")
+        add("Reminders", "reminders", "m", "alarm", [:])
+        Alarms.shared.add(Alarm(title: "Stand-up", due: Date().addingTimeInterval(3600 * 15), repeatRule: "weekdays"))
+        Alarms.shared.add(Alarm(title: "Leave for the airport", kind: "alarm", due: Date().addingTimeInterval(3600 * 24 * 97.8)))
+
+        let ps = People.shared
+        ps.upsert(Person(name: "Priya", relation: "sister", details: "Lives in Hyderabad, works at Flipkart. Vegetarian, loves film photography.", aliases: ["Pri"], birthday: "03-12"))
+        ps.upsert(Person(name: "Arjun", relation: "college friend", details: "Product designer in Berlin. Big football fan."))
+        ps.upsert(Person(name: "Amma", relation: "mother", details: "Calls on Sundays. Prefers voice notes over texts.", birthday: "08-02"))
+        ps.upsert(Person(name: "Sam Lee", relation: "manager", details: "Weekly 1:1 on Tuesdays. Cares about hiring and metrics."))
+
+        let mem = MemoryStore.shared
+        let me = AgentProfile(id: "friday", name: "Friday", color: "#fff", icon: "x", role: "")
+        _ = mem.upsert(entities: [["name": "Reload", "type": "org", "summary": "The user's company"], ["name": "Onboarding v3", "type": "project", "summary": "3-step onboarding redesign"],
+                                  ["name": "Dosa", "type": "preference", "summary": "Favourite breakfast"], ["name": "SFO trip", "type": "trip", "summary": "Mar 14–28, San Francisco"]],
+                       relations: [["from": "user", "relation": "works at", "to": "Reload", "exclusive": true], ["from": "Arjun", "relation": "works on", "to": "Onboarding v3"],
+                                   ["from": "user", "relation": "likes", "to": "Dosa"], ["from": "Priya", "relation": "lives in", "to": "Pune", "exclusive": true],
+                                   ["from": "Priya", "relation": "is sister of", "to": "user"], ["from": "Sam Lee", "relation": "manages", "to": "user"],
+                                   ["from": "user", "relation": "flying to", "to": "SFO trip"], ["from": "Arjun", "relation": "lives in", "to": "Berlin", "exclusive": true],
+                                   ["from": "Onboarding v3", "relation": "part of", "to": "Reload"], ["from": "Mei", "relation": "works at", "to": "Reload"]], by: me)
+        _ = mem.upsert(entities: [], relations: [["from": "Priya", "relation": "lives in", "to": "Hyderabad", "exclusive": true], ["from": "Priya", "relation": "works at", "to": "Flipkart"]], by: me)
     }
 
     /// Captures one window by itself (works even when other windows cover it).

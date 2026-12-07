@@ -71,6 +71,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ptt.onStart = { WakeWord.shared.pause(); VoiceEngine.shared.start() }
         ptt.onStop = { submit in VoiceEngine.shared.stop(submit: submit); WakeWord.shared.resume() }
         Gateway.shared.start()
+        // Personal layer: dashboard widgets, reminders/alarms, people, and the proactive heartbeat.
+        People.shared.load()
+        Dashboard.shared.start()
+        Alarms.shared.start()
+        Heartbeat.shared.start()
         // Hands-free: "Hey Friday" / "Hey <agent>" (Settings › General › Voice).
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() }
         ptt.install()

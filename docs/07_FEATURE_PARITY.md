@@ -53,7 +53,7 @@ Status as of 2026-12-06 (after the autonomy, vault and channels pass; see the en
 |---|---|---|---|---|
 | Durable memory file per agent | ✓ | ✓ (MEMORY.md) | ✅ | `remember` |
 | Dated daily memory per agent | — | ✓ | ✅ | `agents/<id>/memory/YYYY-MM-DD.md` |
-| Shared knowledge graph | — | partial | ✅ | Entities, relations, `recall`, `kg_upsert` |
+| Shared knowledge graph | — | partial | ✅ | Evolving and temporal. After conversations, a cheap model extracts people, places, plans and preferences. Relations carry since/until, confidence and source. A new exclusive fact (moved city, new job) supersedes the old one and keeps it as history. Aliases are resolved. Unused weak facts fade. Every change is logged. Memory page: force-directed map, list and history. `recall`, `kg_upsert` |
 | Background consolidation ("dreaming") | ✓ (memory synthesis) | ✓ | ✅ | Core memory and dream journal; verified cross-agent recall |
 | Private memory per agent | — | — | ✅ | Lock toggle in Settings › Crew |
 | Learning from corrections | ✓ | ✓ | ✅ | Agents save “always/never…” as learned rules in SOUL.md; a background Sonnet review after corrections catches missed rules and adds lessons to installed skills; backups kept |
@@ -68,6 +68,9 @@ Status as of 2026-12-06 (after the autonomy, vault and channels pass; see the en
 | Workflows saved as commands | ✓ (slash commands) | ✓ (skills) | ✅ | `save_workflow` → `/name` |
 | Hooks (run scripts on events) | ✓ | ✓ | 🟡 | Webhooks and `wait_for`; no local event-hook scripts yet |
 | Proactive watchers (folders, mail, calendar) | — | ✓ | 🟡 | Loops/tasks, `wait_for` (file, url, process, command, job, webhook) |
+| Programmable dashboard | — | — | ✅ | Empty by default. 17 widget kinds, from metric, list, events, checklist, chart and counter to html. Sources: agent prompt (optionally on a cheaper model), sandboxed script, URL JSON, MCP tool, or push. 16 recipes. `dashboard` tool, `/api/widgets` (bearer token), and the `Friday --mcp` stdio server for outside agents. Verified by `--personal-probe` and `--live-personal-probe` |
+| Proactive heartbeat | — | ✓ | ✅ | Every 60 min by default on Haiku, with quiet hours: meeting prep, travel, stale widgets, due tasks, `notify` without repeats; `[SILENT]` when there's nothing to do. Off switch and interval in Settings › Proactive |
+| Reminders and alarms | — | ✓ | ✅ | `reminders` tool: one-off or repeating (hourly, daily, weekdays, weekly, every N minutes inside a time window). Alarms ring until stopped or snoozed; any reminder can run an agent prompt |
 | Incoming webhooks | — | ✓ | ✅ | `POST /hook/<name>` on 127.0.0.1 with a per-hook token; wakes an agent with the payload as data, or records it for `wait_for kind=webhook`; optional cloudflared tunnel |
 
 ## Extensibility
@@ -77,6 +80,7 @@ Status as of 2026-12-06 (after the autonomy, vault and channels pass; see the en
 | MCP servers (stdio) | ✓ | ✓ | ✅ | Claude Desktop/Code import |
 | MCP over HTTP | ✓ | ✓ | 🟡 | Static headers only; OAuth not supported |
 | Skills (SKILL.md) | ✓ | ✓ | ✅ | Includes `~/.claude/skills` |
+| Self-improvement | — | ✓ | ✅ | `self_improve`: agents edit their own SOUL.md, role and tone, and write skills; every change is backed up and can be rolled back; the chief can edit the crew. Nightly reflection during quiet hours |
 | Plugins (skills + agents + MCP) | ✓ | ✓ (ClawHub) | 🟡 | Install from git/folder; no marketplace |
 
 ## Voice and presence
@@ -90,7 +94,8 @@ Status as of 2026-12-06 (after the autonomy, vault and channels pass; see the en
 | Messaging channels (Telegram, WhatsApp, Slack, iMessage) | — | ✓ | 🟡 | Telegram (long poll), iMessage/SMS (Messages database + AppleScript, needs Full Disk Access), Slack (Socket Mode), Twilio SMS/WhatsApp and voice calls (signed webhooks). Pairing codes: strangers get a code and wait for approval; the owner pairs with a one-time code. Guests run ask-first with the strict sandbox and no vault. Pairing and webhooks verified by `--gateway-probe`; live channels need the user's tokens |
 | Agents message you (notify when done, call you) | — | ✓ | 🟡 | `send_message`; paired contacts run without asking, unpaired recipients always ask |
 | Mobile companion / multi-device | ✓ | ✓ | ❌ | |
-| System notifications | ✓ | ✓ | ❌ | HUD pills and sounds only |
+| System notifications | ✓ | ✓ | ✅ | `notify` tool and reminders post macOS notifications (optionally spoken); a log stops the heartbeat repeating itself |
+| People and face recognition | — | — | 🟡 | People page and `people` tool: relation, details, aliases, birthday, contacts; mirrored into the knowledge graph and the prompt. Faces: Vision face detection plus image feature prints from the user's photos, matched with a confidence level; all on-device. Not yet measured on real faces (`FRIDAY_FACE_DIR` in the probe tests held-out photos); a dedicated face-embedding model would be more accurate |
 
 ## Safety
 
@@ -109,7 +114,7 @@ Status as of 2026-12-06 (after the autonomy, vault and channels pass; see the en
 1. MCP OAuth (HTTP servers that need a sign-in).
 2. Plan mode.
 3. Local event hooks (folder, mail, calendar triggers).
-4. System notifications.
+4. A dedicated on-device face-embedding model (more accurate than generic feature prints).
 5. In-place artifact editing.
 6. Live tests of each channel with real tokens, and of the wake word with a microphone.
 

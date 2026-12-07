@@ -13,6 +13,10 @@ A native macOS agent that operates your Mac for you: faster than you can, withou
   - Hand work to several agents at once.
 - **Voice:** hold Right ⌥ and talk, or say “Hey Friday” (optional wake word). Transcription runs on-device, and replies are spoken in each agent's own voice and tone.
 - **Channels:** reach the crew from Telegram, iMessage/SMS, Slack, WhatsApp or a phone call (Twilio), with pairing codes for anyone new. Agents can message or call you when work is done. Incoming webhooks wake agents from other apps.
+- **Dashboard:** empty until your agents fill it. Widgets keep themselves fresh from an agent prompt, a script, a URL, an MCP tool or a push. Built-ins cover weather, notes, activity, reminders and people; ready-made agent widgets cover meetings with prep, flights, fare tracking, hotels, food, social notifications, feeds, inbox, to-dos and water. Anything else can be a custom HTML widget. Other agents can program it through the local API or `Friday --mcp`.
+- **Proactive:** a heartbeat (hourly by default, on a cheap model) checks what's coming up, preps meetings, fixes stale widgets and nudges you with notifications. Reminders and alarms repeat and can run an agent when they fire.
+- **People:** friends and family, with how they relate to you and anything worth knowing. Faces are learned from photos you add (Vision, on-device) and recognised in photos, on screen or from the camera.
+- **Self-improving:** agents edit their own SOUL.md and write skills (`self_improve`, with backups and rollback). A nightly reflection reviews each agent's work and improves it.
 - **Works like Claude Code:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself.
 - **Chats and canvas (⌃⌥F):**
   - Every agent's sessions with full history: continue any of them, search all chats, attach files.

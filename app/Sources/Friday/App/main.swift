@@ -1,6 +1,8 @@
 import SwiftUI
 import AppKit
 
+if CommandLine.arguments.contains("--mcp") { MCPServer.run() }
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let args = CommandLine.arguments
@@ -140,7 +142,7 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
-    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts)] where args.contains(flag) {
+    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal)] where args.contains(flag) {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in await probe(); exit(0) }
         app.run()

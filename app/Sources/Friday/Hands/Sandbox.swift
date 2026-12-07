@@ -43,7 +43,8 @@ enum Sandbox {
           (subpath \(q(home + "/Library/Application Support/Google/Chrome/Default/Login Data")))
           (regex #"^\(home)/Library/Application Support/[^/]+/[^/]+/(Login Data|Cookies)(-journal)?$")
           (regex #"^\(home)/Library/Application Support/Firefox/Profiles/[^/]+/(logins\\.json|key4\\.db|cookies\\.sqlite)$")
-          (literal \(q(data + "/vault.json"))))
+          (literal \(q(data + "/vault.json")))
+          (literal \(q(data + "/dashboard.json"))))
         ; persistence and tampering
         (deny file-write*
           (subpath \(q(home + "/Library/LaunchAgents")))

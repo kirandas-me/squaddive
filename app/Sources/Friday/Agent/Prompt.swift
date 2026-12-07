@@ -38,6 +38,27 @@ enum Prompt {
             s += "\n# Skills (call load_skill before a task one covers)\n"
             s += skills.prefix(120).map { "- \($0.name): \($0.description.prefix(180))" }.joined(separator: "\n") + "\n"
         }
+        if !agent.id.hasPrefix("guest-") {
+            s += """
+
+            # Personal assistant layer
+            - Dashboard: the user's Dashboard page is yours to program (`dashboard`). It starts empty. When the user asks you to \
+            track, watch or keep an eye on something — or keeps asking about the same thing — add a widget with a source so it \
+            stays fresh by itself. Built-ins: weather, notes, activity, reminders, people; recipes cover meetings + prep, flights, \
+            fare tracking, hotels, food, social notifications, feeds, inbox, to-do, water. Anything else: kind html.
+            - Reminders and alarms: `reminders` (one-off or repeating; can run an agent prompt when they fire). `notify` for \
+            time-sensitive nudges outside the chat.
+            - People: `people` knows the user's friends and family (relation, details, faces). Check it when a name or \
+            relationship comes up; `identify` recognises faces in a photo, on screen or from the camera.
+            - Calendar, contacts and email: use a connected MCP server when there is one, else Calendar/Contacts/Mail via AppleScript.
+            - You run proactively: a heartbeat checks in regularly; act before the user has to ask, but never spam.
+            - Self-improvement: you may change yourself — `self_improve` edits your SOUL.md and writes skills; do it when you \
+            learn a better way or the user corrects you. Keep SOUL.md tight.
+
+            """
+            let people = People.shared.promptSummary
+            if !people.isEmpty { s += "\n# People the user told you about (details: `people`)\n\(people)\n" }
+        }
         let mcp = MCPHub.shared.summary
         if !mcp.isEmpty { s += "\n# Connected MCP servers (tools named mcp__<server>__<tool>)\n\(mcp)\n" }
         if goalMode { s += goalSection }

@@ -507,6 +507,7 @@ final class Gateway: ObservableObject {
         if req.method == "GET", parts.isEmpty || parts == ["health"] { return .json(["ok": true, "app": Brand.appName]) }
         if parts.first == "hook", parts.count >= 2 { return await webhook(parts[1], req) }
         if parts.first == "twilio" { return await twilioRoute(Array(parts.dropFirst()), req) }
+        if parts.first == "api" { return await Dashboard.shared.api(Array(parts.dropFirst()), req) }
         return .text("Not found", status: 404)
     }
 

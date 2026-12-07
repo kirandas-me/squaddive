@@ -118,6 +118,8 @@ struct ChatRootView: View {
                 case .usage: UsagePage()
                 case .channels: ChannelsPage()
                 case .vault: VaultPage()
+                case .dashboard: DashboardPage()
+                case .people: PeoplePage()
                 case .settings: SettingsPage(model: controller.settingsModel)
                 }
             }
@@ -160,9 +162,11 @@ struct ChatSidebar: View {
             .padding(.horizontal, 14).padding(.top, 12).frame(height: 40)
 
             VStack(spacing: 1) {
+                SidebarNavItem(route: .dashboard, controller: controller)
                 SidebarNavItem(route: .chat, controller: controller)
                 SidebarNavItem(route: .tasks, badge: TaskBoard.shared.openCount, controller: controller)
                 SidebarNavItem(route: .memory, controller: controller)
+                SidebarNavItem(route: .people, controller: controller)
                 SidebarNavItem(route: .agents, controller: controller)
                 SidebarNavItem(route: .extensions, controller: controller)
                 SidebarNavItem(route: .usage, controller: controller)

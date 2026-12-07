@@ -4,10 +4,12 @@ import SwiftUI
 /// Sections of the single main window. Chat (with history) is home; everything else is one click or ⌘-number away,
 /// the way Claude and Codex keep chats central and open settings, tasks and memory in the same window.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", extensions = "Extensions", usage = "Usage", channels = "Channels", vault = "Vault", settings = "Settings"
+    case dashboard = "Dashboard", chat = "Chats", tasks = "Tasks", memory = "Memory", people = "People", agents = "Agents", extensions = "Extensions", usage = "Usage", channels = "Channels", vault = "Vault", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
+        case .dashboard: return "square.grid.2x2"
+        case .people: return "person.crop.circle.badge.checkmark"
         case .chat: return "bubble.left.and.bubble.right"
         case .tasks: return "rectangle.3.group"
         case .memory: return "brain"
@@ -21,6 +23,8 @@ enum MainRoute: String, CaseIterable, Identifiable {
     }
     var shortcut: String {
         switch self {
+        case .dashboard: return "0"
+        case .people: return "9"
         case .chat: return "1"
         case .tasks: return "2"
         case .memory: return "3"
@@ -164,6 +168,7 @@ struct MemoryPage: View {
     @ObservedObject var memory = MemoryStore.shared
     @ObservedObject var crew = Crew.shared
     @State private var query = ""
+    @State private var graphMode = 0
     @State private var result = ""
 
     var body: some View {
@@ -218,16 +223,21 @@ struct MemoryPage: View {
                 }
             }
 
-            card("Knowledge graph", subtitle: "People, projects, places and facts the crew has learned") {
+            card("Knowledge graph", subtitle: "People, places, projects and facts — learned automatically from conversations, kept with their history") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
                         TextField("Filter facts", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
+                        Picker("", selection: $graphMode) { Text("Map").tag(0); Text("List").tag(1); Text("History").tag(2) }
+                            .pickerStyle(.segmented).frame(width: 190).labelsHidden()
+                        if memory.extracting { ProgressView().controlSize(.mini).help("Learning from recent conversations") }
                     }
                     .padding(.horizontal, 9).padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.05)))
-                    let list = nodes
-                    if list.isEmpty {
+                    if graphMode == 0 { KnowledgeGraphView(filter: query).frame(height: 440) }
+                    if graphMode == 2 { GraphHistoryView() }
+                    let list = graphMode == 1 ? nodes : []
+                    if graphMode == 1 && list.isEmpty {
                         Text(query.isEmpty ? "No knowledge yet." : "No matches.").font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     ForEach(list.prefix(150)) { n in
@@ -348,6 +358,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
             item("Usage", #selector(openUsage), "6"),
             item("Channels", #selector(openChannels), "7"),
             item("Vault", #selector(openVault), "8"),
+            item("People", #selector(openPeople), "9"),
+            item("Dashboard", #selector(openDashboard), "0"),
             .separator(),
             item("Toggle Sidebar", #selector(toggleSidebar), "s", [.command, .control]),
             item("Toggle Canvas", #selector(toggleCanvas), "c", [.command, .option]),
@@ -368,6 +380,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
     @objc func openUsage() { controller?.go(.usage) }
     @objc func openChannels() { controller?.go(.channels) }
     @objc func openVault() { controller?.go(.vault) }
+    @objc func openPeople() { controller?.go(.people) }
+    @objc func openDashboard() { controller?.go(.dashboard) }
     @objc func openSettings() { controller?.go(.settings) }
     @objc func toggleSidebar() { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller?.sidebarVisible.toggle() } }
     @objc func toggleCanvas() {

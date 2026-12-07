@@ -137,6 +137,8 @@ struct GeneralTab: View {
     @ObservedObject var settings = Settings.shared
     @ObservedObject var voice = VoiceEngine.shared
     @ObservedObject var wake = WakeWord.shared
+    @ObservedObject var beat = Heartbeat.shared
+    @AppStorage("autoExtract") private var autoExtract = true
     @ObservedObject var speaker = Speaker.shared
     @State private var keyDraft = ""
     @State private var keySaved = Settings.shared.hasAPIKey
@@ -182,6 +184,24 @@ struct GeneralTab: View {
                     Text("Off").tag(0); Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60)
                 }
                 .frame(maxWidth: 460)
+            }
+        }
+        SettingsSection(title: "Proactive") {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Heartbeat: agents check in on their own — prep meetings, watch travel, keep the dashboard fresh, nudge you", isOn: $beat.enabled)
+                HStack(spacing: 12) {
+                    Picker("Every", selection: $beat.minutes) {
+                        Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60); Text("2 hours").tag(120); Text("4 hours").tag(240)
+                    }
+                    .frame(width: 180)
+                    Picker("Model", selection: $beat.model) {
+                        Text("Haiku (cheap)").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Chief's model").tag("")
+                    }
+                    .frame(width: 220)
+                }
+                .disabled(!beat.enabled)
+                Hint("Quiet from \(beat.quiet.first ?? 23):00 to \(beat.quiet.last ?? 7):00. During quiet hours, once a day, each agent reflects on its work and improves its own SOUL.md and skills (backed up, see the agent's history folder).\(beat.lastResult.isEmpty ? "" : " Last check: \(beat.lastResult.prefix(120))")")
+                Toggle("Learn from every conversation (a cheap model adds people, places, plans and preferences to the knowledge graph)", isOn: $autoExtract)
             }
         }
         SettingsSection(title: "Voice") {

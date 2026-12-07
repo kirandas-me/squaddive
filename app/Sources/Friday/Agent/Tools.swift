@@ -97,17 +97,27 @@ enum Tools {
                  "Search memory: the crew's dated activity logs, saved notes and the shared knowledge graph (people, projects, files, preferences). Use for 'what did we…', 'who is…', 'last time…'.",
                  ["query": ["type": "string"], "days": ["type": "integer", "description": "how far back in daily logs, default 60"]], required: ["query"]),
             tool("kg_upsert",
-                 "Add or update knowledge in the shared graph: entities (people, projects, files, apps, places, topics, preferences, facts) and relations between them.",
+                 "Add or update knowledge in the shared graph: entities (people, projects, files, apps, places, topics, preferences, facts) and relations between them. The graph is temporal: mark relations `exclusive` when a new value replaces the old (moved city, new job) or `ended` when they stop being true — history is kept. Use `aliases` on entities for nicknames.",
                  ["entities": ["type": "array", "items": ["type": "object", "properties": ["name": ["type": "string"], "type": ["type": "string"],
-                                                                                         "summary": ["type": "string"], "attrs": ["type": "object"]], "required": ["name"]]],
+                                                                                         "summary": ["type": "string"], "attrs": ["type": "object"],
+                                                                                         "aliases": ["type": "array", "items": ["type": "string"]], "confidence": ["type": "number"]], "required": ["name"]]],
                   "relations": ["type": "array", "items": ["type": "object", "properties": ["from": ["type": "string"], "relation": ["type": "string"],
-                                                                                          "to": ["type": "string"]], "required": ["from", "relation", "to"]]]]),
+                                                                                          "to": ["type": "string"],
+                                                                                          "exclusive": ["type": "boolean", "description": "only one value at a time (lives in, works at): the old one is kept as history"],
+                                                                                          "ended": ["type": "boolean", "description": "this relation stopped being true"],
+                                                                                          "since": ["type": "string", "description": "ISO date it became true"],
+                                                                                          "confidence": ["type": "number"]], "required": ["from", "relation", "to"]]]]),
             tool("remember",
                  "Save a durable note to your own MEMORY.md (user preferences, facts about their setup, app quirks that worked). Keep notes short and reusable. Never store secrets.",
                  ["note": ["type": "string"]], required: ["note"]),
             MemoryTool.definition,
             vaultDefinition,
         ] + messagingDefinitions
+        // The user's personal layer: dashboard, reminders, people, self-improvement. Not for outside contacts (guests).
+        if !ctx.agent.id.hasPrefix("guest-") {
+            defs += dashboardDefinitions
+            defs += [remindersDefinition, peopleDefinition, selfImproveDefinition]
+        }
         defs += automationDefinitions()
         defs += browserDefinitions()
         defs += workerDefinitions()
@@ -156,7 +166,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -295,6 +305,17 @@ enum Tools {
 
         case "vault": return await runVault(input, ctx: ctx)
         case "send_message": return await runMessaging(input, ctx: ctx)
+        case "dashboard", "notify", "reminders", "people", "self_improve":
+            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
+            switch name {
+            case "dashboard": return await runDashboard(input, ctx: ctx)
+            case "reminders": return runRemindersAction(input, agent: ctx.agent)
+            case "people": return await runPeople(input, ctx: ctx)
+            case "self_improve": return runSelfImprove(input, ctx: ctx)
+            default:
+                notify(title: input["title"] as? String ?? Brand.appName, body: input["body"] as? String ?? "", speak: input["speak"] as? Bool ?? false)
+                return Outcome(content: "Notified the user.", summary: "Notified · \(input["title"] as? String ?? "")")
+            }
 
         case "memory":
             let (r, err, summary) = MemoryTool.run(input, agent: ctx.agent)
