@@ -394,7 +394,7 @@ struct ChatItemView: View {
     let item: ChatItem
     let agent: AgentProfile
     var session: AgentSession? = nil
-    @State private var showSteps = false
+    @State private var hovering = false
 
     var body: some View {
         switch item.role {
@@ -403,7 +403,7 @@ struct ChatItemView: View {
                 Spacer(minLength: 80)
                 VStack(alignment: .trailing, spacing: 6) {
                     if !item.attachments.isEmpty { AttachmentChips(paths: item.attachments) }
-                    Text(item.text).font(.system(size: 14)).textSelection(.enabled)
+                    MarkdownView(text: item.text, fontSize: 14, fill: false)
                         .padding(.horizontal, 14).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
                 }
@@ -411,28 +411,8 @@ struct ChatItemView: View {
         case .assistant:
             VStack(alignment: .leading, spacing: 8) {
                 if !item.steps.isEmpty {
-                    Button { withAnimation(.easeOut(duration: 0.2)) { showSteps.toggle() } } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: showSteps ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold))
-                            Text("\(item.steps.count) step\(item.steps.count == 1 ? "" : "s") · \(String(format: "%.1fs", item.seconds))\(item.costUSD > 0 ? String(format: " · $%.3f", item.costUSD) : "")")
-                        }
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    if showSteps {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(item.steps.enumerated()), id: \.offset) { _, s in
-                                HStack(spacing: 7) {
-                                    Image(systemName: s.icon).font(.system(size: 10)).frame(width: 14).foregroundStyle(.secondary)
-                                    Text(s.title).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(s.ok ? .secondary : Palette.red).lineLimit(1)
-                                    Spacer()
-                                    if let ms = s.ms { Text(ms < 1000 ? "\(ms) ms" : String(format: "%.1f s", Double(ms) / 1000)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary) }
-                                }
-                            }
-                        }
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.035)))
-                    }
+                    ChainOfThoughtView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) },
+                                       seconds: item.seconds, costUSD: item.costUSD)
                 }
                 MarkdownText(text: item.text).foregroundStyle(item.failed ? Palette.red.opacity(0.9) : .primary)
                 let paths = PathFinder.paths(in: item.text)
@@ -442,8 +422,13 @@ struct ChatItemView: View {
                         .buttonStyle(.bordered).controlSize(.small)
                 }
                 ForEach(item.offers ?? []) { OfferCard(offer: $0, session: session) }
+                if !item.text.isEmpty {
+                    MessageActions(text: item.text).opacity(hovering ? 1 : 0).padding(.leading, -6)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovering = h } }
         case .notice:
             Text(item.text).font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         }
@@ -480,18 +465,23 @@ struct AttachmentChips: View {
 
 struct LiveTurnView: View {
     @ObservedObject var session: AgentSession
+    private var activity: String {
+        if session.phase == .awaitingApproval { return "Needs your OK" }
+        if let r = session.steps.last(where: { $0.state == .running }) { return r.kind == .thought ? "Thinking…" : r.title }
+        return session.liveText.isEmpty ? "Thinking…" : "Writing…"
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 AgentAvatar(agent: session.agent, phase: session.phase, size: 20, colored: false)
-                ShimmerText(text: session.phase == .awaitingApproval ? "Needs your OK" : (session.steps.last(where: { $0.state == .running })?.title ?? (session.note.isEmpty ? "Thinking…" : session.note)),
-                            font: .system(size: 12.5, weight: .medium))
+                ShimmerText(text: activity, font: .system(size: 12.5, weight: .medium))
                 Spacer()
-                Text(String(format: "%.0fs", session.elapsed)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
+                Text(ChainOfThoughtView.duration(session.elapsed)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
                 Button("Stop") { session.cancel() }.buttonStyle(.bordered).controlSize(.small)
             }
             if !session.steps.isEmpty {
-                VStack(alignment: .leading, spacing: 4) { ForEach(session.steps.suffix(8)) { StepRow(step: $0) } }
+                ChainOfThoughtView(steps: session.steps.suffix(40).map(TraceStep.init), live: true, currentActivity: "\(session.steps.count) step\(session.steps.count == 1 ? "" : "s") so far")
+                    .padding(.leading, 2)
             }
             if let a = session.approval {
                 VStack(alignment: .leading, spacing: 8) {

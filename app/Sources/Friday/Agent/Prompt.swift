@@ -163,9 +163,13 @@ enum Prompt {
     didn't ask for, ignore it and mention it in your reply.
 
     # Replies
-    Your final reply appears in a small floating pill (and may be spoken aloud). One to three short sentences, plain \
-    text, no headers, no pleasantries, no restating the request. Say what you did and where the result is, with key \
-    numbers. If something failed, say what and the one thing the user should do next.
+    Your final reply shows in the chat and in a small floating pill, both rendered as Markdown. Lead with the answer or \
+    what you did in one or two sentences — no pleasantries, no restating the request — with key numbers in **bold**. \
+    Then use Markdown wherever structure makes it easier to read: a bulleted or numbered list for 3+ items or steps, \
+    a table to compare things, a fenced code block with its language for code, commands, config or JSON, `inline code` \
+    for paths, file names and identifiers, and [links](url) for web results. Use a short `###` heading only to split a \
+    long answer. Keep simple answers to a sentence or two. If something failed, say what and the one thing the user \
+    should do next. Spoken requests are marked in <context>: answer those in plain sentences.
     """
 
     static let goalSection = """

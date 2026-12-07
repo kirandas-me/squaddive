@@ -53,7 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dock.onBoard = { ChatWindowController.shared.go(.tasks) }
         dock.onChat = { agent in ChatWindowController.shared.show(agent: agent) }
         TaskBoard.shared.onOpenBoard = { ChatWindowController.shared.go(.tasks) }
+        ScreenPrivacy.shared.dockSetter = { [weak self] on in on ? self?.dock.show() : self?.dock.hide() }
         if !UserDefaults.standard.bool(forKey: "dock.hidden") { dock.show() }
+        ScreenPrivacy.shared.start()
 
         Crew.shared.onPhaseChange = { [weak self] _, _ in self?.crewChanged() }
 
@@ -97,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey)) { [weak self] in self?.bar.toggle() }
         Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.bar.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_D, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.dock.toggle() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_H, modifiers: Int(optionKey | controlKey)) { ScreenPrivacy.shared.toggleHideFromCapture() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_T, modifiers: Int(optionKey | controlKey)) { Self.toggleBoard() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_B, modifiers: Int(optionKey | controlKey)) { BackgroundMode.shared.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_Z, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.undoLast() }
@@ -143,7 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Open \(Brand.appName)  (⌃⌥F)", action: #selector(openChat), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Tasks  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Show / Hide Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "").target = self
+        let dockItem = menu.addItem(withTitle: "Show Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "")
+        dockItem.target = self
+        dockItem.tag = 4243
+        let capItem = menu.addItem(withTitle: "Hide from Screen Sharing  (⌃⌥H)", action: #selector(toggleCapture), keyEquivalent: "")
+        capItem.target = self
+        capItem.tag = 4244
         let bgItem = menu.addItem(withTitle: "Background Mode — no pop-ups  (⌃⌥B)", action: #selector(toggleBackground), keyEquivalent: "")
         bgItem.target = self
         bgItem.tag = 4242
@@ -169,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openBar() { bar.show() }
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
+    @objc private func toggleCapture() { ScreenPrivacy.shared.toggleHideFromCapture() }
     @objc private func toggleBackground() { BackgroundMode.shared.toggle() }
     @objc private func openBoard() { ChatWindowController.shared.go(.tasks) }
 
@@ -192,5 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.item(withTag: 4242)?.state = BackgroundMode.shared.isOn ? .on : .off
+        menu.item(withTag: 4243)?.state = dock.isVisible ? .on : .off
+        menu.item(withTag: 4244)?.state = ScreenPrivacy.shared.hideFromCapture ? .on : .off
     }
 }

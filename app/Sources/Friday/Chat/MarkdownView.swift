@@ -5,6 +5,31 @@ import SwiftUI
 /// block quotes, fenced code with syntax highlighting + copy, tables, rules. Inline styling (bold, italic, `code`,
 /// links, ~~strike~~) uses Foundation's Markdown parser. Tolerates half-streamed text (an unclosed ``` fence).
 enum MD {
+    /// A reply that is just a JSON object/array is shown as a formatted JSON code block.
+    static func jsonAsCode(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let f = t.first, f == "{" || f == "[", t.count < 200_000,
+              let obj = try? JSONSerialization.jsonObject(with: Data(t.utf8)),
+              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        else { return text }
+        return "```json\n" + String(decoding: pretty, as: UTF8.self) + "\n```"
+    }
+
+    /// The first part of a long Markdown reply for small surfaces (the HUD pill); never cuts inside a code block.
+    static func excerpt(_ text: String, maxChars: Int = 900, maxLines: Int = 16) -> (String, Bool) {
+        let lines = text.components(separatedBy: "\n")
+        var out: [String] = [], count = 0, inFence = false
+        for l in lines {
+            if out.count >= maxLines || count + l.count > maxChars {
+                if inFence { out.append("```") }
+                return (out.joined(separator: "\n"), true)
+            }
+            if l.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inFence.toggle() }
+            out.append(l); count += l.count + 1
+        }
+        return (text, false)
+    }
+
     enum Align { case leading, center, trailing }
     struct Item: Equatable { var indent: Int; var marker: String?; var task: Bool?; var text: String }
     enum Block: Equatable {
@@ -142,6 +167,9 @@ enum MD {
 
     /// Syntax-highlighted code as an AttributedString SwiftUI can render.
     static func highlighted(_ code: String, fence: String, size: CGFloat = 12) -> AttributedString {
+        if ["", "text", "txt", "plain", "plaintext", "output", "log", "console"].contains(fence.lowercased()) {
+            var a = AttributedString(code); a.font = .system(size: size, design: .monospaced); return a
+        }
         let lang = languageName(fence)
         let ns = Highlighter.highlight(code, language: lang)
         var out = AttributedString()
@@ -158,13 +186,15 @@ enum MD {
 struct MarkdownView: View {
     let text: String
     var fontSize: CGFloat = 14
+    /// false: hug the content (chat bubbles) instead of taking the full width.
+    var fill = true
 
     var body: some View {
-        let blocks = MD.parse(text)
-        VStack(alignment: .leading, spacing: 10) {
+        let blocks = MD.parse(MD.jsonAsCode(text))
+        let v = VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in block(b) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        if fill { v.frame(maxWidth: .infinity, alignment: .leading) } else { v }
     }
 
     @ViewBuilder private func block(_ b: MD.Block) -> some View {

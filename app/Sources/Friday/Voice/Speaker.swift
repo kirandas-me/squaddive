@@ -135,7 +135,16 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     /// Replies are written for the eye; trim markdown and paths so they sound natural.
     static func speakable(_ text: String) -> String {
-        var t = text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+        var t = text
+        // Code blocks and tables don't read aloud: drop them (the chat still shows them).
+        t = t.replacingOccurrences(of: #"(?s)```.*?(```|$)"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"(?m)^\s*\|.*\|\s*$\n?"#, with: "", options: .regularExpression)
+        for (p, r) in [(#"\[([^\]]+)\]\([^)]+\)"#, "$1"), (#"(?m)^#{1,6}\s*"#, ""), (#"(?m)^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?"#, ""),
+                       (#"(?m)^>\s?"#, ""), (#"\*\*|__|~~"#, ""), (#"(?<![\w*])\*(?!\s)([^*\n]+)\*"#, "$1")] {
+            t = t.replacingOccurrences(of: p, with: r, options: .regularExpression)
+        }
+        t = t.replacingOccurrences(of: "`", with: "")
+        t = t.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"(/Users/[^/\s]+)"#, with: "~", options: .regularExpression)
         t = t.replacingOccurrences(of: "~/", with: "your ")
         return String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))

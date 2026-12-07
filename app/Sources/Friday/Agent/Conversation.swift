@@ -4,7 +4,12 @@ import Foundation
 /// One visible entry in a conversation's transcript.
 struct ChatItem: Identifiable, Codable, Equatable {
     enum Role: String, Codable { case user, assistant, notice }
-    struct StepRecord: Codable, Equatable { var icon: String; var title: String; var ok: Bool; var ms: Int? }
+    struct StepRecord: Codable, Equatable {
+        var icon: String; var title: String; var ok: Bool; var ms: Int?
+        // Newer transcripts also keep what each step did (older ones decode with these nil).
+        var kind: String? = nil; var tool: String? = nil; var input: String? = nil; var output: String? = nil
+        var detail: String? = nil; var blocked: Bool? = nil
+    }
 
     var id = UUID().uuidString
     var role: Role

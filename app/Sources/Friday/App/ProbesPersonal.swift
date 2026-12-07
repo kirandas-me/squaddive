@@ -307,6 +307,33 @@ extension Probes {
         check(b.last == .code(lang: "python", text: "print(\"streaming…\")", closed: false), "unclosed fence while streaming still renders as code")
         check(MD.languageName("py") == "Python" && MD.languageName("bash") == "Shell", "fence language aliases")
         check(!MD.highlighted("let x = \"s\"", fence: "swift").characters.isEmpty, "code highlighting produces text")
+
+        // Replies, pills and speech.
+        let j = MD.jsonAsCode(#"{"_blocked": "LinkedIn is signed out", "n": 2}"#)
+        check(j.hasPrefix("```json\n{") && j.contains("\"n\" : 2"), "a bare JSON reply renders as a formatted json code block")
+        check(MD.jsonAsCode("{not json") == "{not json", "…but only when it really is JSON")
+        let long = (1...40).map { "- item \($0)" }.joined(separator: "\n")
+        let (ex, cut) = MD.excerpt(long)
+        check(cut && ex.components(separatedBy: "\n").count == 16, "long replies are cut for the HUD pill")
+        let (ex2, cut2) = MD.excerpt("Intro\n```swift\n" + (1...30).map { "let a\($0) = \($0)" }.joined(separator: "\n") + "\n```")
+        check(cut2 && ex2.hasSuffix("```") && MD.parse(ex2).contains(where: { if case .code(_, _, true) = $0 { return true }; return false }), "…without leaving a code block open")
+        let spoken = Speaker.speakable("**Done.** Top files:\n\n- `a.dmg` (779 MB)\n- [Docker](https://x.y) (560 MB)\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```sh\nls -la\n```")
+        check(!spoken.contains("*") && !spoken.contains("`") && !spoken.contains("|") && !spoken.contains("ls -la") && !spoken.contains("https"),
+              "speech drops markdown, tables, code and URLs (\(spoken.replacingOccurrences(of: "\n", with: " / ")))")
+        check(spoken.contains("Done.") && spoken.contains("a.dmg (779 MB)") && spoken.contains("Docker (560 MB)"), "…and keeps the words")
+        // Chat trace (tool calls, reasoning) survives saving and old transcripts still load.
+        let pretty = Step.pretty(["path": "~/Downloads", "limit": 3], cap: 4000) ?? ""
+        check(pretty.contains("\"limit\" : 3") && ToolCallView.looksJSON(pretty), "tool parameters are pretty JSON")
+        check((Step.pretty(String(repeating: "x", count: 50), cap: 10) ?? "").contains("40 more characters"), "tool output is capped")
+        let rec = ChatItem.StepRecord(icon: "terminal", title: "Ran ls", ok: true, ms: 12, kind: "tool", tool: "run_shell", input: pretty, output: "a\nb")
+        let round = try? JSONDecoder().decode(ChatItem.StepRecord.self, from: JSONEncoder().encode(rec))
+        check(round == rec, "tool call details are saved with the chat")
+        let old = try? JSONDecoder().decode(ChatItem.StepRecord.self, from: Data(#"{"icon":"terminal","title":"Ran ls","ok":true,"ms":5}"#.utf8))
+        check(old != nil && TraceStep(old!, index: 0).kind == .tool, "older transcripts still load")
+        let th = TraceStep(ChatItem.StepRecord(icon: "brain", title: "Thought for 3s", ok: true, ms: 3000, kind: "thought", detail: "Plan: …"), index: 1)
+        check(th.kind == .thought && th.detail == "Plan: …", "reasoning is kept as a thought step")
+        check(ToolCallView.toolLabel("mcp__linear__list_issues") == "linear · list_issues", "MCP tool names read cleanly")
+        check(!Prompt.base.contains("plain text, no headers") && Prompt.base.contains("rendered as Markdown"), "reply rules allow Markdown")
     }
 }
 

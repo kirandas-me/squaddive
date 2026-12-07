@@ -3,12 +3,35 @@ import SwiftUI
 
 struct Step: Identifiable, Equatable {
     enum State { case running, ok, failed, blocked }
+    enum Kind: String { case tool, thought, note }
     let id = UUID()
     var icon: String
     var title: String
     var state: State
     var started = Date()
     var ms: Int? = nil
+    var kind: Kind = .note
+    var tool: String? = nil       // tool name, for tool calls
+    var input: String? = nil      // pretty JSON parameters (redacted, capped)
+    var output: String? = nil     // result text (redacted, capped)
+    var detail: String? = nil     // reasoning text, for thoughts
+
+    /// Pretty-printed, size-capped text for the chat's tool cards.
+    @MainActor static func pretty(_ v: Any?, cap: Int) -> String? {
+        guard let v else { return nil }
+        var s: String
+        if let str = v as? String { s = str }
+        else if let blocks = v as? [[String: Any]] {
+            s = blocks.compactMap { b in (b["text"] as? String) ?? (b["type"] as? String).map { "[\($0)]" } }.joined(separator: "\n")
+        } else if JSONSerialization.isValidJSONObject(v),
+                  let d = try? JSONSerialization.data(withJSONObject: v, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+            s = String(decoding: d, as: UTF8.self)
+        } else { s = "\(v)" }
+        if !Vault.shared.entries.isEmpty { s = Vault.shared.redact(s) }
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty || s == "{\n\n}" || s == "{}" { return nil }
+        return s.count > cap ? String(s.prefix(cap)) + "\n… (\(s.count - cap) more characters)" : s
+    }
 }
 
 struct Approval: Equatable {
@@ -286,7 +309,11 @@ final class AgentSession: ObservableObject, Identifiable {
     private func recordOutcome() {
         guard recordTurn else { return }
         recordTurn = false
-        let records = steps.map { ChatItem.StepRecord(icon: $0.icon, title: $0.title, ok: $0.state == .ok, ms: $0.ms) }
+        let records = steps.map {
+            ChatItem.StepRecord(icon: $0.icon, title: $0.title, ok: $0.state == .ok, ms: $0.ms, kind: $0.kind.rawValue, tool: $0.tool,
+                                input: $0.input.map { String($0.prefix(3000)) }, output: $0.output.map { String($0.prefix(4000)) },
+                                detail: $0.detail.map { String($0.prefix(6000)) }, blocked: $0.state == .blocked ? true : nil)
+        }
         transcript.append(ChatItem(role: .assistant, text: finalText, steps: records, costUSD: costUSD,
                                    seconds: elapsed, undoGroup: canUndo ? undoGroupID : nil, failed: phase == .failed,
                                    offers: offers.isEmpty ? nil : offers))
@@ -400,7 +427,7 @@ final class AgentSession: ObservableObject, Identifiable {
             pinned = (pinKey, Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil), mem.core, mem.notes)
             pinnedSoul = agent.soul
         }
-        var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(memoryNote)\n</context>"]]
+        var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(viaVoice ? "\nThis request was spoken: reply in 1–3 plain sentences that read well aloud (no tables or code blocks)." : "")\(memoryNote)\n</context>"]]
         if resumingRun != nil {
             // Close any tool calls the restart cut off, then explain the situation.
             if let last = messages.last, last["role"] as? String == "assistant" {
@@ -459,17 +486,21 @@ final class AgentSession: ObservableObject, Identifiable {
                     guard let self else { return }
                     switch ev {
                     case .textDelta(let t):
+                        if exec.thought != nil { self.closeThought(exec); exec.thinking = "" }
                         self.liveText += t
                     case .thinkingDelta(let t):
                         exec.thinking += t
+                        self.thinkingChunk(exec)
                         withAnimation(.easeOut(duration: 0.15)) { self.note = String(exec.thinking.suffix(220)) }
                     case .serverTool(let name):
+                        self.closeThought(exec)
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }
                         self.addStep(icon: name == "web_fetch" ? "doc.richtext" : "magnifyingglass", title: name == "web_fetch" ? "Reading a web page" : "Searching the web", state: .ok)
                     case .compacting:
                         self.addStep(icon: "rectangle.compress.vertical", title: "Compacting older context", state: .ok)
                     case .toolStarted:
+                        self.closeThought(exec)
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }
                     case .blockDone(let block, let invalid):
@@ -506,6 +537,7 @@ final class AgentSession: ObservableObject, Identifiable {
             // Let queued stream events land, then wait for every tool that started mid-stream.
             await Task.yield()
             try? await Task.sleep(nanoseconds: 20_000_000)
+            closeThought(exec)
             await exec.chain?.value
             for t in exec.parallel { await t.value }
             trace(String(format: "model turn %.2fs", Date().timeIntervalSince(tAPI)), resp["usage"] as? [String: Any])
@@ -640,7 +672,29 @@ final class AgentSession: ObservableObject, Identifiable {
 
     // MARK: Tool execution
 
-    final class ExecState { var chain: Task<Void, Never>?; var parallel: [Task<Void, Never>] = []; var results: [String: [String: Any]] = [:]; var computerBatchFailed = false; var thinking = "" }
+    final class ExecState { var chain: Task<Void, Never>?; var parallel: [Task<Void, Never>] = []; var results: [String: [String: Any]] = [:]; var computerBatchFailed = false; var thinking = ""
+        var thought: Int?; var thoughtStart = Date() }
+
+    /// Reasoning streams into a "thought" step; it closes when the model starts acting or answering.
+    private func thinkingChunk(_ exec: ExecState) {
+        if let i = exec.thought, steps.indices.contains(i) {
+            steps[i].detail = exec.thinking
+        } else {
+            exec.thoughtStart = Date()
+            let i = addStep(icon: "brain", title: "Thinking", state: .running)
+            steps[i].kind = .thought; steps[i].detail = exec.thinking
+            exec.thought = i
+        }
+    }
+
+    private func closeThought(_ exec: ExecState) {
+        guard let i = exec.thought, steps.indices.contains(i) else { exec.thought = nil; return }
+        let secs = Date().timeIntervalSince(exec.thoughtStart)
+        steps[i].detail = exec.thinking.trimmingCharacters(in: .whitespacesAndNewlines)
+        steps[i].title = secs < 1 ? "Thought briefly" : "Thought for \(Int(secs.rounded()))s"
+        steps[i].state = .ok; steps[i].ms = Int(secs * 1000)
+        exec.thought = nil
+    }
 
     private func execute(_ use: [String: Any], invalidJSON: Bool, exec: ExecState) async -> [String: Any] {
         let id = use["id"] as? String ?? ""
@@ -718,11 +772,16 @@ final class AgentSession: ObservableObject, Identifiable {
 
         if phase != .acting { setPhase(.acting) }
         let stepIndex = addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input), state: .running)
+        if steps.indices.contains(stepIndex) {
+            steps[stepIndex].kind = .tool; steps[stepIndex].tool = name
+            steps[stepIndex].input = Step.pretty(use["input"], cap: 4000)
+        }
         let t0 = Date()
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
             : await Tools.run(name, input, ctx: tools)
         updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: Int(Date().timeIntervalSince(t0) * 1000))
+        if steps.indices.contains(stepIndex) { steps[stepIndex].output = Step.pretty(out.content, cap: 6000) }
         if !Vault.shared.entries.isEmpty, name != "vault" {
             if let text = out.content as? String { out.content = Vault.shared.redact(text) }
             else if let blocks = out.content as? [[String: Any]] {

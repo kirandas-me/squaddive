@@ -33,7 +33,10 @@ final class HUDController: ObservableObject {
     /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
     static var shownSessions: [AgentSession] {
         if BackgroundMode.shared.isOn { return [] }
-        return Crew.shared.sessions.filter { $0.hudVisible && ($0.origin.isEmpty || $0.approval != nil) }
+        // A run you're already watching in the focused chat window doesn't also get a floating pill.
+        let chat = ChatWindowController.shared
+        let watching: String? = NSApp.isActive && chat.isKey && chat.route == .chat ? chat.agentID : nil
+        return Crew.shared.sessions.filter { $0.hudVisible && ($0.origin.isEmpty || $0.approval != nil) && $0.agent.id != watching }
     }
 
     static var voiceError: String? {
@@ -275,12 +278,15 @@ struct SessionPill: View {
 
     private var resultBody: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(session.finalText)
-                .font(.system(size: 13.5, weight: .regular, design: .rounded))
+            let (shown, cut) = MD.excerpt(session.finalText)
+            MarkdownView(text: shown, fontSize: 13)
                 .foregroundStyle(.white.opacity(0.92))
-                .fixedSize(horizontal: false, vertical: true)
-                .lineLimit(10)
-                .textSelection(.enabled)
+            if cut {
+                Button { ChatWindowController.shared.show(agent: session.agent) } label: {
+                    Label("Read the full reply in chat", systemImage: "text.bubble").font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.plain).foregroundStyle(Palette.cyan)
+            }
             ForEach(session.offers) { OfferCard(offer: $0, session: session, compact: true) }
             if session.canUndo, let g = UndoJournal.shared.group(session.undoGroupID) {
                 HStack(spacing: 8) {

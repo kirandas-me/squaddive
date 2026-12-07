@@ -51,6 +51,7 @@ final class DockController: ObservableObject {
 
     func show() {
         UserDefaults.standard.set(false, forKey: "dock.hidden")
+        ScreenPrivacy.shared.dockDidChange(visible: true)
         place(animated: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -59,6 +60,7 @@ final class DockController: ObservableObject {
 
     func hide() {
         UserDefaults.standard.set(true, forKey: "dock.hidden")
+        ScreenPrivacy.shared.dockDidChange(visible: false)
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
             Task { @MainActor in self?.panel.orderOut(nil) }
         })
@@ -397,6 +399,7 @@ struct DockView: View {
             Divider()
             Button(controller.vertical ? "Make Horizontal" : "Make Vertical") { controller.setOrientation(vertical: !controller.vertical) }
             Toggle("Auto-hide at Edge", isOn: $controller.autoHide)
+            Toggle("Hide from Screen Sharing (⌃⌥H)", isOn: Binding(get: { ScreenPrivacy.shared.hideFromCapture }, set: { ScreenPrivacy.shared.setHideFromCapture($0) }))
             Button("Hide Dock (⌃⌥D)") { controller.hide() }
         }
         .fixedSize()

@@ -137,6 +137,7 @@ struct GeneralTab: View {
     @ObservedObject var settings = Settings.shared
     @ObservedObject var voice = VoiceEngine.shared
     @ObservedObject var wake = WakeWord.shared
+    @ObservedObject var privacy = ScreenPrivacy.shared
     @ObservedObject var beat = Heartbeat.shared
     @AppStorage("autoExtract") private var autoExtract = true
     @ObservedObject var speaker = Speaker.shared
@@ -212,6 +213,8 @@ struct GeneralTab: View {
                     Text(voice.modelsReady ? "On-device speech model ready (Parakeet v3)" : "Preparing on-device speech model (first launch downloads it)…")
                 }
                 .font(.system(size: 12.5))
+                Toggle("Show the crew dock — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
+                Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))
                 Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { BackgroundMode.shared.isOn }, set: { BackgroundMode.shared.set($0) }))
                 Toggle("Wake word: say “Hey Friday” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
                 if case .unavailable(let why) = wake.state { Hint(why) }
