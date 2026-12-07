@@ -39,7 +39,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
         }
     }
 
-    struct Run: Codable, Equatable { var at: Date; var ok: Bool; var result: String; var costUSD: Double }
+    struct Run: Codable, Equatable { var at: Date; var ok: Bool; var result: String; var costUSD: Double; var undoGroup: String? = nil }
 
     var id: String = "t-" + UUID().uuidString.prefix(6).lowercased()
     var title: String
@@ -304,7 +304,8 @@ final class TaskBoard: ObservableObject {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
         var t = tasks[i]
         let ok = session.phase == .done
-        t.history.insert(.init(at: Date(), ok: ok, result: result, costUSD: session.costUSD), at: 0)
+        t.history.insert(.init(at: Date(), ok: ok, result: result, costUSD: session.costUSD,
+                               undoGroup: session.canUndo ? session.undoGroupID : nil), at: 0)
         if t.history.count > 20 { t.history.removeLast(t.history.count - 20) }
         t.lastResult = result
         t.updatedAt = Date()

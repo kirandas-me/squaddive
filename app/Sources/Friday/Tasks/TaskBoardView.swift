@@ -339,6 +339,9 @@ struct TaskCard: View {
         Menu("Priority") {
             ForEach(TaskItem.Priority.allCases, id: \.self) { p in Button(p.rawValue.capitalized) { var t = task; t.priority = p; board.update(t) } }
         }
+        if let gid = task.history.first?.undoGroup, UndoJournal.shared.canUndo(gid) {
+            Button("Undo this run's file changes") { _ = UndoJournal.shared.undo(gid) }
+        }
         Button(task.status == .done ? "Reopen" : "Mark done") { board.move(task.id, to: task.status == .done ? .todo : .done) }
         Divider()
         Button("Delete", role: .destructive) { board.remove(task.id) }

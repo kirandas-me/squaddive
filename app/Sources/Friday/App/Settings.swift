@@ -31,6 +31,8 @@ final class Settings: ObservableObject {
     @Published var trust: TrustMode { didSet { d.set(trust.rawValue, forKey: "trust") } }
     @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
+    @Published var neuralVoice: Bool { didSet { d.set(neuralVoice, forKey: "neuralVoice") } }
+    @Published var ttsVoice: String { didSet { d.set(ttsVoice, forKey: "ttsVoice") } }
 
     private init() {
         model = d.string(forKey: "model") ?? "claude-opus-5-5"
@@ -38,6 +40,8 @@ final class Settings: ObservableObject {
         trust = TrustMode(rawValue: d.string(forKey: "trust") ?? "") ?? .askFirst
         allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
         speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
+        neuralVoice = d.object(forKey: "neuralVoice") as? Bool ?? true
+        ttsVoice = d.string(forKey: "ttsVoice") ?? "en_gb_Maeve"
     }
 
     // MARK: API key (macOS Keychain; never written to disk in plain text)

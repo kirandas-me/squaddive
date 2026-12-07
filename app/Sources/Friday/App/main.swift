@@ -21,6 +21,20 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if let i = args.firstIndex(of: "--say"), i + 1 < args.count {
+        // --say "<text>" [--voice en_us_Zoey] [--out file.wav]: render with the neural voice and report timing.
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            if let v = args.firstIndex(of: "--voice"), v + 1 < args.count { Settings.shared.ttsVoice = args[v + 1] }
+            let out = args.firstIndex(of: "--out").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+                ?? Brand.dataDir.appendingPathComponent("say.wav")
+            Speaker.shared.preload()
+            print(await Speaker.shared.renderToFile(args[i + 1], url: out))
+            print("wrote \(out.path)")
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
     if let i = args.firstIndex(of: "--transcribe"), i + 1 < args.count {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

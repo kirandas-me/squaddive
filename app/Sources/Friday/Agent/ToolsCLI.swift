@@ -13,8 +13,22 @@ extension Tools {
         }
         let cmd = input["command"] as? String ?? ""
         let marker = "__FRIDAY_CWD_\(UUID().uuidString.prefix(8))__"
-        let wrapped = "cd \(quote(ctx.cwd)) 2>/dev/null || cd ~\n\(cmd)\n__rc=$?\nprintf '\\n\(marker)%s' \"$PWD\"\nexit $__rc"
+        let wrapped = UndoJournal.shared.shellPrelude(ctx.undoGroup)
+            + "cd \(quote(ctx.cwd)) 2>/dev/null || cd ~\n\(cmd)\n__rc=$?\nprintf '\\n\(marker)%s' \"$PWD\"\nexit $__rc"
+        // Files the command writes through shell redirection or tee aren't seen by the rm/mv/cp wrappers:
+        // back up existing targets now and record new ones afterwards, so the run stays undoable.
+        let targets = redirectTargets(cmd, cwd: ctx.cwd)
+        var fresh: [String] = []
+        for t in targets {
+            if FileManager.default.fileExists(atPath: t) {
+                if let b = backup(URL(fileURLWithPath: t)) { UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .modified, path: t, backup: b)) }
+            } else { fresh.append(t) }
+        }
         let r = await Shell.run(wrapped, timeout: 600)
+        UndoJournal.shared.drain(ctx.undoGroup)
+        for t in fresh where FileManager.default.fileExists(atPath: t) {
+            UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .created, path: t))
+        }
         var out = r.output
         if let range = out.range(of: marker, options: .backwards) {
             let newDir = String(out[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -27,6 +41,31 @@ extension Tools {
         if r.exitCode != 0 { body += "\n[exit \(r.exitCode)]" }
         let dir = (ctx.cwd as NSString).abbreviatingWithTildeInPath
         return Outcome(content: body, isError: r.exitCode != 0, summary: "\(dir) $ \(cmd.replacingOccurrences(of: "\n", with: " ; ").prefix(70)) · \(r.ms) ms")
+    }
+
+    /// Absolute paths a command writes via `>`, `>>` or `tee`, resolving a leading `cd <dir> &&`.
+    static func redirectTargets(_ cmd: String, cwd: String) -> [String] {
+        var base = cwd
+        if let m = cmd.range(of: #"^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*(&&|;)"#, options: .regularExpression) {
+            var dir = String(cmd[m]).replacingOccurrences(of: #"^\s*cd\s+"#, with: "", options: .regularExpression)
+            dir = dir.replacingOccurrences(of: #"\s*(&&|;)$"#, with: "", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            dir = (dir as NSString).expandingTildeInPath
+            base = dir.hasPrefix("/") ? dir : (cwd as NSString).appendingPathComponent(dir)
+        }
+        var out: [String] = []
+        let patterns = [#"(?<![0-9&<>])>{1,2}\s*("[^"]+"|'[^']+'|[^\s;&|<>]+)"#, #"\btee\s+(?:-a\s+)?("[^"]+"|'[^']+'|[^\s;&|<>]+)"#]
+        for p in patterns {
+            guard let re = try? NSRegularExpression(pattern: p) else { continue }
+            for m in re.matches(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) {
+                guard let r = Range(m.range(at: 1), in: cmd) else { continue }
+                var t = String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                if t.hasPrefix("&") || t == "/dev/null" || t.hasPrefix("/dev/") || t.contains("$") { continue }
+                t = (t as NSString).expandingTildeInPath
+                if !t.hasPrefix("/") { t = (base as NSString).appendingPathComponent(t) }
+                out.append((t as NSString).standardizingPath)
+            }
+        }
+        return Array(Set(out))
     }
 
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -48,7 +87,7 @@ extension Tools {
         FileManager.default.createFile(atPath: log.path, contents: nil)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", cmd]
+        p.arguments = ["-lc", UndoJournal.shared.shellPrelude(ctx.undoGroup) + cmd]
         p.currentDirectoryURL = URL(fileURLWithPath: cwd)
         if let h = try? FileHandle(forWritingTo: log) { p.standardOutput = h; p.standardError = h }
         p.standardInput = FileHandle.nullDevice
@@ -110,7 +149,8 @@ extension Tools {
 
         case "create":
             let text = input["file_text"] as? String ?? ""
-            backup(url)
+            if let b = backup(url) { UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .modified, path: url.path, backup: b)) }
+            else { UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .created, path: url.path)) }
             do {
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try text.write(to: url, atomically: true, encoding: .utf8)
@@ -125,7 +165,7 @@ extension Tools {
             let count = text.components(separatedBy: old).count - 1
             if count == 0 { return err("old_str not found in \(short)") }
             if count > 1 { return err("old_str occurs \(count) times in \(short); include more context to make it unique") }
-            backup(url)
+            if let b = backup(url) { UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .modified, path: url.path, backup: b)) }
             do { try text.replacingOccurrences(of: old, with: new).write(to: url, atomically: true, encoding: .utf8) } catch { return err(error.localizedDescription) }
             return Outcome(content: "Edited \(short).", summary: "Edit \(short)")
 
@@ -136,7 +176,7 @@ extension Tools {
             var lines = text.components(separatedBy: "\n")
             guard at >= 0, at <= lines.count else { return err("insert_line \(at) out of range (0…\(lines.count))") }
             lines.insert(contentsOf: ins.components(separatedBy: "\n"), at: at)
-            backup(url)
+            if let b = backup(url) { UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .modified, path: url.path, backup: b)) }
             do { try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8) } catch { return err(error.localizedDescription) }
             return Outcome(content: "Inserted at line \(at) of \(short).", summary: "Edit \(short)")
 
@@ -146,11 +186,13 @@ extension Tools {
     }
 
     /// Copies a file into ~/.friday/backups/<timestamp>/ before it is changed, so every edit can be undone.
-    static func backup(_ url: URL) {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+    @discardableResult
+    static func backup(_ url: URL) -> String? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-") + "-" + UUID().uuidString.prefix(4)
         let dest = Brand.dataDir.appendingPathComponent("backups/\(stamp)").appendingPathComponent(url.path)
         try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.copyItem(at: url, to: dest)
+        do { try FileManager.default.copyItem(at: url, to: dest) } catch { return nil }
+        return dest.path
     }
 }

@@ -1,45 +1,183 @@
 import AVFoundation
+import FluidAudio
 
-/// Spoken replies with the best installed system voice (Premium > Enhanced > default). Runs fully on-device.
+/// Spoken replies. Uses Gradium's Phonon 31m neural voice on-device (FluidAudio, Neural Engine), streamed frame by
+/// frame so speech starts within ~20 ms of synthesis. Falls back to the best system voice until the model is ready.
 @MainActor
 final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static let shared = Speaker()
-    private let synth = AVSpeechSynthesizer()
+
     @Published var speaking = false
+    @Published var level: Double = 0                         // output level for the speaking ring
+    @Published var levels: [Double] = Array(repeating: 0, count: 40)
+    @Published var neuralReady = false
+    @Published var neuralStatus = "Not loaded"
+    @Published var voices: [String] = []
+
+    private let system = AVSpeechSynthesizer()
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+    private var tts: AnyObject?                              // PocketTtsSmallManager (macOS 15+)
+    private var loadTask: Task<Void, Never>?
+    private var speakTask: Task<Void, Never>?
+    private var pending = 0                                  // buffers scheduled but not yet played
 
     override init() {
         super.init()
-        synth.delegate = self
+        system.delegate = self
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
     }
 
-    lazy var voice: AVSpeechSynthesisVoice? = {
+    var voiceName: String { Settings.shared.ttsVoice }
+
+    // MARK: Loading
+
+    func preload() {
+        guard loadTask == nil, Settings.shared.neuralVoice else { return }
+        guard #available(macOS 15.0, *) else { neuralStatus = "Needs macOS 15"; return }
+        neuralStatus = "Downloading neural voice (first time only, ~170 MB)…"
+        loadTask = Task { [weak self] in
+            do {
+                let m = PocketTtsSmallManager(model: .phonon31m)
+                try await m.initialize()
+                let names = (try? await m.availableVoices()) ?? []
+                self?.tts = m
+                self?.voices = names.filter { $0.hasPrefix("en_") }.sorted()
+                self?.neuralReady = true
+                self?.neuralStatus = "Phonon 31m ready · \(names.count) voices"
+            } catch {
+                self?.neuralStatus = "Neural voice unavailable: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: Speaking
+
+    func say(_ text: String) {
+        let t = Self.speakable(text)
+        guard !t.isEmpty else { return }
+        stop()
+        if #available(macOS 15.0, *), Settings.shared.neuralVoice, neuralReady, let m = tts as? PocketTtsSmallManager {
+            speakNeural(t, manager: m)
+        } else {
+            speakSystem(t)
+        }
+    }
+
+    func stop() {
+        speakTask?.cancel(); speakTask = nil
+        if player.isPlaying { player.stop() }
+        pending = 0
+        if system.isSpeaking { system.stopSpeaking(at: .immediate) }
+        setSpeaking(false)
+    }
+
+    @available(macOS 15.0, *)
+    private func speakNeural(_ text: String, manager: PocketTtsSmallManager) {
+        let voice = voiceName
+        speakTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if !self.engine.isRunning { try self.engine.start() }
+                let stream = try await manager.synthesizeStreaming(text: text, voice: voice)
+                var started = false
+                for try await frame in stream {
+                    if Task.isCancelled { break }
+                    self.schedule(frame.samples)
+                    if !started { started = true; self.player.play(); self.setSpeaking(true) }
+                }
+            } catch {
+                if !Task.isCancelled { self.speakSystem(text) }
+            }
+        }
+    }
+
+    private func schedule(_ samples: [Float]) {
+        guard !samples.isEmpty, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+        buf.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { src in buf.floatChannelData![0].update(from: src.baseAddress!, count: samples.count) }
+        var sum: Float = 0
+        for v in samples { sum += v * v }
+        let rms = Double((sum / Float(samples.count)).squareRoot())
+        pending += 1
+        player.scheduleBuffer(buf) { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.push(level: min(1, rms * 9))
+                self.pending -= 1
+                if self.pending <= 0, self.speakTask == nil || self.speakTask?.isCancelled == true || self.pending == 0 {
+                    // Done once the last scheduled buffer has played and synthesis finished.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if self.pending <= 0 { self.setSpeaking(false) } }
+                }
+            }
+        }
+    }
+
+    private func speakSystem(_ text: String) {
+        let u = AVSpeechUtterance(string: text)
+        u.voice = systemVoice
+        u.rate = 0.53
+        system.speak(u)
+    }
+
+    private func push(level l: Double) {
+        level = level * 0.5 + l * 0.5
+        levels.removeFirst(); levels.append(level)
+    }
+
+    private func setSpeaking(_ on: Bool) {
+        speaking = on
+        if !on { level = 0; levels = Array(repeating: 0, count: levels.count) }
+    }
+
+    /// Replies are written for the eye; trim markdown and paths so they sound natural.
+    static func speakable(_ text: String) -> String {
+        var t = text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+        t = t.replacingOccurrences(of: #"(/Users/[^/\s]+)"#, with: "~", options: .regularExpression)
+        t = t.replacingOccurrences(of: "~/", with: "your ")
+        return String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
+    }
+
+    lazy var systemVoice: AVSpeechSynthesisVoice? = {
         let en = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
         func rank(_ v: AVSpeechSynthesisVoice) -> Int {
             var r = 0
-            switch v.quality { case .premium: r += 300; case .enhanced: r += 200; default: r += 0 }
+            switch v.quality { case .premium: r += 300; case .enhanced: r += 200; default: break }
             if v.language == "en-US" { r += 20 } else if v.language == "en-GB" { r += 15 }
-            if ["Zoe", "Ava", "Evan", "Nathan", "Serena", "Jamie"].contains(where: { v.name.contains($0) }) { r += 10 }
             if v.voiceTraits.contains(.isNoveltyVoice) { r -= 1000 }
             return r
         }
         return en.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
     }()
 
-    func say(_ text: String) {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        stop()
-        let u = AVSpeechUtterance(string: String(t.prefix(400)))
-        u.voice = voice
-        u.rate = 0.53
-        u.pitchMultiplier = 1.0
-        u.preUtteranceDelay = 0.05
-        synth.speak(u)
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(true) } }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(false) } }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(false) } }
+
+    /// Test/benchmark helper: synthesize to a WAV file and report timing.
+    func renderToFile(_ text: String, url: URL) async -> String {
+        guard #available(macOS 15.0, *) else { return "needs macOS 15" }
+        if !neuralReady { preload(); await loadTask?.value }
+        guard let m = tts as? PocketTtsSmallManager else { return "neural voice unavailable: \(neuralStatus)" }
+        let t0 = Date()
+        var first: TimeInterval = 0
+        var samples: [Float] = []
+        do {
+            for try await f in try await m.synthesizeStreaming(text: Self.speakable(text), voice: voiceName) {
+                if samples.isEmpty { first = Date().timeIntervalSince(t0) }
+                samples.append(contentsOf: f.samples)
+            }
+            let total = Date().timeIntervalSince(t0)
+            let secs = Double(samples.count) / 24_000
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            if let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) {
+                buf.frameLength = AVAudioFrameCount(samples.count)
+                samples.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+                try file.write(from: buf)
+            }
+            return String(format: "voice=%@ first audio %.0f ms, %.1fs audio in %.0f ms (%.1fx real time)", voiceName, first * 1000, secs, total * 1000, secs / total)
+        } catch { return "synthesis failed: \(error.localizedDescription)" }
     }
-
-    func stop() { if synth.isSpeaking { synth.stopSpeaking(at: .immediate) } }
-
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) { Task { @MainActor in self.speaking = true } }
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { Task { @MainActor in self.speaking = false } }
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.speaking = false } }
 }

@@ -135,6 +135,7 @@ struct Hint: View {
 struct GeneralTab: View {
     @ObservedObject var settings = Settings.shared
     @ObservedObject var voice = VoiceEngine.shared
+    @ObservedObject var speaker = Speaker.shared
     @State private var keyDraft = ""
     @State private var keySaved = Settings.shared.hasAPIKey
 
@@ -176,6 +177,21 @@ struct GeneralTab: View {
                 }
                 .font(.system(size: 12.5))
                 Toggle("Speak replies to voice commands", isOn: $settings.speakReplies)
+                Toggle("Neural voice (Phonon, on-device)", isOn: $settings.neuralVoice)
+                    .onChange(of: settings.neuralVoice) { _, on in if on { speaker.preload() } }
+                if settings.neuralVoice {
+                    HStack {
+                        Picker("Voice", selection: $settings.ttsVoice) {
+                            ForEach(speaker.voices.isEmpty ? [settings.ttsVoice] : speaker.voices, id: \.self) { v in
+                                Text(v.replacingOccurrences(of: "en_us_", with: "US · ").replacingOccurrences(of: "en_gb_", with: "UK · ")).tag(v)
+                            }
+                        }
+                        .frame(width: 240)
+                        Button("Preview") { speaker.say("Hi, I'm \(Brand.appName). Sorted 14 receipts and flagged a duplicate charge of $212.40.") }
+                            .disabled(!speaker.neuralReady)
+                    }
+                    Text(speaker.neuralStatus).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
                 Hint("Hold Right ⌥ anywhere, speak, release. Start with an agent's name (“Maya, …”) to address them. Audio never leaves your Mac.")
             }
         }

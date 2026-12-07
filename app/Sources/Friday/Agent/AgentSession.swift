@@ -46,6 +46,8 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var goal: Goal?
     @Published var origin: String = ""            // e.g. "loop: daily inbox"
     @Published var hudVisible = false
+    @Published var undoGroupID: String?
+    @Published var canUndo = false
     @Published var hudHovering = false { didSet { if !hudHovering { scheduleHide() } } }
 
     var viaVoice = false
@@ -83,6 +85,10 @@ final class AgentSession: ObservableObject, Identifiable {
         goal = asGoal ? Goal(objective: command, file: Self.goalFile(for: command)) : nil
         startedAt = Date()
         tools.agent = agent
+        let gid = "u-" + UUID().uuidString.prefix(8).lowercased()
+        undoGroupID = gid; canUndo = false
+        tools.undoGroup = gid
+        UndoJournal.shared.begin(gid, agent: agent.name, title: command)
         setPhase(.thinking)
         task = Task { await self.loop(command, context: context) }
     }
@@ -105,8 +111,18 @@ final class AgentSession: ObservableObject, Identifiable {
     func showNotice(_ message: String) {
         guard !isBusy else { return }
         steps = []; note = ""; liveText = ""; goal = nil
+        undoGroupID = nil; canUndo = false
         finalText = message
         setPhase(.done)
+    }
+
+    /// Reverses every file change this run made.
+    func undo() {
+        guard let gid = undoGroupID, canUndo else { return }
+        let r = UndoJournal.shared.undo(gid)
+        canUndo = false
+        withAnimation(.easeOut(duration: 0.2)) { finalText = r }
+        scheduleHide()
     }
 
     func reset() { cancel(); messages.removeAll(); steps.removeAll(); finalText = ""; note = ""; liveText = ""; goal = nil; setPhase(.idle) }
@@ -121,6 +137,9 @@ final class AgentSession: ObservableObject, Identifiable {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
             phase = p
             if p != .idle { hudVisible = true }
+        }
+        if p == .done || p == .failed, let gid = undoGroupID, !canUndo {
+            canUndo = UndoJournal.shared.finish(gid)
         }
         if p == .done || p == .failed {
             completions.forEach { $0.resume(returning: finalText) }
@@ -451,6 +470,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "open": return "arrow.up.forward.app"
         case "clipboard": return "doc.on.clipboard"
         case "remember": return "brain"
+        case "undo_last_action": return "arrow.uturn.backward"
         case "load_skill": return "book.closed"
         case "delegate": return "person.2.wave.2"
         case "schedule_loop", "list_loops", "cancel_loop", "create_task", "list_tasks", "update_task", "run_task", "delete_task", "show_task_board": return "rectangle.3.group"

@@ -222,13 +222,25 @@ struct SessionPill: View {
     }
 
     private var resultBody: some View {
-        Text(session.finalText)
-            .font(.system(size: 13.5, weight: .regular, design: .rounded))
-            .foregroundStyle(.white.opacity(0.92))
-            .fixedSize(horizontal: false, vertical: true)
-            .lineLimit(10)
-            .textSelection(.enabled)
-            .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+        VStack(alignment: .leading, spacing: 8) {
+            Text(session.finalText)
+                .font(.system(size: 13.5, weight: .regular, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(10)
+                .textSelection(.enabled)
+            if session.canUndo, let g = UndoJournal.shared.group(session.undoGroupID) {
+                HStack(spacing: 8) {
+                    Button { session.undo() } label: {
+                        Label("Undo", systemImage: "arrow.uturn.backward").font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    Text("\(g.ops.count) file change\(g.ops.count == 1 ? "" : "s") · ⌃⌥Z")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
     }
 
     private func approvalCard(_ a: Approval) -> some View {

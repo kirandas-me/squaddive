@@ -26,7 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Extensions.shared.reload()
         Crew.shared.load()
         MCPHub.shared.sync()
+        UndoJournal.shared.start()
         TaskBoard.shared.start()
+        Speaker.shared.preload()
         VoiceEngine.shared.preload()
 
         bar = CommandBarController()
@@ -65,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_Space, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.bar.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_D, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.dock.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_T, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.boardWindow.toggle() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_Z, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.undoLast() }
 
         if !Settings.shared.hasAPIKey || !AXIsProcessTrusted() { settingsWindow.show() }
     }
@@ -103,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Mission Control — Task Board  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show / Hide Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Undo Last Agent Action  (⌃⌥Z)", action: #selector(undoLast), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Conversation", action: #selector(newConversation), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
@@ -124,6 +128,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
     @objc private func openBoard() { boardWindow.show() }
+    @objc private func undoLast() {
+        // Prefer the session whose result is on screen, so its pill updates in place.
+        if let s = Crew.shared.sessions.last(where: { $0.canUndo && $0.hudVisible }) { s.undo(); return }
+        let r = UndoJournal.shared.undoLast()
+        Crew.shared.session(for: Crew.shared.chief).showNotice(r)
+    }
     @objc private func newConversation() { Crew.shared.session(for: Crew.shared.chief).reset(); bar.show() }
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func quit() { NSApp.terminate(nil) }

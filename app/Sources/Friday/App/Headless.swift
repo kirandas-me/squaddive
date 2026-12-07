@@ -10,6 +10,7 @@ enum Headless {
         Extensions.shared.reload()
         Crew.shared.load()
         MCPHub.shared.sync()
+        UndoJournal.shared.start()
         TaskBoard.shared.start()
         if !Extensions.shared.servers.isEmpty { try? await Task.sleep(nanoseconds: 2_500_000_000) } // let MCP servers connect
 
@@ -53,6 +54,10 @@ enum Headless {
         if let g = session.goal, let f = g.file { out("goal log: \(f.path)") }
         for t in TaskBoard.shared.tasks {
             out("   task \(t.id) [\(t.status.rawValue)] \(t.title) — \(t.agentName ?? "me") · \(t.scheduleLabel ?? "no time")\(t.lastResult.map { " → \($0)" } ?? "")")
+        }
+        if session.canUndo, let g = UndoJournal.shared.group(session.undoGroupID) {
+            out("   undo group \(g.id): " + g.ops.map { "\($0.kind.rawValue) \(($0.path as NSString).lastPathComponent)" }.joined(separator: ", "))
+            if ProcessInfo.processInfo.environment["FRIDAY_TEST_UNDO"] == "1" { out("   ↩︎ " + UndoJournal.shared.undo(g.id)) }
         }
         out(String(format: "cost ≈ $%.4f", crew.sessions.reduce(0) { $0 + $1.costUSD }))
         MCPHub.shared.stopAll()

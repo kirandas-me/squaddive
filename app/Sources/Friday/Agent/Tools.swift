@@ -4,6 +4,7 @@ import AppKit
 @MainActor
 final class ToolContext {
     var cwd: String = NSHomeDirectory()
+    var undoGroup: String?
     var agent: AgentProfile
     var isSubtask: Bool
     init(agent: AgentProfile, isSubtask: Bool) { self.agent = agent; self.isSubtask = isSubtask }
@@ -69,6 +70,9 @@ enum Tools {
                  required: ["target"]),
             tool("clipboard", "Read or write the clipboard as text.",
                  ["action": ["type": "string", "enum": ["read", "write"]], "text": ["type": "string"]], required: ["action"]),
+            tool("undo_last_action",
+                 "Undo the most recent agent run that changed files (restores edited files from backups, moves files back, sends created files to the Trash). Use when the user says \"undo that\".",
+                 [:]),
             tool("remember",
                  "Save a durable note to your own MEMORY.md (user preferences, facts about their setup, app quirks that worked). Keep notes short and reusable. Never store secrets.",
                  ["note": ["type": "string"]], required: ["note"]),
@@ -204,6 +208,10 @@ enum Tools {
                 return Outcome(content: "OK", summary: "Copied to clipboard")
             }
             return Outcome(content: WorldState.safeClipboard() ?? "(clipboard empty or concealed)", summary: "Read clipboard")
+
+        case "undo_last_action":
+            let r = UndoJournal.shared.undoLast(excluding: ctx.undoGroup)
+            return Outcome(content: r, isError: r == "Nothing to undo.", summary: "Undo · \(r.prefix(60))")
 
         case "remember":
             let note = (input["note"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
