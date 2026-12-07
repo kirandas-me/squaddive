@@ -73,7 +73,7 @@ struct DropBubbleView: View {
                             Text(t.shortLabel).foregroundStyle(.white).lineLimit(1)
                         }
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        Text(t.kind == .web ? (t.url ?? "") : (t.path ?? t.appName))
+                        Text(t.kind == .web ? (t.url ?? "") : t.kind == .dropped ? t.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") : (t.path ?? t.appName))
                             .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.4)).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()

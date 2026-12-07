@@ -72,7 +72,7 @@ final class CommandBarController: ObservableObject {
 /// Turns typed or spoken input into work: slash commands, name routing, then a run on the right agent.
 @MainActor
 enum CommandRouter {
-    static func handle(_ raw: String, explicitAgent: AgentProfile?, viaVoice: Bool, context: String? = nil) {
+    static func handle(_ raw: String, explicitAgent: AgentProfile?, viaVoice: Bool, context: String? = nil, attachments: [String] = []) {
         let crew = Crew.shared
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         var agent = explicitAgent
@@ -111,6 +111,8 @@ enum CommandRouter {
                 if let s = crew.sessions.last(where: { $0.canUndo }) { s.undo(); s.hudVisible = true }
                 else { toast(agent, UndoJournal.shared.undoLast()) }
                 return
+            case "chat", "chats":
+                ChatWindowController.shared.show(agent: agent); return
             case "tasks", "board":
                 TaskBoard.shared.onOpenBoard?(); return
             default:
@@ -123,15 +125,15 @@ enum CommandRouter {
         if text.lowercased().hasPrefix("goal:") {
             run(agent, String(text.dropFirst(5)).trimmingCharacters(in: .whitespaces), viaVoice: viaVoice, context: context, asGoal: true); return
         }
-        run(agent, text, viaVoice: viaVoice, context: context, asGoal: false)
+        run(agent, text, viaVoice: viaVoice, context: context, asGoal: false, attachments: attachments)
     }
 
-    private static func run(_ agent: AgentProfile, _ text: String, viaVoice: Bool, context: String?, asGoal: Bool) {
+    private static func run(_ agent: AgentProfile, _ text: String, viaVoice: Bool, context: String?, asGoal: Bool, attachments: [String] = []) {
         let crew = Crew.shared
         var s = crew.session(for: agent)
         // If that agent is already busy, spin up a parallel session for it rather than dropping the command.
         if s.isBusy { s = crew.subtaskSession(for: agent) }
-        s.run(text, context: context, viaVoice: viaVoice, asGoal: asGoal)
+        s.run(text, context: context, viaVoice: viaVoice, asGoal: asGoal, attachments: attachments)
     }
 
     static func parseInterval(_ s: String) -> Int? {

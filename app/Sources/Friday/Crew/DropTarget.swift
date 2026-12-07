@@ -3,7 +3,7 @@ import ApplicationServices
 
 /// What lies under a point on screen: a Finder item or folder, a browser tab, the Desktop, or any app window.
 struct DropTarget: Equatable {
-    enum Kind: String { case folder, file, web, app, desktop }
+    enum Kind: String { case folder, file, web, app, desktop, dropped }
     var kind: Kind
     var title: String
     var appName: String
@@ -12,6 +12,14 @@ struct DropTarget: Equatable {
     var url: String? = nil
     var frame: CGRect          // global screen coords, top-left origin (CG space)
     var windowID: CGWindowID = 0
+    /// Files/folders dragged onto an agent (kind .dropped). They're attached to the run.
+    var paths: [String] = []
+
+    static func dropped(_ urls: [URL]) -> DropTarget {
+        let paths = urls.map(\.path)
+        let title = paths.count == 1 ? (paths[0] as NSString).lastPathComponent : "\(paths.count) items"
+        return DropTarget(kind: .dropped, title: title, appName: "Finder", bundleID: "", frame: .zero, paths: paths)
+    }
 
     /// One-line description passed to the agent as context.
     var contextLine: String {
@@ -21,6 +29,7 @@ struct DropTarget: Equatable {
         case .desktop: return "The user dropped you on the Desktop (\(path ?? "~/Desktop"))."
         case .web: return "The user dropped you on a \(appName) tab: \"\(title)\" — \(url ?? "")."
         case .app: return "The user dropped you on the \(appName) window \"\(title)\"."
+        case .dropped: return "The user dragged these onto you:\n" + paths.map { "- \($0)" }.joined(separator: "\n")
         }
     }
 
@@ -29,6 +38,7 @@ struct DropTarget: Equatable {
         case .folder, .file, .desktop: return ((path ?? title) as NSString).lastPathComponent
         case .web: return url.flatMap { URL(string: $0)?.host } ?? title
         case .app: return title.isEmpty ? appName : "\(appName) · \(title)"
+        case .dropped: return title
         }
     }
 
@@ -39,6 +49,10 @@ struct DropTarget: Equatable {
         case .desktop: return "menubar.dock.rectangle"
         case .web: return "globe"
         case .app: return "macwindow"
+        case .dropped:
+            var isDir: ObjCBool = false
+            if paths.count == 1, FileManager.default.fileExists(atPath: paths[0], isDirectory: &isDir), isDir.boolValue { return "folder.fill" }
+            return paths.count == 1 ? "doc.fill" : "doc.on.doc.fill"
         }
     }
 
@@ -53,6 +67,15 @@ struct DropTarget: Equatable {
             return ["Extract this page into a CSV on my Desktop", "Summarize this page", "Find contact details here", "Monitor this page for changes daily"]
         case .app:
             return ["What can you do for me here?", "Summarize what's on screen", "Automate what I'm doing here"]
+        case .dropped:
+            let exts = Set(paths.map { ($0 as NSString).pathExtension.lowercased() })
+            var isDir: ObjCBool = false
+            let hasFolder = paths.contains { FileManager.default.fileExists(atPath: $0, isDirectory: &isDir) && isDir.boolValue }
+            if hasFolder { return ["Summarize what's in here", "Organize these files by type", "Find prices, dates and deadlines", "Show me in the canvas"] }
+            if exts.isSubset(of: ["png", "jpg", "jpeg", "heic", "gif", "webp"]) { return ["Describe these images", "Rename them by content", "Convert to JPG and resize to 1600px", "Show in the canvas"] }
+            if exts.isSubset(of: ["csv", "xlsx", "numbers", "tsv"]) { return ["Analyze this data and chart it", "Clean it up", "Summarize the key numbers"] }
+            if exts.isSubset(of: ["pdf", "docx", "pages", "txt", "md", "rtf"]) { return ["Summarize this", "Extract the key facts into a table", "Draft a reply based on this", "Open it in the canvas"] }
+            return ["Summarize these", "What can you do with these?", "Organize them"]
         }
     }
 }

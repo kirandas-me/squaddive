@@ -1,0 +1,476 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The main window: every agent's conversations with full history, a composer, and the canvas.
+@MainActor
+final class ChatWindowController: ObservableObject {
+    static let shared = ChatWindowController()
+    @Published var agentID: String = "friday"
+    @Published var canvasVisible = false
+    @Published var draft = ""
+    @Published var pendingAttachments: [String] = []
+    private var window: NSWindow?
+
+    var frame: NSRect? { window?.frame }
+    var isKey: Bool { window?.isKeyWindow ?? false }
+    var agent: AgentProfile { Crew.shared.agents.first { $0.id == agentID } ?? Crew.shared.chief }
+    var session: AgentSession { Crew.shared.session(for: agent) }
+
+    init() {
+        CanvasModel.shared.onShow = { [weak self] in
+            guard let self else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self.canvasVisible = true }
+            if self.window?.isVisible != true { self.show() }
+        }
+    }
+
+    func show(agent: AgentProfile? = nil, conversation: String? = nil) {
+        if let agent { agentID = agent.id }
+        if let conversation { session.open(conversation) }
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.isReleasedWhenClosed = false
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.minSize = NSSize(width: 760, height: 480)
+            w.title = Brand.appName
+            w.backgroundColor = NSColor(white: 0.11, alpha: 1)
+            let host = NSHostingView(rootView: ChatRootView(controller: self))
+            host.sizingOptions = []
+            w.contentView = host
+            if let vf = NSScreen.main?.visibleFrame {
+                let s = NSSize(width: min(1280, vf.width - 40), height: min(820, vf.height - 40))
+                w.setFrame(NSRect(x: vf.midX - s.width / 2, y: vf.midY - s.height / 2, width: s.width, height: s.height), display: false)
+            }
+            w.setFrameAutosaveName("FridayChatWindow")
+            window = w
+            ConversationStore.shared.reloadIndex()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func close() { window?.orderOut(nil) }
+
+    func send(asGoal: Bool = false) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !pendingAttachments.isEmpty, !session.isBusy else { return }
+        let files = pendingAttachments
+        draft = ""; pendingAttachments = []
+        session.run(text.isEmpty ? "Take a look at the attached file\(files.count == 1 ? "" : "s")." : text,
+                    asGoal: asGoal, attachments: files, keepThread: true)
+    }
+
+    func newChat() { guard !session.isBusy else { return }; session.startNewConversation(); session.steps = []; session.finalText = "" }
+
+    func attach(_ urls: [URL]) { pendingAttachments += urls.map(\.path).filter { !pendingAttachments.contains($0) } }
+}
+
+struct ChatRootView: View {
+    @ObservedObject var controller: ChatWindowController
+    @ObservedObject var crew = Crew.shared
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ChatSidebar(controller: controller)
+                .frame(width: 250)
+            Divider()
+            ConversationView(controller: controller, session: controller.session)
+                .frame(minWidth: 420, maxWidth: .infinity)
+            if controller.canvasVisible {
+                Divider()
+                CanvasView { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
+                    .frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .background(Color(white: 0.11))
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: Sidebar
+
+struct ChatSidebar: View {
+    @ObservedObject var controller: ChatWindowController
+    @ObservedObject var crew = Crew.shared
+    @ObservedObject var store = ConversationStore.shared
+    @State private var query = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(Brand.appName).font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button { controller.newChat() } label: { Image(systemName: "square.and.pencil") }
+                    .buttonStyle(.borderless).help("New chat (⌘N)").keyboardShortcut("n", modifiers: .command)
+            }
+            .padding(.horizontal, 14).padding(.top, 38).padding(.bottom, 10)
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+                TextField("Search all chats", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.06)))
+            .padding(.horizontal, 12).padding(.bottom, 10)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if !query.isEmpty {
+                        SectionLabel("Results")
+                        ForEach(store.search(query)) { m in ConversationRow(meta: m, controller: controller, showAgent: true) }
+                    } else {
+                        SectionLabel("Crew")
+                        ForEach(crew.agents) { a in
+                            let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
+                            Button { controller.agentID = a.id } label: {
+                                HStack(spacing: 8) {
+                                    Circle().fill(a.tint).frame(width: 8, height: 8)
+                                    Text(a.name).font(.system(size: 13, weight: .medium))
+                                    Spacer()
+                                    if busy { ProgressView().controlSize(.mini) }
+                                    Text("\(store.list(a.id).count)").font(.system(size: 11)).foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 7).fill(controller.agentID == a.id ? Color.white.opacity(0.09) : .clear))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ForEach(groups, id: \.0) { g in
+                            SectionLabel(g.0)
+                            ForEach(g.1) { m in ConversationRow(meta: m, controller: controller, showAgent: false) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8).padding(.bottom, 12)
+            }
+        }
+        .background(Color(white: 0.085))
+    }
+
+    private var groups: [(String, [ConversationStore.Meta])] {
+        let cal = Calendar.current
+        let metas = store.list(controller.agentID)
+        var today: [ConversationStore.Meta] = [], yesterday: [ConversationStore.Meta] = [], week: [ConversationStore.Meta] = [], older: [ConversationStore.Meta] = []
+        for m in metas {
+            if cal.isDateInToday(m.updated) { today.append(m) }
+            else if cal.isDateInYesterday(m.updated) { yesterday.append(m) }
+            else if m.updated > Date().addingTimeInterval(-7 * 86_400) { week.append(m) }
+            else { older.append(m) }
+        }
+        return [("Today", today), ("Yesterday", yesterday), ("Previous 7 days", week), ("Older", older)].filter { !$0.1.isEmpty }
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    init(_ t: String) { text = t }
+    var body: some View {
+        Text(text).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.tertiary)
+            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 4)
+    }
+}
+
+struct ConversationRow: View {
+    let meta: ConversationStore.Meta
+    @ObservedObject var controller: ChatWindowController
+    var showAgent: Bool
+    @State private var hover = false
+    @State private var renaming = false
+    @State private var newTitle = ""
+
+    var body: some View {
+        let active = controller.agentID == meta.agentID && controller.session.conversationID == meta.id
+        VStack(alignment: .leading, spacing: 2) {
+            if renaming {
+                TextField("Title", text: $newTitle, onCommit: {
+                    ConversationStore.shared.rename(meta.id, agentID: meta.agentID, to: newTitle)
+                    if active { controller.session.title = newTitle }
+                    renaming = false
+                }).textFieldStyle(.roundedBorder).font(.system(size: 12.5))
+            } else {
+                HStack(spacing: 5) {
+                    if showAgent, let a = Crew.shared.agents.first(where: { $0.id == meta.agentID }) { Circle().fill(a.tint).frame(width: 6, height: 6) }
+                    if !meta.origin.isEmpty { Image(systemName: meta.origin.hasPrefix("Task") ? "rectangle.3.group" : "arrow.triangle.branch").font(.system(size: 9)).foregroundStyle(.tertiary) }
+                    Text(meta.title).font(.system(size: 12.5)).lineLimit(1)
+                }
+            }
+            Text(meta.preview).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.white.opacity(0.1) : hover ? Color.white.opacity(0.04) : .clear))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture {
+            controller.agentID = meta.agentID
+            controller.session.open(meta.id)
+        }
+        .contextMenu {
+            Button("Rename") { newTitle = meta.title; renaming = true }
+            Button("Delete", role: .destructive) { ConversationStore.shared.delete(meta.id, agentID: meta.agentID) }
+        }
+    }
+}
+
+// MARK: Conversation
+
+struct ConversationView: View {
+    @ObservedObject var controller: ChatWindowController
+    @ObservedObject var session: AgentSession
+    @ObservedObject var voice = VoiceEngine.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().opacity(0.5)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        if session.transcript.isEmpty && !session.isBusy { emptyState }
+                        ForEach(session.transcript) { item in ChatItemView(item: item, agent: session.agent).id(item.id) }
+                        if session.isBusy { LiveTurnView(session: session).id("live") }
+                        Color.clear.frame(height: 1).id("bottom")
+                    }
+                    .padding(.horizontal, 28).padding(.vertical, 20)
+                    .frame(maxWidth: 820)
+                    .frame(maxWidth: .infinity)
+                }
+                .onChange(of: session.transcript.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: session.steps.count) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+                .onChange(of: session.conversationID) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            Composer(controller: controller, session: session)
+        }
+        .dropDestination(for: URL.self) { urls, _ in controller.attach(urls.filter(\.isFileURL)); return true }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            AgentMark(agent: session.agent, size: 13)
+            Text(session.title.isEmpty ? "New chat" : session.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            Spacer()
+            if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary) }
+            Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible.toggle() } } label: {
+                Image(systemName: "sidebar.right")
+            }
+            .buttonStyle(.borderless).help("Canvas")
+        }
+        .padding(.horizontal, 18).frame(height: 44).padding(.top, 8)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            FridayOrb(phase: .idle, size: 40, tint: session.agent.tint, colored: true)
+            Text("Chat with \(session.agent.name)").font(.system(size: 17, weight: .semibold))
+            Text(session.agent.role).font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440)
+        }
+        .frame(maxWidth: .infinity).padding(.top, 90)
+    }
+}
+
+/// Finds local file paths in text so they can be opened in the canvas.
+enum PathFinder {
+    static func paths(in text: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: #"(~|/Users|/private/tmp|/tmp|/Volumes|/Applications)/[^\s"'`),;]+\.[A-Za-z0-9]{1,6}"#) else { return [] }
+        var out: [String] = []
+        for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let r = Range(m.range, in: text) else { continue }
+            var p = String(text[r]).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            p = (p as NSString).expandingTildeInPath
+            if FileManager.default.fileExists(atPath: p), !out.contains(p) { out.append(p) }
+        }
+        return Array(out.prefix(6))
+    }
+}
+
+struct ChatItemView: View {
+    let item: ChatItem
+    let agent: AgentProfile
+    @State private var showSteps = false
+
+    var body: some View {
+        switch item.role {
+        case .user:
+            HStack {
+                Spacer(minLength: 80)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !item.attachments.isEmpty { AttachmentChips(paths: item.attachments) }
+                    Text(item.text).font(.system(size: 14)).textSelection(.enabled)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
+                }
+            }
+        case .assistant:
+            VStack(alignment: .leading, spacing: 8) {
+                if !item.steps.isEmpty {
+                    Button { withAnimation(.easeOut(duration: 0.2)) { showSteps.toggle() } } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: showSteps ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold))
+                            Text("\(item.steps.count) step\(item.steps.count == 1 ? "" : "s") · \(String(format: "%.1fs", item.seconds))\(item.costUSD > 0 ? String(format: " · $%.3f", item.costUSD) : "")")
+                        }
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    if showSteps {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(item.steps.enumerated()), id: \.offset) { _, s in
+                                HStack(spacing: 7) {
+                                    Image(systemName: s.icon).font(.system(size: 10)).frame(width: 14).foregroundStyle(.secondary)
+                                    Text(s.title).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(s.ok ? .secondary : Palette.red).lineLimit(1)
+                                    Spacer()
+                                    if let ms = s.ms { Text(ms < 1000 ? "\(ms) ms" : String(format: "%.1f s", Double(ms) / 1000)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary) }
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.035)))
+                    }
+                }
+                MarkdownText(text: item.text).foregroundStyle(item.failed ? Palette.red.opacity(0.9) : .primary)
+                let paths = PathFinder.paths(in: item.text)
+                if !paths.isEmpty { AttachmentChips(paths: paths, label: "Open") }
+                if let g = item.undoGroup, UndoJournal.shared.canUndo(g) {
+                    Button { _ = UndoJournal.shared.undo(g) } label: { Label("Undo these changes", systemImage: "arrow.uturn.backward").font(.system(size: 11.5)) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .notice:
+            Text(item.text).font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        }
+    }
+}
+
+struct MarkdownText: View {
+    let text: String
+    var body: some View {
+        let attr = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        Text(attr).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct AttachmentChips: View {
+    let paths: [String]
+    var label: String? = nil
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(paths, id: \.self) { p in
+                Button { CanvasModel.shared.open(p) } label: {
+                    HStack(spacing: 5) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 14, height: 14)
+                        Text((p as NSString).lastPathComponent).font(.system(size: 11.5)).lineLimit(1)
+                        if let label { Text(label).font(.system(size: 10.5)).foregroundStyle(Palette.accent) }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.6))
+                }
+                .buttonStyle(.plain)
+                .help("Open in canvas: \(p)")
+            }
+        }
+    }
+}
+
+struct LiveTurnView: View {
+    @ObservedObject var session: AgentSession
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                FridayOrb(phase: session.phase, size: 20)
+                ShimmerText(text: session.phase == .awaitingApproval ? "Needs your OK" : (session.steps.last(where: { $0.state == .running })?.title ?? (session.note.isEmpty ? "Thinking…" : session.note)),
+                            font: .system(size: 12.5, weight: .medium))
+                Spacer()
+                Text(String(format: "%.0fs", session.elapsed)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
+                Button("Stop") { session.cancel() }.buttonStyle(.bordered).controlSize(.small)
+            }
+            if !session.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 4) { ForEach(session.steps.suffix(8)) { StepRow(step: $0) } }
+            }
+            if let a = session.approval {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(a.title).font(.system(size: 13, weight: .semibold))
+                    Text(a.detail).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(14)
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.3)))
+                    HStack {
+                        Button("Approve") { session.resolveApproval(true) }.buttonStyle(.borderedProminent).tint(Palette.amber)
+                        Button("Deny") { session.resolveApproval(false) }.buttonStyle(.bordered)
+                    }
+                    .controlSize(.small)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.amber.opacity(0.5), lineWidth: 1))
+            }
+            if !session.liveText.isEmpty { MarkdownText(text: session.liveText) }
+        }
+    }
+}
+
+struct Composer: View {
+    @ObservedObject var controller: ChatWindowController
+    @ObservedObject var session: AgentSession
+    @ObservedObject var voice = VoiceEngine.shared
+    @State private var goal = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !controller.pendingAttachments.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(controller.pendingAttachments, id: \.self) { p in
+                        HStack(spacing: 4) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 13, height: 13)
+                            Text((p as NSString).lastPathComponent).font(.system(size: 11)).lineLimit(1)
+                            Button { controller.pendingAttachments.removeAll { $0 == p } } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.07)))
+                    }
+                }
+            }
+            TextField(goal ? "Describe the goal — \(session.agent.name) will work until it's done" : "Message \(session.agent.name)…",
+                      text: $controller.draft, axis: .vertical)
+                .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...10)
+                .focused($focused)
+                .onSubmit { controller.send(asGoal: goal); goal = false }
+            HStack(spacing: 12) {
+                Button { pickFiles() } label: { Image(systemName: "paperclip") }.buttonStyle(.borderless).help("Attach files")
+                Button { goal.toggle() } label: { Label("Goal", systemImage: "target").labelStyle(.titleAndIcon).font(.system(size: 11.5)) }
+                    .buttonStyle(.borderless).foregroundStyle(goal ? Palette.accent : .secondary)
+                    .help("Goal mode: keep working until it's verifiably done")
+                Spacer()
+                Button { voice.toggle() } label: { Image(systemName: voice.state == .listening ? "waveform" : "mic") }
+                    .buttonStyle(.borderless).foregroundStyle(voice.state == .listening ? Palette.accent : .secondary).help("Talk (or hold Right ⌥)")
+                if session.isBusy {
+                    Button { session.cancel() } label: { Image(systemName: "stop.fill") }.buttonStyle(.borderedProminent).controlSize(.small)
+                } else {
+                    Button { controller.send(asGoal: goal); goal = false } label: { Image(systemName: "arrow.up") }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .disabled(controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty)
+                        .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(focused ? 0.2 : 0.1), lineWidth: 0.8))
+        .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
+        .frame(maxWidth: 860)
+        .onAppear { focused = true }
+    }
+
+    private func pickFiles() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = true
+        if p.runModal() == .OK { controller.attach(p.urls) }
+    }
+}

@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import ScreenCaptureKit
 import SwiftUI
 
@@ -110,6 +111,42 @@ enum UIDemo {
         boardWin.show(); await wait(1.6)
         if let f = boardWin.frame { await shot(f, "12-mission-control.png") }
         boardWin.close()
+
+        // Chat window with a sample conversation and the canvas showing an artifact and a PDF.
+        let chat = ChatWindowController.shared
+        let mayaSession = crew.session(for: maya)
+        mayaSession.startNewConversation()
+        mayaSession.title = "Deal Room pricing review"
+        let pdfURL = Brand.dataDir.appendingPathComponent("demo-contract.pdf")
+        let img = NSImage(size: NSSize(width: 612, height: 792), flipped: false, drawingHandler: { r in
+            NSColor.white.setFill(); r.fill()
+            let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.black]
+            ("Master Services Agreement" as NSString).draw(at: NSPoint(x: 60, y: 700), withAttributes: a)
+            let b: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.darkGray]
+            ("4.2 Payment terms: net-60 from invoice date.\n4.3 Annual price increase capped at 5%.\n7.1 Renewal notice due 60 days before term end." as NSString)
+                .draw(in: NSRect(x: 60, y: 560, width: 500, height: 120), withAttributes: b)
+            return true
+        })
+        if let page = PDFPage(image: img) {
+            let doc = PDFDocument(); doc.insert(page, at: 0); doc.write(to: pdfURL)
+        }
+        mayaSession.transcript = [
+            ChatItem(role: .user, text: "Find every pricing term and deadline in the Deal Room and flag conflicts.", attachments: [pdfURL.path]),
+            ChatItem(role: .assistant, text: "Found **6 pricing terms** and **1 conflict**: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30. Renewal notice is due **60 days** before term end. Summary: \(Brand.dataDir.path)/artifacts-demo.md",
+                     steps: [.init(icon: "terminal", title: "~/Deal_Room $ pdftotext Contract_v2.pdf - | grep -n -i 'net-'", ok: true, ms: 41),
+                             .init(icon: "doc.text", title: "View Pricing_Schedule.xlsx", ok: true, ms: 12),
+                             .init(icon: "rectangle.on.rectangle", title: "Artifact · Deal Room pricing summary", ok: true, ms: 3)],
+                     costUSD: 0.018, seconds: 9.4),
+            ChatItem(role: .user, text: "Draft a note to Jake about the net-60 vs net-30 conflict."),
+        ]
+        let md = "# Deal Room pricing summary\n\n| Term | Source | Value |\n|---|---|---|\n| Payment | Contract_v2.pdf p.4 | net-60 |\n| Payment | Order_Form.pdf p.2 | **net-30** (conflict) |\n| Price cap | Contract_v2.pdf p.5 | 5% / year |\n\n- Renewal notice due **60 days** before term end\n- Recommend aligning on net-45\n"
+        try? md.write(to: Brand.dataDir.appendingPathComponent("artifacts-demo.md"), atomically: true, encoding: .utf8)
+        chat.show(agent: maya)
+        CanvasModel.shared.open(pdfURL.path)
+        CanvasModel.shared.createArtifact(title: "Deal Room pricing summary", kind: "markdown", content: md)
+        await wait(2.0)
+        if let f = chat.frame { await shot(f, "13-chat-and-canvas.png") }
+        chat.close()
 
         let settings = SettingsWindowController()
         settings.show(tab: .crew); await wait(1.2)

@@ -18,6 +18,8 @@ final class DockController: ObservableObject {
     var onDrop: ((AgentProfile, DropTarget, NSPoint) -> Void)?
     var onNewAgent: (() -> Void)?
     var onBoard: (() -> Void)?
+    var onChat: ((AgentProfile) -> Void)?
+    var onFilesDropped: ((AgentProfile, [URL]) -> Void)?
 
     private var panel: HUDPanel!
     private var anchor: CGPoint            // floating: top-left in Cocoa coords; edges: center along the edge (fraction 0…1 in x)
@@ -369,6 +371,8 @@ struct DockView: View {
             Divider().frame(width: controller.vertical ? 26 : nil, height: controller.vertical ? nil : 26).opacity(0.35)
             DockButton(symbol: voice.state == .listening ? "waveform" : "mic.fill", active: voice.state == .listening) { voice.toggle() }
                 .help("Talk (or hold Right ⌥)")
+            DockButton(symbol: "bubble.left.and.bubble.right.fill") { controller.onChat?(Crew.shared.chief) }
+                .help("Chats & canvas (⌃⌥F)")
             DockButton(symbol: "rectangle.3.group.fill") { controller.onBoard?() }
                 .help("Mission Control — task board (⌃⌥T)")
             DockButton(symbol: "plus") { controller.onNewAgent?() }
@@ -441,6 +445,7 @@ struct DockOrb: View {
     @State private var hover = false
     @State private var dragging = false
     @State private var frameInWindow: CGRect = .zero
+    @State private var fileTargeted = false
 
     var body: some View {
         let phase = session?.phase ?? .idle
@@ -460,7 +465,19 @@ struct DockOrb: View {
             }
         }
         .frame(width: 48, height: 48)
-        .scaleEffect(hover ? 1.14 : 1)
+        .overlay(Circle().strokeBorder(agent.tint, lineWidth: 2).padding(-3).opacity(fileTargeted ? 1 : 0))
+        .scaleEffect(fileTargeted ? 1.22 : hover ? 1.14 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: fileTargeted)
+        // Files and folders dragged from Finder onto an agent: attach them and ask what to do.
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            controller.onFilesDropped?(agent, files)
+            return true
+        } isTargeted: { on in
+            fileTargeted = on
+            if on { controller.showLabel(for: agent, orbInWindow: frameInWindow) } else { controller.hideLabel(agent) }
+        }
         .opacity(dragging ? 0.35 : 1)
         .background(GeometryReader { g in Color.clear.onAppear { frameInWindow = g.frame(in: .global) }
             .onChange(of: g.frame(in: .global)) { _, f in frameInWindow = f } })
@@ -475,6 +492,7 @@ struct DockOrb: View {
             .onEnded { _ in dragging = false; controller.orbDragEnded(agent) })
         .contextMenu {
             Button("Talk to \(agent.name)") { controller.onTalk?(agent) }
+            Button("Open \(agent.name)'s Chats") { controller.onChat?(agent) }
             if let s = session, s.isBusy { Button("Stop \(agent.name)") { s.cancel() } }
             Button("Open \(agent.name)'s Folder (SOUL.md, MEMORY.md)") { Crew.shared.openFolder(agent.id) }
             if !agent.isChief && !agent.id.hasPrefix("plugin-") {

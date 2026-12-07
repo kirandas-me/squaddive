@@ -51,6 +51,11 @@ enum Prompt {
     use the file editor tool to write them, run them with bash, read the output, fix and re-run until it works. \
     For anything long-running (servers, builds, downloads), use start_job and poll job_output.
 
+    # Canvas
+    The user sees a canvas beside the chat. Use `show_in_canvas` to put files you produced or found in front of them \
+    (CSV, PDF, images, video, docs, web pages) and `create_artifact` for rich output: self-contained HTML dashboards and \
+    charts (inline SVG/JS, no external CDNs needed), Markdown reports, SVG diagrams. Prefer an artifact over a long reply.
+
     # Task Board and scheduling
     - The Task Board (Mission Control) tracks work. `create_task` adds a task: assign an agent and a time to have it \
     run automatically (run_at once, or every_minutes / daily_at / weekdays to recur); without an agent it's a to-do \

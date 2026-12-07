@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Extensions.shared.reload()
         Crew.shared.load()
+        ConversationStore.shared.reloadIndex()
         MCPHub.shared.sync()
         UndoJournal.shared.start()
         TaskBoard.shared.start()
@@ -33,16 +34,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         bar = CommandBarController()
         hud = HUDController()
-        hud.onOpenBar = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
+        hud.onOpenBar = { agent in
+            let s = Crew.shared.sessions.first { $0.agent.id == agent.id && $0.hudVisible }
+            ChatWindowController.shared.show(agent: agent, conversation: s?.isSubtask == false ? nil : s?.conversationID)
+        }
         bubble = DropBubbleController()
         bubble.onRun = { agent, target, prompt in
-            CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: false, context: target.contextLine)
+            CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: false, context: target.contextLine, attachments: target.paths)
         }
         dock = DockController()
         dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
         dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
+        dock.onFilesDropped = { [weak self] agent, urls in
+            let m = NSEvent.mouseLocation
+            Ripple.play(at: m, tint: agent.nsTint)
+            self?.bubble.open(agent: agent, target: .dropped(urls), at: m)
+        }
         dock.onNewAgent = { [weak self] in self?.settingsWindow.show(tab: .crew) }
         dock.onBoard = { [weak self] in self?.boardWindow.toggle() }
+        dock.onChat = { agent in ChatWindowController.shared.show(agent: agent) }
         TaskBoard.shared.onOpenBoard = { [weak self] in self?.boardWindow.show() }
         if !UserDefaults.standard.bool(forKey: "dock.hidden") { dock.show() }
 
@@ -54,9 +64,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ptt.install()
         VoiceEngine.shared.onTranscript = { [weak self] text in
             guard let self else { return }
-            if self.bubble.isOpen, let a = self.bubble.agent, let t = self.bubble.target {
+            if ChatWindowController.shared.isKey {
+                let c = ChatWindowController.shared
+                c.draft = c.draft.isEmpty ? text : c.draft + " " + text
+                c.send()
+            } else if self.bubble.isOpen, let a = self.bubble.agent, let t = self.bubble.target {
                 self.bubble.close()
-                CommandRouter.handle(text, explicitAgent: a, viaVoice: true, context: t.contextLine)
+                CommandRouter.handle(text, explicitAgent: a, viaVoice: true, context: t.contextLine, attachments: t.paths)
             } else {
                 CommandRouter.handle(text, explicitAgent: nil, viaVoice: true)
             }
@@ -68,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_ANSI_D, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.dock.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_T, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.boardWindow.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_Z, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.undoLast() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_F, modifiers: Int(optionKey | controlKey)) { ChatWindowController.shared.show() }
 
         if !Settings.shared.hasAPIKey || !AXIsProcessTrusted() { settingsWindow.show() }
     }
@@ -103,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusIcon()
         let menu = NSMenu()
         menu.addItem(withTitle: "Ask \(Brand.appName)…  (\(Self.summonLabel))", action: #selector(openBar), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open \(Brand.appName) — Chats & Canvas  (⌃⌥F)", action: #selector(openChat), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Mission Control — Task Board  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show / Hide Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "").target = self
@@ -128,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
     @objc private func openBoard() { boardWindow.show() }
+    @objc private func openChat() { ChatWindowController.shared.show() }
     @objc private func undoLast() {
         // Prefer the session whose result is on screen, so its pill updates in place.
         if let s = Crew.shared.sessions.last(where: { $0.canUndo && $0.hudVisible }) { s.undo(); return }

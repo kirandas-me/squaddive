@@ -48,6 +48,14 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var hudVisible = false
     @Published var undoGroupID: String?
     @Published var canUndo = false
+
+    // Conversation (persisted under the agent; see ConversationStore)
+    @Published var conversationID = "c-" + UUID().uuidString.prefix(8).lowercased()
+    @Published var title = ""
+    @Published var transcript: [ChatItem] = []
+    @Published var attachments: [String] = []      // files attached to the current turn
+    private var created = Date()
+    private var recordTurn = false
     @Published var hudHovering = false { didSet { if !hudHovering { scheduleHide() } } }
 
     var viaVoice = false
@@ -75,9 +83,15 @@ final class AgentSession: ObservableObject, Identifiable {
     // MARK: Control
 
     /// Runs a command. `context` is extra situational info (e.g. what an orb was dropped on).
-    func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "") {
+    func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "",
+             attachments: [String] = [], keepThread: Bool = false) {
         guard !isBusy else { return }
-        if Date().timeIntervalSince(lastActivity) > 300 || asGoal { messages.removeAll(); costUSD = 0 }
+        // Quick commands continue the thread for 5 minutes; the chat window always keeps it.
+        if asGoal || (!keepThread && Date().timeIntervalSince(lastActivity) > 300) { startNewConversation() }
+        self.attachments = attachments
+        if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: command) }
+        transcript.append(ChatItem(role: .user, text: command, attachments: attachments))
+        recordTurn = true
         self.viaVoice = viaVoice
         self.origin = origin
         lastCommand = command
@@ -125,7 +139,37 @@ final class AgentSession: ObservableObject, Identifiable {
         scheduleHide()
     }
 
-    func reset() { cancel(); messages.removeAll(); steps.removeAll(); finalText = ""; note = ""; liveText = ""; goal = nil; setPhase(.idle) }
+    func reset() { cancel(); startNewConversation(); steps.removeAll(); finalText = ""; note = ""; liveText = ""; goal = nil; setPhase(.idle) }
+
+    /// Starts a fresh conversation (the previous one is already saved).
+    func startNewConversation() {
+        conversationID = "c-" + UUID().uuidString.prefix(8).lowercased()
+        title = ""; transcript = []; messages = []; costUSD = 0; created = Date(); lastActivity = .distantPast
+    }
+
+    /// Opens a saved conversation so the next message continues it.
+    func open(_ id: String) {
+        guard !isBusy, let c = ConversationStore.shared.load(id, agentID: agent.id) else { return }
+        conversationID = c.meta.id; title = c.meta.title; transcript = c.transcript; messages = c.messages
+        created = c.meta.created; steps = []; finalText = ""; note = ""; liveText = ""; costUSD = 0
+        lastActivity = Date()
+    }
+
+    private func saveConversation() {
+        ConversationStore.shared.save(id: conversationID, agentID: agent.id, title: title, created: created,
+                                      origin: isSubtask ? (origin.isEmpty ? "Delegated" : origin) : origin,
+                                      transcript: transcript, messages: messages)
+    }
+
+    /// Adds this run's outcome to the transcript and saves the conversation.
+    private func recordOutcome() {
+        guard recordTurn else { return }
+        recordTurn = false
+        let records = steps.map { ChatItem.StepRecord(icon: $0.icon, title: $0.title, ok: $0.state == .ok, ms: $0.ms) }
+        transcript.append(ChatItem(role: .assistant, text: finalText, steps: records, costUSD: costUSD,
+                                   seconds: elapsed, undoGroup: canUndo ? undoGroupID : nil, failed: phase == .failed))
+        saveConversation()
+    }
 
     func resolveApproval(_ ok: Bool) {
         approval = nil
@@ -141,6 +185,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if p == .done || p == .failed, let gid = undoGroupID, !canUndo {
             canUndo = UndoJournal.shared.finish(gid)
         }
+        if p == .done || p == .failed { recordOutcome() }
         if p == .done || p == .failed {
             completions.forEach { $0.resume(returning: finalText) }
             completions.removeAll()
@@ -186,6 +231,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if let g = goal {
             userContent.append(["type": "text", "text": "<goal>\n\(g.objective)\n</goal>\nWork autonomously until this goal is achieved and verified. Start by stating success criteria and a short plan with update_goal."])
         } else {
+            userContent += Self.attachmentBlocks(attachments)
             userContent.append(["type": "text", "text": command])
         }
         appendUser(userContent)
@@ -324,6 +370,26 @@ final class AgentSession: ObservableObject, Identifiable {
         } else {
             messages.append(["role": "user", "content": blocks])
         }
+    }
+
+    /// Images and PDFs go to Claude as content; every attachment's path is listed so tools can open it.
+    static func attachmentBlocks(_ paths: [String]) -> [[String: Any]] {
+        guard !paths.isEmpty else { return [] }
+        var blocks: [[String: Any]] = []
+        let images = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]
+        for p in paths {
+            let url = URL(fileURLWithPath: p)
+            let ext = url.pathExtension.lowercased()
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: p)[.size]) as? Int else { continue }
+            if let mime = images[ext], size < 4_500_000, let data = try? Data(contentsOf: url) {
+                blocks.append(["type": "image", "source": ["type": "base64", "media_type": mime, "data": data.base64EncodedString()]])
+            } else if ext == "pdf", size < 24_000_000, let data = try? Data(contentsOf: url) {
+                blocks.append(["type": "document", "source": ["type": "base64", "media_type": "application/pdf", "data": data.base64EncodedString()],
+                               "title": url.lastPathComponent])
+            }
+        }
+        blocks.append(["type": "text", "text": "Attached files:\n" + paths.map { "- \($0)" }.joined(separator: "\n")])
+        return blocks
     }
 
     // MARK: Tool execution
@@ -471,6 +537,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "clipboard": return "doc.on.clipboard"
         case "remember": return "brain"
         case "undo_last_action": return "arrow.uturn.backward"
+        case "show_in_canvas", "create_artifact": return "rectangle.on.rectangle"
         case "load_skill": return "book.closed"
         case "delegate": return "person.2.wave.2"
         case "schedule_loop", "list_loops", "cancel_loop", "create_task", "list_tasks", "update_task", "run_task", "delete_task", "show_task_board": return "rectangle.3.group"

@@ -70,6 +70,13 @@ enum Tools {
                  required: ["target"]),
             tool("clipboard", "Read or write the clipboard as text.",
                  ["action": ["type": "string", "enum": ["read", "write"]], "text": ["type": "string"]], required: ["action"]),
+            tool("show_in_canvas",
+                 "Open a file (PDF, image, video, audio, Markdown, code, Office/iWork document) or a URL in the canvas beside the chat so the user can see it. Use it to present results: the CSV you made, a report, a chart, a page.",
+                 ["target": ["type": "string", "description": "file path or URL"], "title": ["type": "string"]], required: ["target"]),
+            tool("create_artifact",
+                 "Create and show a rich artifact in the canvas: a self-contained HTML page (dashboards, charts with inline JS/SVG, reports, mini apps), a Markdown document, or an SVG. Saved under ~/.friday/artifacts.",
+                 ["title": ["type": "string"], "kind": ["type": "string", "enum": ["html", "markdown", "svg"]], "content": ["type": "string"]],
+                 required: ["title", "kind", "content"]),
             tool("undo_last_action",
                  "Undo the most recent agent run that changed files (restores edited files from backups, moves files back, sends created files to the Trash). Use when the user says \"undo that\".",
                  [:]),
@@ -208,6 +215,15 @@ enum Tools {
                 return Outcome(content: "OK", summary: "Copied to clipboard")
             }
             return Outcome(content: WorldState.safeClipboard() ?? "(clipboard empty or concealed)", summary: "Read clipboard")
+
+        case "show_in_canvas":
+            let r = CanvasModel.shared.open(input["target"] as? String ?? "", title: input["title"] as? String)
+            return Outcome(content: r, isError: r.hasPrefix("Error"), summary: "Canvas · \((input["target"] as? String ?? "").split(separator: "/").last ?? "")")
+
+        case "create_artifact":
+            let r = CanvasModel.shared.createArtifact(title: input["title"] as? String ?? "Artifact", kind: input["kind"] as? String ?? "html",
+                                                      content: input["content"] as? String ?? "")
+            return Outcome(content: r, isError: r.hasPrefix("Error"), summary: "Artifact · \(input["title"] as? String ?? "")")
 
         case "undo_last_action":
             let r = UndoJournal.shared.undoLast(excluding: ctx.undoGroup)
