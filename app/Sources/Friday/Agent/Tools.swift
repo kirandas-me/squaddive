@@ -27,6 +27,7 @@ enum Tools {
         case "str_replace_based_edit_tool": return "files"
         case "run_applescript": return "applescript"
         case "ax_snapshot", "ax_act", "menu": return "ui"
+        case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js": return "browser"
         default: return name
         }
     }
@@ -94,6 +95,7 @@ enum Tools {
                  ["note": ["type": "string"]], required: ["note"]),
         ]
         defs += automationDefinitions()
+        defs += browserDefinitions()
         let skills = Extensions.shared.skills
         if !skills.isEmpty {
             defs.append(tool("load_skill",
@@ -107,6 +109,14 @@ enum Tools {
                                  "Hand a self-contained task to a crew member, who works on it in parallel in their own session (visible to the user) and returns the result. Call several in one turn to run them concurrently. Give each a complete brief: they don't see this conversation.",
                                  ["agent": ["type": "string", "enum": crew], "task": ["type": "string"]], required: ["agent", "task"]))
             }
+        }
+        if !ctx.isSubtask {
+            defs.append(tool("spawn_subagents",
+                             "Spin up temporary sub-agents that work in parallel on independent pieces of a complex task (research several sources, process many files, compare options, try alternatives), then get all their reports back. Each needs a short role and a complete, self-contained brief — they don't see this conversation. Max 6. Sub-agents have the same hands and tools as you but can't spawn more agents.",
+                             ["tasks": ["type": "array", "items": ["type": "object", "properties": [
+                                "role": ["type": "string", "description": "e.g. 'pricing researcher'"],
+                                "brief": ["type": "string"]], "required": ["role", "brief"]]]],
+                             required: ["tasks"]))
         }
         defs += MCPHub.shared.toolDefinitions()
 
@@ -154,6 +164,8 @@ enum Tools {
         switch name {
         case "ax_act":
             if let id = input["id"] as? Int { i["_label"] = AX.label(id: id) }
+        case "browser_act":
+            if let id = input["id"] as? Int { i["_label"] = Browser.lastLabels[id] ?? "" }
         case "left_click", "double_click", "triple_click", "right_click", "middle_click":
             if let c = input["coordinate"] as? [Double], c.count == 2 { i["_label"] = Policy.labelAt(Screen.toScreenPoint(c)) }
             else { i["_label"] = Policy.labelAt(Input.cursor) }
@@ -260,6 +272,38 @@ enum Tools {
             if let s = Extensions.shared.loadSkill(n) { return Outcome(content: s, summary: "Loaded skill · \(n)") }
             return Outcome(content: "No skill named '\(n)'. Available: \(Extensions.shared.skills.map(\.name).joined(separator: ", "))", isError: true, summary: "Skill not found")
 
+        case "spawn_subagents":
+            let tasks = (input["tasks"] as? [[String: Any]] ?? []).prefix(6)
+            guard !tasks.isEmpty else { return Outcome(content: "No tasks given.", isError: true, summary: "No sub-agents") }
+            let parent = ctx.agent
+            var sessions: [(String, AgentSession, String)] = []
+            for (i, t) in tasks.enumerated() {
+                let role = t["role"] as? String ?? "helper"
+                var p = AgentProfile(id: "\(parent.id)-sub-\(UUID().uuidString.prefix(4).lowercased())", name: "\(parent.name) · \(role.capitalized)",
+                                     color: parent.color, icon: "person.fill", role: "Temporary sub-agent (\(role)) working for \(parent.name).",
+                                     model: parent.model, effort: parent.effort, trust: parent.trust, tools: parent.tools,
+                                     soul: "You are a temporary sub-agent (#\(i + 1)) spun up by \(parent.name) for one focused job: \(role). Do it thoroughly and fast, then report findings compactly with paths and numbers.")
+                p.parentID = parent.id
+                p.privateMemory = parent.privateMemory
+                let s = Crew.shared.subtaskSession(for: p)
+                sessions.append((role, s, t["brief"] as? String ?? ""))
+            }
+            let results = await withTaskGroup(of: (Int, String, Bool).self) { group -> [(Int, String, Bool)] in
+                for (i, entry) in sessions.enumerated() {
+                    let (_, s, brief) = entry
+                    group.addTask { @MainActor in
+                        let r = await s.runAndWait(brief, origin: "Sub-agent")
+                        return (i, r, s.phase == .done)
+                    }
+                }
+                var out: [(Int, String, Bool)] = []
+                for await r in group { out.append(r) }
+                return out.sorted { $0.0 < $1.0 }
+            }
+            let report = results.map { r in "## \(sessions[r.0].0)\(r.2 ? "" : " (did not finish)")\n\(r.1)" }.joined(separator: "\n\n")
+            let ok = results.filter(\.2).count
+            return Outcome(content: report, isError: ok == 0, summary: "\(ok)/\(results.count) sub-agents finished")
+
         case "delegate":
             guard let agent = Crew.shared.agent(named: input["agent"] as? String ?? "") else {
                 return Outcome(content: "Unknown agent.", isError: true, summary: "Delegate failed")
@@ -271,6 +315,7 @@ enum Tools {
 
         default:
             if let r = runAutomation(name, input, ctx: ctx) { return r }
+            if let r = await runBrowser(name, input) { return r }
             if name.hasPrefix("mcp__") {
                 guard let (client, t) = MCPHub.shared.resolve(name) else {
                     return Outcome(content: "MCP tool \(name) is not available (server not connected).", isError: true, summary: "MCP unavailable")

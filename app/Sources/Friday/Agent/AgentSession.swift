@@ -156,7 +156,7 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     private func saveConversation() {
-        ConversationStore.shared.save(id: conversationID, agentID: agent.id, title: title, created: created,
+        ConversationStore.shared.save(id: conversationID, agentID: agent.parentID ?? agent.id, title: title, created: created,
                                       origin: isSubtask ? (origin.isEmpty ? "Delegated" : origin) : origin,
                                       transcript: transcript, messages: messages)
     }
@@ -170,7 +170,10 @@ final class AgentSession: ObservableObject, Identifiable {
                                    seconds: elapsed, undoGroup: canUndo ? undoGroupID : nil, failed: phase == .failed))
         saveConversation()
         let channel = goal != nil ? "goal" : isSubtask ? (origin.isEmpty ? "delegated" : origin.lowercased()) : viaVoice ? "voice" : "chat"
-        MemoryStore.shared.logTurn(agent: agent, channel: channel, request: lastCommand, outcome: finalText, ok: phase == .done)
+        var logAs = agent
+        if let p = agent.parentID, let parent = Crew.shared.agents.first(where: { $0.id == p }) { logAs = parent }
+        MemoryStore.shared.logTurn(agent: logAs, channel: agent.parentID != nil ? "sub-agent \(agent.name)" : channel,
+                                   request: lastCommand, outcome: finalText, ok: phase == .done)
     }
 
     func resolveApproval(_ ok: Bool) {
@@ -542,8 +545,9 @@ final class AgentSession: ObservableObject, Identifiable {
         case "remember", "recall", "kg_upsert", "kg_search", "dream": return "brain"
         case "undo_last_action": return "arrow.uturn.backward"
         case "show_in_canvas", "create_artifact": return "rectangle.on.rectangle"
+        case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js": return "globe"
         case "load_skill": return "book.closed"
-        case "delegate": return "person.2.wave.2"
+        case "delegate", "spawn_subagents": return "person.2.wave.2"
         case "schedule_loop", "list_loops", "cancel_loop", "create_task", "list_tasks", "update_task", "run_task", "delete_task", "show_task_board": return "rectangle.3.group"
         case "save_workflow": return "square.stack.3d.up"
         case "screenshot", "zoom": return "viewfinder"
@@ -562,6 +566,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "menu": return "Menu › " + (input["path"] as? [String] ?? []).joined(separator: " › ")
         case "open": return "Opening \(input["target"] as? String ?? "")"
         case "delegate": return "\(input["agent"] as? String ?? "Agent") is working on it…"
+        case "spawn_subagents": return "\((input["tasks"] as? [Any])?.count ?? 0) sub-agents working in parallel…"
         case "str_replace_based_edit_tool": return "\((input["command"] as? String ?? "edit").capitalized) \(((input["path"] as? String) ?? "") as NSString).lastPathComponent)"
         case "screenshot": return "Looking at the screen…"
         default: return tool.replacingOccurrences(of: "_", with: " ").capitalized
@@ -573,6 +578,8 @@ final class AgentSession: ObservableObject, Identifiable {
         switch tool {
         case "bash": return input["command"] as? String ?? ""
         case "run_applescript": return input["script"] as? String ?? ""
+        case "browser_js": return input["code"] as? String ?? ""
+        case "browser_act": return "\(input["action"] as? String ?? "") \(input["_label"] as? String ?? "")\(input["value"].map { " = \($0)" } ?? "")"
         case "ax_act", "left_click", "double_click", "triple_click", "right_click", "middle_click":
             return "Target: \(input["_label"] as? String ?? "?")"
         case "menu": return (input["path"] as? [String] ?? []).joined(separator: " › ")

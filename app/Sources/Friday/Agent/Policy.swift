@@ -63,6 +63,21 @@ enum Policy {
             let label = (input["_label"] as? String ?? "").lowercased()
             return isRisky(label) ? .ask("Press “\(input["_label"] as? String ?? "")”") : .allow
 
+        case "browser_act":
+            if trust == .autonomous { return .allow }
+            let action = input["action"] as? String ?? ""
+            let label = (input["_label"] as? String ?? "").lowercased()
+            if action == "submit" || action == "press_enter" { return .ask("Submit a form in the browser") }
+            if action == "click", isRisky(label) { return .ask("Click \(input["_label"] as? String ?? "") in the browser") }
+            return .allow
+
+        case "browser_js":
+            if trust == .autonomous { return .allow }
+            let code = (input["code"] as? String ?? "").lowercased()
+            let mutating = [".click(", "submit", "requestsubmit", "fetch(", "xmlhttprequest", ".value=", ".value =", "dispatchevent", "localstorage.set",
+                            "document.cookie", "innerhtml=", "innerhtml =", "remove()", "location.href=", "location ="]
+            return mutating.contains(where: { code.contains($0) }) ? .ask("Run JavaScript that changes the page") : .allow
+
         case "menu":
             if trust == .autonomous { return .allow }
             let last = ((input["path"] as? [String])?.last ?? "").lowercased()

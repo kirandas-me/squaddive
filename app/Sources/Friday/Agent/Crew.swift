@@ -17,6 +17,8 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     var isChief: Bool = false
     /// When true, this agent's logs and knowledge-graph writes are visible only to itself.
     var privateMemory: Bool = false
+    /// Temporary sub-agents file their conversations and memory under the agent that spawned them.
+    var parentID: String? = nil
     var soul: String = ""
     var memory: String = ""
 

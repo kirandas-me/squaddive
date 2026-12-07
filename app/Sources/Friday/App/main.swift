@@ -21,6 +21,25 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--browser-probe") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            guard let t = Browser.target(nil) else { print("no browser running"); exit(0) }
+            print("browser: \(t.name)")
+            print("tabs:\n" + Browser.tabs(t, action: "list", index: nil, url: nil).0.split(separator: "\n").prefix(6).joined(separator: "\n"))
+            let (title, ok) = Browser.js(t, "return document.title + ' | ' + document.querySelectorAll('a').length + ' links'")
+            print("js ok=\(ok): \(title.prefix(300))")
+            if ok {
+                let t0 = Date()
+                let (page, _) = Browser.read(t, maxChars: 600)
+                print(String(format: "read in %.0f ms, %d elements:", Date().timeIntervalSince(t0) * 1000, Browser.lastLabels.count))
+                print(page.components(separatedBy: "\n").prefix(14).joined(separator: "\n"))
+                print("…\n" + page.components(separatedBy: "--- ELEMENTS ---").last!.split(separator: "\n").prefix(8).joined(separator: "\n"))
+            }
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
     if args.contains("--dream") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
