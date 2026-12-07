@@ -68,8 +68,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Voice: hold Right ⌥ anywhere. If a drop bubble is open, the words go to that agent and target.
-        ptt.onStart = { VoiceEngine.shared.start() }
-        ptt.onStop = { submit in VoiceEngine.shared.stop(submit: submit) }
+        ptt.onStart = { WakeWord.shared.pause(); VoiceEngine.shared.start() }
+        ptt.onStop = { submit in VoiceEngine.shared.stop(submit: submit); WakeWord.shared.resume() }
+        Gateway.shared.start()
+        // Hands-free: "Hey Friday" / "Hey <agent>" (Settings › General › Voice).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() }
         ptt.install()
         VoiceEngine.shared.onTranscript = { [weak self] text in
             guard let self else { return }
@@ -93,6 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_ANSI_Z, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.undoLast() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_F, modifiers: Int(optionKey | controlKey)) { ChatWindowController.shared.show() }
 
+        // Test hook: FRIDAY_TEST_RUN="text" runs a command a few seconds after launch, as if typed in the command bar.
+        if let t = ProcessInfo.processInfo.environment["FRIDAY_TEST_RUN"], !t.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
+        }
         if !Settings.shared.hasAPIKey || !AXIsProcessTrusted() { ChatWindowController.shared.go(.settings, settingsTab: .general) }
     }
 

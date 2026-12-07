@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 
 MainActor.assumeIsolated {
@@ -139,6 +140,11 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts)] where args.contains(flag) {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in await probe(); exit(0) }
+        app.run()
+    }
     if args.contains("--dream") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
@@ -176,6 +182,31 @@ MainActor.assumeIsolated {
                 print("routed → \(agent.name): \(rest)")
             } catch { print("transcribe failed: \(error)") }
             fflush(stdout); exit(0)
+        }
+        app.run()
+    }
+    if let i = args.firstIndex(of: "--viewer-shots"), i + 1 < args.count {
+        // Opens every file in a folder in the canvas and screenshots each viewer (ui-shots/viewer-*.png).
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            let dir = URL(fileURLWithPath: args[i + 1])
+            let out = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
+            try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            let win = NSWindow(contentRect: NSRect(x: 200, y: 120, width: 820, height: 620), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: .darkAqua)
+            win.titlebarAppearsTransparent = true
+            win.contentView = NSHostingView(rootView: CanvasView(onClose: {}).background(.ultraThinMaterial))
+            win.orderFrontRegardless()
+            let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
+            for f in files where !f.lastPathComponent.hasPrefix(".") {
+                CanvasModel.shared.items.removeAll()
+                CanvasModel.shared.open(f.path)
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                do { try await UIDemo.captureWindow(win.windowNumber, to: out.appendingPathComponent("viewer-\(f.lastPathComponent).png")); print("shot \(f.lastPathComponent)") }
+                catch { print("capture failed: \(error.localizedDescription)") }
+                fflush(stdout)
+            }
+            exit(0)
         }
         app.run()
     }

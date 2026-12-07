@@ -139,6 +139,8 @@ enum AX {
 
     // MARK: Actions
 
+    static func element(id: Int) -> AXUIElement? { registry[id] }
+
     static func act(id: Int, action: String, value: String?) -> String {
         guard let el = registry[id] else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
         let role: String = attr(el, kAXRoleAttribute) ?? ""

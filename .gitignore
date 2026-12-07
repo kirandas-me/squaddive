@@ -31,3 +31,5 @@ spikes/s5-stt/audio/
 *.aiff
 *.wav
 *.mlmodelc/
+# Third-party reference repos (read-only research, never committed)
+research/

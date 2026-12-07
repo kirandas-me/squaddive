@@ -76,6 +76,8 @@ final class AgentSession: ObservableObject, Identifiable {
     /// Loop guard: identical call + identical result counts per run (key = tool + canonical input).
     private var repeats: [String: (result: Int, count: Int)] = [:]
     private var pinned: (key: String, system: String, core: String, notes: String)?
+    private var pinnedSoul = ""
+    private var previousExchange = ""
     private var lastActivity = Date.distantPast
     private var task: Task<Void, Never>?
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
@@ -188,8 +190,8 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     /// Runs a command and returns the final reply (used for delegation and loops).
-    func runAndWait(_ command: String, origin: String = "") async -> String {
-        run(command, origin: origin)
+    func runAndWait(_ command: String, origin: String = "", keepThread: Bool = false) async -> String {
+        run(command, origin: origin, keepThread: keepThread)
         return await withCheckedContinuation { c in
             if isBusy { completions.append(c) } else { c.resume(returning: finalText) }
         }
@@ -291,6 +293,10 @@ final class AgentSession: ObservableObject, Identifiable {
         if let p = agent.parentID, let parent = Crew.shared.agents.first(where: { $0.id == p }) { logAs = parent }
         MemoryStore.shared.logTurn(agent: logAs, channel: agent.parentID != nil ? "sub-agent \(agent.name)" : channel,
                                    request: lastCommand, outcome: finalText, ok: phase == .done)
+        if !isSubtask, goal == nil {
+            Learning.review(agent: agent, request: lastCommand, previous: previousExchange, outcome: finalText, steps: steps.map(\.title))
+            previousExchange = "User: \(lastCommand.prefix(1500))\nAgent: \(finalText.prefix(1500))"
+        }
     }
 
     func resolveApproval(_ ok: Bool) {
@@ -356,7 +362,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if !recent.isEmpty { world += "\nrecent_crew_activity:\n\(recent)" }
         trace(String(format: "world state %.2fs", Date().timeIntervalSince(tWorld)), nil)
         // Pin the system prompt for this conversation (see `pinned`).
-        let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)|\(agent.soul.count)"
+        let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)"
         let mem = Prompt.memorySnapshot(for: agent)
         var memoryNote = ""
         if let p = pinned, p.key == pinKey {
@@ -365,9 +371,16 @@ final class AgentSession: ObservableObject, Identifiable {
                 memoryNote += "\n<memory_update>Notes saved since this conversation started:\n\(added.trimmingCharacters(in: .whitespacesAndNewlines).suffix(3000))\n</memory_update>"
             }
             if mem.core != p.core { memoryNote += "\n<core_memory_update>\n\(mem.core.prefix(2000))\n</core_memory_update>" }
+            if agent.soul != pinnedSoul {
+                // Learned rules change mid-conversation: send them as a note instead of rebuilding (and un-caching) the prompt.
+                let rules = Crew.shared.learnedRules(agent.parentID ?? agent.id)
+                memoryNote += "\n<soul_update>Your SOUL.md changed. Current learned rules (follow them):\n\(rules.map { "- \($0)" }.joined(separator: "\n").ifEmpty("(none)"))\n</soul_update>"
+                pinnedSoul = agent.soul
+            }
             pinned = (p.key, p.system, mem.core, mem.notes)
         } else {
             pinned = (pinKey, Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil), mem.core, mem.notes)
+            pinnedSoul = agent.soul
         }
         var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(memoryNote)\n</context>"]]
         if resumingRun != nil {
@@ -541,7 +554,7 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     private func finishTurn() {
-        if viaVoice, Settings.shared.speakReplies, !isSubtask { Speaker.shared.say(finalText) }
+        if viaVoice, Settings.shared.speakReplies, !isSubtask { Speaker.shared.say(finalText, voice: agent.voice) }
         if goal != nil { writeGoalFile() }
         scheduleKeepWarm()
     }
@@ -692,6 +705,15 @@ final class AgentSession: ObservableObject, Identifiable {
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
             : await Tools.run(name, input, ctx: tools)
         updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: Int(Date().timeIntervalSince(t0) * 1000))
+        if !Vault.shared.entries.isEmpty, name != "vault" {
+            if let text = out.content as? String { out.content = Vault.shared.redact(text) }
+            else if let blocks = out.content as? [[String: Any]] {
+                out.content = blocks.map { b -> [String: Any] in
+                    guard let t = b["text"] as? String else { return b }
+                    var b = b; b["text"] = Vault.shared.redact(t); return b
+                }
+            }
+        }
         if let text = out.content as? String {
             out.content = Self.capped(text, id: id)
             let h = text.hashValue

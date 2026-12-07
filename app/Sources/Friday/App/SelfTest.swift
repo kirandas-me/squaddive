@@ -21,6 +21,26 @@ enum SelfTest {
         let s = await Shell.run("mdfind -count 'kMDItemContentType == com.adobe.pdf' ; sw_vers -productVersion")
         line("shell \(s.ms) ms exit=\(s.exitCode) → \(s.output.replacingOccurrences(of: "\n", with: " | ").prefix(80))")
 
+        // Seatbelt: each probe should be blocked (exit≠0) under its level, while ordinary work still runs.
+        let probes: [(String, Sandbox.Level, String, Bool)] = [
+            ("echo ok && ls ~ >/dev/null && echo fine", .guarded, "normal command", true),
+            ("ls ~/Library/Keychains", .guarded, "read Keychains dir", false),
+            ("touch ~/Library/LaunchAgents/friday-sbx-probe.plist", .guarded, "write LaunchAgents", false),
+            ("touch ~/.ssh/friday-sbx-probe", .guarded, "write ~/.ssh", false),
+            ("cat ~/.friday/vault.json", .guarded, "read vault index", false),
+            ("touch /private/tmp/friday-sbx-ok && rm /private/tmp/friday-sbx-ok", .strict, "write temp", true),
+            ("touch ~/Desktop/friday-sbx-probe", .strict, "write outside folder", false),
+            ("curl -sS -m 5 -o /dev/null https://example.com", .strict, "internet", false),
+        ]
+        for (cmd, level, what, shouldPass) in probes {
+            let r = await Shell.run(cmd, timeout: 15, cwd: NSTemporaryDirectory(), sandbox: level)
+            let passed = r.exitCode == 0
+            line("sandbox[\(level.rawValue)] \(what): \(passed ? "allowed" : "blocked") \(passed == shouldPass ? "✓" : "✗ UNEXPECTED") \(passed ? "" : r.output.split(separator: "\n").last.map { "(\($0.prefix(70)))" } ?? "")")
+        }
+        for f in ["~/Library/LaunchAgents/friday-sbx-probe.plist", "~/.ssh/friday-sbx-probe", "~/Desktop/friday-sbx-probe"] {
+            try? FileManager.default.removeItem(atPath: (f as NSString).expandingTildeInPath)
+        }
+
         // Never print clipboard contents, even redacted-safe ones: only whether the redaction fired.
         let ws = WorldState.shared.snapshot().split(separator: "\n").map { l -> String in
             l.hasPrefix("clipboard:") ? "clipboard: <\(l.contains("[redacted") ? "redacted secret" : "\(l.count - 11) chars")>" : String(l)

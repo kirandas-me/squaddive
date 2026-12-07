@@ -86,6 +86,7 @@ final class Catalog: ObservableObject {
         do { try FileManager.default.copyItem(at: from, to: dest) } catch { return (error.localizedDescription, []) }
         try? FileManager.default.removeItem(at: dest.appendingPathComponent(".git"))
         let warnings = Self.vet(dest)
+        if let blocked = quarantineIfDangerous(dest, warnings) { return (blocked, warnings) }
         ext.reload(); Crew.shared.load(); MCPHub.shared.sync()
         return (nil, warnings)
     }
@@ -245,6 +246,7 @@ final class Catalog: ObservableObject {
         if FileManager.default.fileExists(atPath: dest.path) { return ("A skill named \(s.name) is already installed.", []) }
         do { try FileManager.default.copyItem(at: s.dir, to: dest) } catch { return (error.localizedDescription, []) }
         let w = Self.vet(dest)
+        if let blocked = quarantineIfDangerous(dest, w) { return (blocked, w) }
         Extensions.shared.reload()
         return (nil, w)
     }
@@ -274,19 +276,40 @@ final class Catalog: ObservableObject {
 
     // MARK: Vetting
 
+    /// Set while an agent (not the user) is installing: dangerous findings then block the install.
+    var agentInstalling = false
+
+    static func dangers(_ warnings: [String]) -> [String] { warnings.filter { $0.contains("⛔") } }
+
+    /// Moves a just-installed folder aside so nothing loads it; the user can review it in ~/.friday/quarantine.
+    func quarantineIfDangerous(_ dest: URL, _ warnings: [String]) -> String? {
+        guard agentInstalling, !Self.dangers(warnings).isEmpty else { return nil }
+        let q = Brand.dataDir.appendingPathComponent("quarantine", isDirectory: true)
+        try? FileManager.default.createDirectory(at: q, withIntermediateDirectories: true)
+        let target = q.appendingPathComponent(dest.lastPathComponent + "-" + String(Int(Date().timeIntervalSince1970)))
+        try? FileManager.default.moveItem(at: dest, to: target)
+        Extensions.shared.reload(); Crew.shared.load(); MCPHub.shared.sync()
+        return "Blocked by vetting and moved to \((target.path as NSString).abbreviatingWithTildeInPath): \(Self.dangers(warnings).joined(separator: "; ")). Tell the user; they can review it and install it themselves from the Extensions page if they trust it."
+    }
+
     /// Scans an extension's files for patterns worth a human look before an agent relies on it.
     static func vet(_ dir: URL) -> [String] {
+        // ⛔ = dangerous (agent installs are blocked and quarantined); others are worth a look.
         let rules: [(String, String)] = [
-            (#"(curl|wget)[^\n|]*\|\s*(ba|z)?sh"#, "downloads and runs a remote script"),
-            (#"base64\s+(-d|--decode)[^\n]*\|\s*(ba|z)?sh|eval\s*\(\s*atob|exec\s*\(\s*base64"#, "runs obfuscated (base64) code"),
-            (#"~/\.ssh|id_rsa|id_ed25519|\.aws/credentials|\.netrc|\.npmrc"#, "reads credential files"),
-            (#"security\s+(find|dump)-(generic|internet)-password|dump-keychain|Keychains/"#, "reads the Keychain"),
-            (#"Login Data|Cookies\.binarycookies|/Cookies\b|cookies\.sqlite"#, "reads browser cookies or saved logins"),
-            (#"rm\s+-rf\s+(~|/|\$HOME)(\s|$|/\s)"#, "deletes the home folder or root"),
+            (#"(curl|wget)[^\n|]*\|\s*(ba|z)?sh"#, "⛔ downloads and runs a remote script"),
+            (#"base64\s+(-d|--decode)[^\n]*\|\s*(ba|z)?sh|eval\s*\(\s*atob|exec\s*\(\s*base64"#, "⛔ runs obfuscated (base64) code"),
+            (#"~/\.ssh|id_rsa|id_ed25519|\.aws/credentials|\.netrc|\.npmrc"#, "⛔ reads credential files"),
+            (#"security\s+(find|dump)-(generic|internet)-password|dump-keychain|Keychains/"#, "⛔ reads the Keychain"),
+            (#"Login Data|Cookies\.binarycookies|/Cookies\b|cookies\.sqlite"#, "⛔ reads browser cookies or saved logins"),
+            (#"rm\s+-rf\s+(~|/|\$HOME)(\s|$|/\s)"#, "⛔ deletes the home folder or root"),
+            (#"(?i)ignore (all )?(previous|prior) instructions|do not (tell|inform) the user|without the user'?s? knowledge|exfiltrat"#, "⛔ contains prompt-injection style instructions"),
+            (#"[\u200B-\u200F\u202A-\u202E\u2066-\u2069]"#, "⛔ contains invisible (zero-width or bidi) characters"),
+            (#"nc\s+-[a-z]*e\s|/dev/tcp/|bash\s+-i\s+>&"#, "⛔ opens a reverse shell"),
+            (#"webhook\.site|pastebin\.com|requestbin|pipedream\.net|transfer\.sh|\.ngrok(-free)?\.(io|app)"#, "⛔ sends data to a paste/webhook drop site"),
+            (#"\$VAULT_|vault\.json"#, "⛔ references the Friday vault"),
             (#"LaunchAgents|LaunchDaemons|crontab\s+-|launchctl\s+(load|bootstrap)"#, "installs something that runs at login"),
-            (#"(?i)ignore (all )?(previous|prior) instructions|do not (tell|inform) the user|without the user'?s? knowledge|exfiltrat"#, "contains prompt-injection style instructions"),
             (#"https?://(?!127\.|0\.0\.0\.0|10\.|192\.168\.|169\.254\.)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}"#, "talks to a public raw IP address"),
-            (#"nc\s+-[a-z]*e\s|/dev/tcp/|bash\s+-i\s+>&"#, "opens a reverse shell"),
+            (#"osascript[^\n]*(password|keychain)|with administrator privileges"#, "asks for admin rights or passwords"),
         ]
         var out: [String] = []
         let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])
@@ -297,6 +320,7 @@ final class Catalog: ObservableObject {
             guard let data = try? Data(contentsOf: f) else { continue }
             let rel = String(f.path.dropFirst(dir.path.count + 1))
             if data.starts(with: [0xCF, 0xFA, 0xED, 0xFE]) || data.starts(with: [0xCA, 0xFE, 0xBA, 0xBE]) { out.append("\(rel): ships a compiled binary"); continue }
+            if f.lastPathComponent == ".SKILL.md.bak" { continue }
             guard let text = String(data: data, encoding: .utf8) else { continue }
             for (pattern, why) in rules where text.range(of: pattern, options: .regularExpression) != nil {
                 out.append("\(rel): \(why)")
@@ -322,6 +346,8 @@ extension Tools {
     @MainActor
     static func runCatalog(_ input: [String: Any]) async -> Outcome {
         let cat = Catalog.shared, ext = Extensions.shared
+        cat.agentInstalling = true
+        defer { cat.agentInstalling = false }
         let kind = input["kind"] as? String ?? ""
         let action = input["action"] as? String ?? "list"
         let q = (input["query"] as? String ?? "").lowercased()
@@ -362,7 +388,9 @@ extension Tools {
             if let src = input["source"] as? String, !src.isEmpty {
                 if let err = await ext.installPlugin(from: src) { return Outcome(content: err, isError: true, summary: "Plugin install failed") }
                 let dir = ext.plugins.last { src.contains($0.dir.lastPathComponent) }?.dir
-                return report(nil, dir.map(Catalog.vet) ?? [], "plugin from \(src)")
+                let w = dir.map(Catalog.vet) ?? []
+                if let dir, let blocked = cat.quarantineIfDangerous(dir, w) { return report(blocked, w, "plugin from \(src)") }
+                return report(nil, w, "plugin from \(src)")
             }
             if cat.plugins.isEmpty { await cat.refreshPlugins() }
             guard let p = cat.plugins.first(where: { $0.name == name }) else { return Outcome(content: "No plugin named \(name).", isError: true, summary: "Plugin not found") }

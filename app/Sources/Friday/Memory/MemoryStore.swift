@@ -12,6 +12,14 @@ struct KGNode: Codable, Identifiable, Equatable {
     var owner: String? = nil        // agent id when written by an agent with private memory
     var updated = Date()
     var sources: [String] = []      // agent names that contributed
+    var hits: Int? = nil            // times recalled (ranking)
+    var lastUsed: Date? = nil       // last time it was recalled
+
+    /// Ranking weight: recently touched and often used knowledge comes first.
+    var weight: Double {
+        let age = Date().timeIntervalSince(max(updated, lastUsed ?? updated)) / 86_400
+        return max(0.2, exp(-age / 45)) * (1 + 0.35 * log(1 + Double(hits ?? 0)))
+    }
 }
 
 struct KGEdge: Codable, Equatable, Hashable {
@@ -124,16 +132,17 @@ final class MemoryStore: ObservableObject {
     func recall(_ query: String, viewer: AgentProfile, days: Int = 60) -> String {
         let terms = query.lowercased().split(separator: " ").map(String.init).filter { $0.count > 2 }
         guard !terms.isEmpty else { return "Give a few keywords." }
-        func score(_ s: String) -> Int { let l = s.lowercased(); return terms.reduce(0) { $0 + (l.contains($1) ? 1 : 0) } }
-        var hits: [(Int, String)] = []
+        func score(_ s: String) -> Double { let l = s.lowercased(); return Double(terms.reduce(0) { $0 + (l.contains($1) ? 1 : 0) }) }
+        var hits: [(Double, String)] = []
         for a in readable(by: viewer) {
             let dir = memoryDir(a.id)
             let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
                 .filter { $0.pathExtension == "md" }.sorted { $0.lastPathComponent > $1.lastPathComponent }.prefix(days)
-            for f in files {
+            for (age, f) in files.enumerated() {
                 guard let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
                 let day = f.deletingPathExtension().lastPathComponent
-                for l in text.components(separatedBy: "\n- ") { let sc = score(l); if sc > 0 { hits.append((sc, "[\(day) · \(a.name)] \(l.prefix(300))")) } }
+                let recency = max(0.25, exp(-Double(age) / 20))   // newer days rank higher
+                for l in text.components(separatedBy: "\n- ") { let sc = score(l); if sc > 0 { hits.append((sc * recency, "[\(day) · \(a.name)] \(l.prefix(300))")) } }
             }
             if !a.memory.isEmpty { for l in a.memory.components(separatedBy: "\n") { let sc = score(l); if sc > 0 { hits.append((sc + 1, "[memory · \(a.name)] \(l)")) } } }
         }
@@ -183,9 +192,23 @@ final class MemoryStore: ObservableObject {
     func search(_ query: String, viewer: AgentProfile?, limit: Int = 12) -> String {
         let q = query.lowercased()
         let terms = q.split(separator: " ").map(String.init).filter { $0.count > 2 }
-        let matches = nodes.filter { n in
-            visible(n.owner, to: viewer) && (n.key.contains(q) || terms.contains { n.key.contains($0) || n.summary.lowercased().contains($0) })
-        }.prefix(limit)
+        func textScore(_ n: KGNode) -> Double {
+            var s = n.key.contains(q) ? 3.0 : 0
+            for t in terms { if n.key.contains(t) { s += 2 }; if n.summary.lowercased().contains(t) { s += 1 }; if n.attrs.values.contains(where: { $0.lowercased().contains(t) }) { s += 0.5 } }
+            return s
+        }
+        var scored: [(node: KGNode, score: Double)] = []
+        for n in nodes where visible(n.owner, to: viewer) {
+            let s = textScore(n)
+            if s > 0 { scored.append((n, s * n.weight)) }
+        }
+        scored.sort { $0.score > $1.score }
+        let ranked: [KGNode] = scored.prefix(limit).map { $0.node }
+        // Using knowledge makes it rank higher next time.
+        let used = Set(ranked.map { $0.key })
+        for i in nodes.indices where used.contains(nodes[i].key) { nodes[i].hits = (nodes[i].hits ?? 0) + 1; nodes[i].lastUsed = Date() }
+        if !used.isEmpty { saveGraph() }
+        let matches = ranked
         return matches.map { n in
             let rels = edges.filter { visible($0.owner, to: viewer) && ($0.from == n.key || $0.to == n.key) }.prefix(6)
                 .map { $0.from == n.key ? "\($0.relation) → \($0.to)" : "← \($0.relation) \($0.from)" }
@@ -221,17 +244,20 @@ final class MemoryStore: ObservableObject {
             if !a.memory.isEmpty { logs += "\n## \(a.name) MEMORY.md\n\(a.memory.suffix(2000))" }
         }
         guard !logs.isEmpty else { return "Nothing new to dream about." }
-        let existing = nodes.filter { $0.owner == nil }.prefix(200).map { "\($0.name) [\($0.type)]: \($0.summary)" }.joined(separator: "\n")
+        let existing = nodes.filter { $0.owner == nil }.sorted { $0.weight > $1.weight }.prefix(250)
+            .map { "\($0.name) [\($0.type)]: \($0.summary)" }.joined(separator: "\n")
         let prompt = """
         You are the crew's memory consolidation process ("dreaming"). Read the recent activity logs of a team of AI agents \
-        working for one user on their Mac, plus the existing shared knowledge graph and core memory. Produce:
-        - core_memory: a compact Markdown brief (max ~1200 characters) of what every agent should know about the user: \
-        identity, preferences, recurring routines, active projects and important people/files. Keep stable facts; drop stale ones.
-        - entities: people, projects, files/folders, apps, places, topics, preferences and facts worth remembering (new or updated), \
-        each with a one-sentence summary and optional attributes.
-        - relations: links between entities (from, relation, to), using entity names.
-        - dream_notes: 3–8 bullet points of what you learned or noticed (patterns, things to follow up, contradictions).
-        Only include things grounded in the logs. Never include secrets, passwords or keys.
+        working for one user on their Mac, plus the existing shared knowledge graph and core memory. Don't rewrite memory — \
+        return small, precise EDITS:
+        - core_edits: changes to the core memory, a compact Markdown brief (max ~1500 characters) every agent always sees: \
+        identity, preferences, routines, active projects, important people/files. op=add (new line), replace (old → new, old \
+        must be an exact substring), remove (old). Only stable, high-value facts belong there.
+        - entity_edits: knowledge-graph changes. op=add (new entity), update (refresh summary/type of an existing one), \
+        merge (name is a duplicate of `into` — fold it in), delete (wrong or obsolete). Give each a one-sentence summary.
+        - relations: new links between entities (from, relation, to), using entity names.
+        - dream_notes: 3–8 bullet points of what you learned or noticed (patterns, follow-ups, contradictions).
+        Only include things grounded in the logs. Prefer no edit over a speculative one. Never include secrets, passwords or keys.
 
         <core_memory>
         \(coreMemory.isEmpty ? "(empty)" : coreMemory)
@@ -243,14 +269,17 @@ final class MemoryStore: ObservableObject {
         \(logs)
         </logs>
         """
-        let entity: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["name", "type", "summary"],
-                                     "properties": ["name": ["type": "string"], "type": ["type": "string"], "summary": ["type": "string"]]]
+        let str: [String: Any] = ["type": "string"]
+        let coreEdit: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["op", "old", "new"],
+                                       "properties": ["op": ["type": "string", "enum": ["add", "replace", "remove"]], "old": str, "new": str]]
+        let entityEdit: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["op", "name", "type", "summary", "into"],
+                                         "properties": ["op": ["type": "string", "enum": ["add", "update", "merge", "delete"]], "name": str, "type": str, "summary": str, "into": str]]
         let relation: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["from", "relation", "to"],
-                                       "properties": ["from": ["type": "string"], "relation": ["type": "string"], "to": ["type": "string"]]]
+                                       "properties": ["from": str, "relation": str, "to": str]]
         let schema: [String: Any] = [
-            "type": "object", "additionalProperties": false, "required": ["core_memory", "entities", "relations", "dream_notes"],
-            "properties": ["core_memory": ["type": "string"], "entities": ["type": "array", "items": entity],
-                           "relations": ["type": "array", "items": relation], "dream_notes": ["type": "string"]],
+            "type": "object", "additionalProperties": false, "required": ["core_edits", "entity_edits", "relations", "dream_notes"],
+            "properties": ["core_edits": ["type": "array", "items": coreEdit], "entity_edits": ["type": "array", "items": entityEdit],
+                           "relations": ["type": "array", "items": relation], "dream_notes": str],
         ]
         let body: [String: Any] = [
             "model": Settings.shared.model, "max_tokens": 16000,
@@ -264,15 +293,11 @@ final class MemoryStore: ObservableObject {
             guard let data = text.data(using: .utf8), let out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 return "Dream output wasn't valid JSON."
             }
-            let dreamer = AgentProfile(id: "dream", name: "Dreaming", color: "#FFFFFF", icon: "moon", role: "")
-            let r = upsert(entities: out["entities"] as? [[String: Any]] ?? [], relations: out["relations"] as? [[String: Any]] ?? [], by: dreamer)
-            if let core = out["core_memory"] as? String, !core.isEmpty {
-                coreMemory = core
-                try? core.write(to: coreFile, atomically: true, encoding: .utf8)
-            }
+            let backup = self.backup(label: "dream")
+            let r = applyDream(out)
             let notes = out["dream_notes"] as? String ?? ""
             let journal = knowledgeDir.appendingPathComponent("dreams/\(Self.dayFormatter.string(from: Date())).md")
-            append("## \(Date().formatted(date: .omitted, time: .shortened))\n\(notes)\n\n_\(r)_\n\n", to: journal)
+            append("## \(Date().formatted(date: .omitted, time: .shortened))\n\(notes)\n\n_\(r)_ (backup: \(backup.lastPathComponent))\n\n", to: journal)
             lastDream = Date(); entriesSinceDream = 0
             lastDreamSummary = "\(r) \(notes.split(separator: "\n").first.map(String.init) ?? "")"
             saveState()
@@ -280,6 +305,93 @@ final class MemoryStore: ObservableObject {
         } catch {
             return "Dreaming failed: \(error.localizedDescription)"
         }
+    }
+
+    /// Applies a dream's edits. Returns a one-line summary.
+    func applyDream(_ out: [String: Any]) -> String {
+        var core = coreMemory
+        var coreOps = 0
+        for e in out["core_edits"] as? [[String: Any]] ?? [] {
+            let old = (e["old"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let new = (e["new"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            switch e["op"] as? String {
+            case "add" where !new.isEmpty && !core.contains(new): core += (core.isEmpty || core.hasSuffix("\n") ? "" : "\n") + new + "\n"; coreOps += 1
+            case "replace" where !old.isEmpty && core.contains(old): core = core.replacingOccurrences(of: old, with: new); coreOps += 1
+            case "remove" where !old.isEmpty && core.contains(old): core = core.replacingOccurrences(of: old, with: ""); coreOps += 1
+            default: break
+            }
+        }
+        core = core.replacingOccurrences(of: "\n\n\n", with: "\n\n")
+        if coreOps > 0, core != coreMemory { coreMemory = core; try? core.write(to: coreFile, atomically: true, encoding: .utf8) }
+
+        let dreamer = AgentProfile(id: "dream", name: "Dreaming", color: "#FFFFFF", icon: "moon", role: "")
+        var upserts: [[String: Any]] = []
+        var merged = 0, deleted = 0
+        for e in out["entity_edits"] as? [[String: Any]] ?? [] {
+            let name = (e["name"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let key = name.lowercased()
+            guard !name.isEmpty else { continue }
+            switch e["op"] as? String {
+            case "delete":
+                if nodes.contains(where: { $0.key == key && $0.owner == nil }) {
+                    nodes.removeAll { $0.key == key && $0.owner == nil }
+                    edges.removeAll { $0.owner == nil && ($0.from == key || $0.to == key) }
+                    deleted += 1
+                }
+            case "merge":
+                let into = (e["into"] as? String ?? "").lowercased()
+                guard !into.isEmpty, into != key, let src = nodes.firstIndex(where: { $0.key == key && $0.owner == nil }),
+                      let dst = nodes.firstIndex(where: { $0.key == into && $0.owner == nil }) else { continue }
+                nodes[dst].attrs.merge(nodes[src].attrs) { old, _ in old }
+                nodes[dst].hits = (nodes[dst].hits ?? 0) + (nodes[src].hits ?? 0)
+                nodes[dst].sources = Array(Set(nodes[dst].sources + nodes[src].sources))
+                if let s = e["summary"] as? String, !s.isEmpty { nodes[dst].summary = s }
+                edges = edges.map { var x = $0; if x.owner == nil { if x.from == key { x.from = into }; if x.to == key { x.to = into } }; return x }
+                edges = Array(Set(edges)).filter { $0.from != $0.to }
+                nodes.remove(at: src)
+                merged += 1
+            default:
+                upserts.append(["name": name, "type": e["type"] as? String ?? "fact", "summary": e["summary"] as? String ?? ""])
+            }
+        }
+        let r = upsert(entities: upserts, relations: out["relations"] as? [[String: Any]] ?? [], by: dreamer)
+        saveGraph()
+        return "\(r.replacingOccurrences(of: ".", with: "")), \(merged) merged, \(deleted) removed, \(coreOps) core edits."
+    }
+
+    // MARK: Backups
+
+    var backupsDir: URL { knowledgeDir.appendingPathComponent("backups", isDirectory: true) }
+
+    /// Snapshots the graph and core memory before a change. Keeps the newest 30.
+    @discardableResult
+    func backup(label: String) -> URL {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HHmmss"
+        let dir = backupsDir.appendingPathComponent("\(f.string(from: Date()))-\(label)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for file in [graphFile, coreFile] where FileManager.default.fileExists(atPath: file.path) {
+            try? FileManager.default.copyItem(at: file, to: dir.appendingPathComponent(file.lastPathComponent))
+        }
+        let all = ((try? FileManager.default.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent > $1.lastPathComponent }
+        for old in all.dropFirst(30) { try? FileManager.default.removeItem(at: old) }
+        return dir
+    }
+
+    var backups: [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    /// Restores the graph and core memory from a backup (the current state is backed up first).
+    func restore(_ dir: URL) -> String {
+        backup(label: "before-restore")
+        for name in ["graph.json", "core.md"] {
+            let src = dir.appendingPathComponent(name)
+            let dst = knowledgeDir.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: dst)   // a file missing from the backup didn't exist then
+            if FileManager.default.fileExists(atPath: src.path) { try? FileManager.default.copyItem(at: src, to: dst) }
+        }
+        start()
+        return "Restored memory from \(dir.lastPathComponent)."
     }
 }
 

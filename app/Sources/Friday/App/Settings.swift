@@ -29,6 +29,8 @@ final class Settings: ObservableObject {
     @Published var model: String { didSet { d.set(model, forKey: "model") } }
     @Published var effort: String { didSet { d.set(effort, forKey: "effort") } }
     @Published var trust: TrustMode { didSet { d.set(trust.rawValue, forKey: "trust") } }
+    /// Seatbelt sandbox for agent shell commands (per-agent override in the agent's settings).
+    @Published var sandbox: Sandbox.Level { didSet { d.set(sandbox.rawValue, forKey: "sandbox") } }
     @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
     @Published var neuralVoice: Bool { didSet { d.set(neuralVoice, forKey: "neuralVoice") } }
@@ -52,7 +54,9 @@ final class Settings: ObservableObject {
     private init() {
         model = d.string(forKey: "model") ?? "claude-opus-5-5"
         effort = d.string(forKey: "effort") ?? "low"
-        trust = TrustMode(rawValue: d.string(forKey: "trust") ?? "") ?? .askFirst
+        // Full autonomy by default; the hard-deny list, the sandbox and the vault still apply.
+        trust = TrustMode(rawValue: d.string(forKey: "trust") ?? "") ?? .autonomous
+        sandbox = Sandbox.Level(rawValue: d.string(forKey: "sandbox") ?? "") ?? .guarded
         allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
         speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
         neuralVoice = d.object(forKey: "neuralVoice") as? Bool ?? true
@@ -101,6 +105,9 @@ final class Settings: ObservableObject {
         }
         return nil
     }
+
+    /// The key from the environment or a .env file only — never touches the Keychain (no prompt).
+    var envAPIKey: String? { keyFromEnvironment()?.0 }
 
     var apiKey: String? {
         if let (k, src) = keyFromEnvironment() {

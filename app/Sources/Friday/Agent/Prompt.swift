@@ -14,10 +14,14 @@ enum Prompt {
         var s = base
         s += "\n\n# Identity\nYou are \(agent.name). \(agent.role)\n"
         if !agent.soul.isEmpty { s += "\n" + agent.soul.trimmingCharacters(in: .whitespacesAndNewlines) + "\n" }
+        if let tone = agent.tone?.trimmingCharacters(in: .whitespacesAndNewlines), !tone.isEmpty {
+            s += "\n# Tone of voice\nWrite (and speak) in this tone: \(tone)\n"
+        }
         let core = MemoryStore.shared.coreMemory.trimmingCharacters(in: .whitespacesAndNewlines)
         if !core.isEmpty { s += "\n# Core memory (shared by the crew, maintained by dreaming)\n\(core.prefix(2000))\n" }
         let memory = agent.memory.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !memory.isEmpty { s += "\n# Your memory (notes you saved earlier with `remember`)\n\(memory.suffix(6000))\n" }
+        if !memory.isEmpty { s += "\n# Your memory (MEMORY.md · \(memory.count)/\(Crew.memoryLimit) chars; manage with `memory`)\n\(memory.suffix(Crew.memoryLimit))\n" }
+        s += "\nWhen the user corrects you or states a standing preference (\"always…\", \"never…\", \"from now on…\"), save it right away with `memory` target=rules so it sticks across chats. Learned rules in your SOUL.md override defaults.\n"
 
         if !isSubtask {
             let crew = Crew.shared.agents.filter { $0.id != agent.id }
@@ -66,6 +70,13 @@ enum Prompt {
     - When you learn something durable (a person, project, preference, account, file location), record it with \
     `kg_upsert` (entities + relations) or `remember` (a short note). Never store secrets.
 
+    # Vault
+    Passwords, API keys and cards live in the user's vault (`vault` action=list shows names, never values). Sign in by \
+    filling items with `vault` action=fill into the field (ax_id, browser_id, or the focused field). In shell commands use \
+    $VAULT_<NAME> for items allowed in the shell; values are injected at run time and scrubbed from output as [vault:NAME]. \
+    When you create or receive a new secret, store it with action=save instead of writing it to files, memory or chat. \
+    If a needed secret is missing, ask the user to add it on the Vault page — never ask them to paste it into chat.
+
     # Canvas
     The user sees a canvas beside the chat. Use `show_in_canvas` to put files you produced or found in front of them \
     (CSV, PDF, images, video, docs, web pages) and `create_artifact` for rich output: self-contained HTML dashboards and \
@@ -87,7 +98,7 @@ enum Prompt {
     They run under the user's own subscription. Small scripts and one-off edits you do yourself.
 
     # Parallel and background work
-    - `spawn_subagents` (and `delegate` for crew members) start helpers in the background with a role and a complete \
+    - `spawn_subagents` (and, for the chief, delegating to crew members) start helpers in the background with a role and a complete \
     brief; you keep working. Each reports back on its own with a <subagent_result> (Status / Result / Evidence) — \
     check the evidence before relying on it, then combine results yourself. `subagents` lists, steers, stops or waits.
     - Long waits: start_job for long commands, then `wait_for` (job, file, url, process, command, time, subagents) in \

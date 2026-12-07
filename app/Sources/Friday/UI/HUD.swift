@@ -7,6 +7,9 @@ import SwiftUI
 @MainActor
 final class HUDController: ObservableObject {
     private var panel: HUDPanel!
+    /// Sessions currently shown. Published here because a session's own `hudVisible` flips don't make Crew publish,
+    /// which left the stack view stale (an empty, 52×36 panel) while work and approvals were happening.
+    @Published private(set) var visibleIDs: [UUID] = []
     private var bag = Set<AnyCancellable>()
     var onOpenBar: ((AgentProfile) -> Void)?
 
@@ -14,7 +17,7 @@ final class HUDController: ObservableObject {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
         // Show/hide the panel whenever anything visible changes.
-        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange)
+        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange)
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &bag)
@@ -24,7 +27,7 @@ final class HUDController: ObservableObject {
     var frame: NSRect { panel.frame }
 
     var hasContent: Bool {
-        VoiceEngine.shared.isActive || Self.voiceError != nil || Crew.shared.sessions.contains { $0.hudVisible }
+        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || Self.voiceError != nil || Crew.shared.sessions.contains { $0.hudVisible }
     }
 
     static var voiceError: String? {
@@ -33,6 +36,13 @@ final class HUDController: ObservableObject {
     }
 
     func refresh() {
+        let ids = Crew.shared.sessions.filter(\.hudVisible).map(\.id)
+        if ids != visibleIDs { visibleIDs = ids; DispatchQueue.main.async { [weak self] in self?.layout() } }
+        if ProcessInfo.processInfo.environment["FRIDAY_HUD_TRACE"] == "1" {
+            let line = "\(Date().timeIntervalSince1970) content=\(hasContent) visible=\(panel.isVisible) frame=\(panel.frame) onScreen=\(panel.isOnActiveSpace) sessions=\(Crew.shared.sessions.map { "\($0.agent.name):\($0.phase):\($0.hudVisible)" })\n"
+            if let h = FileHandle(forWritingAtPath: "/tmp/friday-hud.log") { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            else { try? line.write(toFile: "/tmp/friday-hud.log", atomically: true, encoding: .utf8) }
+        }
         if hasContent {
             if !panel.isVisible { layout(); panel.orderFrontRegardless() }
         } else if panel.isVisible {
@@ -45,7 +55,8 @@ final class HUDController: ObservableObject {
 
     func resize(to size: CGSize) {
         guard size.height > 4 else { return }
-        place(size)
+        // Never resize the window inside a layout pass: AppKit can loop updating constraints and abort.
+        DispatchQueue.main.async { [weak self] in self?.place(size) }
     }
 
     /// Measures the content and pins the panel to the top-center of the main screen, inside the visible area.
@@ -57,7 +68,9 @@ final class HUDController: ObservableObject {
         let screen = NSScreen.main ?? PanelFactory.activeScreen()
         let vf = screen.visibleFrame
         let w = ceil(size.width), h = ceil(min(size.height, vf.height - 8))
-        panel.setFrame(PanelFactory.clamp(NSRect(x: vf.midX - w / 2, y: vf.maxY - h - 2, width: w, height: h)), display: true)
+        let target = PanelFactory.clamp(NSRect(x: vf.midX - w / 2, y: vf.maxY - h - 2, width: w, height: h))
+        guard panel.frame.integral != target.integral else { return }
+        panel.setFrame(target, display: true)
     }
 }
 
@@ -65,14 +78,19 @@ struct HUDStackView: View {
     @ObservedObject var controller: HUDController
     @ObservedObject var crew = Crew.shared
     @ObservedObject var voice = VoiceEngine.shared
+    @ObservedObject var wake = WakeWord.shared
 
     var body: some View {
         VStack(spacing: 10) {
+            if case .heard(let text) = wake.state {
+                WakePill(text: text)
+                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
+            }
             if voice.isActive || HUDController.voiceError != nil {
                 VoicePill(voice: voice)
                     .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
             }
-            ForEach(crew.sessions.filter(\.hudVisible)) { s in
+            ForEach(crew.sessions.filter { controller.visibleIDs.contains($0.id) }) { s in
                 SessionPill(session: s, onOpen: { controller.onOpenBar?(s.agent) })
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .top)),
                                             removal: .opacity.combined(with: .scale(scale: 0.95, anchor: .top))))
@@ -80,14 +98,36 @@ struct HUDStackView: View {
         }
         .padding(.horizontal, 26).padding(.top, 6).padding(.bottom, 30)
         .fixedSize()                     // measure the natural height so the panel can grow to fit every pill
-        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: crew.sessions.filter(\.hudVisible).map(\.id))
+        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: controller.visibleIDs)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: voice.isActive)
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: wake.isHeard)
         .reportSize { controller.resize(to: $0) }
         .preferredColorScheme(.dark)
     }
 }
 
 // MARK: Voice pill
+
+/// Shown after "Hey Friday": the words heard so far, sent when you pause.
+struct WakePill: View {
+    let text: String
+    private let shape = Capsule(style: .continuous)
+    var body: some View {
+        HStack(spacing: 12) {
+            VoiceRing(level: 0.6, size: 30, active: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(text.isEmpty ? "I'm listening" : text).font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.white).lineLimit(2)
+                Text("Pause to send").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(width: 440)
+        .glass(shape, tint: Palette.violet)
+        .overlay(BorderBeam(shape: shape, intensity: 0.8, speed: 0.9))
+        .panelShadow()
+    }
+}
 
 struct VoicePill: View {
     @ObservedObject var voice: VoiceEngine

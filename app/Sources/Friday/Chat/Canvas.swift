@@ -7,7 +7,7 @@ import WebKit
 
 /// Something open in the canvas: a file, a web page, or an artifact an agent made.
 struct CanvasItem: Identifiable, Equatable {
-    enum Kind: String { case pdf, image, video, audio, web, markdown, text, document }
+    enum Kind: String { case pdf, image, video, audio, web, markdown, text, code, table, doc, document }
     let id = UUID()
     var title: String
     var url: URL
@@ -22,8 +22,11 @@ struct CanvasItem: Identifiable, Equatable {
         case "mp3", "wav", "m4a", "aac", "aiff", "aif", "flac": return .audio
         case "html", "htm": return .web
         case "md", "markdown": return .markdown
-        case "txt", "json", "csv", "tsv", "log", "yaml", "yml", "xml", "swift", "py", "js", "ts", "tsx", "jsx", "sh", "zsh", "rb", "go",
-             "rs", "c", "h", "cpp", "m", "java", "kt", "css", "scss", "sql", "toml", "ini", "env", "gitignore", "plist": return .text
+        case "csv", "tsv", "xlsx", "xlsm": return .table
+        case "docx", "doc", "rtf", "rtfd", "odt": return .doc
+        case "json", "yaml", "yml", "xml", "swift", "py", "js", "ts", "tsx", "jsx", "sh", "zsh", "rb", "go",
+             "rs", "c", "h", "cpp", "m", "java", "kt", "css", "scss", "sql", "toml", "ini", "plist": return .code
+        case "txt", "log", "env", "gitignore", "text": return .text
         default: return .document
         }
     }
@@ -142,7 +145,10 @@ struct CanvasView: View {
         case .audio: return "waveform"
         case .web: return "globe"
         case .markdown: return "doc.text"
-        case .text: return "chevron.left.forwardslash.chevron.right"
+        case .text: return "text.alignleft"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .table: return "tablecells"
+        case .doc: return "doc.text"
         case .document: return "doc"
         }
     }
@@ -152,9 +158,13 @@ struct CanvasContent: View {
     let item: CanvasItem
     var body: some View {
         switch item.kind {
-        case .pdf: PDFViewer(url: item.url)
-        case .image: ImageViewer(url: item.url)
-        case .video, .audio: MediaViewer(url: item.url)
+        case .pdf: PDFFileViewer(url: item.url)
+        case .image: ImageFileViewer(url: item.url)
+        case .video: MediaFileViewer(url: item.url, audio: false)
+        case .audio: MediaFileViewer(url: item.url, audio: true)
+        case .table: TableFileViewer(url: item.url)
+        case .doc: DocumentViewer(url: item.url)
+        case .code: CodeFileViewer(url: item.url)
         case .web: WebViewer(url: item.url, html: nil)
         case .markdown: WebViewer(url: item.url, html: Markdown.html((try? String(contentsOf: item.url, encoding: .utf8)) ?? "", title: item.title))
         case .text: TextViewer(url: item.url)

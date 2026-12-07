@@ -28,8 +28,10 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     /// Speaking voice (identifier for AVSpeech / neural voice) and tone instructions.
     var voice: String? = nil
     var tone: String? = nil
+    /// Shell sandbox level for this agent (nil = the global setting).
+    var sandbox: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone }
+    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone, sandbox }
 
     init(id: String, name: String, aliases: [String] = [], color: String, icon: String, role: String,
          model: String? = nil, effort: String? = nil, trust: String? = nil, tools: [String]? = nil, isChief: Bool = false, soul: String = "") {
@@ -55,6 +57,7 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
         budgetUSD = try c.decodeIfPresent(Double.self, forKey: .budgetUSD)
         voice = try c.decodeIfPresent(String.self, forKey: .voice)
         tone = try c.decodeIfPresent(String.self, forKey: .tone)
+        sandbox = try c.decodeIfPresent(String.self, forKey: .sandbox)
     }
 
     var tint: Color { Color(hex: color) ?? Palette.cyan }
@@ -177,6 +180,13 @@ final class Crew: ObservableObject {
     /// A one-off session for a delegated sub-task, shown as its own pill while it works.
     func subtaskSession(for agent: AgentProfile) -> AgentSession {
         let s = AgentSession(agent: agent, isSubtask: true)
+        attach(s)
+        return s
+    }
+
+    /// A persistent session for one channel contact (Telegram chat, iMessage thread…), separate from the agent's main chat.
+    func channelSession(for agent: AgentProfile) -> AgentSession {
+        let s = AgentSession(agent: agent)
         attach(s)
         return s
     }

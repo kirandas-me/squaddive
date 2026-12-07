@@ -78,7 +78,7 @@ final class WorldState {
         return false
     }
 
-    private func browserURL(for app: NSRunningApplication) -> String? {
+    func browserURL(for app: NSRunningApplication) -> String? {
         let script: String
         switch app.bundleIdentifier ?? "" {
         case "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser":

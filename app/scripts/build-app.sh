@@ -31,7 +31,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>FridayProjectDir</key><string>__PROJECT_DIR__</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Friday controls apps on your behalf when you ask it to.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Friday listens while you hold the push-to-talk key.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Friday listens while you hold the push-to-talk key, or for its wake word when you turn that on.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Friday recognises its wake word (“Hey Friday”) on your Mac.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Friday looks at the screen when an app can't be read directly.</string>
 </dict></plist>
 PLIST

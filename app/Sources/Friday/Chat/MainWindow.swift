@@ -4,7 +4,7 @@ import SwiftUI
 /// Sections of the single main window. Chat (with history) is home; everything else is one click or ⌘-number away,
 /// the way Claude and Codex keep chats central and open settings, tasks and memory in the same window.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", extensions = "Extensions", usage = "Usage", settings = "Settings"
+    case chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", extensions = "Extensions", usage = "Usage", channels = "Channels", vault = "Vault", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -14,6 +14,8 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .agents: return "person.3"
         case .extensions: return "puzzlepiece.extension"
         case .usage: return "chart.bar.xaxis"
+        case .channels: return "antenna.radiowaves.left.and.right"
+        case .vault: return "lock.shield"
         case .settings: return "gearshape"
         }
     }
@@ -25,6 +27,8 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .agents: return "4"
         case .extensions: return "5"
         case .usage: return "6"
+        case .channels: return "7"
+        case .vault: return "8"
         case .settings: return ","
         }
     }
@@ -170,6 +174,14 @@ struct MemoryPage: View {
                          HStack(spacing: 8) {
                              if !result.isEmpty { Text(result).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 260) }
                              Button { NSWorkspace.shared.open(memory.knowledgeDir) } label: { Label("Open folder", systemImage: "folder") }
+                             Menu {
+                                 let list = memory.backups
+                                 if list.isEmpty { Text("No backups yet") }
+                                 ForEach(list.prefix(15), id: \.self) { b in
+                                     Button("Restore \(b.lastPathComponent)") { result = memory.restore(b) }
+                                 }
+                             } label: { Label("Backups", systemImage: "clock.arrow.circlepath") }
+                             .fixedSize()
                              Button { Task { result = await memory.dream() } } label: {
                                  Label(memory.dreaming ? "Dreaming…" : "Dream now", systemImage: "moon")
                              }
@@ -188,10 +200,14 @@ struct MemoryPage: View {
                     ForEach(crew.agents) { a in
                         HStack(spacing: 10) {
                             AgentMark(agent: a, size: 13).frame(width: 100, alignment: .leading)
-                            Text(a.memory.isEmpty ? "No notes yet" : a.memory.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            Text(a.memory.isEmpty ? "No notes yet" : a.memory.trimmingCharacters(in: .whitespacesAndNewlines)
                                 .split(separator: "\n").last.map(String.init) ?? "")
                                 .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                             Spacer()
+                            let rules = crew.learnedRules(a.id).count
+                            if rules > 0 { Text("\(rules) rule\(rules == 1 ? "" : "s")").font(.system(size: 10.5)).foregroundStyle(.secondary).help(crew.learnedRules(a.id).joined(separator: "\n")) }
+                            Text("\(a.memory.count * 100 / Crew.memoryLimit)%").font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(a.memory.count > Crew.memoryLimit * 9 / 10 ? Color.orange : Color.secondary).help("MEMORY.md: \(a.memory.count)/\(Crew.memoryLimit) characters")
                             if a.privateMemory { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(.secondary).help("Private memory") }
                             Button { NSWorkspace.shared.open(memory.memoryDir(a.id)) } label: { Image(systemName: "folder") }
                                 .buttonStyle(.borderless).help("Open \(a.name)'s memory folder")
@@ -328,6 +344,10 @@ final class MainMenu: NSObject, NSWindowDelegate {
             item("Tasks", #selector(openTasks), "2"),
             item("Memory", #selector(openMemory), "3"),
             item("Agents", #selector(openAgents), "4"),
+            item("Extensions", #selector(openExtensions), "5"),
+            item("Usage", #selector(openUsage), "6"),
+            item("Channels", #selector(openChannels), "7"),
+            item("Vault", #selector(openVault), "8"),
             .separator(),
             item("Toggle Sidebar", #selector(toggleSidebar), "s", [.command, .control]),
             item("Toggle Canvas", #selector(toggleCanvas), "c", [.command, .option]),
@@ -344,6 +364,10 @@ final class MainMenu: NSObject, NSWindowDelegate {
     @objc func openTasks() { controller?.go(.tasks) }
     @objc func openMemory() { controller?.go(.memory) }
     @objc func openAgents() { controller?.go(.agents) }
+    @objc func openExtensions() { controller?.go(.extensions) }
+    @objc func openUsage() { controller?.go(.usage) }
+    @objc func openChannels() { controller?.go(.channels) }
+    @objc func openVault() { controller?.go(.vault) }
     @objc func openSettings() { controller?.go(.settings) }
     @objc func toggleSidebar() { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller?.sidebarVisible.toggle() } }
     @objc func toggleCanvas() {

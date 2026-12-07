@@ -133,8 +133,10 @@ struct Hint: View {
 // MARK: General
 
 struct GeneralTab: View {
+    @AppStorage("learningLoop") private var learningLoop = true
     @ObservedObject var settings = Settings.shared
     @ObservedObject var voice = VoiceEngine.shared
+    @ObservedObject var wake = WakeWord.shared
     @ObservedObject var speaker = Speaker.shared
     @State private var keyDraft = ""
     @State private var keySaved = Settings.shared.hasAPIKey
@@ -167,11 +169,15 @@ struct GeneralTab: View {
                     .pickerStyle(.radioGroup).labelsHidden()
                 Hint(settings.trust == .askFirst
                      ? "Sending, deleting, purchase-like clicks, state-changing shell commands and edits outside your home folder wait for ⌥↩. Everything else runs instantly."
-                     : "Everything runs instantly. Still blocked: typing passwords, reading the keychain or ~/.ssh, sudo, and disabling system security.")
+                     : "Everything runs instantly. Still blocked: sudo, reading the Keychain, and disabling system security. Passwords go through the Vault.")
+                Picker("Shell sandbox", selection: $settings.sandbox) { ForEach(Sandbox.Level.allCases) { Text($0.label).tag($0) } }
+                    .frame(maxWidth: 520)
+                Hint("Enforced by macOS (Seatbelt) on every command an agent runs and everything it starts. Guarded blocks reading Keychains, cookies and saved browser logins, and writing login items, ~/.ssh or agents' SOUL.md. Each agent can override this.")
                 Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
                 Toggle("Web search and web fetch (Anthropic-hosted)", isOn: $settings.webSearch)
                 Toggle("Resume interrupted work after a restart", isOn: $settings.resumeInterrupted)
                 Toggle("When a model is overloaded or rate-limited, continue on the next one (Opus → Sonnet → Haiku)", isOn: $settings.autoFallback)
+                Toggle("Learn from corrections (turns \"no, always…\" into lasting rules and skill notes)", isOn: $learningLoop)
                 Picker("Keep long chats' prompt cache warm while you're away", selection: $settings.keepWarmMinutes) {
                     Text("Off").tag(0); Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60)
                 }
@@ -186,6 +192,9 @@ struct GeneralTab: View {
                     Text(voice.modelsReady ? "On-device speech model ready (Parakeet v3)" : "Preparing on-device speech model (first launch downloads it)…")
                 }
                 .font(.system(size: 12.5))
+                Toggle("Wake word: say “Hey Friday” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
+                if case .unavailable(let why) = wake.state { Hint(why) }
+                else if wake.enabled { Hint("Listening on-device with Apple speech recognition; nothing leaves your Mac. Pause to send.") }
                 Toggle("Speak replies to voice commands", isOn: $settings.speakReplies)
                 Toggle("Neural voice (Phonon, on-device)", isOn: $settings.neuralVoice)
                     .onChange(of: settings.neuralVoice) { _, on in if on { speaker.preload() } }
@@ -270,6 +279,7 @@ struct CrewTab: View {
 struct AgentRow: View {
     let agent: AgentProfile
     @State private var model: String
+    @State private var showOptions = false
     init(agent: AgentProfile) {
         self.agent = agent
         _model = State(initialValue: agent.model ?? "")
@@ -300,6 +310,10 @@ struct AgentRow: View {
             .toggleStyle(.button).controlSize(.small)
             .help(agent.privateMemory ? "Private memory: other agents can't see this agent's logs or knowledge" : "Shared memory: the crew can recall this agent's work")
             .disabled(agent.id.hasPrefix("plugin-"))
+            Button { showOptions = true } label: { Image(systemName: "slider.horizontal.3") }
+                .help("Voice, tone, autonomy and sandbox for \(agent.name)")
+                .popover(isPresented: $showOptions, arrowEdge: .bottom) { AgentOptions(agent: agent) }
+                .disabled(agent.id.hasPrefix("plugin-"))
             Button { Crew.shared.openFolder(agent.id) } label: { Image(systemName: "folder") }.help("Open SOUL.md / MEMORY.md / memory/")
                 .disabled(agent.id.hasPrefix("plugin-"))
         }
@@ -575,5 +589,53 @@ struct AvatarMenu: View {
         p.allowsMultipleSelection = false
         p.message = "Pick an image or animated GIF for \(agent.name)"
         if p.runModal() == .OK, let url = p.url { error = Crew.shared.setAvatar(agent.id, from: url.path) ?? "" }
+    }
+}
+
+
+/// Per-agent personality and limits: speaking voice, tone, autonomy and shell sandbox.
+struct AgentOptions: View {
+    @State var agent: AgentProfile
+    @ObservedObject var speaker = Speaker.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(agent.name).font(.system(size: 14, weight: .semibold, design: .rounded))
+            Form {
+                Picker("Voice", selection: Binding(get: { agent.voice ?? "" }, set: { agent.voice = $0.isEmpty ? nil : $0; save() })) {
+                    Text("Default (\(Settings.shared.ttsVoice))").tag("")
+                    ForEach(speaker.voices, id: \.self) { Text($0).tag($0) }
+                }
+                HStack {
+                    Spacer()
+                    Button("Preview") { Speaker.shared.say("Hi, I'm \(agent.name). Here's how I sound.", voice: agent.voice) }.controlSize(.small)
+                }
+                TextField("Tone", text: Binding(get: { agent.tone ?? "" }, set: { agent.tone = $0.isEmpty ? nil : $0 }),
+                          prompt: Text("e.g. dry British wit, brief, no exclamation marks"), axis: .vertical)
+                    .lineLimit(2...4)
+                    .onSubmit(save)
+                Picker("Autonomy", selection: Binding(get: { agent.trust ?? "" }, set: { agent.trust = $0.isEmpty ? nil : $0; save() })) {
+                    Text("Default").tag("")
+                    ForEach(TrustMode.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                Picker("Shell sandbox", selection: Binding(get: { agent.sandbox ?? "" }, set: { agent.sandbox = $0.isEmpty ? nil : $0; save() })) {
+                    Text("Default").tag("")
+                    ForEach(Sandbox.Level.allCases) { Text($0.label.components(separatedBy: " —").first ?? $0.rawValue).tag($0.rawValue) }
+                }
+            }
+            .formStyle(.grouped)
+            Hint("Tone is added to \(agent.name)'s instructions; the voice is used when replies are spoken.")
+        }
+        .padding(16)
+        .frame(width: 400)
+        .onDisappear(perform: save)
+    }
+
+    private func save() {
+        guard let current = Crew.shared.agents.first(where: { $0.id == agent.id }) else { return }
+        var a = current
+        a.voice = agent.voice; a.tone = agent.tone; a.trust = agent.trust; a.sandbox = agent.sandbox
+        guard a != current else { return }
+        Crew.shared.save(a); Crew.shared.load()
     }
 }

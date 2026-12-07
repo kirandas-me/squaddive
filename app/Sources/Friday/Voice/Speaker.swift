@@ -55,12 +55,14 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Speaking
 
-    func say(_ text: String) {
+    /// `voice`: an agent's own neural voice name (falls back to the default voice).
+    func say(_ text: String, voice: String? = nil) {
         let t = Self.speakable(text)
         guard !t.isEmpty else { return }
         stop()
         if #available(macOS 15.0, *), Settings.shared.neuralVoice, neuralReady, let m = tts as? PocketTtsSmallManager {
-            speakNeural(t, manager: m)
+            let v = voice.flatMap { voices.contains($0) ? $0 : nil } ?? voiceName
+            speakNeural(t, manager: m, voice: v)
         } else {
             speakSystem(t)
         }
@@ -75,8 +77,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     @available(macOS 15.0, *)
-    private func speakNeural(_ text: String, manager: PocketTtsSmallManager) {
-        let voice = voiceName
+    private func speakNeural(_ text: String, manager: PocketTtsSmallManager, voice: String) {
         speakTask = Task { [weak self] in
             guard let self else { return }
             do {

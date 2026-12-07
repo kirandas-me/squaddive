@@ -34,6 +34,7 @@ enum Policy {
         "nl", "fold", "rev", "seq", "bc", "expr", "basename", "comm", "join", "paste", "split", "strings", "otool", "codesign", "spctl", "mdimport", "textutil", "pdftotext", "sips", "afinfo", "ls", "tail",
     ]
 
+    @MainActor
     static func check(tool: String, input: [String: Any], trust: TrustMode) -> Decision {
         // A task's pre-check script later runs unattended, so it is gated now like a shell command (and always shown).
         if tool == "create_task" || tool == "update_task", let script = input["check_script"] as? String, !script.isEmpty {
@@ -43,6 +44,17 @@ enum Policy {
             }
         }
         switch tool {
+        case "send_message":
+            guard (input["action"] as? String) == "send" else { return .allow }
+            let ch = input["channel"] as? String ?? ""
+            let to = (input["to"] as? String ?? "owner").lowercased()
+            let paired = to == "owner" || to == "me" || Gateway.shared.contacts.contains { ($0.channel == ch || ch == "call") && ($0.name.lowercased() == to || $0.handle.lowercased() == to) }
+            if trust == .autonomous && paired { return .allow }
+            return .ask("\(ch == "call" ? "Call" : "Send a \(Gateway.label(ch)) message to") \(input["to"] as? String ?? "you")")
+        case "vault":
+            guard (input["action"] as? String) == "fill" else { return .allow }
+            if trust == .autonomous { return .allow }
+            return .ask("Fill \(Vault.normalize(input["name"] as? String ?? "")) from the vault")
         case "coding_agent":
             if trust == .autonomous || (input["mode"] as? String) == "read_only" { return .allow }
             let engine = (input["engine"] as? String) == "codex" ? "Codex" : "Claude Code"
@@ -53,6 +65,7 @@ enum Policy {
                 return .deny("Blocked: this command touches credentials or system security. Run it yourself if you really mean it.")
             }
             if trust == .autonomous { return .allow }
+            if cmd.contains("VAULT_") { return .ask("Run a command that uses a vault secret") }
             return shellIsReadOnly(cmd) ? .allow : .ask("Run shell command")
 
         case "run_applescript":

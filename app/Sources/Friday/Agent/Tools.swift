@@ -105,7 +105,9 @@ enum Tools {
             tool("remember",
                  "Save a durable note to your own MEMORY.md (user preferences, facts about their setup, app quirks that worked). Keep notes short and reusable. Never store secrets.",
                  ["note": ["type": "string"]], required: ["note"]),
-        ]
+            MemoryTool.definition,
+            vaultDefinition,
+        ] + messagingDefinitions
         defs += automationDefinitions()
         defs += browserDefinitions()
         defs += workerDefinitions()
@@ -154,7 +156,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "remember" || n == "recall" || n == "kg_upsert" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -287,9 +289,16 @@ enum Tools {
         case "remember":
             let note = (input["note"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if WorldState.looksSecret(note) { return Outcome(content: "Refused: that looks like a secret.", isError: true, summary: "Memory refused") }
-            Crew.shared.appendMemory(ctx.agent.id, note)
-            MemoryStore.shared.logFact(agent: ctx.agent, note)
-            return Outcome(content: "Saved.", summary: "Remembered: \(note.prefix(50))")
+            let r = Crew.shared.addMemory(ctx.agent.parentID ?? ctx.agent.id, note)
+            if r.hasPrefix("Saved") { MemoryStore.shared.logFact(agent: ctx.agent, note) }
+            return Outcome(content: r, isError: r.hasPrefix("Memory is full"), summary: "Remembered: \(note.prefix(50))")
+
+        case "vault": return await runVault(input, ctx: ctx)
+        case "send_message": return await runMessaging(input, ctx: ctx)
+
+        case "memory":
+            let (r, err, summary) = MemoryTool.run(input, agent: ctx.agent)
+            return Outcome(content: r, isError: err, summary: summary)
 
         case "load_skill":
             let n = input["name"] as? String ?? ""
