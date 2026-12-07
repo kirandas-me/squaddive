@@ -32,6 +32,7 @@ final class Settings: ObservableObject {
     @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
     @Published var neuralVoice: Bool { didSet { d.set(neuralVoice, forKey: "neuralVoice") } }
+    @Published var webSearch: Bool { didSet { d.set(webSearch, forKey: "webSearch") } }
     @Published var ttsVoice: String { didSet { d.set(ttsVoice, forKey: "ttsVoice") } }
 
     private init() {
@@ -41,6 +42,7 @@ final class Settings: ObservableObject {
         allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
         speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
         neuralVoice = d.object(forKey: "neuralVoice") as? Bool ?? true
+        webSearch = d.object(forKey: "webSearch") as? Bool ?? true
         ttsVoice = d.string(forKey: "ttsVoice") ?? "en_gb_Maeve"
     }
 

@@ -169,6 +169,7 @@ struct GeneralTab: View {
                      ? "Sending, deleting, purchase-like clicks, state-changing shell commands and edits outside your home folder wait for ⌥↩. Everything else runs instantly."
                      : "Everything runs instantly. Still blocked: typing passwords, reading the keychain or ~/.ssh, sudo, and disabling system security.")
                 Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
+                Toggle("Web search and web fetch (Anthropic-hosted)", isOn: $settings.webSearch)
             }
         }
         SettingsSection(title: "Voice") {

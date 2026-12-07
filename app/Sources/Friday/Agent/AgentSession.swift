@@ -253,7 +253,7 @@ final class AgentSession: ObservableObject, Identifiable {
             if Task.isCancelled { return }
             setPhase(.thinking)
             liveText = ""
-            var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots)
+            var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots) + Tools.webTools(model: model)
             if goal != nil { defs.insert(contentsOf: Self.goalTools, at: 0) }
             let body: [String: Any] = [
                 "model": model,
@@ -277,6 +277,10 @@ final class AgentSession: ObservableObject, Identifiable {
                     case .thinkingDelta(let t):
                         exec.thinking += t
                         withAnimation(.easeOut(duration: 0.15)) { self.note = String(exec.thinking.suffix(220)) }
+                    case .serverTool(let name):
+                        exec.thinking = ""
+                        if self.phase == .thinking { self.setPhase(.acting) }
+                        self.addStep(icon: name == "web_fetch" ? "doc.richtext" : "magnifyingglass", title: name == "web_fetch" ? "Reading a web page" : "Searching the web", state: .ok)
                     case .toolStarted:
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }

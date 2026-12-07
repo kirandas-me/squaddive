@@ -13,6 +13,7 @@ final class AnthropicClient: @unchecked Sendable {
         case textDelta(String)
         case thinkingDelta(String)
         case toolStarted(id: String, name: String)
+        case serverTool(name: String)
         /// A content block finished streaming. For tool_use blocks, `input` is parsed; `invalidJSON` flags a bad input.
         case blockDone(block: [String: Any], invalidJSON: Bool)
     }
@@ -105,6 +106,9 @@ final class AnthropicClient: @unchecked Sendable {
                         var block = ev["content_block"] as? [String: Any] ?? [:]
                         if block["type"] as? String == "tool_use" || block["type"] as? String == "server_tool_use" {
                             partialJSON[i] = ""
+                            if block["type"] as? String == "server_tool_use" {
+                                await onEvent(.serverTool(name: block["name"] as? String ?? "web"))
+                            }
                             if block["type"] as? String == "tool_use" {
                                 await onEvent(.toolStarted(id: block["id"] as? String ?? "", name: block["name"] as? String ?? ""))
                                 emittedAny = true

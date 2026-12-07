@@ -12,6 +12,17 @@ A native macOS agent that operates your Mac for you: faster than you can, withou
   - Hand work to several agents at once.
 - **Voice:** hold Right ⌥ and talk. Transcription runs on-device (Parakeet), and replies can be spoken.
 - **Works like Claude Code:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself.
+- **Chats and canvas (⌃⌥F):**
+  - Every agent's sessions with full history: continue any of them, search all chats, attach files.
+  - A canvas for PDFs, images, video, web pages, documents and artifacts.
+- **Memory:**
+  - Dated logs per agent.
+  - A shared knowledge graph.
+  - Nightly "dreaming" that consolidates what the agents learned.
+  - Optional private memory per agent.
+- **Undo:** one click or ⌃⌥Z reverses an agent run's file changes.
+- **Browser and web:** control tabs and pages in your own browser, plus web search and web fetch.
+- **Sub-agents:** any agent can spin up temporary helpers that work in parallel.
 - **Mission Control (⌃⌥T):** a task board to assign work to agents, schedule it, or set it to recur. Agents plan onto it too.
 - **Goals and automation:**
   - `/goal`: work autonomously until the goal is verified as done.
@@ -19,7 +30,9 @@ A native macOS agent that operates your Mac for you: faster than you can, withou
   - Saved workflows that rerun with `/name`.
 - **Extensible:** MCP servers (stdio and HTTP, importable from Claude), skills (`SKILL.md`, including `~/.claude/skills`), and Claude Code-style plugins.
 
-See [`docs/06_NATIVE_AGENT_ARCHITECTURE.md`](docs/06_NATIVE_AGENT_ARCHITECTURE.md) for the architecture, measured results and roadmap.
+See [`docs/06_NATIVE_AGENT_ARCHITECTURE.md`](docs/06_NATIVE_AGENT_ARCHITECTURE.md) for the architecture, measured results and roadmap, and [`docs/07_FEATURE_PARITY.md`](docs/07_FEATURE_PARITY.md) for the status against Claude and OpenClaw.
+
+**API key:** put `ANTHROPIC_API_KEY=…` in a `.env` file in the project root (git-ignored) or in `~/.friday/.env`. The Keychain is a fallback.
 
 ## Build
 

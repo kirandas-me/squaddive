@@ -32,6 +32,15 @@ enum Tools {
         }
     }
 
+    /// Anthropic-hosted web search/fetch. The dynamic-filtering versions need Opus/Sonnet/Fable; Haiku gets the basic ones.
+    @MainActor
+    static func webTools(model: String) -> [[String: Any]] {
+        guard Settings.shared.webSearch else { return [] }
+        let basic = model.contains("haiku")
+        return [["type": basic ? "web_search_20250305" : "web_search_20260209", "name": "web_search", "max_uses": 8],
+                ["type": basic ? "web_fetch_20250910" : "web_fetch_20260209", "name": "web_fetch", "max_uses": 8]]
+    }
+
     @MainActor
     static func definitions(for ctx: ToolContext, screenshots: Bool) -> [[String: Any]] {
         var defs: [[String: Any]] = [
