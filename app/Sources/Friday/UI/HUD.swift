@@ -116,8 +116,8 @@ struct VoicePill: View {
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(width: 440)
         .glass(shape, tint: Palette.violet)
-        .overlay(BorderBeam(shape: shape, colors: [Palette.violet, .white, Palette.cyan], intensity: voice.state == .listening ? 0.6 + voice.level * 0.4 : 0.5, speed: 0.9))
-        .shadow(color: Palette.violet.opacity(0.3 + voice.level * 0.4), radius: 18 + voice.level * 14, y: 4)
+        .overlay(BorderBeam(shape: shape, intensity: voice.state == .listening ? 0.5 + voice.level * 0.5 : 0.4, speed: 0.9))
+        .panelShadow()
     }
 }
 
@@ -155,7 +155,7 @@ struct SessionPill: View {
             }
             if let g = session.goal, session.isBusy, let last = g.progress.last {
                 HStack(spacing: 6) {
-                    Image(systemName: "target").font(.system(size: 10, weight: .bold)).foregroundStyle(agentTint)
+                    Image(systemName: "target").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5))
                     Text(last).font(.system(size: 11, design: .rounded)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                 }
             }
@@ -164,10 +164,9 @@ struct SessionPill: View {
         .frame(width: isExpanded ? 540 : 460, alignment: .leading)
         .glass(shape, tint: tint)
         .overlay(BorderBeam(shape: shape,
-                            colors: session.phase == .awaitingApproval ? [Palette.amber, .white, Palette.red] : [agentTint, .white, Palette.violet],
+                            colors: session.phase == .awaitingApproval ? [Palette.amber, .white, Palette.amber] : [Palette.accent, .white, Palette.accent],
                             intensity: session.isBusy ? 1 : 0, speed: session.phase == .awaitingApproval ? 0.9 : 0.6))
-        .shadow(color: tint.opacity(0.35), radius: 22, y: 6)
-        .shadow(color: .black.opacity(0.3), radius: 12, y: 8)
+        .panelShadow()
         .onHover { h in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { session.hudHovering = h } }
         .onTapGesture { if isResult { onOpen() } }
         .contextMenu {
@@ -183,18 +182,21 @@ struct SessionPill: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            FridayOrb(phase: session.phase, size: 24, tint: agentTint)
+            FridayOrb(phase: session.phase, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(session.agent.name).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(agentTint)
-                    if session.goal != nil { Tag(text: "GOAL", color: agentTint) }
+                    AgentMark(agent: session.agent)
+                    if session.goal != nil { Tag(text: "GOAL", color: .white.opacity(0.6)) }
                     if !session.origin.isEmpty { Tag(text: session.origin.uppercased(), color: .white.opacity(0.6)) }
                     else if session.isSubtask { Tag(text: "DELEGATED", color: .white.opacity(0.6)) }
                 }
                 Group {
                     if isResult {
-                        Text(session.phase == .done ? "Done" : "Stopped")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(tint)
+                        Label(session.phase == .done ? "Done" : "Stopped", systemImage: session.phase == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .symbolRenderingMode(.palette)
+                            .labelStyle(TintedIconLabel(color: session.phase == .done ? Palette.mint : Palette.red))
                     } else {
                         ShimmerText(text: currentLine, font: .system(size: 13, weight: .medium, design: .rounded), active: session.isBusy)
                     }
@@ -292,5 +294,13 @@ struct Tag: View {
             .background(Capsule().fill(color.opacity(0.14)))
             .overlay(Capsule().strokeBorder(color.opacity(0.35), lineWidth: 0.6))
             .lineLimit(1)
+    }
+}
+
+/// Label whose icon takes a status color while the title stays neutral.
+struct TintedIconLabel: LabelStyle {
+    var color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) { configuration.icon.foregroundStyle(color); configuration.title }
     }
 }

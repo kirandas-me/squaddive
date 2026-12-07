@@ -78,7 +78,7 @@ struct SettingsView: View {
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                         .foregroundStyle(model.tab == t ? .white : .white.opacity(0.6))
                         .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(model.tab == t ? Palette.cyan.opacity(0.22) : .clear))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(model.tab == t ? Color.white.opacity(0.1) : .clear))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -114,7 +114,7 @@ struct SettingsSection<C: View>: View {
     @ViewBuilder var content: () -> C
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(Palette.cyan.opacity(0.85)).kerning(1.2)
+            Text(title.uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(.secondary).kerning(1.2)
             content()
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -352,7 +352,7 @@ struct ExtensionsTab: View {
                 if ext.skills.isEmpty { Hint("No skills found. Agents can save workflows here with save_workflow, or add folders with a SKILL.md.") }
                 ForEach(ext.skills.prefix(60)) { s in
                     HStack(alignment: .top) {
-                        Text("/\(s.name)").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.cyan)
+                        Text("/\(s.name)").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(.primary)
                         Text(s.description).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                         Spacer()
                         Tag(text: s.source.uppercased(), color: .white.opacity(0.5))

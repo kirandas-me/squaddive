@@ -317,15 +317,18 @@ struct DockLabelView: View {
     var body: some View {
         let tint = model.agent?.tint ?? Palette.cyan
         VStack(alignment: .leading, spacing: 2) {
-            Text(model.agent?.name ?? "").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            HStack(spacing: 5) {
+                Circle().fill(tint).frame(width: 6, height: 6)
+                Text(model.agent?.name ?? "").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            }
             Text(model.agent?.role ?? "").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.65))
                 .lineLimit(4).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            Text("Click to talk · drag onto anything").font(.system(size: 9.5, weight: .medium, design: .rounded)).foregroundStyle(tint.opacity(0.9))
+            Text("Click to talk · drag onto anything").font(.system(size: 9.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.45))
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.72)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.6), lineWidth: 0.8))
-        .shadow(color: tint.opacity(0.35), radius: 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.78)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.7))
+        .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
         .padding(6)
         .fixedSize()
         .opacity(model.visible ? 1 : 0)
@@ -443,7 +446,7 @@ struct DockOrb: View {
         let phase = session?.phase ?? .idle
         let busy = session?.isBusy ?? false
         ZStack {
-            FridayOrb(phase: busy ? phase : .idle, size: 40, tint: agent.tint)
+            FridayOrb(phase: busy ? phase : .idle, size: 40, tint: agent.tint, colored: true)
             Image(systemName: agent.icon)
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.white)
@@ -490,7 +493,7 @@ struct GhostOrb: View {
         ZStack {
             Circle().fill(RadialGradient(colors: [agent.tint.opacity(0.55), .clear], center: .center, startRadius: 0, endRadius: 52))
                 .frame(width: 110, height: 110).blur(radius: 6)
-            FridayOrb(phase: .acting, size: 56, tint: agent.tint)
+            FridayOrb(phase: .acting, size: 56, tint: agent.tint, colored: true)
             Text(agent.name)
                 .font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
@@ -511,9 +514,8 @@ struct TargetHighlight: View {
         let tint = model.agent?.tint ?? Palette.cyan
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         ZStack(alignment: .topLeading) {
-            shape.fill(tint.opacity(0.10))
-            BorderBeam(shape: shape, colors: [tint, .white, tint], intensity: 1, speed: 0.9, lineWidth: 2.2)
-            shape.strokeBorder(tint.opacity(0.55), lineWidth: 1.2)
+            shape.fill(tint.opacity(0.06))
+            shape.strokeBorder(tint.opacity(0.85), lineWidth: 2)
             if let t = model.target, let a = model.agent {
                 HStack(spacing: 6) {
                     Image(systemName: t.symbol).font(.system(size: 11, weight: .bold))
@@ -521,8 +523,8 @@ struct TargetHighlight: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Capsule().fill(tint.opacity(0.85)))
-                .shadow(color: tint.opacity(0.6), radius: 8)
+                .background(Capsule().fill(Color.black.opacity(0.75)))
+                .overlay(Capsule().strokeBorder(tint.opacity(0.8), lineWidth: 1))
                 .padding(10)
             }
         }

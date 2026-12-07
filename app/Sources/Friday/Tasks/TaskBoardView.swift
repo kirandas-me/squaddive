@@ -59,12 +59,12 @@ struct TaskBoardView: View {
     @State private var search = ""
 
     static let columns: [(TaskItem.Status, String, String, Color)] = [
-        (.inbox, "Inbox", "tray.fill", .white.opacity(0.7)),
-        (.todo, "To Do", "circle.dashed", Palette.cyan),
-        (.scheduled, "Scheduled", "clock.fill", Palette.violet),
-        (.running, "Running", "bolt.fill", Palette.mint),
+        (.inbox, "Inbox", "tray", .white.opacity(0.55)),
+        (.todo, "To Do", "circle", .white.opacity(0.55)),
+        (.scheduled, "Scheduled", "clock", .white.opacity(0.55)),
+        (.running, "Running", "bolt.fill", Palette.accent),
         (.needsYou, "Needs You", "hand.raised.fill", Palette.amber),
-        (.done, "Done", "checkmark.circle.fill", Palette.mint.opacity(0.8)),
+        (.done, "Done", "checkmark", .white.opacity(0.55)),
     ]
 
     var body: some View {
@@ -102,7 +102,7 @@ struct TaskBoardView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            FridayOrb(phase: board.live.isEmpty ? .idle : .acting, size: 30)
+            Image(systemName: "rectangle.3.group").font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.8))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Mission Control").font(.system(size: 20, weight: .semibold, design: .rounded))
                 Text("\(board.openCount) open · \(board.live.count) running · \(board.column(.scheduled).count) scheduled")
@@ -128,8 +128,7 @@ struct TaskBoardView: View {
                 Label("New task", systemImage: "plus")
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(Capsule().fill(Palette.cyan.opacity(0.28)))
-                    .overlay(Capsule().strokeBorder(Palette.cyan.opacity(0.6), lineWidth: 0.8))
+                    .background(Capsule().fill(Palette.accent.opacity(0.22)))
             }
             .buttonStyle(.plain)
             .keyboardShortcut("n", modifiers: .command)
@@ -145,7 +144,7 @@ struct AgentDropAvatar: View {
     @State private var targeted = false
 
     var body: some View {
-        FridayOrb(phase: busy ? .acting : .idle, size: 26, tint: agent.tint)
+        FridayOrb(phase: busy ? .acting : .idle, size: 24, tint: agent.tint, colored: true)
             .padding(3)
             .background(Circle().fill(agent.tint.opacity(selected || targeted ? 0.3 : 0)))
             .overlay(Circle().strokeBorder(agent.tint.opacity(selected || targeted ? 0.9 : 0), lineWidth: 1.2))
@@ -195,8 +194,8 @@ struct TaskColumn: View {
         .padding(12)
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(shape.fill(.white.opacity(targeted ? 0.09 : 0.035)))
-        .overlay(shape.strokeBorder(accent.opacity(targeted ? 0.7 : 0.12), lineWidth: targeted ? 1.4 : 0.8))
+        .background(shape.fill(.white.opacity(targeted ? 0.07 : 0.03)))
+        .overlay(shape.strokeBorder(targeted ? Palette.accent.opacity(0.7) : .white.opacity(0.07), lineWidth: targeted ? 1.4 : 0.7))
         .animation(.easeOut(duration: 0.15), value: targeted)
         .dropDestination(for: String.self) { ids, _ in
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { ids.forEach { TaskBoard.shared.move($0, to: status) } }
@@ -232,8 +231,9 @@ struct TaskCard: View {
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 8) {
-                if let agent { FridayOrb(phase: session.map { $0.phase } ?? .idle, size: 20, tint: agent.tint) }
-                else { Circle().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [2, 2])).foregroundStyle(.white.opacity(0.4)).frame(width: 20, height: 20) }
+                if session?.isBusy == true { FridayOrb(phase: session!.phase, size: 18) }
+                else if let agent { Circle().fill(agent.tint).frame(width: 7, height: 7).padding(.top, 5).padding(.horizontal, 3) }
+                else { Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1).frame(width: 8, height: 8).padding(.top, 5).padding(.horizontal, 3) }
                 Text(task.title).font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(.white)
                     .lineLimit(expanded ? 6 : 2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -255,21 +255,21 @@ struct TaskCard: View {
                     }
                 } else {
                     ShimmerText(text: s.steps.last(where: { $0.state == .running })?.title ?? (s.note.isEmpty ? "Working…" : s.note),
-                                font: .system(size: 10.5, weight: .medium, design: .monospaced), base: tint.opacity(0.8))
+                                font: .system(size: 10.5, weight: .medium, design: .monospaced), base: .white.opacity(0.6))
                 }
             } else if let r = task.lastResult, task.status == .done || task.status == .failed || (expanded && task.recurrence != nil) {
                 Text(r).font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(task.status == .failed ? Palette.red.opacity(0.9) : Palette.mint.opacity(0.9))
+                    .foregroundStyle(task.status == .failed ? Palette.red.opacity(0.9) : .white.opacity(0.7))
                     .lineLimit(expanded ? 12 : 3).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             HStack(alignment: .bottom, spacing: 6) {
                 FlowLayout(spacing: 4) {
                 if let sched = task.scheduleLabel {
-                    Badge(symbol: task.recurrence != nil ? "repeat" : "clock", text: task.status == .scheduled ? (task.nextRun.map(TaskItem.short) ?? sched) : sched, tint: Palette.violet)
+                    Badge(symbol: task.recurrence != nil ? "repeat" : "clock", text: task.status == .scheduled ? (task.nextRun.map(TaskItem.short) ?? sched) : sched, tint: .white.opacity(0.6))
                     if task.recurrence != nil, task.status == .scheduled { Badge(symbol: nil, text: task.recurrence!.label, tint: .white.opacity(0.5)) }
                 }
-                if let n = agent?.name { Badge(symbol: nil, text: n, tint: tint) }
+                if let n = agent?.name { Badge(symbol: nil, text: n, tint: .white.opacity(0.6)) }
                 }
                 Spacer(minLength: 0)
                 if hover { actions }
@@ -289,11 +289,10 @@ struct TaskCard: View {
             }
         }
         .padding(10)
-        .background(shape.fill(.black.opacity(0.28)))
-        .background(shape.fill(tint.opacity(hover ? 0.10 : 0.05)))
-        .overlay(shape.strokeBorder(borderColor(session).opacity(hover ? 0.6 : 0.3), lineWidth: 0.8))
-        .overlay(BorderBeam(shape: shape, colors: session?.phase == .awaitingApproval ? [Palette.amber, .white, Palette.red] : [tint, .white, Palette.violet],
-                            intensity: session?.isBusy == true ? 0.9 : 0, speed: 0.7, lineWidth: 1.2))
+        .background(shape.fill(Color.white.opacity(hover ? 0.07 : 0.045)))
+        .overlay(shape.strokeBorder(borderColor(session).opacity(hover ? 0.35 : 0.18), lineWidth: 0.7))
+        .overlay(BorderBeam(shape: shape, colors: session?.phase == .awaitingApproval ? [Palette.amber, .white, Palette.amber] : [Palette.accent, .white, Palette.accent],
+                            intensity: session?.isBusy == true ? 0.7 : 0, speed: 0.5, lineWidth: 1))
         .scaleEffect(hover ? 1.015 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hover)
         .onHover { hover = $0 }
@@ -304,7 +303,7 @@ struct TaskCard: View {
     private func borderColor(_ s: AgentSession?) -> Color {
         if s?.phase == .awaitingApproval { return Palette.amber }
         if task.status == .failed { return Palette.red }
-        return task.agent?.tint ?? .white
+        return .white
     }
 
     private var actions: some View {
@@ -436,8 +435,8 @@ struct TaskComposer: View {
                         Button { agentID = a.id } label: {
                             Text(a.name).font(.system(size: 11, weight: .semibold, design: .rounded))
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(Capsule().fill(a.tint.opacity(agentID == a.id ? 0.45 : 0.10)))
-                                .overlay(Capsule().strokeBorder(a.tint.opacity(agentID == a.id ? 0.9 : 0.25), lineWidth: 0.8))
+                                .background(Capsule().fill(.white.opacity(agentID == a.id ? 0.18 : 0.05)))
+                                .overlay(Capsule().strokeBorder(agentID == a.id ? a.tint : .white.opacity(0.12), lineWidth: agentID == a.id ? 1.2 : 0.7))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -486,8 +485,7 @@ struct TaskComposer: View {
         }
         .padding(14)
         .background(shape.fill(.white.opacity(0.06)))
-        .overlay(shape.strokeBorder(Palette.cyan.opacity(0.3), lineWidth: 0.8))
-        .overlay(BorderBeam(shape: shape, intensity: 0.4, speed: 0.3))
+        .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.7))
         .onAppear { focused = true }
     }
 

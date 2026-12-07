@@ -164,16 +164,14 @@ struct CommandBarView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 14) {
                     Button { VoiceEngine.shared.toggle(); controller.hide() } label: {
-                        FridayOrb(phase: session.isBusy ? session.phase : .idle, size: 34, tint: tint)
+                        FridayOrb(phase: session.isBusy ? session.phase : .idle, size: 34)
                     }
                     .buttonStyle(.plain)
                     .help("Click to talk (or hold Right ⌥)")
                     if let a = routed, !a.isChief || controller.target != nil {
-                        Text(a.name)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                        AgentMark(agent: a, size: 12)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(a.tint.opacity(0.55)))
+                            .background(Capsule().fill(.white.opacity(0.08)))
                             .transition(.scale.combined(with: .opacity))
                     }
                     ZStack(alignment: .leading) {
@@ -209,7 +207,7 @@ struct CommandBarView: View {
                         ForEach(controller.slashMatches, id: \.0) { m in
                             Button { controller.text = "/\(m.0) " } label: {
                                 HStack(spacing: 10) {
-                                    Text("/\(m.0)").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(tint)
+                                    Text("/\(m.0)").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.accent)
                                     Text(m.1).font(.system(size: 12, design: .rounded)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
                                     Spacer()
                                 }
@@ -228,9 +226,8 @@ struct CommandBarView: View {
             }
             .frame(width: 720)
             .glass(shape, tint: tint)
-            .overlay(BorderBeam(shape: shape, colors: [tint, .white, Palette.violet], intensity: focused ? 0.55 : 0.25, speed: 0.22))
-            .shadow(color: tint.opacity(0.22), radius: 30, y: 10)
-            .shadow(color: .black.opacity(0.35), radius: 18, y: 12)
+            .overlay(BorderBeam(shape: shape, intensity: session.isBusy ? 0.6 : 0, speed: 0.3))
+            .panelShadow()
             .scaleEffect(controller.visible ? 1 : 0.965)
             .opacity(controller.visible ? 1 : 0)
             .blur(radius: controller.visible ? 0 : 6)

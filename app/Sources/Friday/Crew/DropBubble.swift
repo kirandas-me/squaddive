@@ -64,10 +64,10 @@ struct DropBubbleView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let a = controller.agent, let t = controller.target {
                 HStack(spacing: 10) {
-                    FridayOrb(phase: .acting, size: 26, tint: tint)
+                    FridayOrb(phase: .idle, size: 26, tint: tint, colored: true)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
-                            Text(a.name).foregroundStyle(tint)
+                            Text(a.name).foregroundStyle(.white)
                             Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
                             Image(systemName: t.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.8))
                             Text(t.shortLabel).foregroundStyle(.white).lineLimit(1)
@@ -92,7 +92,7 @@ struct DropBubbleView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.25)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(focused ? 0.6 : 0.2), lineWidth: 0.8))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
                 FlowChips(items: t.suggestions(for: a), tint: tint) { controller.submit($0) }
                 Text("or hold Right ⌥ and say it")
                     .font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.35))
@@ -101,8 +101,7 @@ struct DropBubbleView: View {
         .padding(16)
         .frame(width: 460)
         .glass(shape, tint: tint)
-        .overlay(BorderBeam(shape: shape, colors: [tint, .white, Palette.violet], intensity: 0.8, speed: 0.5))
-        .shadow(color: tint.opacity(0.35), radius: 26, y: 8)
+        .panelShadow()
         .scaleEffect(controller.visible ? 1 : 0.85, anchor: .topLeading)
         .opacity(controller.visible ? 1 : 0)
         .padding(20)
@@ -126,8 +125,8 @@ struct FlowChips: View {
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(tint.opacity(0.16)))
-                        .overlay(Capsule().strokeBorder(tint.opacity(0.4), lineWidth: 0.7))
+                        .background(Capsule().fill(.white.opacity(0.07)))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
             }
