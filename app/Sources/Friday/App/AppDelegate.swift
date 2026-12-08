@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Extensions.shared.reload()
         Crew.shared.load()
         ConversationStore.shared.reloadIndex()
+        GoogleAccount.shared.restoreIfNeeded()
         MCPHub.shared.sync()
         UndoJournal.shared.start()
         MemoryStore.shared.start()

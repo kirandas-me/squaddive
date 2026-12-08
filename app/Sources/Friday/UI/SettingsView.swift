@@ -174,6 +174,7 @@ struct GeneralTab: View {
                 Hint("Each agent can override the model in the Crew tab. Goal mode uses at least Medium effort.")
             }
         }
+        SettingsSection(title: "Google account") { GoogleAccountSettings() }
         SettingsSection(title: "Personality") { PersonalitySettings() }
         SettingsSection(title: "Autonomy") {
             VStack(alignment: .leading, spacing: 8) {

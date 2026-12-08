@@ -112,9 +112,9 @@ struct DashboardPage: View {
         guard let chief = Crew.shared.agents.first(where: \.isChief) else { return }
         flash("\(chief.name) is finding connectors — see Chats")
         Crew.shared.session(for: chief).run("""
-        Set up my accounts so the dashboard and briefings use real data. Calendar, reminders and contacts are native — check the \
-        `calendar` and `contacts` tools work (if macOS needs permission, give me the button). For email, chat and other services \
-        I use (check memory: Gmail/Google, Microsoft 365, Slack, Notion, Linear…), search the extensions catalog for the official or \
+        Set up my accounts so the dashboard and briefings use real data. Email, calendar, tasks and contacts come from my Google \
+        account — connect it with connect_account (`google`) and verify Gmail and Calendar with a real call. For chat and other services \
+        I use (check memory), search the extensions catalog for the official or \
         best-maintained connectors and put them in front of me with offer_options (install / sign_in buttons). Once I've signed in, \
         verify each one works with a real call.
         """, origin: "Dashboard")

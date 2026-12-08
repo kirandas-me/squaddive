@@ -1,4 +1,5 @@
 import AppKit
+import Contacts
 import SwiftUI
 
 /// Action cards: real buttons an agent (or Friday itself) puts under a reply — "Sign in to Linear", "Allow Calendar
@@ -27,8 +28,6 @@ enum Offers {
     // MARK: Privacy panes
 
     static let panes: [String: (title: String, url: String)] = [
-        "calendars": ("Calendars", "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"),
-        "reminders": ("Reminders", "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"),
         "contacts": ("Contacts", "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts"),
         "automation": ("Automation", "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"),
         "accessibility": ("Accessibility", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
@@ -46,6 +45,18 @@ enum Offers {
     static func perform(_ a: Offer.Action, offer: Offer, session: AgentSession?) async -> String {
         switch a.kind {
         case "sign_in":
+            if GoogleAccount.isGoogleName(a.value) {
+                guard GoogleAccount.shared.configured else {
+                    ChatWindowController.shared.go(.settings)
+                    return "Add your Google sign-in client in Settings › Google account, then press Sign in with Google."
+                }
+                do {
+                    try await GoogleAccount.shared.signIn()
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    followUp(session, "I connected my Google account. Carry on with what you were doing.")
+                    return "Connected Google."
+                } catch { return "Sign-in failed: \(error.localizedDescription)" }
+            }
             guard let cfg = Extensions.shared.servers.first(where: { $0.name == a.value }), let url = cfg.url else {
                 return "There's no remote connector named \(a.value)."
             }
@@ -98,6 +109,10 @@ enum Offers {
         let t = text.lowercased()
         if tool.hasPrefix("mcp__") || t.contains("needs sign-in") {
             let server = tool.hasPrefix("mcp__") ? String(tool.dropFirst(5).components(separatedBy: "__").first ?? "") : ""
+            if t.contains("needs sign-in") || t.contains("unauthorized"), GoogleAccount.isGoogleName(server) {
+                return Offer(title: "Connect your Google account", body: "One sign-in connects Gmail, Calendar, Tasks and Contacts.",
+                             icon: "person.badge.key", actions: [.init(label: "Sign in with Google", kind: "sign_in", value: "google")])
+            }
             if t.contains("needs sign-in") || t.contains("unauthorized"), !server.isEmpty {
                 return Offer(title: "Sign in to \(server)", body: "This connector needs you to sign in once. Friday opens the provider's page; you approve; it connects.",
                              icon: "person.badge.key", actions: [.init(label: "Sign in to \(server)", kind: "sign_in", value: server)])
@@ -108,9 +123,7 @@ enum Offers {
             return Offer(title: "Let Friday control \(app)", body: "macOS blocked Friday from scripting \(app). Allow it under Automation, then Friday retries.",
                          icon: "lock.open", actions: [.init(label: "Open Automation settings", kind: "settings", value: "automation")])
         }
-        for (key, words) in [("calendars", ["calendar access", "calendars access", "ekerrordomain", "access to calendar"]),
-                             ("reminders", ["reminders access", "access to reminders"]),
-                             ("contacts", ["contacts access", "cncontactstore", "access to contacts"]),
+        for (key, words) in [("contacts", ["contacts access", "cncontactstore", "access to contacts"]),
                              ("screen", ["screen recording", "screencapturekit", "screen capture permission"]),
                              ("accessibility", ["accessibility permission", "accessibility access", "axiselementtrusted"]),
                              ("full_disk", ["operation not permitted"])] where words.contains(where: t.contains) && (t.contains("denied") || t.contains("not") || t.contains("permission")) {
@@ -129,9 +142,7 @@ enum PermissionWatcher {
 
     static func granted(_ key: String) -> Bool? {
         switch key {
-        case "calendars": return NativePIM.calendarAuthorized
-        case "reminders": return NativePIM.remindersAuthorized
-        case "contacts": return NativePIM.contactsAuthorized
+        case "contacts": return CNContactStore.authorizationStatus(for: .contacts) == .authorized
         case "accessibility": return AXIsProcessTrusted()
         case "screen": return CGPreflightScreenCaptureAccess()
         default: return nil
@@ -162,7 +173,7 @@ extension Tools {
                  Put real buttons under your reply so the user can act in one click — use this instead of telling them something "isn't connected" or asking a yes/no question in prose. Each option has a `do`:
                  - `sign_in` (value = connector name): sign in to a remote MCP connector that needs OAuth.
                  - `install` (value = what to connect, e.g. "Google Calendar"): install + connect a connector from the catalog.
-                 - `settings` (value = calendars|reminders|contacts|automation|accessibility|screen|microphone|camera|full_disk|photos|location|notifications): open that Privacy pane; Friday resumes when it's granted.
+                 - `settings` (value = contacts|automation|accessibility|screen|microphone|camera|full_disk|photos|location|notifications): open that Privacy pane; Friday resumes when it's granted.
                  - `add_widget` (widget = the dashboard `add` spec: title, kind, icon, size, data, source{type,prompt|script|url|server/tool,every}): add a dashboard widget.
                  - `prompt` (value = what the user would say): e.g. "Yes, check it every morning".
                  - `url` (value = link) · `open_view` (value = dashboard|tasks|memory|people|…).
@@ -176,8 +187,8 @@ extension Tools {
                       "value": ["type": "string"], "widget": ["type": "object"]], "required": ["label", "do"]]]],
                  required: ["title", "options"]),
             tool("connect_account",
-                 "Sign the user in to a remote MCP connector that answered \"needs sign-in\" (OAuth). Opens their browser on the provider's consent page and waits up to 5 minutes for them to approve, then reconnects it so its tools are available. Use when they ask to connect, or right after installing a connector that needs OAuth.",
-                 ["server": ["type": "string", "description": "connector name as listed in Extensions"]], required: ["server"]),
+                 "Sign the user in to a remote MCP connector that answered \"needs sign-in\" (OAuth). Opens their browser on the provider's consent page and waits up to 5 minutes for them to approve, then reconnects it so its tools are available. `google` connects the user's Google account (Gmail, Google Calendar, Google Tasks, Google Contacts) in one sign-in. Use when they ask to connect, when a connector needs sign-in, or when the task needs an account that isn't connected yet.",
+                 ["server": ["type": "string", "description": "connector name as listed in Extensions, or `google`"]], required: ["server"]),
         ]
     }
 
@@ -202,6 +213,26 @@ extension Tools {
 
     @MainActor static func runConnect(_ input: [String: Any], ctx: ToolContext) async -> Outcome {
         let name = input["server"] as? String ?? ""
+        if GoogleAccount.isGoogleName(name) {
+            let g = GoogleAccount.shared
+            guard g.configured else {
+                ctx.session?.addOffer(Offer(title: "Connect your Google account", body: "Google needs you to create your own sign-in client once; Settings walks you through it (about two minutes).",
+                                            icon: "person.badge.key", actions: [.init(label: "Open Google account settings", kind: "open_view", value: "settings")]))
+                return Outcome(content: GoogleAccount.SetupNeeded().localizedDescription + " A button to open Settings is already shown under your reply.", isError: true, summary: "Google not set up")
+            }
+            do {
+                try await g.signIn()
+                for _ in 0..<20 {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    if GoogleAccount.services.allSatisfy({ MCPHub.shared.clients[$0.name]?.status == "ready" }) { break }
+                }
+                let ready = GoogleAccount.services.map { s in "\(s.name) (\(MCPHub.shared.clients[s.name].map { $0.status == "ready" ? "\($0.tools.count) tools" : $0.status } ?? "starting"))" }
+                return Outcome(content: "Signed in to Google\(g.email.map { " as \($0)" } ?? ""). Connected: \(ready.joined(separator: ", ")). Their tools are available from your next step.\(g.lastError.map { " Note: \($0)" } ?? "")",
+                               summary: "Connected Google")
+            } catch {
+                return Outcome(content: "Google sign-in didn't complete: \(error.localizedDescription)", isError: true, summary: "Sign-in failed")
+            }
+        }
         guard let cfg = Extensions.shared.servers.first(where: { $0.name.lowercased() == name.lowercased() }) else {
             let known = Extensions.shared.servers.filter(\.isRemote).map(\.name).joined(separator: ", ")
             return Outcome(content: "No connector named \(name). Remote connectors: \(known.isEmpty ? "none — install one from the catalog first" : known).", isError: true, summary: "Unknown connector")

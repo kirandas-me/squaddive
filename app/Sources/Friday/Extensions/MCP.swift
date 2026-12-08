@@ -18,6 +18,7 @@ final class MCPClient: @unchecked Sendable {
     private let lock = NSLock()
     private var lineBuffer = Data()
     private var sessionID: String?
+    private var retriedAuth = false
     private let http = URLSession(configuration: .ephemeral)
 
     init(config: Extensions.ServerConfig) { self.config = config }
@@ -161,8 +162,41 @@ final class MCPClient: @unchecked Sendable {
         tools = all.filter { !$0.name.isEmpty }
     }
 
-    func call(_ tool: String, arguments: [String: Any]) async throws -> (blocks: [[String: Any]], isError: Bool) {
-        let r = try await rpc("tools/call", ["name": tool, "arguments": arguments], timeout: 180)
+    /// A confirmation the server asks for mid-call (form elicitation): the question and the choices (value, label).
+    /// The handler returns the chosen value, or nil to decline.
+    typealias InputHandler = (_ message: String, _ choices: [(value: String, label: String)]) async -> String?
+
+    func call(_ tool: String, arguments: [String: Any], onInput: InputHandler? = nil) async throws -> (blocks: [[String: Any]], isError: Bool) {
+        var params: [String: Any] = ["name": tool, "arguments": arguments,
+                                     "_meta": ["io.modelcontextprotocol/clientCapabilities": ["elicitation": ["form": [:] as [String: Any]]]]]
+        var r = try await rpc("tools/call", params, timeout: 180)
+        // Multi-round-trip input: the server pauses the call until the user answers, then the call is re-sent
+        // unchanged with the server's opaque state and the answers.
+        var rounds = 0
+        while (r["resultType"] as? String) == "input_required", rounds < 4 {
+            rounds += 1
+            let requests = r["inputRequests"] as? [String: Any] ?? [:]
+            var responses: [String: Any] = [:]
+            for (key, raw) in requests {
+                let req = raw as? [String: Any] ?? [:]
+                let p = req["params"] as? [String: Any] ?? req
+                let schema = (p["requestedSchema"] as? [String: Any])?["properties"] as? [String: Any] ?? [:]
+                let field = (schema[key] as? [String: Any]) ?? (schema.values.first as? [String: Any]) ?? [:]
+                let fieldName = schema[key] != nil ? key : (schema.keys.first ?? key)
+                let values = field["enum"] as? [String] ?? []
+                let labels = field["enumNames"] as? [String] ?? values
+                let choices = values.enumerated().map { (value: $0.element, label: labels.indices.contains($0.offset) ? labels[$0.offset] : $0.element) }
+                let message = [field["title"] as? String, p["message"] as? String].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+                guard let onInput, let choice = await onInput(message, choices) else {
+                    responses[key] = ["action": "decline"]
+                    continue
+                }
+                responses[key] = ["action": "accept", "content": [fieldName: choice]]
+            }
+            params["requestState"] = r["requestState"]
+            params["inputResponses"] = responses
+            r = try await rpc("tools/call", params, timeout: 180)
+        }
         var blocks: [[String: Any]] = []
         for c in r["content"] as? [[String: Any]] ?? [] {
             switch c["type"] as? String {
@@ -181,7 +215,29 @@ final class MCPClient: @unchecked Sendable {
             blocks.append(["type": "text", "text": String(decoding: d, as: UTF8.self)])
         }
         if blocks.isEmpty { blocks = [["type": "text", "text": "(no content)"]] }
-        return (blocks, r["isError"] as? Bool ?? false)
+        let isError = r["isError"] as? Bool ?? false
+        // Some servers (Google's) answer an unauthenticated call with an error result instead of HTTP 401.
+        if isError, config.isRemote {
+            let t = blocks.compactMap { $0["text"] as? String }.joined(separator: " ").lowercased()
+            if t.contains("missing required authentication credential") || t.contains("invalid authentication credentials")
+                || t.contains("request had invalid authentication") || t.contains("unauthenticated") {
+                if let token = await MCPAuth.validToken(for: config.name), token.refresh != nil, !retriedAuth {
+                    // A stale token that still looked valid: refresh once and retry.
+                    if (try? await MCPAuth.refresh(config.name, token)) != nil {
+                        retriedAuth = true; defer { retriedAuth = false }
+                        return try await call(tool, arguments: arguments, onInput: onInput)
+                    }
+                }
+                needsAuth = true
+                let fix = GoogleAccount.handles(config.url ?? "") ? "connect_account with server \"google\" (or Settings › Google account)" : "the Sign in button or the connect_account tool"
+                return ([["type": "text", "text": "needs sign-in — \(config.name) is not connected to the user's account. Connect it with \(fix), then retry."]], true)
+            }
+            if t.contains("insufficient authentication scopes") || t.contains("access_token_scope_insufficient") {
+                return (blocks + [["type": "text", "text": "The signed-in account didn't grant the access this needs. Ask the user to sign in again and allow every requested permission."]], true)
+            }
+        }
+        needsAuth = false
+        return (blocks, isError)
     }
 
     // MARK: Streamable HTTP
@@ -226,7 +282,7 @@ final class MCPClient: @unchecked Sendable {
             }
             needsAuth = true
             throw MCPError(hasAuthHeader ? "unauthorized (\(code)) — the auth header in Extensions was rejected"
-                                         : "needs sign-in (\(code)) — connect it with the Sign in button or the connect_account tool")
+                                         : "needs sign-in (\(code)) — connect it with " + (GoogleAccount.handles(s) ? "connect_account with server \"google\" (or Settings › Google account)" : "the Sign in button or the connect_account tool"))
         }
         if let code = h?.statusCode, code >= 400 { throw MCPError("HTTP \(code): \(String(decoding: data.prefix(200), as: UTF8.self))") }
         if (h?.value(forHTTPHeaderField: "Content-Type") ?? "").contains("text/event-stream") {

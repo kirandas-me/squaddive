@@ -402,8 +402,8 @@ extension Probes {
         check(ae?.title.contains("Calendar") == true, "…names the blocked app (\(ae?.title ?? "nil"))")
         let si = Offers.fromError(tool: "mcp__linear__list_issues", text: "needs sign-in (401) — connect it")
         check(si?.actions.first?.kind == "sign_in" && si?.actions.first?.value == "linear", "MCP 401 → Sign in to linear button")
-        let cal = Offers.fromError(tool: "calendar", text: NativePIM.Denied(what: "Calendars").localizedDescription)
-        check(cal?.actions.first?.value == "calendars", "Calendar denied → Calendars privacy button")
+        let g = Offers.fromError(tool: "mcp__gmail__search_threads", text: "needs sign-in — gmail is not connected to the user's account.")
+        check(g?.actions.first?.kind == "sign_in" && g?.actions.first?.value == "google", "Gmail not signed in → Sign in with Google button")
         check(Offers.fromError(tool: "bash", text: "file not found") == nil, "ordinary errors don't produce cards")
 
         // offer_options.
@@ -439,8 +439,9 @@ extension Probes {
         r = Tools.showUI(["view": "warp drive"], ctx: ctx)
         check(r.isError, "show_ui rejects unknown views")
 
-        // Native calendar date parsing.
-        check(NativePIM.date("2026-12-24T09:30") != nil && NativePIM.date("tomorrow") != nil && NativePIM.date("+3d") != nil, "calendar date parsing (ISO, tomorrow, +3d)")
+        // Google Calendar time formats.
+        check(GoogleAccount.parseTime("2026-12-24T09:30:00+05:30") != nil && GoogleAccount.parseTime("2026-12-24T09:30:00") != nil
+              && GoogleAccount.localTime(Date()).count == 19, "Google Calendar time parsing and local format")
 
         // MCP OAuth discovery helpers.
         check(MCPAuth.param("resource_metadata", in: #"Bearer error="invalid_token", resource_metadata="https://x.dev/.well-known/oauth-protected-resource", scope="read write""#) == "https://x.dev/.well-known/oauth-protected-resource", "WWW-Authenticate resource_metadata parsed")
@@ -613,7 +614,7 @@ extension Probes {
         // The user's real sources (read-only, into a throwaway index). Only counts are printed.
         let real = PersonalIndex(path: tmp.appendingPathComponent("real.sqlite"))
         let t0 = Date()
-        let r = await real.indexAll(sources: ["mail", "messages", "browser", "calendar"])
+        let r = await real.indexAll(sources: ["messages", "browser"])
         for (k, v) in r.sorted(by: { $0.key < $1.key }) { print("   \(k): \(v)") }
         print("   counts: \(real.counts()) in \(Int(Date().timeIntervalSince(t0))) s")
         if ProcessInfo.processInfo.environment["FRIDAY_INDEX_FILES"] == "1" {

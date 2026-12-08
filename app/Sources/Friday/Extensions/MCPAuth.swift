@@ -16,6 +16,8 @@ enum MCPAuth {
         var clientSecret: String?
         var tokenEndpoint: String
         var resource: String
+        /// Providers that reject the RFC 8707 `resource` parameter (Google) get none on refresh.
+        var omitResource: Bool? = nil
         var expired: Bool { expires.map { $0 < Date().addingTimeInterval(60) } ?? false }
     }
 
@@ -66,10 +68,12 @@ enum MCPAuth {
 
     static func refresh(_ server: String, _ t: Token) async throws -> Token {
         guard let r = t.refresh, let url = URL(string: t.tokenEndpoint) else { throw AuthError("no refresh token") }
-        var form = ["grant_type": "refresh_token", "refresh_token": r, "client_id": t.clientID, "resource": t.resource]
+        var form = ["grant_type": "refresh_token", "refresh_token": r, "client_id": t.clientID]
+        if t.omitResource != true { form["resource"] = t.resource }
         if let s = t.clientSecret { form["client_secret"] = s }
         let json = try await post(url, form: form)
-        let new = try parseToken(json, clientID: t.clientID, clientSecret: t.clientSecret, tokenEndpoint: t.tokenEndpoint, resource: t.resource, previousRefresh: r)
+        var new = try parseToken(json, clientID: t.clientID, clientSecret: t.clientSecret, tokenEndpoint: t.tokenEndpoint, resource: t.resource, previousRefresh: r)
+        new.omitResource = t.omitResource
         store(new, for: server)
         return new
     }
@@ -82,6 +86,7 @@ enum MCPAuth {
     /// Runs the whole sign-in: opens the browser and waits (up to 5 minutes) for the user to finish.
     @MainActor
     static func signIn(server: String, url mcpURL: String) async throws {
+        if GoogleAccount.handles(mcpURL) { try await GoogleAccount.shared.signIn(); return }
         guard let resource = URL(string: mcpURL) else { throw AuthError("bad server URL") }
         Gateway.shared.startServerIfNeeded()
         let redirect = "http://127.0.0.1:\(Gateway.shared.port)/oauth/callback"
@@ -143,13 +148,7 @@ enum MCPAuth {
         comps.queryItems = items
         guard let authURL = comps.url else { throw AuthError("bad authorization URL") }
 
-        let params: [String: String] = try await withCheckedThrowingContinuation { c in
-            waiting[state] = c
-            NSWorkspace.shared.open(authURL)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 300) {
-                if let c = waiting.removeValue(forKey: state) { c.resume(throwing: AuthError("sign-in timed out — try again")) }
-            }
-        }
+        let params = try await authorizeInBrowser(authURL, state: state)
         if let e = params["error"] { throw AuthError("sign-in was not completed: \(params["error_description"] ?? e)") }
         guard let code = params["code"] else { throw AuthError("no authorization code returned") }
 
@@ -161,6 +160,21 @@ enum MCPAuth {
         let t = try parseToken(json, clientID: clientID, clientSecret: clientSecret, tokenEndpoint: tokenURL.absoluteString, resource: resource.absoluteString, previousRefresh: nil)
         store(t, for: server)
         MCPHub.shared.reconnect(server)
+    }
+
+    /// How a consent page is opened (the user's browser). Self-tests replace it to drive the loopback redirect themselves.
+    @MainActor static var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+
+    /// Opens the provider's consent page and waits (up to 5 minutes) for its redirect to reach `/oauth/callback`.
+    @MainActor
+    static func authorizeInBrowser(_ authURL: URL, state: String) async throws -> [String: String] {
+        try await withCheckedThrowingContinuation { c in
+            waiting[state] = c
+            openURL(authURL)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 300) {
+                if let c = waiting.removeValue(forKey: state) { c.resume(throwing: AuthError("sign-in timed out — try again")) }
+            }
+        }
     }
 
     /// The loopback redirect lands here (Gateway route `/oauth/callback`).
@@ -230,7 +244,7 @@ enum MCPAuth {
         return o
     }
 
-    private static func post(_ url: URL, form: [String: String]) async throws -> [String: Any] {
+    static func post(_ url: URL, form: [String: String]) async throws -> [String: Any] {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -245,14 +259,14 @@ enum MCPAuth {
         return o
     }
 
-    private static func parseToken(_ o: [String: Any], clientID: String, clientSecret: String?, tokenEndpoint: String, resource: String, previousRefresh: String?) throws -> Token {
+    static func parseToken(_ o: [String: Any], clientID: String, clientSecret: String?, tokenEndpoint: String, resource: String, previousRefresh: String?) throws -> Token {
         guard let access = o["access_token"] as? String else { throw AuthError("no access token in response") }
         let exp = (o["expires_in"] as? Double) ?? (o["expires_in"] as? NSNumber)?.doubleValue ?? Double(o["expires_in"] as? String ?? "")
         return Token(access: access, refresh: o["refresh_token"] as? String ?? previousRefresh, expires: exp.map { Date().addingTimeInterval($0) },
                      clientID: clientID, clientSecret: clientSecret, tokenEndpoint: tokenEndpoint, resource: resource)
     }
 
-    private static func randomURLSafe(_ n: Int) -> String {
+    static func randomURLSafe(_ n: Int) -> String {
         var b = [UInt8](repeating: 0, count: n)
         _ = SecRandomCopyBytes(kSecRandomDefault, n, &b)
         return Data(b).base64URL

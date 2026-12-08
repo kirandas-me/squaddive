@@ -1,13 +1,12 @@
 import AppKit
 import Contacts
-import EventKit
 import Foundation
 import NaturalLanguage
 import PDFKit
 import SQLite3
 import SwiftUI
 
-/// A private, on-device index of your digital life — files, Mail, Messages, browser history, calendar and meeting
+/// A private, on-device index of your digital life — files, Messages, browser history and meeting
 /// notes — so any agent can answer "that PDF about the lease", "what did Sam text me about Saturday", "the article on
 /// battery chemistry I read last month". SQLite FTS5 for exact words plus Apple's on-device sentence embeddings for
 /// meaning, fused by rank. Nothing leaves the Mac; sources the app can't read (no Full Disk Access) are skipped and
@@ -18,7 +17,10 @@ final class PersonalIndex: @unchecked Sendable {
     struct Doc { var key: String; var source: String; var title: String; var body: String; var ref: String; var date: Date; var who: String = "" }
     struct Hit { let source: String; let title: String; let snippet: String; let ref: String; let date: Date; let who: String; let score: Double }
 
-    static let sources = ["files", "mail", "messages", "browser", "calendar", "meetings"]
+    static let sources = ["files", "messages", "browser", "meetings"]
+    /// Sources earlier versions indexed from the Mac's Mail and Calendar apps. Email and calendar now come only from
+    /// the user's connected accounts (Gmail / Google Calendar), so anything left from those is purged.
+    static let retiredSources = ["mail", "calendar"]
 
     private let q = DispatchQueue(label: "friday.personal-index")
     private var db: OpaquePointer?
@@ -89,6 +91,18 @@ final class PersonalIndex: @unchecked Sendable {
                 }
             }
             exec("COMMIT")
+        }
+    }
+
+    /// Drops everything indexed from retired sources (local Mail and Calendar).
+    func purgeRetired() {
+        q.sync {
+            for src in Self.retiredSources {
+                exec("DELETE FROM docs WHERE source = '\(src)'")
+                exec("DELETE FROM vecs WHERE source = '\(src)' OR key LIKE '\(src):%'")
+                exec("DELETE FROM seen WHERE key LIKE '\(src):%'")
+                exec("DELETE FROM marks WHERE source = '\(src)'")
+            }
         }
     }
 
@@ -297,15 +311,14 @@ final class PersonalIndex: @unchecked Sendable {
     @discardableResult
     func indexAll(sources: [String] = PersonalIndex.sources, roots: [URL]? = nil, progress: ((String) -> Void)? = nil) async -> [String: String] {
         var out: [String: String] = [:]
+        purgeRetired()
         for s in sources {
             progress?(s)
             let status: String
             switch s {
             case "files": status = indexFiles(roots: roots ?? Self.defaultRoots)
-            case "mail": status = indexMail()
             case "messages": status = indexMessages()
             case "browser": status = indexBrowsers()
-            case "calendar": status = await indexCalendar()
             case "meetings": status = indexFiles(roots: [Brand.dataDir.appendingPathComponent("meetings")], source: "meetings")
             default: continue
             }
@@ -397,41 +410,6 @@ final class PersonalIndex: @unchecked Sendable {
             return s
         }
         return (try? NSAttributedString(url: u, options: [:], documentAttributes: nil))?.string ?? ""
-    }
-
-    // Apple Mail's own index (subjects, senders, the summary line). Needs Full Disk Access.
-    func indexMail() -> String {
-        let fm = FileManager.default
-        let mailRoot = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mail")
-        guard let versions = try? fm.contentsOfDirectory(atPath: mailRoot.path) else { return Self.needsFDA }
-        guard let v = versions.filter({ $0.hasPrefix("V") }).sorted(by: { (Int($0.dropFirst()) ?? 0) > (Int($1.dropFirst()) ?? 0) }).first else { return "Mail isn't set up" }
-        let path = mailRoot.appendingPathComponent("\(v)/MailData/Envelope Index").path
-        let after = mark("mail").value
-        var last = after
-        var docs: [Doc] = []
-        let ok = Self.read(path) { db in
-            let withSummary = Self.hasTable(db, "summaries")
-            let sql = """
-            SELECT m.ROWID, COALESCE(s.subject, ''), COALESCE(a.address, ''), COALESCE(a.comment, ''), m.date_received, \
-            \(withSummary ? "COALESCE(sm.summary, '')" : "''"), COALESCE(mb.url, '')
-            FROM messages m LEFT JOIN subjects s ON m.subject = s.ROWID LEFT JOIN addresses a ON m.sender = a.ROWID
-            \(withSummary ? "LEFT JOIN summaries sm ON m.summary = sm.ROWID" : "") LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
-            WHERE m.ROWID > ? AND m.deleted = 0 ORDER BY m.ROWID LIMIT 60000
-            """
-            Self.rows(db, sql, [after]) { st in
-                let id = sqlite3_column_int64(st, 0)
-                let subject = Self.text(st, 1), addr = Self.text(st, 2), name = Self.text(st, 3), box = Self.text(st, 6)
-                let mailbox = (box.removingPercentEncoding ?? box).components(separatedBy: "/").last ?? ""
-                docs.append(Doc(key: "mail:\(id)", source: "mail", title: subject.isEmpty ? "(no subject)" : subject,
-                                body: "\(Self.text(st, 5))\nMailbox: \(mailbox)", ref: "Mail message \(id) — open: Mail › search “\(subject.prefix(60))”",
-                                date: Date(timeIntervalSince1970: sqlite3_column_double(st, 4)), who: name.isEmpty ? addr : "\(name) <\(addr)>"))
-                last = max(last, Double(id))
-            }
-        }
-        guard ok else { return Self.needsFDA }
-        for chunk in stride(from: 0, to: docs.count, by: 500) { upsert(Array(docs[chunk..<min(chunk + 500, docs.count)])) }
-        setMark("mail", value: last, status: "")
-        return "\(docs.count) new emails indexed"
     }
 
     // Messages (iMessage/SMS), one document per conversation per day. Needs Full Disk Access.
@@ -543,31 +521,6 @@ final class PersonalIndex: @unchecked Sendable {
         return notes.isEmpty ? "No browser history found" : "\(total) pages (\(notes.joined(separator: ", ")))"
     }
 
-    func indexCalendar() async -> String {
-        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return "Calendar access not granted (Settings › Privacy & Security › Calendars)" }
-        let store = EKEventStore()
-        let from = Date().addingTimeInterval(-365 * 86_400), to = Date().addingTimeInterval(180 * 86_400)
-        var docs: [Doc] = []
-        var cursor = from
-        while cursor < to {   // EventKit caps a predicate at four years; go a quarter at a time
-            let end = min(cursor.addingTimeInterval(90 * 86_400), to)
-            for e in store.events(matching: store.predicateForEvents(withStart: cursor, end: end, calendars: nil)) {
-                let people = (e.attendees ?? []).compactMap(\.name).joined(separator: ", ")
-                let when = DateFormatter.localizedString(from: e.startDate, dateStyle: .medium, timeStyle: e.isAllDay ? .none : .short)
-                docs.append(Doc(key: "calendar:\(e.calendarItemIdentifier):\(e.startDate.timeIntervalSince1970)", source: "calendar", title: e.title ?? "(untitled event)",
-                                body: [when, e.location ?? "", e.notes ?? "", people, e.url?.absoluteString ?? "", "Calendar: \(e.calendar.title)"].filter { !$0.isEmpty }.joined(separator: "\n"),
-                                ref: "Calendar event on \(when)", date: e.startDate, who: e.organizer?.name ?? ""))
-            }
-            cursor = end
-        }
-        let old = seenStamps(prefix: "calendar:")
-        let now = Set(docs.map(\.key))
-        remove(keys: old.keys.filter { !now.contains($0) })
-        upsert(docs)
-        markSeen(Dictionary(docs.map { ($0.key, 1.0) }, uniquingKeysWith: { a, _ in a }))
-        return "\(docs.count) events (past year, next 6 months)"
-    }
-
     // MARK: SQLite helpers for the sources (read-only)
 
     static let needsFDA = "Needs Full Disk Access: System Settings › Privacy & Security › Full Disk Access › add \(Brand.appName)"
@@ -663,7 +616,7 @@ final class PersonalIndexer: ObservableObject {
 
     static let toolDefinition: [String: Any] = [
         "name": "search_personal",
-        "description": "Search the user's private on-device index of their own data — files (names and contents, incl. PDF/Word), Mail, Messages, browser history, calendar and meeting notes — by exact words and by meaning. Use it whenever the answer may be in something the user has, wrote, received, read or scheduled. Returns ranked hits with source, date, a snippet and a path/URL/ref to open for the full item. action status shows what's indexed and which sources need permission.",
+        "description": "Search the user's private on-device index of their own data on this Mac — files (names and contents, incl. PDF/Word), Messages, browser history and meeting notes — by exact words and by meaning. Use it whenever the answer may be in something the user has, wrote, received or read. Email, calendar, tasks and contacts are not in it: they come from the user's connected accounts. Returns ranked hits with source, date, a snippet and a path/URL/ref to open for the full item. action status shows what's indexed and which sources need permission.",
         "input_schema": ["type": "object", "properties": [
             "query": ["type": "string"],
             "sources": ["type": "array", "items": ["type": "string", "enum": PersonalIndex.sources]],
@@ -701,7 +654,7 @@ struct PersonalIndexSettings: View {
     @AppStorage("personalIndex") private var on = true
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Index my files, Mail, Messages, browser history and calendar on this Mac so agents can find anything (never uploaded)", isOn: $on)
+            Toggle("Index my files, Messages, browser history and meeting notes on this Mac so agents can find anything (never uploaded)", isOn: $on)
             ForEach(PersonalIndex.sources, id: \.self) { s in
                 HStack(alignment: .firstTextBaseline) {
                     Text(s.capitalized).font(.system(size: 12, weight: .medium)).frame(width: 80, alignment: .leading)

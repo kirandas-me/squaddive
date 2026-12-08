@@ -121,7 +121,6 @@ enum Tools {
         if !ctx.agent.id.hasPrefix("guest-") {
             defs += dashboardDefinitions
             defs += [remindersDefinition, peopleDefinition, selfImproveDefinition]
-            defs += pimDefinitions
         }
         defs += offerDefinitions
         defs += automationDefinitions()
@@ -329,10 +328,6 @@ enum Tools {
             if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
             return await MeetingCopilot.shared.runTool(input)
 
-        case "calendar", "contacts":
-            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
-            return name == "calendar" ? await NativePIM.calendarTool(input) : await NativePIM.contactsTool(input)
-
         case "undo_last_action":
             let r = UndoJournal.shared.undoLast(excluding: ctx.undoGroup)
             return Outcome(content: r, isError: r == "Nothing to undo.", summary: "Undo · \(r.prefix(60))")
@@ -416,8 +411,23 @@ enum Tools {
                     return Outcome(content: "MCP tool \(name) is not available (server not connected).", isError: true, summary: "MCP unavailable")
                 }
                 let args = input.filter { !$0.key.hasPrefix("_") }
+                let alreadyApproved = input["_approved"] as? Bool == true
+                // The service itself may pause the call for a confirmation (e.g. sending mail to someone new).
+                // If the user just approved this exact call in Friday, that approval answers it; otherwise they're asked.
+                let onInput: MCPClient.InputHandler = { [weak session = ctx.session] message, choices in
+                    let allow = choices.first { $0.value == "ALLOW_ONCE" }?.value
+                        ?? choices.first { !$0.value.uppercased().contains("DENY") && !$0.value.uppercased().contains("ALWAYS") }?.value
+                    let deny = choices.first { $0.value.uppercased().contains("DENY") }?.value
+                    guard let allow else { return nil }
+                    if alreadyApproved { return allow }
+                    guard let session else { return deny }
+                    let ok = await session.askApproval(Approval(title: "\(client.config.name) asks you to confirm",
+                                                                detail: "\(client.config.name) › \(t.name)", preview: message))
+                    session.audit("approval", title: (ok ? "Approved: " : "Declined: ") + "\(client.config.name) confirmation", tool: name, input: message, ok: ok)
+                    return ok ? allow : deny
+                }
                 do {
-                    let r = try await client.call(t.name, arguments: args)
+                    let r = try await client.call(t.name, arguments: args, onInput: onInput)
                     return Outcome(content: r.blocks, isError: r.isError, summary: "\(client.config.name) › \(t.name)")
                 } catch {
                     return Outcome(content: "MCP error: \(error.localizedDescription)", isError: true, summary: "\(client.config.name) › \(t.name) failed")

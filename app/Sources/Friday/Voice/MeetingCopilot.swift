@@ -201,11 +201,11 @@ final class MeetingCopilot: ObservableObject {
         status = "Notes saved"
         Tools.notify(title: "Meeting notes ready", body: file.lastPathComponent, speak: false)
         CanvasModel.shared.open(file.path, reveal: BackgroundMode.mayInterrupt(nil))
-        // One click to turn the action items into reminders.
+        // One click to turn the action items into tasks.
         if notes.contains("- [ ]") {
             crew.session(for: chief).addOffer(Offer(title: "Action items from the \(source) call", actions: [
-                Offer.Action(label: "Add them as reminders", kind: "prompt",
-                             value: "Read the action items in \(file.path) and add the ones assigned to me as Reminders (calendar tool, add_reminder) with due dates where given. Then list what you added."),
+                Offer.Action(label: "Add them to my tasks", kind: "prompt",
+                             value: "Read the action items in \(file.path) and add the ones assigned to me to my task list in my connected account, with due dates where given. Then list what you added."),
             ]))
         }
     }

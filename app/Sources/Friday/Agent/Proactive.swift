@@ -81,7 +81,7 @@ final class Heartbeat: ObservableObject {
         regular check to look after the user before they have to ask. Work quietly and briefly.
 
         Look at what's coming up and decide if anything is worth doing *now*:
-        - Meetings/events in the next ~3 hours (calendar via a connected MCP or AppleScript): is there prep? Make or refresh it \
+        - Meetings/events in the next ~3 hours (from the user's connected calendar): is there prep? Make or refresh it \
         (people, past notes, what to decide) and nudge the user with `notify` 10–30 minutes before if it matters.
         - Upcoming travel: flights, check-in windows, hotels not yet booked, leave-by times.
         - The dashboard: widgets with errors or stale data — fix their source or refresh them. If the user keeps asking about \

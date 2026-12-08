@@ -814,7 +814,7 @@ final class AgentSession: ObservableObject, Identifiable {
             return result
         }
 
-        let input = Tools.annotate(name, use["input"] as? [String: Any] ?? [:])
+        var input = Tools.annotate(name, use["input"] as? [String: Any] ?? [:])
         let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
         switch Policy.check(tool: name, input: input, trust: trust) {
         case .deny(let why):
@@ -832,6 +832,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 if toolset != nil { exec.computerBatchFailed = true }
                 return fail("The user declined this action. Do not retry it; continue another way or stop and explain.")
             }
+            input["_approved"] = true
             setPhase(.acting)
         case .allow: break
         }
