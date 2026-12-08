@@ -115,7 +115,8 @@ struct ChannelsPage: View {
                 TextField("Twilio number (+15551234567)", text: $g.twilioNumber).textFieldStyle(.roundedBorder).frame(width: 220)
                 TextField("WhatsApp sender (optional)", text: $g.whatsappNumber).textFieldStyle(.roundedBorder).frame(width: 220)
             }
-            Hint("Point the number's Messaging webhook to \(g.publicURL.isEmpty ? "<public URL>" : g.publicURL)/twilio/message and Voice webhook to …/twilio/voice (POST). Calls: Friday listens, works, and speaks the answer.")
+            Hint("Point the number's Messaging webhook to \(g.publicURL.isEmpty ? "<public URL>" : g.publicURL)/twilio/message and Voice webhook to …/twilio/voice (POST).")
+            PhoneLineSettings()
         default: EmptyView()
         }
     }
@@ -243,5 +244,36 @@ struct SecretRow: View {
         draft = ""
         let on = Gateway.shared.enabled
         Gateway.shared.enabled = []; Gateway.shared.enabled = on     // reconnect with the new credential
+    }
+}
+
+/// Live calls: voice settings and what the phone line needs.
+struct PhoneLineSettings: View {
+    @ObservedObject var line = PhoneLine.shared
+    @ObservedObject var g = Gateway.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Live calls", systemImage: "waveform").font(.system(size: 11.5, weight: .semibold))
+            HStack {
+                Picker("Voice", selection: $line.ttsProvider) {
+                    Text("Twilio default").tag("")
+                    Text("ElevenLabs").tag("ElevenLabs")
+                    Text("Google").tag("Google")
+                    Text("Amazon").tag("Amazon")
+                }.frame(width: 210)
+                TextField("Voice ID (optional)", text: $line.voice).textFieldStyle(.roundedBorder).frame(width: 200)
+                TextField("Language (en-US)", text: $line.language).textFieldStyle(.roundedBorder).frame(width: 130)
+            }
+            Hint("Call your Twilio number and talk to \(Brand.appName) live: replies start while it's still thinking, you can talk over it, steer what it's doing, and say yes or no when it asks before acting. Hang up mid-task and the result comes as a text. It can also ring you and talk it through. Needs an https public URL and, once in Twilio's Console, Voice › Settings › Privacy & Security › accept the AI/ML features addendum. Unknown callers can type the owner code on the keypad to pair.")
+            if !line.calls.isEmpty {
+                Label("\(line.calls.count) call\(line.calls.count == 1 ? "" : "s") live now", systemImage: "phone.connection.fill")
+                    .font(.system(size: 11)).foregroundStyle(.green)
+            }
+            if let e = line.lastError {
+                Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
+            }
+        }
+        .padding(.top, 4)
     }
 }

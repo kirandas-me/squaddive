@@ -99,6 +99,12 @@ final class AgentSession: ObservableObject, Identifiable {
     private var speech = VoiceConversation.SentenceChunker()
     private var speaksAloud: Bool { viaVoice && Settings.shared.speakReplies && !isSubtask && origin.isEmpty }
     var onPhaseChange: ((Phase) -> Void)?
+    /// An outside voice (a live phone call) that speaks the reply as it streams: every text delta, and a break
+    /// whenever the model stops writing to act, so a half sentence before a tool call is spoken right away.
+    var speechSink: ((String) -> Void)?
+    var speechBreak: (() -> Void)?
+    /// Called before each new model request of a run (after tools, or after a steer arrived).
+    var speechStep: (() -> Void)?
     let tools: ToolContext
 
     private var messages: [[String: Any]] = []
@@ -223,8 +229,8 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     /// Runs a command and returns the final reply (used for delegation and loops).
-    func runAndWait(_ command: String, origin: String = "", keepThread: Bool = false) async -> String {
-        run(command, origin: origin, keepThread: keepThread)
+    func runAndWait(_ command: String, context: String? = nil, origin: String = "", keepThread: Bool = false) async -> String {
+        run(command, context: context, origin: origin, keepThread: keepThread)
         return await withCheckedContinuation { c in
             if isBusy { completions.append(c) } else { c.resume(returning: finalText) }
         }
@@ -488,6 +494,7 @@ final class AgentSession: ObservableObject, Identifiable {
             }
             setPhase(.thinking)
             flushText()
+            speechStep?()
             var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots) + Tools.webTools(model: model)
             if goal != nil { defs.insert(contentsOf: Self.goalTools, at: 0) }
             let body: [String: Any] = [
@@ -510,6 +517,7 @@ final class AgentSession: ObservableObject, Identifiable {
                     case .textDelta(let t):
                         if exec.thought != nil { self.closeThought(exec); exec.thinking = "" }
                         self.liveText += t
+                        self.speechSink?(t)
                         if self.speaksAloud {
                             let sentences = self.speech.feed(t)
                             if !sentences.isEmpty, self.speech.emitted == sentences.count { VoiceConversation.shared.replyStarted(agent: self.agent) }
@@ -520,6 +528,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         self.thinkingChunk(exec)
                         withAnimation(.easeOut(duration: 0.15)) { self.note = String(exec.thinking.suffix(220)) }
                     case .serverTool(let name):
+                        self.speechBreak?()
                         self.closeThought(exec)
                         self.flushText()
                         exec.thinking = ""
@@ -528,6 +537,7 @@ final class AgentSession: ObservableObject, Identifiable {
                     case .compacting:
                         self.addStep(icon: "rectangle.compress.vertical", title: "Compacting older context", state: .ok)
                     case .toolStarted:
+                        self.speechBreak?()
                         self.closeThought(exec)
                         self.flushText()
                         exec.thinking = ""
