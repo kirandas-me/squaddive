@@ -298,7 +298,7 @@ final class MemoryStore: ObservableObject {
     @discardableResult
     func extractPending() async -> String {
         guard !pendingTurns.isEmpty else { return "Nothing to extract." }
-        guard let key = Settings.shared.apiKey else { return "No API key." }
+        guard Settings.shared.hasAnyKey else { return "No API key." }
         let batch = pendingTurns.prefix(12); pendingTurns.removeFirst(batch.count)
         extracting = true
         defer { extracting = false }
@@ -342,12 +342,12 @@ final class MemoryStore: ObservableObject {
             let endRel: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["from", "relation", "to"], "properties": ["from": str, "relation": str, "to": str]]
             let schema: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["entities", "relations", "ended"],
                                          "properties": ["entities": ["type": "array", "items": ent], "relations": ["type": "array", "items": rel], "ended": ["type": "array", "items": endRel]]]
-            let model = UserDefaults.standard.string(forKey: "extractModel") ?? "claude-haiku-5-5"
+            let model = Settings.shared.resolve(UserDefaults.standard.string(forKey: "extractModel") ?? "cheap")
             let body: [String: Any] = ["model": model, "max_tokens": 4000,
                                        "output_config": ["format": ["type": "json_schema", "schema": schema]],
                                        "messages": [["role": "user", "content": prompt]]]
             do {
-                let resp = try await AnthropicClient().send(body, apiKey: key)
+                let resp = try await AnthropicClient().send(body)
                 Spend.shared.record(resp, model: model, agentID: "memory", kind: "extract")
                 let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
                 guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { continue }
@@ -426,7 +426,7 @@ final class MemoryStore: ObservableObject {
     /// Consolidates recent shared logs into the knowledge graph and the core memory. Returns a summary.
     func dream() async -> String {
         guard !dreaming else { return "Already dreaming." }
-        guard let key = Settings.shared.apiKey else { return "No API key." }
+        guard Settings.shared.hasAnyKey else { return "No API key." }
         dreaming = true
         defer { dreaming = false }
         // Material: up to the last 3 days of non-private logs.
@@ -482,7 +482,7 @@ final class MemoryStore: ObservableObject {
             "messages": [["role": "user", "content": prompt]],
         ]
         do {
-            let resp = try await AnthropicClient().stream(body, apiKey: key) { _ in }
+            let resp = try await AnthropicClient().stream(body) { _ in }
             Spend.shared.record(resp, model: Settings.shared.model, agentID: "dreaming", kind: "dream")
             let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
             guard let data = text.data(using: .utf8), let out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {

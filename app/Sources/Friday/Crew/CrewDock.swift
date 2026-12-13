@@ -20,18 +20,25 @@ final class DockController: ObservableObject {
     var onBoard: (() -> Void)?
     var onChat: ((AgentProfile) -> Void)?
     var onFilesDropped: ((AgentProfile, [URL]) -> Void)?
+    /// A basket of agents (shift-drag orbs into it) dropped on a target, or opened as a chat.
+    var onGroupDrop: (([AgentProfile], DropTarget, NSPoint) -> Void)?
+    var onGroupChat: (([AgentProfile]) -> Void)?
+    @Published var basket: [AgentProfile] = []
+    var basketPanel: HUDPanel?
+    var basketMoveOrigin: (mouse: NSPoint, panel: NSPoint)?
+    let ghostModel = GhostModel()
 
-    private var panel: HUDPanel!
+    var panel: HUDPanel!
     private var anchor: CGPoint            // floating: top-left in Cocoa coords; edges: center along the edge (fraction 0…1 in x)
     private var hideWork: DispatchWorkItem?
     private var moveOrigin: NSPoint?
     private var panelOrigin: NSPoint?
 
     // Drag-to-target machinery
-    private var ghost: HUDPanel?
-    private var highlight: HUDPanel?
-    private var lastProbe = Date.distantPast
-    private let highlightModel = HighlightModel()
+    var ghost: HUDPanel?
+    var highlight: HUDPanel?
+    var lastProbe = Date.distantPast
+    let highlightModel = HighlightModel()
 
     init() {
         let d = UserDefaults.standard
@@ -244,17 +251,20 @@ final class DockController: ObservableObject {
         let m = NSEvent.mouseLocation
         if draggingAgent?.id != agent.id {
             draggingAgent = agent
-            ghost = PanelFactory.make(HUDPanel.self, root: GhostOrb(agent: agent), size: NSSize(width: 120, height: 120))
+            ghost = PanelFactory.make(HUDPanel.self, root: GhostOrb(agent: agent, model: ghostModel), size: NSSize(width: 120, height: 120))
             ghost?.ignoresMouseEvents = true
             ghost?.level = .popUpMenu
             ghost?.orderFrontRegardless()
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
         ghost?.setFrameOrigin(NSPoint(x: m.x - 60, y: m.y - 60))
+        // Holding ⇧ (or hovering the basket) puts the agent in the group basket instead of on a target.
+        let grouping = NSEvent.modifierFlags.contains(.shift) || overBasket(m)
+        if ghostModel.grouping != grouping { withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { ghostModel.grouping = grouping } }
         guard Date().timeIntervalSince(lastProbe) > 0.06 else { return }
         lastProbe = Date()
         let overDock = panel.frame.insetBy(dx: -8, dy: -8).contains(m)
-        let t = overDock ? nil : TargetDetector.target(at: m.cgPoint)
+        let t = overDock || grouping ? nil : TargetDetector.target(at: m.cgPoint)
         if t != hoveredTarget {
             hoveredTarget = t
             showHighlight(t, agent: agent)
@@ -264,6 +274,14 @@ final class DockController: ObservableObject {
 
     func orbDragEnded(_ agent: AgentProfile) {
         let m = NSEvent.mouseLocation
+        if NSEvent.modifierFlags.contains(.shift) || overBasket(m) {
+            showHighlight(nil, agent: agent)
+            hoveredTarget = nil; draggingAgent = nil; ghostModel.grouping = false
+            let g = ghost; ghost = nil
+            addToBasket(agent, at: m, ghost: g)
+            return
+        }
+        ghostModel.grouping = false
         let overDock = panel.frame.insetBy(dx: -8, dy: -8).contains(m)
         let target = overDock ? nil : (TargetDetector.target(at: m.cgPoint) ?? hoveredTarget)
         showHighlight(nil, agent: agent)
@@ -289,7 +307,7 @@ final class DockController: ObservableObject {
         }
     }
 
-    private func showHighlight(_ t: DropTarget?, agent: AgentProfile) {
+    func showHighlight(_ t: DropTarget?, agent: AgentProfile, label: String? = nil) {
         guard let t else {
             withAnimation(.easeOut(duration: 0.15)) { highlightModel.visible = false }
             let h = highlight
@@ -304,6 +322,7 @@ final class DockController: ObservableObject {
         let r = t.frame.cocoaRect.insetBy(dx: -6, dy: -6)
         highlight?.setFrame(r, display: true)
         highlightModel.agent = agent
+        highlightModel.label = label
         highlightModel.target = t
         highlight?.orderFrontRegardless()
         ghost?.orderFrontRegardless()
@@ -327,7 +346,7 @@ struct DockLabelView: View {
             }
             Text(model.agent?.role ?? "").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.65))
                 .lineLimit(4).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            Text("Click to talk · drag onto anything").font(.system(size: 9.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.45))
+            Text("Click to talk · drag onto anything · ⇧-drag to group").font(.system(size: 9.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.45))
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.78)))
@@ -343,6 +362,7 @@ struct DockLabelView: View {
 
 final class HighlightModel: ObservableObject {
     @Published var agent: AgentProfile?
+    @Published var label: String?
     @Published var target: DropTarget?
     @Published var visible = false
 }
@@ -506,22 +526,28 @@ struct DockOrb: View {
                 Button("Remove \(agent.name)") { Crew.shared.remove(agent.id) }
             }
         }
-        .help("\(agent.name) — \(agent.role)\nClick to talk · drag onto a folder, file, tab or window")
+        .help("\(agent.name) — \(agent.role)\nClick to talk · drag onto a folder, file, tab or window · ⇧-drag to add to a group")
     }
 }
 
+final class GhostModel: ObservableObject { @Published var grouping = false }
+
 struct GhostOrb: View {
     let agent: AgentProfile
+    @ObservedObject var model: GhostModel
     @State private var appear = false
     var body: some View {
         ZStack {
             Circle().fill(RadialGradient(colors: [agent.tint.opacity(0.55), .clear], center: .center, startRadius: 0, endRadius: 52))
                 .frame(width: 110, height: 110).blur(radius: 6)
             AgentAvatar(agent: agent, phase: .acting, size: 56)
-            Text(agent.name)
+            Label(model.grouping ? "Add \(agent.name) to group" : agent.name, systemImage: model.grouping ? "plus.circle.fill" : "")
+                .labelStyle(GhostLabelStyle(icon: model.grouping))
                 .font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Capsule().fill(agent.tint.opacity(0.7)))
+                .background(Capsule().fill(model.grouping ? Color.black.opacity(0.8) : agent.tint.opacity(0.7)))
+                .overlay(Capsule().strokeBorder(agent.tint.opacity(model.grouping ? 0.9 : 0), lineWidth: 1))
+                .fixedSize()
                 .offset(y: 42)
         }
         .frame(width: 120, height: 120)
@@ -543,7 +569,7 @@ struct TargetHighlight: View {
             if let t = model.target, let a = model.agent {
                 HStack(spacing: 6) {
                     Image(systemName: t.symbol).font(.system(size: 11, weight: .bold))
-                    Text("\(a.name) → \(t.shortLabel)").font(.system(size: 12, weight: .semibold, design: .rounded)).lineLimit(1)
+                    Text("\(model.label ?? a.name) → \(t.shortLabel)").font(.system(size: 12, weight: .semibold, design: .rounded)).lineLimit(1)
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10).padding(.vertical, 5)

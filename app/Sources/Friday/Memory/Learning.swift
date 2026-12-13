@@ -163,7 +163,7 @@ enum Learning {
 
     /// Runs detached; never blocks the user. `previous` is the prior exchange (what was being corrected).
     static func review(agent: AgentProfile, request: String, previous: String, outcome: String, steps: [String]) {
-        guard enabled, !agent.id.contains("-sub-"), looksLikeFeedback(request), let key = Settings.shared.apiKey else { return }
+        guard enabled, !agent.id.contains("-sub-"), looksLikeFeedback(request), Settings.shared.hasAnyKey else { return }
         let usedSkills = steps.compactMap { s -> String? in s.hasPrefix("Loaded skill · ") ? String(s.dropFirst("Loaded skill · ".count)) : nil }
         let writable = Set(Extensions.shared.skills.filter { $0.source == "friday" && $0.file == nil }.map(\.name))
         let rules = Crew.shared.learnedRules(agent.id)
@@ -194,11 +194,11 @@ enum Learning {
                                                                 "properties": ["skill": str, "note": str]]],
                 ],
             ]
-            let model = "claude-sonnet-5-5"
+            let model = Settings.shared.resolve("balanced")
             let body: [String: Any] = ["model": model, "max_tokens": 2000,
                                        "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": schema]],
                                        "messages": [["role": "user", "content": prompt]]]
-            guard let resp = try? await AnthropicClient().send(body, apiKey: key) else { return }
+            guard let resp = try? await AnthropicClient().send(body) else { return }
             let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
             guard let data = text.data(using: .utf8), let out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
             await MainActor.run {

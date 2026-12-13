@@ -6,6 +6,7 @@ enum Brand {
     static let bundleID = "com.agentos.shell"
     static let keychainService = "com.agentos.shell"
     static let keychainAccount = "anthropic-api-key"
+    static let openAIKeychainAccount = "openai-api-key"
     /// ~/.friday by default; FRIDAY_DATA_DIR points tests at an isolated folder.
     static var dataDir: URL {
         if let custom = ProcessInfo.processInfo.environment["FRIDAY_DATA_DIR"], !custom.isEmpty {

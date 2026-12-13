@@ -362,7 +362,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
     @Published private(set) var lastBriefing: URL?
 
     private func briefingIfDue() async {
-        guard briefingsOn, Settings.shared.apiKey != nil else { return }
+        guard briefingsOn, Settings.shared.hasAnyKey else { return }
         let cal = Calendar.current, now = Date()
         for (kind, at) in [("morning", morningAt), ("evening", eveningAt)] {
             let hm = at.split(separator: ":").compactMap { Int($0) }

@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Extensions.shared.reload()
         Crew.shared.load()
         ConversationStore.shared.reloadIndex()
+        GroupChats.shared.load()
         GoogleAccount.shared.restoreIfNeeded()
         MCPHub.shared.sync()
         UndoJournal.shared.start()
@@ -34,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         bar = CommandBarController()
         hud = HUDController()
+        hud.onOpenGroup = { id in ChatWindowController.shared.showGroup(id) }
         hud.onOpenBar = { agent in
             let s = Crew.shared.sessions.first { $0.agent.id == agent.id && $0.hudVisible }
             ChatWindowController.shared.show(agent: agent, conversation: s?.isSubtask == false ? nil : s?.conversationID)
@@ -42,9 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bubble.onRun = { agent, target, prompt in
             CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: false, context: target.contextLine, attachments: target.paths)
         }
+        bubble.onRunGroup = { members, target, prompt in
+            GroupChats.shared.start(members: members, target: GroupTarget(target), request: prompt, show: !BackgroundMode.shared.isOn)
+        }
+        GroupChats.shared.onShow = { g in ChatWindowController.shared.showGroup(g.id) }
         dock = DockController()
         dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
         dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
+        dock.onGroupDrop = { [weak self] members, target, point in self?.bubble.open(team: members, target: target, at: point) }
+        dock.onGroupChat = { members in GroupChats.shared.start(members: members, target: nil, request: nil, show: true) }
         dock.onFilesDropped = { [weak self] agent, urls in
             let m = NSEvent.mouseLocation
             Ripple.play(at: m, tint: agent.nsTint)
@@ -92,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let c = ChatWindowController.shared
                 c.draft = c.draft.isEmpty ? text : c.draft + " " + text
                 c.send()
+            } else if self.bubble.isOpen, self.bubble.isGroup, let t = self.bubble.target {
+                let members = self.bubble.team
+                self.bubble.close()
+                GroupChats.shared.start(members: members, target: GroupTarget(t), request: text, show: !BackgroundMode.shared.isOn)
             } else if self.bubble.isOpen, let a = self.bubble.agent, let t = self.bubble.target {
                 self.bubble.close()
                 CommandRouter.handle(text, explicitAgent: a, viaVoice: true, context: t.contextLine, attachments: t.paths)
@@ -114,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let t = ProcessInfo.processInfo.environment["FRIDAY_TEST_RUN"], !t.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
         }
-        if !Settings.shared.hasAPIKey || !AXIsProcessTrusted() { ChatWindowController.shared.go(.settings, settingsTab: .general) }
+        if !Settings.shared.hasAnyKey || !AXIsProcessTrusted() { ChatWindowController.shared.go(.settings, settingsTab: .general) }
     }
 
     /// friday:// links (from Shortcuts, Siri, automations, other apps).

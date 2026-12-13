@@ -12,6 +12,7 @@ final class HUDController: ObservableObject {
     @Published private(set) var visibleIDs: [UUID] = []
     private var bag = Set<AnyCancellable>()
     var onOpenBar: ((AgentProfile) -> Void)?
+    var onOpenGroup: ((String) -> Void)?
 
     init() {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
@@ -112,7 +113,7 @@ struct HUDStackView: View {
                     .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
             }
             ForEach(crew.sessions.filter { controller.visibleIDs.contains($0.id) }) { s in
-                SessionPill(session: s, onOpen: { controller.onOpenBar?(s.agent) })
+                SessionPill(session: s, onOpen: { if let g = s.groupID { controller.onOpenGroup?(g) } else { controller.onOpenBar?(s.agent) } })
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .top)),
                                             removal: .opacity.combined(with: .scale(scale: 0.95, anchor: .top))))
             }

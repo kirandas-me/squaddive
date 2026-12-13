@@ -26,7 +26,7 @@ enum Tools {
         if computerToolsetMembers.contains(name) { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
-        case "spawn_subagents", "delegate", "subagents": return "agents"
+        case "spawn_subagents", "delegate", "subagents", "team_up": return "agents"
         case "str_replace_based_edit_tool": return "files"
         case "run_applescript": return "applescript"
         case "ax_snapshot", "ax_act", "menu": return "ui"
@@ -146,11 +146,12 @@ enum Tools {
                              ["tasks": ["type": "array", "items": ["type": "object", "properties": [
                                 "role": ["type": "string", "description": "e.g. 'pricing researcher'"],
                                 "brief": ["type": "string"],
-                                "model": ["type": "string", "description": "optional model override, e.g. claude-haiku-5-5 for cheap bulk work"]], "required": ["role", "brief"]]],
+                                "model": ["type": "string", "description": "optional model override (default: yours). Available: " + Settings.models.map(\.id).joined(separator: ", ")]], "required": ["role", "brief"]]],
                               "wait": ["type": "boolean"]],
                              required: ["tasks"]))
         }
         defs += backgroundDefinitions(for: ctx)
+        defs += GroupChats.definitions(for: ctx)
         defs += catalogDefinitions() + avatarDefinitions()
         defs.append(tool("search_chats",
                          "Search past conversations (yours and the crew's, every channel) by keywords. Returns matching chats with ids, dates and snippets. Use for 'what did we decide about…', 'that thing I asked last week', or to pick up earlier work; then read_chat for the full text.",
@@ -158,7 +159,7 @@ enum Tools {
                           "days": ["type": "integer", "description": "only chats updated in the last N days"]], required: ["query"]))
         defs.append(tool("read_chat", "Read a past conversation's transcript by id (from search_chats).",
                          ["id": ["type": "string"], "max_chars": ["type": "integer", "description": "default 20000; the newest part is kept"]], required: ["id"]))
-        defs.append(tool("usage", "Report Claude API spend: today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user on the Usage page).", [:]))
+        defs.append(tool("usage", "Report model API spend (Anthropic and OpenAI): today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user on the Usage page).", [:]))
         defs.append(MeetingCopilot.toolDefinition)
         defs.append(ScreenRecorder.toolDefinition)
         defs.append(PersonalIndexer.toolDefinition)
@@ -179,7 +180,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "team" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -230,7 +231,9 @@ enum Tools {
     static func run(_ name: String, _ input: [String: Any], ctx: ToolContext) async -> Outcome {
         switch name {
         case "bash": return await runBash(input, ctx: ctx)
-        case "str_replace_based_edit_tool": return editFile(input, ctx: ctx)
+        case "str_replace_based_edit_tool":
+            if let refused = GroupChats.shared.editGuard(input, ctx: ctx) { return refused }
+            return editFile(input, ctx: ctx)
         case "start_job": return startJob(input, ctx: ctx)
         case "job_output": return jobOutput(input)
         case "stop_job": return stopJob(input)
@@ -404,6 +407,7 @@ enum Tools {
             }
             if name == "set_avatar" { return runSetAvatar(input, ctx: ctx) }
             if let r = await runBackground(name, input, ctx: ctx) { return r }
+            if let r = await GroupChats.shared.run(name, input, ctx: ctx) { return r }
             if let r = runAutomation(name, input, ctx: ctx) { return r }
             if let r = await runBrowser(name, input) { return r }
             if name.hasPrefix("mcp__") {

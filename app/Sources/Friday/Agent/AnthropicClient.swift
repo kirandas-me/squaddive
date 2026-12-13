@@ -2,6 +2,8 @@ import Foundation
 
 /// Messages API client over raw HTTPS (Swift has no official Anthropic SDK), with SSE streaming.
 /// Content blocks are rebuilt verbatim from the stream (incl. thinking signatures) so they can be echoed back unchanged.
+/// This is also the one entry point for every model call: OpenAI models are routed to `OpenAIClient`, which speaks
+/// the same request/reply shape. Model ids are resolved against the keys present (see `Settings.resolve`).
 final class AnthropicClient: @unchecked Sendable {
     struct APIError: Error, LocalizedError {
         let status: Int; let message: String
@@ -31,9 +33,62 @@ final class AnthropicClient: @unchecked Sendable {
     private(set) var useFallbacks = true
     private(set) var useProgressUpdates = true
     private(set) var useCompaction = true
+    private let openai = OpenAIClient()
+
+    /// Resolves the model and finds the provider's key. Returns the OpenAI key when the call goes to OpenAI.
+    private func route(_ body: inout [String: Any], apiKey: String?) throws -> (openAIKey: String?, anthropicKey: String) {
+        let s = Settings.shared
+        let model = s.resolve(body["model"] as? String ?? s.model)
+        body["model"] = model
+        if Settings.provider(of: model) == .openai {
+            guard let k = s.openAIKey else { throw APIError(status: 401, message: "No OpenAI API key. Add one in Settings › Brain.") }
+            return (k, "")
+        }
+        guard let k = (apiKey?.isEmpty == false ? apiKey : nil) ?? s.apiKey else {
+            throw APIError(status: 401, message: "No Anthropic API key. Add one in Settings › Brain.")
+        }
+        return (nil, k)
+    }
+
+    /// History written by an OpenAI model, made valid for Claude: encrypted OpenAI reasoning is dropped, and its
+    /// tool calls (which Claude never issued) become plain text, with their results, so nothing is lost.
+    static func forClaude(_ messages: [[String: Any]]) -> [[String: Any]] {
+        guard messages.contains(where: { m in (m["content"] as? [[String: Any]] ?? []).contains { $0["_p"] != nil || $0["type"] as? String == "openai_reasoning" } })
+        else { return messages }
+        var foreign: [String: String] = [:]
+        var out: [[String: Any]] = []
+        for m in messages {
+            guard var blocks = m["content"] as? [[String: Any]] else { out.append(m); continue }
+            blocks = blocks.flatMap { b -> [[String: Any]] in
+                switch b["type"] as? String {
+                case "openai_reasoning": return []
+                case "tool_use" where b["_p"] != nil:
+                    let id = b["id"] as? String ?? "", name = b["name"] as? String ?? ""
+                    foreign[id] = name
+                    let args = (try? JSONSerialization.data(withJSONObject: b["input"] as? [String: Any] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                    return [["type": "text", "text": "[Called \(name) \(args.prefix(4000))]"]]
+                case "tool_result" where foreign[b["tool_use_id"] as? String ?? ""] != nil:
+                    let name = foreign[b["tool_use_id"] as? String ?? ""] ?? "tool"
+                    let err = b["is_error"] as? Bool == true ? " (error)" : ""
+                    if let s = b["content"] as? String { return [["type": "text", "text": "[Result of \(name)\(err)]\n\(s)"]] }
+                    return [["type": "text", "text": "[Result of \(name)\(err)]"]] + (b["content"] as? [[String: Any]] ?? [])
+                default:
+                    var c = b; c.removeValue(forKey: "_p"); return [c]
+                }
+            }
+            if blocks.isEmpty { continue }
+            if var last = out.last, last["role"] as? String == m["role"] as? String, var lc = last["content"] as? [[String: Any]] {
+                lc += blocks; last["content"] = lc; out[out.count - 1] = last
+            } else {
+                var n = m; n["content"] = blocks; out.append(n)
+            }
+        }
+        return out
+    }
 
     private func request(_ body: [String: Any], apiKey: String, stream: Bool) throws -> URLRequest {
         var b = body
+        if let m = b["messages"] as? [[String: Any]] { b["messages"] = Self.forClaude(m) }
         var betas: [String] = []
         let model = b["model"] as? String ?? ""
         if useFallbacks, !model.contains("haiku") {
@@ -77,7 +132,11 @@ final class AnthropicClient: @unchecked Sendable {
 
     /// Streams one Messages request. `onEvent` fires as text, thinking and tool blocks arrive.
     /// Returns the complete message (content, stop_reason, usage) once the stream ends.
-    func stream(_ body: [String: Any], apiKey: String, onEvent: @escaping @MainActor (Event) -> Void) async throws -> [String: Any] {
+    func stream(_ body: [String: Any], apiKey: String? = nil, onEvent: @escaping @MainActor (Event) -> Void) async throws -> [String: Any] {
+        var body = body
+        let keys = try route(&body, apiKey: apiKey)
+        if let k = keys.openAIKey { return try await openai.stream(body, apiKey: k, onEvent: onEvent) }
+        let apiKey = keys.anthropicKey
         var attempt = 0
         // Test hook: FRIDAY_TEST_OVERLOAD=<model> makes that model answer 529 (exercises the fallback chain).
         if let m = ProcessInfo.processInfo.environment["FRIDAY_TEST_OVERLOAD"], m == body["model"] as? String {
@@ -188,6 +247,7 @@ final class AnthropicClient: @unchecked Sendable {
                     }
                 }
                 message["content"] = blocks.keys.sorted().compactMap { blocks[$0] }
+                message["_model"] = body["model"]
                 return message
             } catch let e as APIError {
                 // A mid-stream failure can be retried only if nothing was surfaced (no tool may have started yet).
@@ -201,15 +261,19 @@ final class AnthropicClient: @unchecked Sendable {
     }
 
     /// One non-streaming request (used for max_tokens: 0 cache keep-alives). No retries.
-    func send(_ body: [String: Any], apiKey: String) async throws -> [String: Any] {
-        let req = try request(body, apiKey: apiKey, stream: false)
+    func send(_ body: [String: Any], apiKey: String? = nil) async throws -> [String: Any] {
+        var body = body
+        let keys = try route(&body, apiKey: apiKey)
+        if let k = keys.openAIKey { return try await openai.send(body, apiKey: k) }
+        let req = try request(body, apiKey: keys.anthropicKey, stream: false)
         let (data, resp) = try await session.data(for: req)
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             throw APIError(status: status, message: ((json["error"] as? [String: Any])?["message"] as? String) ?? "HTTP \(status)")
         }
-        return json
+        var out = json; out["_model"] = body["model"]
+        return out
     }
 
     private func backoff(_ attempt: Int, _ retryAfter: Double?) async throws {

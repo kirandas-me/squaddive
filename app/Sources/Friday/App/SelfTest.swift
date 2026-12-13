@@ -6,7 +6,7 @@ enum SelfTest {
     static func run() async {
         func line(_ s: String) { print(s); fflush(stdout) }
         line("Friday self-test — macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
-        line("Accessibility trusted: \(AXIsProcessTrusted())   Screen capture: \(CGPreflightScreenCaptureAccess())   API key: \(Settings.shared.hasAPIKey ? "present" : "missing")")
+        line("Accessibility trusted: \(AXIsProcessTrusted())   Screen capture: \(CGPreflightScreenCaptureAccess())   Anthropic key: \(Settings.shared.hasAPIKey ? "present" : "missing")   OpenAI key: \(Settings.shared.hasOpenAIKey ? "present" : "missing")")
 
         // In-process AppleScript: cold then warm.
         for (i, src) in ["return (current date) as string", "return 6 * 7",

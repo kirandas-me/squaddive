@@ -151,19 +151,29 @@ struct GeneralTab: View {
     @ObservedObject var speaker = Speaker.shared
     @State private var keyDraft = ""
     @State private var keySaved = Settings.shared.hasAPIKey
+    @State private var openAIDraft = ""
+    @State private var openAISaved = Settings.shared.hasOpenAIKey
 
     var body: some View {
         SettingsSection(title: "Brain") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    SecureField(keySaved ? "API key stored in Keychain ✓  (paste to replace)" : "Paste Anthropic API key", text: $keyDraft)
+                    SecureField(keySaved ? "Anthropic key stored in Keychain ✓  (paste to replace)" : "Paste Anthropic API key", text: $keyDraft)
                         .textFieldStyle(.roundedBorder)
                     Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }.disabled(keyDraft.isEmpty)
                 }
                 Text(settings.keySource.isEmpty ? "Tip: put ANTHROPIC_API_KEY=… in a .env file in your project folder or ~/.friday/.env to skip Keychain prompts."
-                     : "Using the key from \(settings.keySource == "Keychain" ? "the Keychain" : (settings.keySource as NSString).abbreviatingWithTildeInPath).")
+                     : "Using the Anthropic key from \(settings.keySource == "Keychain" ? "the Keychain" : (settings.keySource as NSString).abbreviatingWithTildeInPath).")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-                Picker("Default model", selection: $settings.model) { ForEach(Settings.models, id: \.id) { Text($0.label).tag($0.id) } }
+                HStack {
+                    SecureField(openAISaved ? "OpenAI key stored in Keychain ✓  (paste to replace)" : "Paste OpenAI API key (optional)", text: $openAIDraft)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Save") { openAISaved = settings.saveOpenAIKey(openAIDraft); openAIDraft = "" }.disabled(openAIDraft.isEmpty)
+                }
+                Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in the same .env file. With both keys, every agent and chat can pick either provider's models."
+                     : "Using the OpenAI key from \(settings.openAIKeySource == "Keychain" ? "the Keychain" : (settings.openAIKeySource as NSString).abbreviatingWithTildeInPath).")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Picker("Default model", selection: $settings.model) { ModelOptions() }
                 HStack {
                     Text("Effort")
                     Picker("", selection: $settings.effort) {
@@ -171,7 +181,7 @@ struct GeneralTab: View {
                     }
                     .pickerStyle(.segmented).labelsHidden()
                 }
-                Hint("Each agent can override the model in the Crew tab. Goal mode uses at least Medium effort.")
+                Hint("Each agent can override the model in the Crew tab, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider has no key runs on the same tier from the other provider.")
             }
         }
         SettingsSection(title: "Google account") { GoogleAccountSettings() }
@@ -187,9 +197,9 @@ struct GeneralTab: View {
                     .frame(maxWidth: 520)
                 Hint("Enforced by macOS (Seatbelt) on every command an agent runs and everything it starts. Guarded blocks reading Keychains, cookies and saved browser logins, and writing login items, ~/.ssh or agents' SOUL.md. Each agent can override this.")
                 Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
-                Toggle("Web search and web fetch (Anthropic-hosted)", isOn: $settings.webSearch)
+                Toggle("Web search and web fetch (hosted by the model's provider)", isOn: $settings.webSearch)
                 Toggle("Resume interrupted work after a restart", isOn: $settings.resumeInterrupted)
-                Toggle("When a model is overloaded or rate-limited, continue on the next one (Opus → Sonnet → Haiku)", isOn: $settings.autoFallback)
+                Toggle("When a model is overloaded or rate-limited, continue on the next one down (Opus → Sonnet → Haiku, Astra → Sol → Terra → Luna)", isOn: $settings.autoFallback)
                 Toggle("Learn from corrections (turns \"no, always…\" into lasting rules and skill notes)", isOn: $learningLoop)
                 Picker("Keep long chats' prompt cache warm while you're away", selection: $settings.keepWarmMinutes) {
                     Text("Off").tag(0); Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60)
@@ -206,7 +216,8 @@ struct GeneralTab: View {
                     }
                     .frame(width: 180)
                     Picker("Model", selection: $beat.model) {
-                        Text("Haiku (cheap)").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Chief's model").tag("")
+                        Text("Cheap (Haiku / Luna)").tag("cheap"); Text("Balanced (Sonnet / Sol)").tag("balanced"); Text("Chief's model").tag("")
+                        if !["cheap", "balanced", ""].contains(beat.model) { Text(SidebarFooter.modelName(beat.model)).tag(beat.model) }
                     }
                     .frame(width: 220)
                 }
@@ -318,6 +329,7 @@ struct CrewTab: View {
     @State private var role = ""
     @State private var color = Color(hex: "#FF6B9A")!
     @State private var icon = "sparkles"
+    @State private var hireModel = ""
     private let icons = ["sparkles", "globe", "doc.text.magnifyingglass", "terminal.fill", "envelope.fill", "calendar", "chart.bar.fill",
                          "paintbrush.fill", "music.note", "cart.fill", "dollarsign.circle.fill", "brain.head.profile", "hammer.fill", "camera.fill"]
 
@@ -337,12 +349,18 @@ struct CrewTab: View {
                         .labelsHidden().frame(width: 70)
                 }
                 TextField("Role — what they're great at (e.g. inbox triage and email replies)", text: $role).textFieldStyle(.roundedBorder)
+                Picker("Model", selection: $hireModel) {
+                    Text("Default model (\(SidebarFooter.modelName(Settings.shared.model)))").tag("")
+                    ModelOptions()
+                }
+                .frame(maxWidth: 420)
                 HStack {
                     Button("Hire") {
                         let ns = NSColor(color).usingColorSpace(.sRGB)
                         let hex = ns.map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#FF6B9A"
-                        let a = crew.create(name: name.trimmingCharacters(in: .whitespaces), role: role, color: hex, icon: icon)
-                        name = ""; role = ""
+                        let a = crew.create(name: name.trimmingCharacters(in: .whitespaces), role: role, color: hex, icon: icon,
+                                            model: hireModel.isEmpty ? nil : hireModel)
+                        name = ""; role = ""; hireModel = ""
                         Crew.shared.openFolder(a.id)
                     }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || role.isEmpty)
@@ -376,9 +394,10 @@ struct AgentRow: View {
             Spacer()
             Picker("", selection: $model) {
                 Text("Default model").tag("")
-                ForEach(Settings.models, id: \.id) { Text($0.label.components(separatedBy: " —").first ?? $0.id).tag($0.id) }
+                ModelOptions(short: true)
+                if !model.isEmpty, !Settings.models.contains(where: { $0.id == model }) { Text(SidebarFooter.modelName(model)).tag(model) }
             }
-            .labelsHidden().frame(width: 150)
+            .labelsHidden().frame(width: 170)
             .onChange(of: model) { _, v in var a = agent; a.model = v.isEmpty ? nil : v; Crew.shared.save(a); Crew.shared.load() }
             .disabled(agent.id.hasPrefix("plugin-"))
             Toggle(isOn: Binding(get: { agent.privateMemory }, set: { Crew.shared.setPrivateMemory(agent.id, $0) })) {
@@ -714,5 +733,21 @@ struct AgentOptions: View {
         a.voice = agent.voice; a.tone = agent.tone; a.trust = agent.trust; a.sandbox = agent.sandbox
         guard a != current else { return }
         Crew.shared.save(a); Crew.shared.load()
+    }
+}
+
+/// Picker rows for every usable model, grouped by provider (one group when only one provider has a key).
+struct ModelOptions: View {
+    var short = false
+    var body: some View {
+        let models = Settings.models
+        let groups: [Settings.Provider] = [.anthropic, .openai].filter { p in models.contains { Settings.provider(of: $0.id) == p } }
+        ForEach(groups, id: \.rawValue) { p in
+            Section(groups.count > 1 ? p.label : "") {
+                ForEach(models.filter { Settings.provider(of: $0.id) == p }, id: \.id) { m in
+                    Text(short ? Settings.shortLabel(m.id) : m.label).tag(m.id)
+                }
+            }
+        }
     }
 }

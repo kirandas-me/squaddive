@@ -114,8 +114,11 @@ enum TargetDetector {
 
             if bundle == "com.apple.finder" {
                 if let item = finderItem(at: p, pid: pid) { return item }
-                let folder = finderWindowFolder(at: p) ?? NSHomeDirectory()
-                return DropTarget(kind: .folder, title: title.isEmpty ? (folder as NSString).lastPathComponent : title, appName: "Finder",
+                // A window with no real folder behind it (Recents, search results) is the app, not some folder.
+                guard let folder = finderWindowFolder(at: p) else {
+                    return DropTarget(kind: .app, title: title, appName: "Finder", bundleID: bundle, frame: rect, windowID: wid)
+                }
+                return DropTarget(kind: .folder, title: (folder as NSString).lastPathComponent, appName: "Finder",
                                   bundleID: bundle, path: folder, frame: rect, windowID: wid)
             }
             if let c = cache, c.windowID == wid, Date().timeIntervalSince(c.at) < 1.5 { return c.target }
@@ -172,11 +175,14 @@ enum TargetDetector {
         let script = """
         with timeout of 2 seconds
         tell application "Finder"
-          repeat with w in (every Finder window)
+          repeat with i from 1 to (count Finder windows)
+            set w to Finder window i
             set b to bounds of w
             if (\(Int(p.x)) ≥ item 1 of b) and (\(Int(p.x)) ≤ item 3 of b) and (\(Int(p.y)) ≥ item 2 of b) and (\(Int(p.y)) ≤ item 4 of b) then
               try
                 return POSIX path of (target of w as alias)
+              on error
+                return ""
               end try
             end if
           end repeat

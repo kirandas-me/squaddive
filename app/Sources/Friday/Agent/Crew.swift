@@ -128,12 +128,13 @@ final class Crew: ObservableObject {
     }
 
     @discardableResult
-    func create(name: String, role: String, color: String, icon: String) -> AgentProfile {
+    func create(name: String, role: String, color: String, icon: String, model: String? = nil) -> AgentProfile {
         var id = name.lowercased().filter { $0.isLetter || $0.isNumber }
         if id.isEmpty { id = "agent" }
         while agents.contains(where: { $0.id == id }) { id += "2" }
-        let a = AgentProfile(id: id, name: name, color: color, icon: icon, role: role,
+        var a = AgentProfile(id: id, name: name, color: color, icon: icon, role: role,
                              soul: "# \(name)\n\nRole: \(role)\n\nWork style: fast, precise, zero fluff. Prefer native hands (scripts, accessibility) over screenshots.\n")
+        a.model = model
         save(a); load()
         return a
     }
@@ -171,7 +172,7 @@ final class Crew: ObservableObject {
 
     /// The agent's main (persistent) session.
     func session(for agent: AgentProfile) -> AgentSession {
-        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask }) { s.agent = agent; return s }
+        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask && $0.groupID == nil }) { s.agent = agent; return s }
         let s = AgentSession(agent: agent)
         attach(s)
         return s
@@ -180,6 +181,14 @@ final class Crew: ObservableObject {
     /// A one-off session for a delegated sub-task, shown as its own pill while it works.
     func subtaskSession(for agent: AgentProfile) -> AgentSession {
         let s = AgentSession(agent: agent, isSubtask: true)
+        attach(s)
+        return s
+    }
+
+    /// A member's seat in a group chat: a persistent session of its own, separate from the agent's main chat.
+    func groupSession(for agent: AgentProfile, groupID: String) -> AgentSession {
+        let s = AgentSession(agent: agent)
+        s.groupID = groupID
         attach(s)
         return s
     }

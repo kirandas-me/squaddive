@@ -22,7 +22,7 @@ final class Heartbeat: ObservableObject {
     init() {
         enabled = d.object(forKey: "heartbeat") as? Bool ?? true
         minutes = d.object(forKey: "heartbeatMinutes") as? Int ?? 60
-        model = d.string(forKey: "heartbeatModel") ?? "claude-haiku-5-5"
+        model = d.string(forKey: "heartbeatModel") ?? "cheap"
         quiet = d.array(forKey: "heartbeatQuiet") as? [Int] ?? [23, 7]
         lastBeat = d.object(forKey: "heartbeatLast") as? Date
         lastReflection = d.object(forKey: "reflectionLast") as? Date
@@ -56,7 +56,7 @@ final class Heartbeat: ObservableObject {
     }
 
     func tick() {
-        guard enabled, !running, Settings.shared.apiKey != nil, Spend.shared.blocked(agentID: "heartbeat") == nil else { return }
+        guard enabled, !running, Settings.shared.hasAnyKey, Spend.shared.blocked(agentID: "heartbeat") == nil else { return }
         // Daily reflection: once a day, during quiet hours, when nobody's working.
         if isQuietHour, Crew.shared.busySessions.isEmpty, (lastReflection.map { Date().timeIntervalSince($0) > 20 * 3600 } ?? true) {
             Task { await reflect() }

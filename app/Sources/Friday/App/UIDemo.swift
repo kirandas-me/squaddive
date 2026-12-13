@@ -53,6 +53,15 @@ enum UIDemo {
         await shot(bubble.frame, "05-drop-bubble.png")
         bubble.close(); await wait(0.3)
 
+        // Group basket (⇧-drag orbs into it) and the bubble when the basket lands on a folder.
+        let atlasA = crew.agent(named: "atlas") ?? crew.chief
+        let fredA = crew.agent(named: "fred") ?? crew.chief
+        if let bf = dock.demoBasket([maya, atlasA, fredA]) { await wait(1.0); await shot(bf, "05b-group-basket.png") }
+        dock.clearBasket(); await wait(0.3)
+        bubble.open(team: [maya, atlasA, fredA], target: target, at: m); await wait(1.0)
+        await shot(bubble.frame, "05c-group-drop-bubble.png")
+        bubble.close(); await wait(0.3)
+
         // HUD: voice pill + parallel agents (chief delegating to Maya and Fred), approval, done.
         let hud = HUDController()
         let voice = VoiceEngine.shared
@@ -146,6 +155,19 @@ enum UIDemo {
         CanvasModel.shared.createArtifact(title: "Deal Room pricing summary", kind: "markdown", content: md)
         await wait(2.0)
         await winShot("13-chat-and-canvas.png")
+        // A group chat (sample messages, deleted afterwards).
+        let room = GroupChats.shared.start(members: [maya, atlasA, fredA], target: GroupTarget(target), request: nil)
+        room.messages += [
+            GroupMessage(from: "you", kind: .user, text: "Go through the Deal Room: pull every pricing term, check the vendor's site for current list prices, and build a comparison sheet."),
+            GroupMessage(from: "maya", kind: .post, text: "Split: I'll extract the terms from the PDFs. @Fred, current list prices from the vendor site. @Atlas, build pricing.xlsx once we've posted our numbers."),
+            GroupMessage(from: "fred", kind: .post, text: "Found the pricing page: 4 tiers, annual billing. Posting the table in a minute."),
+            GroupMessage(from: "maya", kind: .reply, text: "Extracted **6 pricing terms** from 3 PDFs. One conflict: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30."),
+            GroupMessage(from: "atlas", kind: .reply, text: "Built pricing.xlsx: contract terms next to current list prices, with the net-30/net-60 conflict highlighted."),
+        ]
+        chat.canvasVisible = false
+        chat.showGroup(room.id); await wait(1.6)
+        await winShot("13b-group-chat.png")
+        GroupChats.shared.delete(room); chat.groupID = nil
         // The same window's other sections.
         chat.go(.tasks); await wait(1.4)
         await winShot("12-tasks.png")

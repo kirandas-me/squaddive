@@ -47,6 +47,12 @@ final class Spend: ObservableObject {
     /// USD per million tokens: (input, output, cache read). Cache writes cost 1.25× input.
     static func prices(_ model: String) -> (Double, Double, Double) {
         switch model {
+        // OpenAI list prices; cached input billed at 10% of input (assumed — the models page doesn't list it).
+        case let m where m.contains("astra"): return (8, 40, 0.80)
+        case let m where m.contains("gpt") && m.contains("sol"): return (2, 10, 0.20)
+        case let m where m.contains("terra"): return (1, 5, 0.10)
+        case let m where m.contains("luna"): return (0.10, 0.50, 0.01)
+        case let m where m.hasPrefix("gpt"): return (2, 10, 0.20)
         case let m where m.contains("haiku"): return (0.10, 0.50, 0.01)
         case let m where m.contains("sonnet"): return (2, 10, 0.10)
         case let m where m.contains("fable"): return (8, 40, 0.20)
@@ -58,6 +64,7 @@ final class Spend: ObservableObject {
     @discardableResult
     func record(_ resp: [String: Any], model: String, agentID: String, kind: String = "chat") -> Double {
         guard let u = resp["usage"] as? [String: Any] else { return 0 }
+        let model = resp["_model"] as? String ?? model  // the model that actually ran (after key-based resolution)
         var b = Bucket()
         b.input = u["input_tokens"] as? Int ?? 0
         b.output = u["output_tokens"] as? Int ?? 0

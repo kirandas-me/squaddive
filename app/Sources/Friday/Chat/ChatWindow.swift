@@ -12,6 +12,9 @@ final class ChatWindowController: ObservableObject {
     @Published var pendingAttachments: [String] = []
     @Published var route: MainRoute = .chat
     @Published var sidebarVisible = true
+    /// The group chat shown instead of an agent's chat, if any.
+    @Published var groupID: String?
+    var group: GroupChat? { groupID.flatMap { GroupChats.shared.room($0) } }
     let settingsModel = SettingsModel()
     private var window: NSWindow?
     var isVisible: Bool { window?.isVisible ?? false }
@@ -41,8 +44,14 @@ final class ChatWindowController: ObservableObject {
         }
     }
 
+    func showGroup(_ id: String) {
+        groupID = id
+        withAnimation(.easeOut(duration: 0.15)) { route = .chat }
+        show()
+    }
+
     func show(agent: AgentProfile? = nil, conversation: String? = nil) {
-        if let agent { agentID = agent.id }
+        if let agent { agentID = agent.id; groupID = nil }
         if let conversation { session.open(conversation) }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -109,13 +118,14 @@ final class ChatWindowController: ObservableObject {
         guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
         let files = pendingAttachments
         draft = ""; pendingAttachments = []
+        if let g = group { GroupChats.shared.post(text, to: g, attachments: files); return }
         // While the agent works, a message steers the current run (after the current step).
         if session.isBusy { session.steer(text.isEmpty ? "See the attached files." : text, attachments: files); return }
         session.run(text.isEmpty ? "Take a look at the attached file\(files.count == 1 ? "" : "s")." : text,
                     asGoal: asGoal, attachments: files, keepThread: true)
     }
 
-    func newChat() { guard !session.isBusy else { return }; session.startNewConversation(); session.steps = []; session.finalText = "" }
+    func newChat() { groupID = nil; guard !session.isBusy else { return }; session.startNewConversation(); session.steps = []; session.finalText = "" }
 
     func attach(_ urls: [URL]) { pendingAttachments += urls.map(\.path).filter { !pendingAttachments.contains($0) } }
 }
@@ -136,8 +146,13 @@ struct ChatRootView: View {
                 switch controller.route {
                 case .chat:
                     HStack(spacing: 0) {
-                        ConversationView(controller: controller, session: controller.session)
-                            .frame(minWidth: 420, maxWidth: .infinity)
+                        if let g = controller.group {
+                            GroupChatView(controller: controller, room: g).id(g.id)
+                                .frame(minWidth: 420, maxWidth: .infinity)
+                        } else {
+                            ConversationView(controller: controller, session: controller.session)
+                                .frame(minWidth: 420, maxWidth: .infinity)
+                        }
                         if controller.canvasVisible {
                             Divider()
                             CanvasView { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
@@ -181,6 +196,7 @@ struct ChatSidebar: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var crew = Crew.shared
     @ObservedObject var store = ConversationStore.shared
+    @ObservedObject var rooms = GroupChats.shared
     @State private var query = ""
 
     var body: some View {
@@ -228,7 +244,7 @@ struct ChatSidebar: View {
                         SectionLabel("Crew")
                         ForEach(crew.agents) { a in
                             let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
-                            Button { controller.agentID = a.id; controller.go(.chat) } label: {
+                            Button { controller.agentID = a.id; controller.groupID = nil; controller.go(.chat) } label: {
                                 HStack(spacing: 8) {
                                     if a.avatar != nil { AgentAvatar(agent: a, size: 18) } else { Circle().fill(a.tint).frame(width: 8, height: 8) }
                                     Text(a.name).font(.system(size: 13, weight: .medium))
@@ -237,10 +253,14 @@ struct ChatSidebar: View {
                                     Text("\(store.list(a.id).count)").font(.system(size: 11)).foregroundStyle(.tertiary)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(controller.agentID == a.id ? Color.white.opacity(0.09) : .clear))
+                                .background(RoundedRectangle(cornerRadius: 7).fill(controller.agentID == a.id && controller.groupID == nil ? Color.white.opacity(0.09) : .clear))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                        }
+                        if !rooms.rooms.isEmpty {
+                            SectionLabel("Groups")
+                            ForEach(rooms.rooms.prefix(12)) { g in GroupRow(room: g, controller: controller) }
                         }
                         ForEach(groups, id: \.0) { g in
                             SectionLabel(g.0)
@@ -287,7 +307,7 @@ struct ConversationRow: View {
     @State private var newTitle = ""
 
     var body: some View {
-        let active = controller.route == .chat && controller.agentID == meta.agentID && controller.session.conversationID == meta.id
+        let active = controller.route == .chat && controller.groupID == nil && controller.agentID == meta.agentID && controller.session.conversationID == meta.id
         VStack(alignment: .leading, spacing: 2) {
             if renaming {
                 TextField("Title", text: $newTitle, onCommit: {
@@ -311,6 +331,7 @@ struct ConversationRow: View {
         .onHover { hover = $0 }
         .onTapGesture {
             controller.agentID = meta.agentID
+            controller.groupID = nil
             controller.session.open(meta.id)
             controller.go(.chat)
         }
@@ -579,8 +600,11 @@ struct ModelEffortMenu: View {
         Menu {
             Section("Model for this chat") {
                 Button { session.modelOverride = nil } label: { check(session.modelOverride == nil, "Default (\(SidebarFooter.modelName(session.agent.model ?? Settings.shared.model)))") }
-                ForEach(Settings.models, id: \.id) { m in
+                let models = Settings.models
+                let both = Set(models.map { Settings.provider(of: $0.id) }).count > 1
+                ForEach(models, id: \.id) { m in
                     Button { session.modelOverride = m.id } label: { check(session.modelOverride == m.id, m.label) }
+                    if both, m.id == models.last(where: { Settings.provider(of: $0.id) == .anthropic })?.id { Divider() }
                 }
             }
             Section("Effort") {

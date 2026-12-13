@@ -61,6 +61,8 @@ final class AgentSession: ObservableObject, Identifiable {
     let id = UUID()
     @Published var agent: AgentProfile
     let isSubtask: Bool
+    /// Set when this session is one member's seat in a group chat.
+    var groupID: String?
 
     @Published var phase: Phase = .idle
     @Published var steps: [Step] = []
@@ -264,10 +266,21 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// Starts a fresh conversation (the previous one is already saved).
     func startNewConversation() {
+        // A model or effort picked for a chat that never got a message carries into the new one.
+        let carry = messages.isEmpty ? (model: modelOverride, effort: effortOverride) : nil
+        if carry != nil, carry?.model != nil || carry?.effort != nil {
+            var all = UserDefaults.standard.dictionary(forKey: "chatOverrides") as? [String: [String: String]] ?? [:]
+            all[conversationID] = nil
+            UserDefaults.standard.set(all, forKey: "chatOverrides")
+        }
         conversationID = "c-" + UUID().uuidString.prefix(8).lowercased()
         title = ""; transcript = []; messages = []; costUSD = 0; created = Date(); lastActivity = .distantPast
         keepWarm?.cancel(); lastBody = nil
         loadOverrides()
+        if let carry {
+            if let m = carry.model { modelOverride = m }
+            if let e = carry.effort { effortOverride = e }
+        }
     }
 
     var effectiveModel: String { modelOverride ?? agent.model ?? Settings.shared.model }
@@ -408,8 +421,10 @@ final class AgentSession: ObservableObject, Identifiable {
     private var maxSteps: Int { goal != nil ? 300 : 80 }
 
     private func loop(_ command: String, context: String?) async {
+        let parts = [context, GroupChats.shared.contextBlock(for: self)].compactMap { $0 }
+        let context: String? = parts.isEmpty ? nil : parts.joined(separator: "\n")
         let tStart = Date()
-        let apiKey = Settings.shared.apiKey
+        let apiKey = Settings.shared.key(forModel: effectiveModel)
         trace(String(format: "keychain %.2fs", Date().timeIntervalSince(tStart)), nil)
         // Fast path: Apple's on-device model answers simple standalone messages itself (~0.3 s, free, private).
         if apiKey != nil, !isSubtask, goal == nil, resumingRun == nil, attachments.isEmpty, origin.isEmpty, context == nil, messages.isEmpty {
@@ -421,10 +436,10 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         guard let key = apiKey else {
             if LocalModel.available, let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac. You have no tools; say so if the request needs them.") {
-                completeLocally(command, answer: local, note: "No Claude API key — answered by the on-device model")
+                completeLocally(command, answer: local, note: "No API key — answered by the on-device model")
                 return
             }
-            finalText = "Add your Anthropic API key in Settings (menu bar ◉ › Settings…)."
+            finalText = "Add an Anthropic or OpenAI API key in Settings (menu bar ◉ › Settings… › Brain)."
             setPhase(.failed); return
         }
         let settings = Settings.shared
@@ -481,7 +496,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if !isSubtask { WorldState.shared.reactivateUserApp() }
 
         let system = pinned?.system ?? Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
-        var model = effectiveModel
+        var model = settings.resolve(effectiveModel)
         let effort = effortOverride ?? agent.effort ?? (goal != nil ? "medium" : settings.effort)
         var nudges = 0
         repeats = [:]
@@ -578,7 +593,7 @@ final class AgentSession: ObservableObject, Identifiable {
                     messages.append(["role": "assistant", "content": [["type": "text", "text": local]]])
                     setPhase(.done); finishTurn(); return
                 }
-                finalText = "Couldn't reach Claude — \(error.localizedDescription)"
+                finalText = "Couldn't reach \(Settings.provider(of: model).label) — \(error.localizedDescription)"
                 setPhase(.failed); return
             }
             // Let queued stream events land, then wait for every tool that started mid-stream.
@@ -600,7 +615,7 @@ final class AgentSession: ObservableObject, Identifiable {
             messages.append(["role": "assistant", "content": content])
             checkpoint()
             let stop = resp["stop_reason"] as? String ?? ""
-            if stop == "refusal" { finalText = "Claude declined this request."; setPhase(.failed); return }
+            if stop == "refusal" { finalText = "\(SidebarFooter.modelName(model)) declined this request."; setPhase(.failed); return }
 
             let toolUses = content.filter { $0["type"] as? String == "tool_use" }
             let texts = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.filter { !$0.isEmpty }
@@ -686,7 +701,9 @@ final class AgentSession: ObservableObject, Identifiable {
         keepWarm?.cancel()
         let minutes = Settings.shared.keepWarmMinutes
         let minTokens = Int(ProcessInfo.processInfo.environment["FRIDAY_KEEPWARM_MIN"] ?? "") ?? 30_000
-        guard !isSubtask, minutes > 0, lastContextTokens > minTokens, var body = lastBody, let key = Settings.shared.apiKey else { return }
+        // Claude's prompt cache expires after 5 idle minutes; OpenAI's caching needs no keep-alive.
+        guard !isSubtask, minutes > 0, lastContextTokens > minTokens, var body = lastBody,
+              Settings.provider(of: body["model"] as? String ?? "") == .anthropic, let key = Settings.shared.apiKey else { return }
         // Re-send the last request as it was (it ends on a user turn; ending on the reply would be a prefill).
         // Its cached prefix is a prefix of the next real request, so that request reads it.
         body["max_tokens"] = 0
@@ -898,7 +915,8 @@ final class AgentSession: ObservableObject, Identifiable {
     /// Asks a cheap model whether the goal is truly achieved. Returns what is missing, or nil if done
     /// (or if the verifier can't be reached — it fails open so it never traps the agent).
     private func judgeGoal(_ g: Goal, summary: String, evidence: String) async -> String? {
-        guard let key = Settings.shared.apiKey else { return nil }
+        guard Settings.shared.hasAnyKey else { return nil }
+        let judge = Settings.shared.resolve("cheap")
         let log = steps.suffix(40).map { "- [\($0.state)] \($0.title)" }.joined(separator: "\n")
         let prompt = """
         You verify whether an autonomous agent really finished a goal. Judge strictly from the record below.
@@ -919,12 +937,12 @@ final class AgentSession: ObservableObject, Identifiable {
                                      "properties": ["verdict": ["type": "string", "enum": ["done", "continue"]],
                                                     "missing": ["type": "string", "description": "What is still missing (empty if done)"]]]
         let body: [String: Any] = [
-            "model": "claude-haiku-5-5", "max_tokens": 2000,
+            "model": judge, "max_tokens": 2000,
             "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": schema]],
             "messages": [["role": "user", "content": prompt]],
         ]
-        guard let resp = try? await AnthropicClient().stream(body, apiKey: key, onEvent: { _ in }) else { return nil }
-        tallyCost(resp, model: "claude-haiku-5-5", kind: "goal-judge")
+        guard let resp = try? await AnthropicClient().stream(body, onEvent: { _ in }) else { return nil }
+        tallyCost(resp, model: judge, kind: "goal-judge")
         let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
         guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               out["verdict"] as? String == "continue" else { return nil }

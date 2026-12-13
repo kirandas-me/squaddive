@@ -98,7 +98,9 @@ struct SidebarFooter: View {
     }
 
     static func modelName(_ id: String) -> String {
-        id.replacingOccurrences(of: "claude-", with: "").split(separator: "-").enumerated()
+        if Settings.allModels.contains(where: { $0.id == id }) { return Settings.shortLabel(id).replacingOccurrences(of: "Claude ", with: "") }
+        if Settings.provider(of: id) == .openai { return id.replacingOccurrences(of: "gpt", with: "GPT") }
+        return id.replacingOccurrences(of: "claude-", with: "").split(separator: "-").enumerated()
             .map { $0.offset == 0 ? $0.element.capitalized : String($0.element) }.joined(separator: " ")
             .replacingOccurrences(of: #"(\d) (\d)"#, with: "$1.$2", options: .regularExpression)
     }

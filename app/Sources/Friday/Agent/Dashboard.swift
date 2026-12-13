@@ -268,7 +268,7 @@ final class Dashboard: ObservableObject {
             guard let every = interval(w), !refreshing.contains(w.id) else { continue }
             if let last = w.lastRefresh, Date().timeIntervalSince(last) < every { continue }
             // Agent refreshes cost money: only while there's an API key and the budget allows.
-            if w.source?.type == "agent", Settings.shared.apiKey == nil || Spend.shared.blocked(agentID: w.owner ?? "") != nil { continue }
+            if w.source?.type == "agent", !Settings.shared.hasAnyKey || Spend.shared.blocked(agentID: w.owner ?? "") != nil { continue }
             Task { await refresh(w.id) }
         }
     }

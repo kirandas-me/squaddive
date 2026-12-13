@@ -198,7 +198,7 @@ struct CommandBarView: View {
                     }
                     Spacer(minLength: 8)
                     HStack(spacing: 6) {
-                        Text(Settings.models.first { $0.id == (routed?.model ?? settings.model) }?.label.components(separatedBy: " —").first?.replacingOccurrences(of: "Claude ", with: "") ?? "")
+                        Text(SidebarFooter.modelName(settings.resolve(routed?.model ?? settings.model)))
                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(0.5))
                         Keycap(text: "↩")

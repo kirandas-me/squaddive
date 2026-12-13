@@ -8,7 +8,11 @@ final class DropBubbleController: ObservableObject {
     @Published var target: DropTarget?
     @Published var text = ""
     @Published var visible = false
+    /// Two or more agents dropped together (from the group basket).
+    @Published var team: [AgentProfile] = []
     var onRun: ((AgentProfile, DropTarget, String) -> Void)?
+    var onRunGroup: (([AgentProfile], DropTarget, String) -> Void)?
+    var isGroup: Bool { team.count > 1 }
     private var panel: KeyPanel!
 
     init() {
@@ -20,8 +24,14 @@ final class DropBubbleController: ObservableObject {
     var isOpen: Bool { visible }
     var frame: NSRect { panel.frame }
 
+    func open(team members: [AgentProfile], target: DropTarget, at p: NSPoint) {
+        guard let first = members.first else { return }
+        open(agent: first, target: target, at: p)
+        team = members.count > 1 ? members : []
+    }
+
     func open(agent: AgentProfile, target: DropTarget, at p: NSPoint) {
-        self.agent = agent; self.target = target; text = ""
+        self.agent = agent; self.target = target; text = ""; team = []
         let size = panel.frame.size
         let screen = NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main!
         let vf = screen.visibleFrame
@@ -41,7 +51,7 @@ final class DropBubbleController: ObservableObject {
         let p = (prompt ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty, let a = agent, let t = target else { return }
         close()
-        onRun?(a, t, p)
+        if isGroup { onRunGroup?(team, t, p) } else { onRun?(a, t, p) }
     }
 
     func resize(_ s: CGSize) {
@@ -64,10 +74,11 @@ struct DropBubbleView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let a = controller.agent, let t = controller.target {
                 HStack(spacing: 10) {
-                    FridayOrb(phase: .idle, size: 26, tint: tint, colored: true)
+                    if controller.isGroup { AvatarStack(members: controller.team, size: 24) }
+                    else { FridayOrb(phase: .idle, size: 26, tint: tint, colored: true) }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
-                            Text(a.name).foregroundStyle(.white)
+                            Text(controller.isGroup ? GroupChats.list(controller.team.map(\.name)) : a.name).foregroundStyle(.white)
                             Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
                             Image(systemName: t.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.8))
                             Text(t.shortLabel).foregroundStyle(.white).lineLimit(1)
@@ -81,7 +92,7 @@ struct DropBubbleView: View {
                         .buttonStyle(.plain)
                 }
                 HStack {
-                    TextField("What should \(a.name) do here?", text: $controller.text)
+                    TextField(controller.isGroup ? "What should the group do here?" : "What should \(a.name) do here?", text: $controller.text)
                         .textFieldStyle(.plain)
                         .font(.system(size: 16, weight: .light, design: .rounded))
                         .foregroundStyle(.white)
@@ -94,7 +105,7 @@ struct DropBubbleView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.25)))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
                 FlowChips(items: t.suggestions(for: a), tint: tint) { controller.submit($0) }
-                Text("or hold Right ⌥ and say it")
+                Text(controller.isGroup ? "They'll work on it together in a group chat · or hold Right ⌥ and say it" : "or hold Right ⌥ and say it")
                     .font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.35))
             }
         }
