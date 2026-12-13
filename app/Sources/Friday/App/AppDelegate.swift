@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GoogleAccount.shared.restoreIfNeeded()
         MCPHub.shared.sync()
         UndoJournal.shared.start()
+        Task { await FileHistory.shared.backfillIfNeeded() }
         MemoryStore.shared.start()
         TaskBoard.shared.start()
         Speaker.shared.preload()

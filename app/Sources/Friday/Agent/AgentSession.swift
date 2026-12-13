@@ -878,9 +878,16 @@ final class AgentSession: ObservableObject, Identifiable {
             steps[stepIndex].input = Step.pretty(use["input"], cap: 4000)
         }
         let t0 = Date()
+        // Note every file this call writes, so it shows up in Files and in this chat's file list later.
+        let cwdBefore = tools.cwd
+        let watch = name == "bash" || name == "coding_agent" ? FileWatch() : nil
+        let opsBefore = UndoJournal.shared.group(undoGroupID)?.ops.count ?? 0
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
             : await Tools.run(name, input, ctx: tools)
+        let newOps = Array((UndoJournal.shared.group(undoGroupID)?.ops ?? []).dropFirst(opsBefore))
+        let roots = [cwdBefore, tools.cwd] + [input["cwd"], input["dir"], input["directory"]].compactMap { ($0 as? String).map { ($0 as NSString).expandingTildeInPath } }
+        FileHistory.shared.collect(session: self, outcome: out, input: input, since: t0, ops: newOps, watched: watch?.stop() ?? [], roots: roots)
         updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: Int(Date().timeIntervalSince(t0) * 1000))
         if steps.indices.contains(stepIndex) { steps[stepIndex].output = Step.pretty(out.content, cap: 6000) }
         audit("tool", title: out.summary, tool: name, input: steps.indices.contains(stepIndex) ? steps[stepIndex].input : nil,
@@ -1048,6 +1055,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "undo_last_action": return "arrow.uturn.backward"
         case "show_in_canvas", "create_artifact": return "rectangle.on.rectangle"
         case "show_ui": return "macwindow"
+        case "files": return "folder"
         case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js": return "globe"
         case "load_skill": return "book.closed"
         case "delegate", "spawn_subagents": return "person.2.wave.2"

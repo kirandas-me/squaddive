@@ -4,7 +4,7 @@ import SwiftUI
 /// Sections of the single main window. Chat (with history) is home; everything else is one click or ⌘-number away,
 /// the way Claude and Codex keep chats central and open settings, tasks and memory in the same window.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case dashboard = "Dashboard", chat = "Chats", tasks = "Tasks", memory = "Memory", people = "People", agents = "Agents", extensions = "Extensions", usage = "Usage", audit = "Audit", channels = "Channels", vault = "Vault", settings = "Settings"
+    case dashboard = "Dashboard", chat = "Chats", files = "Files", tasks = "Tasks", memory = "Memory", people = "People", agents = "Agents", extensions = "Extensions", usage = "Usage", audit = "Audit", channels = "Channels", vault = "Vault", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -17,6 +17,7 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .extensions: return "puzzlepiece.extension"
         case .usage: return "chart.bar.xaxis"
         case .audit: return "checkmark.shield"
+        case .files: return "folder"
         case .channels: return "antenna.radiowaves.left.and.right"
         case .vault: return "lock.shield"
         case .settings: return "gearshape"
@@ -33,6 +34,7 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .extensions: return "5"
         case .usage: return "6"
         case .audit: return ""
+        case .files: return ""
         case .channels: return "7"
         case .vault: return "8"
         case .settings: return ","

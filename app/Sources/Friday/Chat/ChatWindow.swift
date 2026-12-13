@@ -39,9 +39,17 @@ final class ChatWindowController: ObservableObject {
             // The canvas lives beside the chat: switch there and bring the window forward so the result is in
             // front of the user — unless background mode is on or this came from a background run.
             guard reveal else { return }
-            if self.route != .chat { withAnimation(.easeOut(duration: 0.15)) { self.route = .chat } }
+            // The Files page has its own canvas beside the list; everywhere else the canvas lives beside the chat.
+            if self.route != .chat && self.route != .files { withAnimation(.easeOut(duration: 0.15)) { self.route = .chat } }
             self.show()
         }
+    }
+
+    /// Opens one of an agent's saved chats (from Files, for example).
+    func openChat(agentID: String, conversation: String?) {
+        guard let a = Crew.shared.agents.first(where: { $0.id == agentID }) else { return }
+        withAnimation(.easeOut(duration: 0.15)) { route = .chat }
+        show(agent: a, conversation: conversation)
     }
 
     func showGroup(_ id: String) {
@@ -160,6 +168,7 @@ struct ChatRootView: View {
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                     }
+                case .files: FilesPage(controller: controller)
                 case .tasks: TaskBoardView()
                 case .memory: MemoryPage()
                 case .agents: AgentsPage()
@@ -215,6 +224,7 @@ struct ChatSidebar: View {
             VStack(spacing: 1) {
                 SidebarNavItem(route: .dashboard, controller: controller)
                 SidebarNavItem(route: .chat, controller: controller)
+                SidebarNavItem(route: .files, controller: controller)
                 SidebarNavItem(route: .tasks, badge: TaskBoard.shared.openCount, controller: controller)
                 SidebarNavItem(route: .memory, controller: controller)
                 SidebarNavItem(route: .people, controller: controller)
@@ -380,6 +390,7 @@ struct ConversationView: View {
             Text(session.title.isEmpty ? "New chat" : session.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary) }
+            ChatFilesButton(controller: controller, session: session)
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible.toggle() } } label: {
                 Image(systemName: "sidebar.right")
             }

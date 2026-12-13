@@ -90,8 +90,11 @@ enum Tools {
                  "Create and show a rich artifact in the canvas: a self-contained HTML page (dashboards, charts with inline JS/SVG, reports, mini apps), a Markdown document, or an SVG. Saved under ~/.friday/artifacts.",
                  ["title": ["type": "string"], "kind": ["type": "string", "enum": ["html", "markdown", "svg"]], "content": ["type": "string"]],
                  required: ["title", "kind", "content"]),
+            tool("files",
+                 "List files agents have created or changed, most recent first, with who made each and the chat it came from. Filter by text in the path or chat title, by agent name, or by days back. Use it to find something made earlier, then open it with show_in_canvas.",
+                 ["query": ["type": "string"], "agent": ["type": "string"], "days": ["type": "integer"], "limit": ["type": "integer", "description": "default 30"]]),
             tool("show_ui",
-                 "Bring Friday's own window to the front on a view, so the user sees it without touching the mouse: `canvas` (what you showed or created — the canvas opens beside the chat), `chat`, `dashboard`, `tasks` (board), `memory` (knowledge graph), `people`, `agents`, `extensions`, `usage`, `channels`, `vault`, `settings`, or `hide` to put the window away. Use it when the user says \"show me\", \"open the board\", \"pull up the dashboard\". To bring another app to the front use `open` with the app's name instead.",
+                 "Bring Friday's own window to the front on a view, so the user sees it without touching the mouse: `canvas` (what you showed or created — the canvas opens beside the chat), `chat`, `files` (everything agents created or changed), `dashboard`, `tasks` (board), `memory` (knowledge graph), `people`, `agents`, `extensions`, `usage`, `channels`, `vault`, `settings`, or `hide` to put the window away. Use it when the user says \"show me\", \"open the board\", \"pull up the dashboard\". To bring another app to the front use `open` with the app's name instead.",
                  ["view": ["type": "string"], "agent": ["type": "string", "description": "for `chat`: whose conversation to show"]],
                  required: ["view"]),
             tool("undo_last_action",
@@ -180,7 +183,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "team" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "team" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "files" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -300,6 +303,10 @@ enum Tools {
 
         case "show_ui":
             return showUI(input, ctx: ctx)
+
+        case "files":
+            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
+            return FileHistory.shared.runTool(input)
 
         case "offer_options": return runOffer(input, ctx: ctx)
         case "connect_account": return await runConnect(input, ctx: ctx)
@@ -455,10 +462,10 @@ extension Tools {
         let aliases: [String: MainRoute] = ["board": .tasks, "task board": .tasks, "kanban": .tasks, "chats": .chat, "conversation": .chat,
                                             "graph": .memory, "knowledge": .memory, "knowledge graph": .memory, "home": .dashboard,
                                             "widgets": .dashboard, "contacts": .people, "crew": .agents, "plugins": .extensions,
-                                            "spend": .usage, "costs": .usage, "secrets": .vault, "preferences": .settings]
+                                            "spend": .usage, "costs": .usage, "files": .files, "documents": .files, "artifacts": .files, "secrets": .vault, "preferences": .settings]
         let route: MainRoute? = view == "canvas" ? .chat : MainRoute.allCases.first { $0.rawValue.lowercased() == view || "\($0)" == view } ?? aliases[view]
         guard let route else {
-            return Outcome(content: "Unknown view “\(view)”. Use canvas, chat, dashboard, tasks, memory, people, agents, extensions, usage, channels, vault, settings or hide.", isError: true, summary: "Unknown view")
+            return Outcome(content: "Unknown view “\(view)”. Use canvas, chat, files, dashboard, tasks, memory, people, agents, extensions, usage, channels, vault, settings or hide.", isError: true, summary: "Unknown view")
         }
         guard BackgroundMode.mayInterrupt(ctx.session) else {
             let why = BackgroundMode.shared.isOn ? "Background mode is on" : "This is a background run"

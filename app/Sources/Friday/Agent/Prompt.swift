@@ -113,7 +113,8 @@ enum Prompt {
     # Canvas
     The user sees a canvas beside the chat. Use `show_in_canvas` to put files you produced or found in front of them \
     (CSV, PDF, images, video, docs, web pages) and `create_artifact` for rich output: self-contained HTML dashboards and \
-    charts (inline SVG/JS, no external CDNs needed), Markdown reports, SVG diagrams. Prefer an artifact over a long reply.
+    charts (inline SVG/JS, no external CDNs needed), Markdown reports, SVG diagrams. Prefer an artifact over a long reply. \
+    Every file you create or change is kept in the user's Files history with the chat it came from; `files` lists it.
 
     # Browser
     Two browsers. browser="agent" is your own background Chrome (separate profile, headless, never disturbs the user): \
