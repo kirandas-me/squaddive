@@ -17,6 +17,11 @@ extension Tools {
             + "cd \(quote(ctx.cwd)) 2>/dev/null || cd ~\n\(cmd)\n__rc=$?\nprintf '\\n\(marker)%s' \"$PWD\"\nexit $__rc"
         // Files the command writes through shell redirection or tee aren't seen by the rm/mv/cp wrappers:
         // back up existing targets now and record new ones afterwards, so the run stays undoable.
+        // Commands that rewrite many files in place (sed -i, find -delete, git reset --hard, formatters…) get an
+        // instant snapshot of the working folder first, so the whole run can be rewound.
+        if UndoJournal.isBulkRewrite(cmd), ctx.undoGroup != nil {
+            _ = UndoJournal.shared.checkpoint(ctx.undoGroup, folder: ctx.cwd)
+        }
         let targets = redirectTargets(cmd, cwd: ctx.cwd)
         var fresh: [String] = []
         for t in targets {

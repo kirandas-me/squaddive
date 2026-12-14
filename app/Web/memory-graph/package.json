@@ -1,0 +1,13 @@
+{
+  "name": "friday-memory-graph",
+  "private": true,
+  "description": "Friday's memory graph view: sigma.js (WebGL) + graphology, bundled into app/Resources/MemoryGraph/graph.js by build.sh",
+  "dependencies": {
+    "graphology": "0.26.0",
+    "graphology-communities-louvain": "2.0.2",
+    "graphology-layout-forceatlas2": "0.10.1",
+    "graphology-layout-noverlap": "0.4.2",
+    "sigma": "3.0.3"
+  },
+  "devDependencies": { "esbuild": "^0.25.0" }
+}

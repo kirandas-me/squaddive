@@ -28,7 +28,7 @@ final class HUDController: ObservableObject {
     var frame: NSRect { panel.frame }
 
     var hasContent: Bool {
-        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || MeetingCopilot.shared.recording || ScreenRecorder.shared.recording || Demonstration.shared.recording || Self.voiceError != nil || !Self.shownSessions.isEmpty
+        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || MeetingCopilot.shared.recording || ScreenRecorder.shared.recording || Self.voiceError != nil || !Self.shownSessions.isEmpty
     }
 
     /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
@@ -95,9 +95,6 @@ struct HUDStackView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            if demo.recording {
-                DemonstrationPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
-            }
             if recorder.recording {
                 RecordingPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }

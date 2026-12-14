@@ -21,6 +21,9 @@ final class Demonstration: ObservableObject {
         var point: [Double]? = nil
         var url: String? = nil
         var shot: String? = nil         // screenshot file name
+        var bundle: String? = nil       // app bundle id
+        var target: AXLocator? = nil    // what was clicked / typed into, findable again on replay
+        var combo: String? = nil        // key: the combo in replay syntax, e.g. "cmd+s"
     }
 
     @Published private(set) var recording = false
@@ -32,7 +35,7 @@ final class Demonstration: ObservableObject {
     private(set) var folder: URL?
     private var monitors: [Any] = []
     private var appObserver: Any?
-    private var typing: (text: String, app: String, window: String, element: String, t: Double)?
+    private var typing: (text: String, app: String, window: String, element: String, t: Double, bundle: String?, target: AXLocator?)?
     private var shots = 0
     static let maxShots = 60
 
@@ -80,27 +83,26 @@ final class Demonstration: ObservableObject {
         return (md, folder)
     }
 
-    /// Stop and have the chief write the skill.
-    func finishAndLearn() async -> String {
-        let (md, dir) = stop()
-        guard !steps.isEmpty, let dir else { return "Nothing was recorded." }
-        guard let chief = Crew.shared.agents.first(where: \.isChief) else { return md }
+    /// Has the chief turn the recording into a reusable skill built around the compiled routine: run the routine
+    /// first (fast, no model), and know how to do the task another way when the app has changed.
+    func writeSkill(for r: Routine, markdown md: String, folder dir: URL?) async -> String {
+        guard let chief = Crew.shared.agents.first(where: \.isChief) else { return "" }
         status = "Writing the skill…"
         let brief = """
-        The user just showed you how to do something on this Mac. The recording is below (screenshots are in \(dir.path) — \
-        look at them with your tools if a step is unclear). \(goal.isEmpty ? "Work out what the task was." : "They described it as: \(goal)")
-        Turn it into a reusable skill with self_improve skill_write\(name.isEmpty ? "" : " (name: \(name.lowercased().replacingOccurrences(of: " ", with: "-")))"):
-        - Generalise: the specific values (names, dates, files, text) become inputs the skill asks for or infers.
-        - For each step, use the most robust way you have to do it — not necessarily the way it was shown.
-        - Say how to check it worked.
-        Then reply in two or three sentences: what the skill does and how to invoke it.
+        The user just showed you how to do something on this Mac and named it “\(r.name)”.\(r.goal.isEmpty ? "" : " They described it as: \(r.goal)") \
+        It has been compiled into the routine `\(r.id)` (inputs: \(r.inputs.isEmpty ? "none" : r.inputs.map { "\($0.name) e.g. “\($0.example.prefix(40))”" }.joined(separator: ", "))), \
+        which `routine run` replays without a model. The recording is below\(dir.map { "; screenshots are in \($0.path)" } ?? "").
+        1. Look at the routine with `routine show \(r.id)`. Where a step would be more robust another way (a menu pick, a script, a URL, \
+        a file operation), or an input is really something to work out each time, fix it with `routine update_step` or `routine save`.
+        2. Write a skill with self_improve skill_write (name: \(r.id)): when it applies, what inputs it needs and how to get them, to run \
+        `routine run \(r.id)` first, how to check it worked, and how to do the task yourself if the routine stops.
+        Then reply in two sentences: what the skill does and how the user can ask for it.
 
         \(md.suffix(30_000))
         """
-        let r = await Crew.shared.subtaskSession(for: chief).runAndWait(brief, origin: "Learned skill")
+        let reply = await Crew.shared.subtaskSession(for: chief).runAndWait(brief, origin: "Learned skill")
         status = "Skill saved"
-        Tools.notify(title: "New skill learned", body: String(r.prefix(200)), speak: false)
-        return r
+        return reply
     }
 
     // MARK: Events
@@ -112,7 +114,9 @@ final class Demonstration: ObservableObject {
         flushTyping()
         let name = app.localizedName ?? app.bundleIdentifier ?? "?"
         if steps.last?.kind == "app", steps.last?.app == name { return }
-        steps.append(Step(t: t, kind: "app", app: name, window: AX.focusedWindowTitle(pid: app.processIdentifier) ?? "", url: WorldState.shared.browserURL(for: app)))
+        var st = Step(t: t, kind: "app", app: name, window: AX.focusedWindowTitle(pid: app.processIdentifier) ?? "", url: WorldState.shared.browserURL(for: app))
+        st.bundle = app.bundleIdentifier
+        steps.append(st)
     }
 
     func handle(type: NSEvent.EventType, mouse: NSPoint, flags: NSEvent.ModifierFlags, chars: String, raw: String, keyCode: UInt16) {
@@ -129,6 +133,11 @@ final class Demonstration: ObservableObject {
             guard !el.hasPrefix("[\(Brand.appName)]") else { return }
             var s = Step(t: t, kind: type == .rightMouseDown ? "right-click" : "click", app: app, window: window, element: el, point: [Double(p.x), Double(p.y)],
                          url: WorldState.shared.browserURL(for: front))
+            s.bundle = front.bundleIdentifier
+            var hit: AXUIElement?
+            if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, let hit {
+                s.target = AXLocator.capture(hit, at: p)
+            }
             s.shot = snap(around: p)
             steps.append(s)
         case .scrollWheel:
@@ -144,11 +153,24 @@ final class Demonstration: ObservableObject {
                 if flags.contains(.shift) { combo += "⇧" }
                 if flags.contains(.command) { combo += "⌘" }
                 combo += special ?? raw.uppercased()
-                steps.append(Step(t: t, kind: "key", app: app, window: window, text: combo))
+                var st = Step(t: t, kind: "key", app: app, window: window, text: combo)
+                st.bundle = front.bundleIdentifier
+                var parts: [String] = []
+                if flags.contains(.control) { parts.append("ctrl") }
+                if flags.contains(.option) { parts.append("alt") }
+                if flags.contains(.shift) { parts.append("shift") }
+                if flags.contains(.command) { parts.append("cmd") }
+                parts.append(Self.replayKey(keyCode) ?? raw.lowercased())
+                st.combo = parts.joined(separator: "+")
+                steps.append(st)
                 return
             }
             let focus = Self.focusedElement()
-            if typing == nil { typing = ("", app, window, focus.label, t) }
+            if typing == nil {
+                let sys = AXUIElementCreateSystemWide()
+                let f: AXUIElement? = AX.attr(sys, kAXFocusedUIElementAttribute)
+                typing = ("", app, window, focus.label, t, front.bundleIdentifier, f.map { AXLocator.capture($0, at: nil) })
+            }
             if focus.secure { typing?.text = "•••"; typing?.element = focus.label + " (password field — not recorded)" }
             else if typing?.text != "•••" { typing?.text += special == "space" ? " " : chars }
         default: break
@@ -162,13 +184,22 @@ final class Demonstration: ObservableObject {
         guard !text.isEmpty else { return }
         // Even outside password fields, never keep something that looks like a credential.
         let safe = WorldState.looksSecret(text) ? "[something that looked like a secret — not recorded]" : text
-        steps.append(Step(t: ty.t, kind: "type", app: ty.app, window: ty.window, element: ty.element, text: safe))
+        var st = Step(t: ty.t, kind: "type", app: ty.app, window: ty.window, element: ty.element, text: safe)
+        st.bundle = ty.bundle; st.target = ty.target
+        steps.append(st)
     }
 
     static func keyName(_ code: UInt16) -> String? {
         [36: "Return", 48: "Tab", 49: "space", 51: "Delete", 53: "Escape", 117: "ForwardDelete", 123: "←", 124: "→", 125: "↓", 126: "↑",
          115: "Home", 119: "End", 116: "PageUp", 121: "PageDown", 76: "Enter",
          122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12"][code]
+    }
+
+    /// Key names in the syntax `Input.press` and routines use.
+    static func replayKey(_ code: UInt16) -> String? {
+        [36: "return", 48: "tab", 49: "space", 51: "delete", 53: "escape", 117: "forwarddelete", 123: "left", 124: "right", 125: "down", 126: "up",
+         115: "home", 119: "end", 116: "pageup", 121: "pagedown", 76: "enter",
+         122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7", 100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12"][code]
     }
 
     // MARK: Accessibility
@@ -266,7 +297,7 @@ final class Demonstration: ObservableObject {
 
     static let toolDefinition: [String: Any] = [
         "name": "learn_by_watching",
-        "description": "Learn a task by watching the user do it once. start: begin recording their actions (apps, clicked UI elements, typed text — never passwords — shortcuts, screenshots); optional name and goal. stop: end the recording and turn it into a reusable skill for the whole crew (returns what was learned). status: what's been recorded so far. Use when the user wants to show you how something is done.",
+        "description": "Learn a task by watching the user do it once. start: begin recording their actions (apps, clicked UI elements, typed text — never passwords — shortcuts, screenshots) with a floating Done button on screen; optional name and goal. stop: end the recording, compile it into a routine that replays without a model, and have the chief write a skill around it (give a name, or the user names it in the panel). status: what's been recorded so far. discard: throw the recording away.",
         "input_schema": ["type": "object", "properties": [
             "action": ["type": "string", "enum": ["start", "stop", "status", "discard"]],
             "name": ["type": "string"], "goal": ["type": "string"],
@@ -274,15 +305,16 @@ final class Demonstration: ObservableObject {
     ]
 
     func runTool(_ input: [String: Any]) async -> Tools.Outcome {
+        let teach = Teach.shared
         switch input["action"] as? String ?? "status" {
         case "start":
-            let r = start(name: input["name"] as? String ?? "", goal: input["goal"] as? String ?? "")
+            let r = teach.start(name: input["name"] as? String ?? "", goal: input["goal"] as? String ?? "")
             return Tools.Outcome(content: r, isError: r.hasPrefix("Error"), summary: "Watching you")
         case "stop":
-            let r = await finishAndLearn()
-            return Tools.Outcome(content: r, summary: "Learned a skill")
+            let r = await teach.done(name: input["name"] as? String, goal: input["goal"] as? String, waitForSkill: false)
+            return Tools.Outcome(content: r, summary: "Learned a routine")
         case "discard":
-            _ = stop(); steps = []
+            teach.discard()
             return Tools.Outcome(content: "Discarded.", summary: "Recording discarded")
         default:
             return Tools.Outcome(content: recording ? "Watching — \(steps.count) steps so far:\n\(markdown().suffix(4000))" : "Not watching. \(status)", summary: "Watching · status")
@@ -297,9 +329,9 @@ struct DemonstrationPill: View {
             Image(systemName: "eye.circle.fill").foregroundStyle(Palette.mint).font(.system(size: 13))
             Text("Watching you · \(d.steps.count) step\(d.steps.count == 1 ? "" : "s")")
                 .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.9))
-            Button("Done") { Task { _ = await d.finishAndLearn() } }.buttonStyle(.plain)
+            Button("Done") { Task { _ = await Teach.shared.done(name: nil, goal: nil) } }.buttonStyle(.plain)
                 .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Palette.mint)
-            Button { _ = d.stop() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+            Button { Teach.shared.discard() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
                 .buttonStyle(.plain).foregroundStyle(.white.opacity(0.6)).help("Stop without learning")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)

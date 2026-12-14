@@ -86,8 +86,9 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var lastModel = ""
     /// Whether this turn already brought the user's app back to the front for a screen tool.
     private(set) var userAppForward = false
-    /// Tools that act on whatever app is in front (pointer, keyboard, screenshots, menus, UI actions).
-    static let screenTools: Set<String> = Tools.computerToolsetMembers.union(["ax_act", "menu"])
+    /// Tools that act on whatever app is in front (pointer, keyboard, screenshots). Accessibility actions and menu
+    /// picks aren't here: they reach an app in the background, so the user keeps their screen.
+    static let screenTools: Set<String> = Tools.computerToolsetMembers
     static func drivesScreen(_ name: String, _ input: [String: Any]) -> Bool {
         if screenTools.contains(name) { return true }
         // Scripts that send keystrokes or clicks through System Events go to whatever is frontmost.
@@ -205,6 +206,18 @@ final class AgentSession: ObservableObject, Identifiable {
     func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "",
              attachments: [String] = [], keepThread: Bool = false, resuming: RunLedger.Entry? = nil, display: String? = nil) {
         guard !isBusy else { return }
+        // "Watch this and learn" / "done, call it …" act at once, without a model round trip.
+        if resuming == nil, !isSubtask, attachments.isEmpty, let cmd = Teach.shared.command(in: command) {
+            transcript.append(ChatItem(role: .user, text: display ?? command))
+            Task { @MainActor in
+                let reply = await Teach.shared.perform(cmd)
+                self.transcript.append(ChatItem(role: .assistant, text: reply))
+                self.saveConversation()
+                self.showNotice(reply)
+                if viaVoice, Settings.shared.speakReplies { Speaker.shared.say(reply) }
+            }
+            return
+        }
         // Quick commands continue the thread for 5 minutes; the chat window always keeps it.
         if resuming == nil, asGoal || (!keepThread && Date().timeIntervalSince(lastActivity) > 300) { startNewConversation() }
         resumingRun = resuming
@@ -902,6 +915,10 @@ final class AgentSession: ObservableObject, Identifiable {
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
             : await Tools.run(name, input, ctx: tools)
+        if !out.isError, Tools.computerToolsetMembers.contains(name), !["screenshot", "zoom", "cursor_position", "wait"].contains(name) {
+            HandsStats.shared.record(background: false)
+        }
+        if !out.isError, name == "menu" { HandsStats.shared.record(background: !((out.content as? String) ?? "").contains("forward for a moment")) }
         let newOps = Array((UndoJournal.shared.group(undoGroupID)?.ops ?? []).dropFirst(opsBefore))
         let roots = [cwdBefore, tools.cwd] + [input["cwd"], input["dir"], input["directory"]].compactMap { ($0 as? String).map { ($0 as NSString).expandingTildeInPath } }
         FileHistory.shared.collect(session: self, outcome: out, input: input, since: t0, ops: newOps, watched: watch?.stop() ?? [], roots: roots)

@@ -4,7 +4,7 @@ import SwiftUI
 /// Sections of the single main window. Chat (with history) is home; everything else is one click or ⌘-number away,
 /// the way Claude and Codex keep chats central and open settings, tasks and memory in the same window.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case dashboard = "Dashboard", chat = "Chats", files = "Files", tasks = "Tasks", memory = "Memory", people = "People", agents = "Agents", extensions = "Extensions", usage = "Usage", audit = "Audit", channels = "Channels", vault = "Vault", settings = "Settings"
+    case dashboard = "Dashboard", chat = "Chats", files = "Files", tasks = "Tasks", memory = "Memory", people = "People", agents = "Agents", extensions = "Extensions", usage = "Usage", audit = "Audit", channels = "Channels", vault = "Vault", features = "Features", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -20,6 +20,7 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .files: return "folder"
         case .channels: return "antenna.radiowaves.left.and.right"
         case .vault: return "lock.shield"
+        case .features: return "lightbulb"
         case .settings: return "gearshape"
         }
     }
@@ -37,6 +38,7 @@ enum MainRoute: String, CaseIterable, Identifiable {
         case .files: return ""
         case .channels: return "7"
         case .vault: return "8"
+        case .features: return "/"
         case .settings: return ","
         }
     }
@@ -154,7 +156,7 @@ struct SettingsPage: View {
             case .general, .crew: GeneralTab()
             case .extensions: ExtensionsTab()
             case .automations: AutomationsTab()
-            case .permissions: PermissionsTab()
+            case .permissions: AccessMapView()
             }
         }
     }
@@ -200,6 +202,41 @@ struct MemoryPage: View {
                          }
                          .controlSize(.small)
                      }) {
+            card("Knowledge graph", subtitle: "People, places, projects and facts — learned automatically from conversations, kept with their history") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+                        TextField("Filter facts", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
+                        Picker("", selection: $graphMode) { Text("Map").tag(0); Text("List").tag(1); Text("History").tag(2) }
+                            .pickerStyle(.segmented).frame(width: 190).labelsHidden()
+                        if memory.extracting { ProgressView().controlSize(.mini).help("Learning from recent conversations") }
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.05)))
+                    if graphMode == 0 { KnowledgeGraphView(filter: query).frame(height: 580) }
+                    if graphMode == 2 { GraphHistoryView() }
+                    let list = graphMode == 1 ? nodes : []
+                    if graphMode == 1 && list.isEmpty {
+                        Text(query.isEmpty ? "No knowledge yet." : "No matches.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    ForEach(list.prefix(150)) { n in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(n.name).font(.system(size: 12.5, weight: .medium))
+                                Text(n.type).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Capsule().fill(.white.opacity(0.06)))
+                                if n.owner != nil { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary) }
+                                Spacer()
+                                Text(n.updated.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                            }
+                            if !n.summary.isEmpty { Text(n.summary).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3) }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
             card("Core memory", subtitle: "What every agent starts with — consolidated by dreaming") {
                 Text(memory.coreMemory.isEmpty ? "Nothing consolidated yet. Dreaming runs nightly or after lots of activity." : memory.coreMemory)
                     .font(.system(size: 12.5)).foregroundStyle(memory.coreMemory.isEmpty ? .secondary : .primary)
@@ -229,40 +266,6 @@ struct MemoryPage: View {
                 }
             }
 
-            card("Knowledge graph", subtitle: "People, places, projects and facts — learned automatically from conversations, kept with their history") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-                        TextField("Filter facts", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
-                        Picker("", selection: $graphMode) { Text("Map").tag(0); Text("List").tag(1); Text("History").tag(2) }
-                            .pickerStyle(.segmented).frame(width: 190).labelsHidden()
-                        if memory.extracting { ProgressView().controlSize(.mini).help("Learning from recent conversations") }
-                    }
-                    .padding(.horizontal, 9).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.05)))
-                    if graphMode == 0 { KnowledgeGraphView(filter: query).frame(height: 440) }
-                    if graphMode == 2 { GraphHistoryView() }
-                    let list = graphMode == 1 ? nodes : []
-                    if graphMode == 1 && list.isEmpty {
-                        Text(query.isEmpty ? "No knowledge yet." : "No matches.").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    ForEach(list.prefix(150)) { n in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(n.name).font(.system(size: 12.5, weight: .medium))
-                                Text(n.type).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(Capsule().fill(.white.opacity(0.06)))
-                                if n.owner != nil { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary) }
-                                Spacer()
-                                Text(n.updated.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.tertiary)
-                            }
-                            if !n.summary.isEmpty { Text(n.summary).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3) }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
 
             if !memory.lastDreamSummary.isEmpty {
                 card("Last dream", subtitle: "") {
@@ -366,6 +369,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
             item("Vault", #selector(openVault), "8"),
             item("People", #selector(openPeople), "9"),
             item("Dashboard", #selector(openDashboard), "0"),
+            item("Features & Shortcuts", #selector(openFeatures), "/"),
             .separator(),
             item("Toggle Sidebar", #selector(toggleSidebar), "s", [.command, .control]),
             item("Toggle Canvas", #selector(toggleCanvas), "c", [.command, .option]),
@@ -388,6 +392,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
     @objc func openVault() { controller?.go(.vault) }
     @objc func openPeople() { controller?.go(.people) }
     @objc func openDashboard() { controller?.go(.dashboard) }
+    @objc func openFeatures() { controller?.go(.features) }
     @objc func openSettings() { controller?.go(.settings) }
     @objc func toggleSidebar() { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller?.sidebarVisible.toggle() } }
     @objc func toggleCanvas() {

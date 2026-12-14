@@ -67,10 +67,10 @@ enum Tools {
                   "query": ["type": "string"],
                   "max_nodes": ["type": "integer", "description": "default 350"]]),
             tool("ax_act",
-                 "Act on an element from the latest ax_snapshot: press (buttons, links, checkboxes, menu items), set_value (replace text in a field), focus, select (rows/tabs), show_menu, confirm, raise, increment, decrement. Works without moving the mouse.",
+                 "Act on an element from the latest ax_snapshot: press (buttons, links, checkboxes, menu items), set_value (replace a field's text), insert_text (type at the cursor), keys (a combo like cmd+s or return for that element's app; most combos bring the app forward for a moment), focus, select (rows/tabs), show_menu, confirm, raise, increment, decrement. The other actions work on apps in the background without moving the mouse or taking the user's screen; field changes can be rewound.",
                  ["id": ["type": "integer"],
-                  "action": ["type": "string", "enum": ["press", "set_value", "focus", "select", "show_menu", "confirm", "raise", "increment", "decrement"]],
-                  "value": ["type": "string"]],
+                  "action": ["type": "string", "enum": ["press", "set_value", "insert_text", "keys", "focus", "select", "show_menu", "confirm", "raise", "increment", "decrement"]],
+                  "value": ["type": "string", "description": "text for set_value / insert_text; the combo for keys"]],
                  required: ["id", "action"]),
             tool("menu",
                  "Choose a menu-bar item by its title path, e.g. [\"File\",\"Export as PDF…\"]. Exact and instant; on a miss the error lists the available items.",
@@ -98,7 +98,7 @@ enum Tools {
                  ["view": ["type": "string"], "agent": ["type": "string", "description": "for `chat`: whose conversation to show"]],
                  required: ["view"]),
             tool("undo_last_action",
-                 "Undo the most recent agent run that changed files (restores edited files from backups, moves files back, sends created files to the Trash). Use when the user says \"undo that\".",
+                 "Undo the most recent agent run: restores edited files from backups, moves files back, sends created files to the Trash, restores snapshotted folders, puts changed app fields back and runs any reversing actions that were recorded. Use when the user says \"undo that\".",
                  [:]),
             tool("recall",
                  "Search memory: the crew's dated activity logs, saved notes and the shared knowledge graph (people, projects, files, preferences). Use for 'what did we…', 'who is…', 'last time…'.",
@@ -168,6 +168,9 @@ enum Tools {
         defs.append(PersonalIndexer.toolDefinition)
         defs.append(Proactive.toolDefinition)
         defs.append(Demonstration.toolDefinition)
+        defs.append(Routines.shared.toolDefinition)
+        defs.append(BackgroundHands.seeWindowDefinition)
+        defs.append(BackgroundHands.rewindDefinition)
         defs.append(ShortcutsBridge.toolDefinition)
         defs.append(Personality.toolDefinition)
         if LocalModel.available { defs.append(LocalModel.toolDefinition) }
@@ -259,8 +262,17 @@ enum Tools {
             let id = input["id"] as? Int ?? -1
             let action = input["action"] as? String ?? "press"
             let label = input["_label"] as? String ?? ""
+            // Remember what a field held before Friday changes it, so Rewind can put it back.
+            var before: (AXUIElement, String)?
+            if action == "set_value" || action == "insert_text", let el = AX.element(id: id), let v: String = AX.attr(el, kAXValueAttribute) { before = (el, v) }
             let out = AX.act(id: id, action: action, value: input["value"] as? String)
-            return Outcome(content: out, isError: out.hasPrefix("Error") || out.hasPrefix("Denied"), summary: "\(action) “\(label.prefix(40))”")
+            let ok = !(out.hasPrefix("Error") || out.hasPrefix("Denied"))
+            if ok, let (el, old) = before {
+                let app = AX.pid(of: el).flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "an app"
+                UndoJournal.shared.recordField(ctx.undoGroup, element: el, old: old, app: app, label: label.isEmpty ? "a field" : label)
+            }
+            if ok { HandsStats.shared.record(background: !out.contains("clicked element center") && !out.contains("forward for a moment")) }
+            return Outcome(content: out, isError: !ok, summary: "\(action) “\(label.prefix(40))”")
 
         case "menu":
             let path = input["path"] as? [String] ?? []
@@ -315,6 +327,12 @@ enum Tools {
 
         case "learn_by_watching":
             return await Demonstration.shared.runTool(input)
+        case "routine":
+            return await Routines.shared.runTool(input)
+        case "see_window":
+            return await BackgroundHands.seeWindow(input)
+        case "rewind":
+            return await BackgroundHands.rewind(input, ctx: ctx)
 
         case "proactive":
             return await Proactive.shared.runTool(input)

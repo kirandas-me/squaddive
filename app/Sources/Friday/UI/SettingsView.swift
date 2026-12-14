@@ -3,7 +3,7 @@ import AVFoundation
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general = "General", crew = "Crew", extensions = "Extensions", automations = "Automations", permissions = "Permissions"
+    case general = "General", crew = "Crew", extensions = "Extensions", automations = "Automations", permissions = "Access"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -96,7 +96,7 @@ struct SettingsView: View {
                     case .crew: CrewTab()
                     case .extensions: ExtensionsTab()
                     case .automations: AutomationsTab()
-                    case .permissions: PermissionsTab()
+                    case .permissions: AccessMapView()
                     }
                 }
                 .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 26)
@@ -303,15 +303,9 @@ struct GeneralTab: View {
             }
         }
         SettingsSection(title: "Shortcuts") {
-            VStack(alignment: .leading, spacing: 6) {
-                shortcut("Summon command bar", AppDelegate.summonLabel)
-                shortcut("Push to talk", "hold Right ⌥")
-                shortcut("Show / hide crew dock", "⌃⌥D")
-                shortcut("Approve staged action", "⌥↩")
-                shortcut("Deny / stop", "⌥⎋")
-                shortcut("Goal mode", "/goal <objective>")
-                shortcut("Mission Control (task board)", "⌃⌥T  ·  /tasks")
-                shortcut("Recurring task", "/every 30m <task>  ·  /daily 09:00 <task>")
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(ShortcutCatalog.groups.prefix(2)) { ShortcutGroupView(group: $0, compact: true) }
+                LinkButton(title: "All features and shortcuts") { ChatWindowController.shared.go(.features) }
             }
         }
     }

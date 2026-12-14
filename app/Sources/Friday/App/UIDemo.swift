@@ -7,6 +7,59 @@ import SwiftUI
 /// panels to ~/.friday/ui-shots/. Used to review the visual design without driving the UI by hand.
 @MainActor
 enum UIDemo {
+    /// `--demo-dash`: the dashboard, the access map, the memory graph and the teach panel, from the real app state.
+    static func dash() async {
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func winShot(_ n: Int?, _ name: String) async {
+            guard let n else { print("no window for \(name)"); return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+            fflush(stdout)
+        }
+        let chat = ChatWindowController.shared
+        chat.go(.dashboard); await wait(3.0)
+        await winShot(chat.windowNumber, "30-dashboard.png")
+        chat.go(.features); await wait(2.5)
+        await winShot(chat.windowNumber, "36-features.png")
+        for (i, f) in [0.42, 1.0].enumerated() {
+            scrollMain(to: f); await wait(1.2)
+            await winShot(chat.windowNumber, "3\(7 + i)-features-\(i + 2).png")
+        }
+        chat.go(.dashboard); await wait(1.0)
+        scrollMain(to: 1.0); await wait(1.2)
+        await winShot(chat.windowNumber, "39-dashboard-bottom.png")
+        chat.go(.settings, settingsTab: .permissions); await wait(2.5)
+        await winShot(chat.windowNumber, "31-access.png")
+        chat.go(.memory); await wait(6.0)
+        await winShot(chat.windowNumber, "32-memory-graph.png")
+        chat.close()
+        let t = Teach.shared
+        t.preview(.watching); await wait(1.0)
+        await winShot(t.panelWindowNumber, "33-teach-watching.png")
+        t.nameDraft = "File weekly receipts"; t.preview(.naming(suggested: "File weekly receipts")); await wait(0.8)
+        await winShot(t.panelWindowNumber, "34-teach-naming.png")
+        t.preview(.saved(routineID: "x", name: "File weekly receipts", steps: 9, inputs: 1)); await wait(0.8)
+        await winShot(t.panelWindowNumber, "35-teach-saved.png")
+        t.hide()
+    }
+
+    /// Scrolls the tallest scroll view in the main window to a fraction of its height (for screenshots).
+    @MainActor static func scrollMain(to fraction: Double) {
+        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 900 })?.contentView else { return }
+        var best: NSScrollView?
+        func walk(_ v: NSView) {
+            if let s = v as? NSScrollView, let d = s.documentView, d.frame.height > (best?.documentView?.frame.height ?? 0), s.frame.width > 600 { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        guard let s = best, let d = s.documentView else { return }
+        let maxY = max(0, d.frame.height - s.contentView.bounds.height)
+        let y = d.isFlipped ? maxY * fraction : maxY * (1 - fraction)
+        s.contentView.scroll(to: NSPoint(x: 0, y: y)); s.reflectScrolledClipView(s.contentView)
+    }
+
     static func run() async {
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

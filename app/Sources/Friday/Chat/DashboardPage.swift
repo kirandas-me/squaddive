@@ -15,18 +15,21 @@ struct DashboardPage: View {
     @State private var note = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider().opacity(0.5)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    askBar
-                    if dash.widgets.isEmpty { emptyState } else { DashGrid(widgets: dash.widgets, onEdit: { editing = $0 }) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                askBar.padding(.top, 24)
+                DashboardTiles().padding(.top, 28)
+                RoutinesStrip().padding(.top, 44)
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionTitle(title: "Widgets", subtitle: dash.widgets.isEmpty ? "Agents add widgets as they learn what you need. Start with one of these." : nil) { addMenu }
+                    if dash.widgets.isEmpty { suggestions } else { DashGrid(widgets: dash.widgets, onEdit: { editing = $0 }) }
                 }
-                .padding(.horizontal, 28).padding(.vertical, 20)
-                .frame(maxWidth: 1280, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 44)
             }
+            .padding(.horizontal, 40).padding(.bottom, 48)
+            .frame(maxWidth: AppleStyle.pageWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .sheet(item: $editing) { w in WidgetEditor(original: w) { editing = nil } }
         .sheet(isPresented: $creating) { WidgetEditor(original: nil) { creating = false } }
@@ -36,26 +39,22 @@ struct DashboardPage: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Dashboard").font(.system(size: 20, weight: .semibold))
-                Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-            }
+        HStack(alignment: .bottom, spacing: 12) {
+            DashboardGreeting(subtitle: subtitle)
             Spacer()
-            if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 240) }
-            HStack(spacing: 8) {
+            VStack(alignment: .trailing, spacing: 6) {
                 if beat.running {
-                    HStack(spacing: 5) { ProgressView().controlSize(.mini); Text("Checking in…") }.font(.system(size: 11)).foregroundStyle(.secondary)
+                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking in…") }.font(.system(size: 13)).foregroundStyle(.secondary)
                 } else if let why = beat.dueReason {
-                    Button { Task { flash(await beat.beat()) } } label: { Label("Check in now", systemImage: "waveform.path.ecg") }
+                    LinkButton(title: "Check In Now", symbol: "arrow.clockwise") { Task { flash(await beat.beat()) } }
                         .help("\(why) — run the proactive check: the chief looks at what's coming up and acts")
                 }
-                addMenu
-                    .popover(isPresented: $showConnect, arrowEdge: .bottom) { ConnectPopover() }
+                if !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 280, alignment: .trailing) }
             }
-            .controlSize(.small)
+            .padding(.bottom, 6)
         }
-        .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 14)
+        .padding(.top, 56)
+        .popover(isPresented: $showConnect, arrowEdge: .bottom) { ConnectPopover() }
     }
 
     /// A status line that clears itself.
@@ -65,10 +64,12 @@ struct DashboardPage: View {
     }
 
     private var subtitle: String {
-        var parts = ["\(dash.widgets.count) widget\(dash.widgets.count == 1 ? "" : "s")"]
-        if beat.enabled { parts.append("heartbeat every \(beat.minutes)m") } else { parts.append("heartbeat off") }
-        if let b = beat.lastBeat { parts.append("last check \(b.formatted(.relative(presentation: .named)))") }
-        return parts.joined(separator: " · ")
+        let crew = Crew.shared
+        let busy = crew.sessions.filter(\.isBusy).count
+        var s = busy == 0 ? "Your crew of \(crew.agents.count) is ready." : "\(busy) of \(crew.agents.count) agents are working."
+        if !beat.enabled { s += " Check-ins are off." }
+        else if let b = beat.lastBeat { s += " Last check-in \(b.formatted(.relative(presentation: .named)))." }
+        return s
     }
 
     private var addMenu: some View {
@@ -87,7 +88,14 @@ struct DashboardPage: View {
             Button { creating = true } label: { Label("Custom widget…", systemImage: "slider.horizontal.3") }
             Button { showConnect = true } label: { Label("Connect another agent (API / MCP)…", systemImage: "point.3.connected.trianglepath.dotted") }
             Button { connectAccounts() } label: { Label("Connect accounts (email, Slack, Notion…)…", systemImage: "link.badge.plus") }
-        } label: { Label("Add", systemImage: "plus") }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
+                Text("Add Widget").font(.system(size: 13, weight: .medium))
+            }
+            .foregroundStyle(AppleStyle.blue)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize()
     }
 
@@ -98,14 +106,17 @@ struct DashboardPage: View {
 
     private var askBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "sparkles").foregroundStyle(Palette.accent)
-            TextField("Ask an agent to add something — \"track BLR→SFO fares in March\", \"show my unread Slack DMs\"…", text: $ask)
-                .textFieldStyle(.plain).font(.system(size: 13))
+            Image(systemName: "sparkle").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+            TextField("Ask \(Brand.appName) to add anything to this page", text: $ask)
+                .textFieldStyle(.plain).font(.system(size: 15))
                 .onSubmit(send)
-            if !ask.isEmpty { Button("Send", action: send).buttonStyle(.borderless).foregroundStyle(Palette.accent) }
+            if !ask.isEmpty {
+                Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(AppleStyle.blue) }
+                    .buttonStyle(.plain).help("Send (↩)")
+            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .glass(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16).frame(height: 48)
+        .appleCard(radius: 14)
     }
 
     private func connectAccounts() {
@@ -128,50 +139,38 @@ struct DashboardPage: View {
         Crew.shared.session(for: chief).run("For my Dashboard page (use the `dashboard` tool; give it a source so it stays fresh): \(text)", origin: "Dashboard")
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                HUDRings(size: 120, active: true).opacity(0.7)
-                Image(systemName: "square.grid.2x2").font(.system(size: 30, weight: .light)).foregroundStyle(Palette.accent)
+    private var suggestions: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
+            ForEach(Dashboard.recipes, id: \.id) { r in
+                SuggestionCell(recipe: r) { r.prompt.isEmpty ? add(r) : (recipeDraft = r) }
             }
-            .padding(.top, 30)
-            VStack(spacing: 6) {
-                Text("Nothing here yet").font(.system(size: 17, weight: .semibold))
-                Text("Your agents fill this page as they learn what you need — meetings with prep, flights, fare trackers, reminders, feeds, anything. Ask above, pick a starter, or connect another agent through the API or MCP.")
-                    .font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
-            }
-            DashChips(recipes: Dashboard.recipes) { r in r.prompt.isEmpty ? add(r) : (recipeDraft = r) }
-                .frame(maxWidth: 720)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 30)
+    }
+}
+
+private struct SuggestionCell: View {
+    let recipe: Dashboard.Recipe
+    let pick: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: 10) {
+                Image(systemName: recipe.icon).font(.system(size: 14, weight: .medium)).foregroundStyle(AppleStyle.blue).frame(width: 20)
+                Text(recipe.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).opacity(hover ? 1 : 0)
+            }
+            .padding(.horizontal, 14).frame(height: 46)
+            .appleCard(radius: 12, hover: hover)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
     }
 }
 
 private struct RecipeBox: Identifiable { let recipe: Dashboard.Recipe; var id: String { recipe.id } }
-
-private struct DashChips: View {
-    let recipes: [Dashboard.Recipe]
-    let pick: (Dashboard.Recipe) -> Void
-    var body: some View {
-        let rows = stride(from: 0, to: recipes.count, by: 4).map { Array(recipes[$0..<min($0 + 4, recipes.count)]) }
-        VStack(spacing: 8) {
-            ForEach(0..<rows.count, id: \.self) { i in
-                HStack(spacing: 8) {
-                    ForEach(rows[i], id: \.id) { r in
-                        Button { pick(r) } label: {
-                            Label(r.title, systemImage: r.icon).font(.system(size: 12))
-                                .padding(.horizontal, 11).padding(.vertical, 6)
-                                .background(Capsule().fill(Color.white.opacity(0.06)))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.08)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-}
 
 // MARK: Grid (4 columns). Drag a card to reorder; drag its corner to resize. Every change autosaves.
 
@@ -180,7 +179,7 @@ private struct DashGrid: View {
     let onEdit: (DashWidget) -> Void
     @State private var dragging: String?
 
-    static let gap: CGFloat = 14
+    static let gap: CGFloat = 16
     static let rowUnit: CGFloat = 173
     static func span(_ size: String) -> Int { ["s": 1, "m": 2, "l": 2, "wide": 4, "full": 4][size] ?? 2 }
     static func tall(_ size: String) -> Bool { size == "l" || size == "full" }
@@ -292,11 +291,11 @@ private struct WidgetCard: View {
     var accent: Color { widget.accent.flatMap { Color(hex: $0) } ?? Palette.accent }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: AppleStyle.radius, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: widget.icon ?? "square.dashed").font(.system(size: 12, weight: .medium)).foregroundStyle(accent)
-                Text(widget.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                Text(widget.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
                 if dash.refreshing.contains(widget.id) { ProgressView().controlSize(.mini) }
                 else if let e = widget.error { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Palette.amber).help(e) }
@@ -315,9 +314,8 @@ private struct WidgetCard: View {
             }
             footer
         }
-        .padding(14)
-        .glass(shape)
-        .overlay(BorderBeam(shape: shape, intensity: dash.refreshing.contains(widget.id) ? 1 : 0))
+        .padding(16)
+        .background(shape.fill(AppleStyle.cardFill))
         .overlay(alignment: .bottomTrailing) { ResizeGrip(widget: widget, unit: unit).padding(5).opacity(hover ? 1 : 0) }
         .onHover { hover = $0 }
         .contextMenu { menuItems }

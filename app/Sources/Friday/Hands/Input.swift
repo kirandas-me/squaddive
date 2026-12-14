@@ -66,20 +66,21 @@ enum Input {
     // MARK: Keyboard
 
     /// Types arbitrary Unicode text into whatever has keyboard focus.
-    static func type(_ text: String) {
+    /// With `pid`, the keystrokes go straight to that app's process, so it needn't be in front.
+    static func type(_ text: String, toPid pid: pid_t? = nil) {
         var chunk: [UniChar] = []
         func flush() {
             guard !chunk.isEmpty else { return }
             for down in [true, false] {
                 let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
                 e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                e?.post(tap: .cghidEventTap)
+                if let pid { e?.postToPid(pid) } else { e?.post(tap: .cghidEventTap) }
             }
             chunk.removeAll(); usleep(2_000)
         }
         for scalar in text.unicodeScalars {
-            if scalar == "\n" { flush(); press(combo: "Return"); continue }
-            if scalar == "\t" { flush(); press(combo: "Tab"); continue }
+            if scalar == "\n" { flush(); press(combo: "Return", toPid: pid); continue }
+            if scalar == "\t" { flush(); press(combo: "Tab", toPid: pid); continue }
             chunk.append(contentsOf: Array(String(scalar).utf16))
             if chunk.count >= 18 { flush() }
         }
@@ -88,7 +89,7 @@ enum Input {
 
     /// Presses a `+`-joined combo, e.g. "cmd+shift+4", "super+space", "Return", "alt+Tab".
     @discardableResult
-    static func press(combo: String, repeatCount: Int = 1) -> Bool {
+    static func press(combo: String, repeatCount: Int = 1, toPid pid: pid_t? = nil) -> Bool {
         let parts = combo.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let keyName = parts.last, let code = keyCode(keyName) else { return false }
         var flags: CGEventFlags = []
@@ -106,7 +107,7 @@ enum Input {
             for down in [true, false] {
                 let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
                 e?.flags = flags
-                e?.post(tap: .cghidEventTap)
+                if let pid { e?.postToPid(pid) } else { e?.post(tap: .cghidEventTap) }
             }
             usleep(4_000)
         }

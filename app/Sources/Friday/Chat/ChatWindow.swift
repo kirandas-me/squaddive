@@ -179,6 +179,7 @@ struct ChatRootView: View {
                 case .channels: ChannelsPage()
                 case .vault: VaultPage()
                 case .dashboard: DashboardPage()
+                case .features: FeaturesPage()
                 case .people: PeoplePage()
                 case .settings: SettingsPage(model: controller.settingsModel)
                 }
@@ -235,6 +236,7 @@ struct ChatSidebar: View {
                 SidebarNavItem(route: .audit, controller: controller)
                 SidebarNavItem(route: .channels, badge: Gateway.shared.pending.count, controller: controller)
                 SidebarNavItem(route: .vault, controller: controller)
+                SidebarNavItem(route: .features, controller: controller)
             }
             .padding(.horizontal, 8).padding(.bottom, 10)
 

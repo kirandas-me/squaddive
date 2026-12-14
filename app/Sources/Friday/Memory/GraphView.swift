@@ -1,152 +1,146 @@
 import SwiftUI
+import WebKit
 
-/// A live map of the knowledge graph: force-directed layout, nodes sized by weight and coloured by type.
-/// Click a node to see what's known now and what used to be true.
+/// The knowledge graph as an interactive map. Rendering is sigma.js on the GPU (WebGL) with a ForceAtlas2 layout in a
+/// Web Worker, so it stays smooth with tens of thousands of nodes; it's bundled in Resources/MemoryGraph (source in
+/// app/Web/memory-graph). Hover shows a node's neighbourhood, click opens what's known now and what used to be true,
+/// drag pins a node, the legend hides types.
 struct KnowledgeGraphView: View {
     @ObservedObject var memory = MemoryStore.shared
     var filter: String = ""
-    @State private var positions: [String: CGPoint] = [:]
     @State private var selected: String?
-    @State private var layoutKey = ""
 
     static func color(_ type: String) -> Color {
         switch type.lowercased() {
-        case "person", "people": return Palette.accent
-        case "place", "city", "location": return Palette.mint
-        case "org", "organisation", "organization", "company": return Palette.amber
-        case "project", "task", "goal": return Color(red: 0.72, green: 0.6, blue: 1)
-        case "preference", "taste", "routine", "habit": return Color(red: 1, green: 0.55, blue: 0.75)
-        case "event", "trip", "meeting", "flight": return Color(red: 0.98, green: 0.85, blue: 0.45)
-        default: return Color.white.opacity(0.6)
+        case "person", "people": return Color(nsColor: .systemBlue)
+        case "place", "city", "location": return Color(nsColor: .systemGreen)
+        case "org", "organisation", "organization", "company": return Color(nsColor: .systemOrange)
+        case "project", "task", "goal": return Color(nsColor: .systemPurple)
+        case "preference", "taste", "routine", "habit": return Color(nsColor: .systemPink)
+        case "event", "trip", "meeting", "flight": return Color(nsColor: .systemYellow)
+        default: return Color(nsColor: .systemTeal)
         }
-    }
-
-    private var shown: [KGNode] {
-        let all = memory.nodes.filter { $0.archived != true }
-        let f = filter.lowercased()
-        let base = f.isEmpty ? all : all.filter { $0.name.lowercased().contains(f) || $0.summary.lowercased().contains(f) || $0.type.lowercased().contains(f) }
-        var keys = Set(base.sorted { $0.weight > $1.weight }.prefix(90).map(\.key))
-        // Pull in direct neighbours of filtered nodes so the matches have context.
-        if !f.isEmpty { for e in memory.edges where e.isCurrent && (keys.contains(e.from) || keys.contains(e.to)) { keys.insert(e.from); keys.insert(e.to) } }
-        return all.filter { keys.contains($0.key) }.prefix(130).map { $0 }
     }
 
     var body: some View {
-        let nodes = shown
-        let keys = Set(nodes.map(\.key))
-        let edges = memory.edges.filter { $0.isCurrent && keys.contains($0.from) && keys.contains($0.to) }
-        let key = "\(nodes.map(\.key).joined(separator: ","))|\(edges.count)"
         HStack(alignment: .top, spacing: 12) {
-            GeometryReader { geo in
-                let size = geo.size
-                ZStack {
-                    Canvas { ctx, sz in
-                        func pt(_ k: String) -> CGPoint? { positions[k].map { CGPoint(x: $0.x * sz.width, y: $0.y * sz.height) } }
-                        for e in edges {
-                            guard let a = pt(e.from), let b = pt(e.to) else { continue }
-                            var path = Path(); path.move(to: a); path.addLine(to: b)
-                            let hot = selected == e.from || selected == e.to
-                            ctx.stroke(path, with: .color(hot ? Palette.accent.opacity(0.7) : Color.white.opacity(0.10)), lineWidth: hot ? 1.4 : 0.8)
-                            if hot {
-                                let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-                                ctx.draw(Text(e.relation).font(.system(size: 9)).foregroundColor(.white.opacity(0.75)), at: mid)
-                            }
-                        }
-                        for n in nodes {
-                            guard let p = pt(n.key) else { continue }
-                            let r = 3.5 + min(9, n.weight * 4) + (n.type == "person" ? 2 : 0)
-                            let c = Self.color(n.type)
-                            let isSel = selected == n.key
-                            if isSel { ctx.fill(Path(ellipseIn: CGRect(x: p.x - r - 6, y: p.y - r - 6, width: (r + 6) * 2, height: (r + 6) * 2)), with: .color(c.opacity(0.18))) }
-                            ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(c.opacity(isSel ? 1 : 0.85)))
-                            if r > 6.5 || isSel || nodes.count < 30 || (selected.map { s in edges.contains { ($0.from == s && $0.to == n.key) || ($0.to == s && $0.from == n.key) } } ?? false) {
-                                ctx.draw(Text(n.name).font(.system(size: 10, weight: isSel ? .semibold : .regular)).foregroundColor(.white.opacity(isSel ? 1 : 0.7)),
-                                         at: CGPoint(x: p.x, y: p.y + r + 8))
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(SpatialTapGesture().onEnded { v in
-                        let hit = nodes.min { a, b in dist(a.key, v.location, size) < dist(b.key, v.location, size) }
-                        if let h = hit, dist(h.key, v.location, size) < 22 { withAnimation(.easeOut(duration: 0.2)) { selected = h.key } } else { selected = nil }
-                    })
-                    if nodes.isEmpty {
-                        Text(filter.isEmpty ? "The graph grows as you talk to your agents." : "No matches.").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(minHeight: 380)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.18)))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .task(id: key) { await relayout(nodes, edges) }
-
+            MemoryGraphWeb(payload: payload, filter: filter, selected: $selected)
+                .frame(minHeight: 380)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.22)))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
             if let s = selected, let n = memory.nodes.first(where: { $0.key == s }) {
-                NodeDetail(node: n) { selected = $0 }
-                    .frame(width: 250)
+                NodeDetail(node: n) { k in selected = k; MemoryGraphWeb.focus(k) }
+                    .frame(width: 260)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .animation(.easeOut(duration: 0.2), value: selected)
     }
 
-    private func dist(_ k: String, _ p: CGPoint, _ size: CGSize) -> CGFloat {
-        guard let q = positions[k] else { return .infinity }
-        return hypot(q.x * size.width - p.x, q.y * size.height - p.y)
+    /// Every live node and every edge (past ones flagged), as the JSON the page expects.
+    private var payload: MemoryGraphWeb.Payload {
+        let nodes = memory.nodes.filter { $0.archived != true }
+        let keys = Set(nodes.map(\.key))
+        let edges = memory.edges.filter { keys.contains($0.from) && keys.contains($0.to) }
+        let sig = "\(nodes.count)|\(edges.count)|\(nodes.map(\.updated).max()?.timeIntervalSince1970 ?? 0)|\(edges.filter { !$0.isCurrent }.count)"
+        return .init(signature: sig, build: {
+            let n = nodes.map { n -> [String: Any] in
+                ["key": n.key, "name": n.name, "type": n.type, "summary": String(n.summary.prefix(300)), "weight": min(3, n.weight),
+                 "confidence": n.confidence ?? 0.8]
+            }
+            let e = edges.map { ["from": $0.from, "to": $0.to, "relation": $0.relation, "past": !$0.isCurrent] as [String: Any] }
+            return ["nodes": n, "edges": e, "emptyText": "The graph grows as you talk to your agents."]
+        })
+    }
+}
+
+/// WKWebView host for the bundled graph page.
+struct MemoryGraphWeb: NSViewRepresentable {
+    struct Payload { var signature: String; var build: () -> [String: Any] }
+    var payload: Payload
+    var filter: String
+    @Binding var selected: String?
+
+    /// The live page, so the detail panel can fly the camera to a node.
+    @MainActor private static weak var current: WKWebView?
+    @MainActor static func focus(_ key: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [key], options: .fragmentsAllowed), let arr = String(data: data, encoding: .utf8) else { return }
+        current?.evaluateJavaScript("window.FridayGraph && FridayGraph.focus(\(arr)[0])")
     }
 
-    /// Fruchterman–Reingold in a unit square, seeded from previous positions so the map doesn't jump around.
-    private func relayout(_ nodes: [KGNode], _ edges: [KGEdge]) async {
-        let keys = nodes.map(\.key)
-        let prev = positions
-        let links = edges.map { ($0.from, $0.to) }
-        let result: [String: CGPoint] = await Task.detached(priority: .userInitiated) {
-            var pos: [String: CGPoint] = [:]
-            var rng = SystemRandomNumberGenerator()
-            for (i, k) in keys.enumerated() {
-                if let p = prev[k] { pos[k] = p; continue }
-                let a = Double(i) * 2.399963, r = 0.35 * sqrt(Double(i + 1) / Double(max(keys.count, 1)))
-                pos[k] = CGPoint(x: 0.5 + r * cos(a) + Double.random(in: -0.01...0.01, using: &rng), y: 0.5 + r * sin(a))
+    /// Bundled copy first; the source tree's copy when running a dev build that hasn't packaged resources.
+    static var pageURL: URL? {
+        let fm = FileManager.default
+        if let r = Bundle.main.resourceURL?.appendingPathComponent("MemoryGraph/index.html"), fm.fileExists(atPath: r.path) { return r }
+        if let project = Bundle.main.object(forInfoDictionaryKey: "FridayProjectDir") as? String {
+            let u = URL(fileURLWithPath: project).appendingPathComponent("app/Resources/MemoryGraph/index.html")
+            if fm.fileExists(atPath: u.path) { return u }
+        }
+        return nil
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(context.coordinator, name: "friday")
+        let web = WKWebView(frame: .zero, configuration: cfg)
+        web.setValue(false, forKey: "drawsBackground")
+        web.underPageBackgroundColor = .clear
+        context.coordinator.web = web
+        Self.current = web
+        if let url = Self.pageURL { web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) }
+        else { web.loadHTMLString("<body style='color:#aaa;font:13px -apple-system;display:grid;place-items:center;height:90vh;background:transparent'>Memory graph files are missing from this build.</body>", baseURL: nil) }
+        return web
+    }
+
+    func updateNSView(_ web: WKWebView, context: Context) {
+        let c = context.coordinator
+        c.parent = self
+        Self.current = web
+        c.push()
+    }
+
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "friday")
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        var parent: MemoryGraphWeb
+        weak var web: WKWebView?
+        private var ready = false
+        private var sentSignature = ""
+        private var sentFilter = ""
+        init(_ p: MemoryGraphWeb) { parent = p }
+
+        func push() {
+            guard ready, let web else { return }
+            if parent.payload.signature != sentSignature {
+                sentSignature = parent.payload.signature
+                if let data = try? JSONSerialization.data(withJSONObject: parent.payload.build()), let json = String(data: data, encoding: .utf8) {
+                    web.evaluateJavaScript("FridayGraph.setData(\(json))")
+                }
             }
-            let n = Double(max(keys.count, 1))
-            let k = sqrt(1.0 / n) * 0.9
-            var temp = 0.1
-            for _ in 0..<220 {
-                var disp: [String: CGVector] = [:]
-                for a in keys {
-                    var d = CGVector.zero
-                    let pa = pos[a]!
-                    for b in keys where b != a {
-                        let pb = pos[b]!
-                        var dx = pa.x - pb.x, dy = pa.y - pb.y
-                        var dd = sqrt(dx * dx + dy * dy)
-                        if dd < 0.0001 { dx = 0.001; dy = 0.001; dd = 0.0015 }
-                        let f = k * k / dd
-                        d.dx += dx / dd * f; d.dy += dy / dd * f
-                    }
-                    // Gentle pull to the centre keeps disconnected nodes on screen.
-                    d.dx += (0.5 - pa.x) * 0.6 * k; d.dy += (0.5 - pa.y) * 0.6 * k
-                    disp[a] = d
-                }
-                for (a, b) in links {
-                    guard let pa = pos[a], let pb = pos[b] else { continue }
-                    let dx = pa.x - pb.x, dy = pa.y - pb.y
-                    let dd = max(0.0001, sqrt(dx * dx + dy * dy))
-                    let f = dd * dd / k
-                    disp[a]!.dx -= dx / dd * f; disp[a]!.dy -= dy / dd * f
-                    disp[b]!.dx += dx / dd * f; disp[b]!.dy += dy / dd * f
-                }
-                for a in keys {
-                    let d = disp[a]!
-                    let len = max(0.0001, sqrt(d.dx * d.dx + d.dy * d.dy))
-                    var p = pos[a]!
-                    p.x += d.dx / len * min(len, temp); p.y += d.dy / len * min(len, temp)
-                    p.x = min(0.92, max(0.08, p.x)); p.y = min(0.93, max(0.05, p.y))
-                    pos[a] = p
-                }
-                temp *= 0.975
+            if parent.filter != sentFilter {
+                sentFilter = parent.filter
+                let q = (try? JSONSerialization.data(withJSONObject: [parent.filter])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+                web.evaluateJavaScript("FridayGraph.search(\(q)[0])")
             }
-            return pos
-        }.value
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.85)) { positions = result }
+        }
+
+        nonisolated func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+            let key = body["key"] as? String
+            MainActor.assumeIsolated {
+                switch type {
+                case "ready": ready = true; sentSignature = ""; sentFilter = ""; push()
+                case "select": parent.selected = key
+                default: break
+                }
+            }
+        }
     }
 }
 

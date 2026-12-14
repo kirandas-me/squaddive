@@ -212,9 +212,19 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--routine-probe") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in exit(await TeachProbe.run() ? 0 : 1) }
+        app.run()
+    }
     if args.contains("--demo-trust") {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in await UIDemo.trust(); exit(0) }
+        app.run()
+    }
+    if args.contains("--demo-dash") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.dash(); exit(0) }
         app.run()
     }
     if args.contains("--demo-ui") {

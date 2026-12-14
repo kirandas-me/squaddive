@@ -179,6 +179,8 @@ enum AX {
     // MARK: Actions
 
     static func element(id: Int) -> AXUIElement? { registry[id] }
+    /// The id the latest snapshot gave an element, if it listed it.
+    static func registryID(of el: AXUIElement) -> Int? { registry.first { CFEqual($0.value, el) }?.key }
 
     static func act(id: Int, action: String, value: String?) -> String {
         guard let el = registry[id] else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
@@ -197,16 +199,76 @@ enum AX {
             err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, (value ?? "") as CFString)
         case "select":
             err = AXUIElementSetAttributeValue(el, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+        case "insert_text":
+            // Types at the cursor (or over the selection) without replacing the rest — and without the app in front.
+            if role == "AXSecureTextField" { return "Denied: Friday never types into password fields. Ask the user to enter it." }
+            _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            err = AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, (value ?? "") as CFString)
+            if err != .success, let pid = pid(of: el) {
+                Input.type(value ?? "", toPid: pid)
+                return "OK (typed into the app directly)"
+            }
+        case "keys":
+            // A key combo delivered to the element's app even when it's behind other windows: its menu item when the
+            // combo has one, otherwise the keystroke posted to that app's process.
+            guard let combo = value, !combo.isEmpty, let pid = pid(of: el) else { return "Error: keys needs value, e.g. \"cmd+s\" or \"return\"." }
+            // Menu commands and keystrokes go to the app's main window: make it the element's window first.
+            makeMain(el)
+            _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+            let key = parts.last ?? "", mods = Set(parts.dropLast().map { $0 == "command" ? "cmd" : $0 == "option" || $0 == "opt" ? "alt" : $0 == "control" ? "ctrl" : $0 })
+            // Select all in a text element, directly.
+            if mods == ["cmd"], key == "a", let text: String = attr(el, kAXValueAttribute),
+               let range = AXValueCreate(.cfRange, [CFRange(location: 0, length: (text as NSString).length)]),
+               AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, range) == .success {
+                return "OK — selected all text"
+            }
+            if mods.isEmpty, key == "return" || key == "enter", AXUIElementPerformAction(el, kAXConfirmAction as CFString) == .success { return "OK" }
+            // Anything else: an app in the background ignores keystrokes and most menu commands, so bring it forward
+            // for the keystroke and hand the screen straight back.
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return "Error: the app quit." }
+            if app.isActive {
+                return Input.press(combo: combo) ? "OK" : "Error: unknown key combo '\(combo)'."
+            }
+            let user = NSWorkspace.shared.frontmostApplication
+            app.activate()
+            for _ in 0..<20 where !app.isActive { usleep(25_000) }
+            makeMain(el)
+            _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            usleep(80_000)
+            let ok = Input.press(combo: combo)
+            usleep(120_000)
+            if let user, user.processIdentifier != pid { user.activate() }
+            return ok ? "OK (brought \(app.localizedName ?? "the app") forward for a moment)" : "Error: unknown key combo '\(combo)'."
         default:
             return "Error: unknown action '\(action)'."
         }
         if err == .success { return "OK" }
         // Some controls ignore AXPress but respond to a real click at their center.
         if action == "press", let center = center(of: el) {
+            // A real click lands on whatever is on top, so the app has to be in front for it.
+            if let pid = pid(of: el), let app = NSRunningApplication(processIdentifier: pid), !app.isActive {
+                app.activate()
+                usleep(250_000)
+            }
             Input.click(at: center)
             return "AXPress unsupported (\(err.rawValue)); clicked element center instead."
         }
         return "Error: AX action failed (\(err.rawValue))."
+    }
+
+    /// Makes the element's window its app's main window (the one menu commands act on) without activating the app.
+    static func makeMain(_ el: AXUIElement) {
+        guard let win: AXUIElement = attr(el, kAXWindowAttribute) else { return }
+        if (attr(win, kAXMainAttribute) as Bool?) != true {
+            _ = AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+            usleep(60_000)
+        }
+    }
+
+    static func pid(of el: AXUIElement) -> pid_t? {
+        var p: pid_t = 0
+        return AXUIElementGetPid(el, &p) == .success ? p : nil
     }
 
     /// Picks a menu bar item by its title path, e.g. ["File", "Export…"]. Fast and exact.
@@ -215,6 +277,21 @@ enum AX {
         guard let running = app(named: appQuery) else { return "Error: no running app matches '\(appQuery ?? "")'." }
         let appEl = AXUIElementCreateApplication(running.processIdentifier)
         AXUIElementSetMessagingTimeout(appEl, 1.0)
+        // Menu commands act on the app's key window, and an app in the background has none: bring it forward for the
+        // pick and hand the screen back afterwards.
+        let user = NSWorkspace.shared.frontmostApplication
+        var borrowed = false
+        if !running.isActive, running.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            running.activate()
+            for _ in 0..<20 where !running.isActive { usleep(25_000) }
+            usleep(60_000)
+            borrowed = true
+        }
+        defer {
+            if borrowed, let user, user.processIdentifier != running.processIdentifier {
+                usleep(150_000); user.activate()
+            }
+        }
         guard var current: AXUIElement = attr(appEl, kAXMenuBarAttribute) else { return "Error: app has no menu bar." }
         for (i, wanted) in path.enumerated() {
             var kids: [AXUIElement] = attr(current, kAXChildrenAttribute) ?? []
@@ -230,7 +307,7 @@ enum AX {
                 let enabled: Bool = attr(match, kAXEnabledAttribute) ?? true
                 if !enabled { return "Error: menu item '\(wanted)' is disabled right now." }
                 let e = AXUIElementPerformAction(match, kAXPressAction as CFString)
-                return e == .success ? "OK" : "Error: could not press menu item (\(e.rawValue))."
+                return e == .success ? (borrowed ? "OK (brought \(running.localizedName ?? "the app") forward for a moment)" : "OK") : "Error: could not press menu item (\(e.rawValue))."
             }
             current = match
         }

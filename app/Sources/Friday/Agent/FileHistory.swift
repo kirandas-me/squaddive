@@ -88,7 +88,7 @@ final class FileHistory: ObservableObject {
             case .created: add(op.path, true)
             case .modified: add(op.path, false)
             case .moved: if let from = op.from, moved(from: from, to: op.path) { break } else { add(op.path, true) }
-            case .trashed, .mkdir: break
+            case .trashed, .mkdir, .checkpoint, .field, .inverse: break
             }
         }
         let text = Self.text(of: outcome.content)

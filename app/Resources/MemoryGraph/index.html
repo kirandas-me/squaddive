@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory graph</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font: 12px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; color: rgba(255,255,255,.92);
+    -webkit-user-select: none; user-select: none; -webkit-font-smoothing: antialiased; }
+  #stage { position: absolute; inset: 0; }
+  .glass { background: rgba(28,28,32,.55); -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%);
+    border: .5px solid rgba(255,255,255,.14); box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+  #legend { position: absolute; left: 12px; top: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 180px); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 7px; border-radius: 999px; cursor: default;
+    font-size: 11px; font-weight: 500; transition: opacity .15s, transform .15s; }
+  .chip:hover { transform: translateY(-1px); }
+  .chip.off { opacity: .38; }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .chip b { font-weight: 600; color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; }
+  #stats { position: absolute; right: 12px; top: 12px; padding: 5px 10px; border-radius: 999px; font-size: 11px; color: rgba(255,255,255,.7);
+    font-variant-numeric: tabular-nums; }
+  #controls { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; border-radius: 11px; overflow: hidden; }
+  #controls button { all: unset; width: 30px; height: 28px; display: grid; place-items: center; cursor: default; color: rgba(255,255,255,.85);
+    font-size: 15px; }
+  #controls button + button { border-top: .5px solid rgba(255,255,255,.1); }
+  #controls button:hover { background: rgba(255,255,255,.08); }
+  #controls svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  #empty { position: absolute; inset: 0; display: none; place-items: center; color: rgba(255,255,255,.5); font-size: 12.5px; }
+  #layout { position: absolute; left: 12px; bottom: 12px; padding: 5px 10px; border-radius: 999px; font-size: 11px; color: rgba(255,255,255,.65);
+    display: none; align-items: center; gap: 7px; }
+  #layout .dot { width: 6px; height: 6px; border-radius: 50%; background: #64D2FF; animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+</style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div id="legend"></div>
+  <div id="stats" class="glass"></div>
+  <div id="layout" class="glass"><span class="dot"></span><span>Arranging</span></div>
+  <div id="controls" class="glass">
+    <button id="zin" title="Zoom in"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+    <button id="zout" title="Zoom out"><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
+    <button id="fit" title="Fit everything"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+    <button id="relayout" title="Rearrange"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg></button>
+  </div>
+  <div id="empty"></div>
+  <script src="graph.js"></script>
+</body>
+</html>

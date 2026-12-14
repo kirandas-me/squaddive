@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GoogleAccount.shared.restoreIfNeeded()
         MCPHub.shared.sync()
         UndoJournal.shared.start()
+        Routines.shared.load()
         Task { await FileHistory.shared.backfillIfNeeded() }
         MemoryStore.shared.start()
         TaskBoard.shared.start()
@@ -122,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_ANSI_B, modifiers: Int(optionKey | controlKey)) { BackgroundMode.shared.toggle() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_Z, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.undoLast() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_F, modifiers: Int(optionKey | controlKey)) { ChatWindowController.shared.show() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_W, modifiers: Int(optionKey | controlKey)) { Self.toggleTeach() }
 
         // Test hook: FRIDAY_TEST_RUN="text" runs a command a few seconds after launch, as if typed in the command bar.
         if let t = ProcessInfo.processInfo.environment["FRIDAY_TEST_RUN"], !t.isEmpty {
@@ -184,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let recItem = menu.addItem(withTitle: "Record Screen", action: #selector(toggleRecording), keyEquivalent: "")
         recItem.target = self
         recItem.tag = 4246
-        let teachItem = menu.addItem(withTitle: "Teach \(Brand.appName) a Task…", action: #selector(toggleTeach), keyEquivalent: "")
+        let teachItem = menu.addItem(withTitle: "Watch and Learn  (⌃⌥W)", action: #selector(toggleTeach), keyEquivalent: "")
         teachItem.target = self
         teachItem.tag = 4247
         menu.delegate = self
@@ -210,13 +212,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
     @objc private func toggleCapture() { ScreenPrivacy.shared.toggleHideFromCapture() }
-    @objc private func toggleTeach() {
-        let d = Demonstration.shared
-        if d.recording { Task { _ = await d.finishAndLearn() } }
-        else {
-            let r = d.start()
-            if r.hasPrefix("Error") { Tools.notify(title: "Teach \(Brand.appName)", body: r, speak: false) }
-        }
+    @objc private func toggleTeach() { Self.toggleTeach() }
+    /// ⌃⌥W: start watching, or finish and name what was shown.
+    static func toggleTeach() {
+        if Demonstration.shared.recording { Task { _ = await Teach.shared.done(name: nil, goal: nil) } }
+        else { Teach.shared.start() }
     }
     @objc private func toggleRecording() {
         let r = ScreenRecorder.shared
@@ -261,7 +261,7 @@ extension AppDelegate: NSMenuDelegate {
         menu.item(withTag: 4242)?.state = BackgroundMode.shared.isOn ? .on : .off
         menu.item(withTag: 4243)?.state = dock.isVisible ? .on : .off
         menu.item(withTag: 4244)?.state = ScreenPrivacy.shared.hideFromCapture ? .on : .off
-        menu.item(withTag: 4247)?.title = Demonstration.shared.recording ? "Done — Learn This Task" : "Teach \(Brand.appName) a Task…"
+        menu.item(withTag: 4247)?.title = Demonstration.shared.recording ? "Done Watching  (⌃⌥W)" : "Watch and Learn  (⌃⌥W)"
         menu.item(withTag: 4246)?.title = ScreenRecorder.shared.recording ? "Stop Screen Recording" : "Record Screen"
         let m = MeetingCopilot.shared
         menu.item(withTag: 4245)?.title = m.recording ? "Stop Meeting Notes (\(m.source))" : m.detected.map { "Take Notes on \($0) Call" } ?? "Take Meeting Notes"
