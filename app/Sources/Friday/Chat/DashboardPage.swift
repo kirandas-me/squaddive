@@ -335,7 +335,7 @@ private struct WidgetCard: View {
 
     private var menu: some View {
         Menu { menuItems } label: { Image(systemName: "ellipsis").font(.system(size: 11)) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Widget options")
     }
 
     @ViewBuilder private var menuItems: some View {
@@ -503,7 +503,7 @@ private struct EventsBody: View {
                                 if let n = str(it, "note") { Text(n).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3) }
                             }
                             Spacer(minLength: 0)
-                            if let u = str(it, "url") { Button { open(u) } label: { Image(systemName: "arrow.up.right.square") }.buttonStyle(.borderless) }
+                            if let u = str(it, "url") { Button { open(u) } label: { Image(systemName: "arrow.up.right.square") }.buttonStyle(.borderless).help("Open link") }
                         }
                     }
                 }
@@ -526,7 +526,7 @@ private struct ChecklistBody: View {
                         HStack(spacing: 8) {
                             Button { toggle(i, items) } label: {
                                 Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? accent : .secondary)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).help(done ? "Mark as not done" : "Mark as done")
                             Text(str(items[i], "text") ?? "").font(.system(size: 12.5)).strikethrough(done).foregroundStyle(done ? .tertiary : .primary)
                             Spacer()
                         }
@@ -645,8 +645,8 @@ private struct CounterBody: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text([str(d, "unit"), str(d, "label")].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    Button { Dashboard.shared.patchData(widget.id, ["value": max(0, v - 1)]) } label: { Image(systemName: "minus") }
-                    Button { Dashboard.shared.patchData(widget.id, ["value": v + 1]) } label: { Image(systemName: "plus") }.keyboardShortcut(.defaultAction)
+                    Button { Dashboard.shared.patchData(widget.id, ["value": max(0, v - 1)]) } label: { Image(systemName: "minus") }.help("Decrease")
+                    Button { Dashboard.shared.patchData(widget.id, ["value": v + 1]) } label: { Image(systemName: "plus") }.keyboardShortcut(.defaultAction).help("Increase")
                 }
                 .controlSize(.small)
             }
@@ -805,7 +805,7 @@ private struct RemindersBody: View {
                                     .font(.system(size: 10.5)).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button { alarms.remove(a.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.borderless).foregroundStyle(.tertiary)
+                            Button { alarms.remove(a.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.borderless).help("Delete this alarm").foregroundStyle(.tertiary)
                         }
                     }
                 }
@@ -1022,7 +1022,7 @@ private struct ConnectPopover: View {
                 Text(cmd).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).lineLimit(3)
                 Spacer()
                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(cmd.replacingOccurrences(of: "<token>", with: dash.apiToken), forType: .string) } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.borderless).help("Copy")
             }
             .padding(8).background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.05)))
         }

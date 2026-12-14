@@ -88,7 +88,7 @@ struct DropBubbleView: View {
                             .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.4)).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
-                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)) }
+                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)) }.help("Close")
                         .buttonStyle(.plain)
                 }
                 HStack {

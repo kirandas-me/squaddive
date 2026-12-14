@@ -87,47 +87,76 @@ final class CanvasModel: ObservableObject {
 
 struct CanvasView: View {
     @ObservedObject var model = CanvasModel.shared
+    @ObservedObject var history = FileHistory.shared
+    /// The chat beside the canvas (one, or each member's in a group): its files are a click away here.
+    var conversationIDs: [String] = []
+    var controller: ChatWindowController? = nil
     var onClose: () -> Void
+    @State private var filesOpen = false
 
     var body: some View {
+        let files = conversationIDs.isEmpty ? [] : history.records(conversations: conversationIDs)
+        // The chat's files show when asked for, and in place of an empty canvas.
+        let showFiles = !conversationIDs.isEmpty && (filesOpen || (model.current == nil && !files.isEmpty))
         VStack(spacing: 0) {
             HStack(spacing: 6) {
+                if !conversationIDs.isEmpty {
+                    Button { filesOpen = !showFiles } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "doc.on.doc").font(.system(size: 11))
+                            Text("Files").font(.system(size: 11.5, weight: .medium))
+                            if !files.isEmpty { Text("\(files.count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Palette.mint) }
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(showFiles ? Color.white.opacity(0.12) : .clear))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(showFiles ? 0 : 0.1)))
+                    }
+                    .buttonStyle(.plain).hint(showFiles ? "Back to what's open" : "Files from this chat", edge: .trailing)
+                    .zIndex(1)
+                    if !model.items.isEmpty { Divider().frame(height: 16).opacity(0.5) }
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         ForEach(model.items) { item in
-                            let on = item.id == model.current?.id
+                            let on = item.id == model.current?.id && !showFiles
                             HStack(spacing: 5) {
                                 Image(systemName: symbol(item.kind)).font(.system(size: 10))
                                 Text(item.title).font(.system(size: 11.5)).lineLimit(1)
-                                Button { model.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                                Button { model.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 14, height: 14).contentShape(Rectangle()) }
+                                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Close \(item.title)")
                             }
                             .padding(.horizontal, 9).padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.white.opacity(0.12) : .clear))
                             .contentShape(Rectangle())
-                            .onTapGesture { model.selected = item.id }
+                            .onTapGesture { model.selected = item.id; filesOpen = false }
                         }
                     }
                 }
-                Spacer(minLength: 4)
-                if let c = model.current {
-                    Button { if c.url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([c.url]) } else { NSWorkspace.shared.open(c.url) } } label: {
-                        Image(systemName: c.url.isFileURL ? "folder" : "safari")
-                    }.buttonStyle(.borderless).help(c.url.isFileURL ? "Show in Finder" : "Open in browser")
-                    Button { NSWorkspace.shared.open(c.url) } label: { Image(systemName: "arrow.up.forward.app") }
-                        .buttonStyle(.borderless).help("Open in default app")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Kept out of the tabs' scroll row and at a fixed size, so their hover hints land on them.
+                HStack(spacing: 2) {
+                    if let c = model.current, !showFiles {
+                        Button { if c.url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([c.url]) } else { NSWorkspace.shared.open(c.url) } } label: {
+                            Image(systemName: c.url.isFileURL ? "folder" : "safari").iconHitArea()
+                        }.buttonStyle(.borderless).hint(c.url.isFileURL ? "Show in Finder" : "Open in browser", edge: .leading)
+                        Button { NSWorkspace.shared.open(c.url) } label: { Image(systemName: "arrow.up.forward.app").iconHitArea() }
+                            .buttonStyle(.borderless).hint("Open in default app", edge: .leading)
+                    }
+                    Button(action: onClose) { Image(systemName: "sidebar.right").iconHitArea() }.buttonStyle(.borderless).hint("Hide canvas", edge: .leading)
                 }
-                Button(action: onClose) { Image(systemName: "sidebar.right") }.buttonStyle(.borderless).help("Hide canvas")
+                .fixedSize()
             }
             .padding(.horizontal, 10).frame(height: 38)
             Divider().opacity(0.5)
             Group {
-                if let item = model.current { CanvasContent(item: item).id(item.id) }
+                if showFiles, let controller {
+                    ChatFilesList(controller: controller, conversationIDs: conversationIDs, embedded: true) { filesOpen = false }
+                } else if let item = model.current { CanvasContent(item: item).id(item.id) }
                 else {
                     VStack(spacing: 8) {
                         Image(systemName: "rectangle.on.rectangle").font(.system(size: 26)).foregroundStyle(.tertiary)
                         Text("Canvas").font(.system(size: 13, weight: .semibold))
-                        Text("Files, pages and artifacts agents open or create show up here.\nDrop a file here to view it.")
+                        Text("Files, pages and artifacts agents open or create show up here.\nDrop a file here to view it.\(conversationIDs.isEmpty ? "" : "\nFiles this chat makes are listed under Files.")")
                             .font(.system(size: 11.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

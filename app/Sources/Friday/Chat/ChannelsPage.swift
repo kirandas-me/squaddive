@@ -37,7 +37,7 @@ struct ChannelsPage: View {
                         Spacer()
                         Button("It's me") { g.approve(r, owner: true) }.help("Pair as the owner: full access, like typing in Friday")
                         Button("Guest") { g.approve(r, owner: false) }.help("Pair as a guest: asks you before acting, strict sandbox, no access to your vault or private memory")
-                        Button(role: .destructive) { g.deny(r) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                        Button(role: .destructive) { g.deny(r) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Deny this request")
                     }
                     .padding(.vertical, 6)
                 }
@@ -144,7 +144,7 @@ struct ChannelsPage: View {
                                 Text("Chief answers").tag("")
                                 ForEach(crew.agents.filter { !$0.isChief }) { Text($0.name).tag($0.id) }
                             }.labelsHidden().frame(width: 150)
-                            Button(role: .destructive) { g.remove(c) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                            Button(role: .destructive) { g.remove(c) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this contact")
                         }
                         .padding(.vertical, 6)
                     }
@@ -173,7 +173,7 @@ struct ChannelsPage: View {
                             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(g.webhookURL(w), forType: .string)
                             copied = w.name
                         }
-                        Button(role: .destructive) { g.removeWebhook(w) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        Button(role: .destructive) { g.removeWebhook(w) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Delete this webhook")
                     }
                 }
                 HStack {

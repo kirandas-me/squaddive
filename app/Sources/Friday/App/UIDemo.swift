@@ -155,6 +155,20 @@ enum UIDemo {
         CanvasModel.shared.createArtifact(title: "Deal Room pricing summary", kind: "markdown", content: md)
         await wait(2.0)
         await winShot("13-chat-and-canvas.png")
+        // The chat's files in the canvas (shown in place of an empty canvas), then the header with the canvas hidden.
+        let arts = Brand.dataDir.appendingPathComponent("artifacts", isDirectory: true)
+        for (name, body) in [("pricing-comparison.csv", "term,contract,order form\npayment,net-60,net-30\n"),
+                             ("note-to-jake.md", "Hi Jake, the contract says net-60 but the order form says net-30.\n")] {
+            try? body.write(to: arts.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        for p in ((try? FileManager.default.contentsOfDirectory(atPath: arts.path)) ?? []).map({ arts.appendingPathComponent($0).path }) {
+            FileHistory.shared.note(p, created: true, agent: maya, conversationID: mayaSession.conversationID, chatTitle: mayaSession.title)
+        }
+        CanvasModel.shared.items.removeAll(); await wait(1.2)
+        await winShot("13c-canvas-files.png")
+        chat.canvasVisible = false; await wait(1.0)
+        await winShot("13d-chat-canvas-hidden.png")
+        chat.canvasVisible = true
         // A group chat (sample messages, deleted afterwards).
         let room = GroupChats.shared.start(members: [maya, atlasA, fredA], target: GroupTarget(target), request: nil)
         room.messages += [

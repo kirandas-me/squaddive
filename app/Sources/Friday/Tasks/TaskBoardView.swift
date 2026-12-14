@@ -314,7 +314,7 @@ struct TaskCard: View {
                 Button { s.cancel() } label: { Image(systemName: "stop.fill") }.buttonStyle(IconButton()).help("Stop")
             }
             Menu { menuItems } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 18)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 18).help("More actions")
         }
     }
 
@@ -417,7 +417,7 @@ struct TaskComposer: View {
                 TextField("What needs doing?", text: $title).textFieldStyle(.plain)
                     .font(.system(size: 17, weight: .light, design: .rounded)).focused($focused)
                     .onSubmit(add)
-                Button { onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.5))
+                Button { onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.5)).help("Close")
             }
             TextField("Brief for the agent (optional) — details, files, links, what done looks like", text: $notes, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: 12.5, design: .rounded)).lineLimit(1...4)

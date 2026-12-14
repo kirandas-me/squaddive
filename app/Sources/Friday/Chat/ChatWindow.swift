@@ -163,7 +163,8 @@ struct ChatRootView: View {
                         }
                         if controller.canvasVisible {
                             Divider()
-                            CanvasView { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
+                            CanvasView(conversationIDs: controller.group.map { Array($0.conversations.values) } ?? [controller.session.conversationID],
+                                       controller: controller) { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
                                 .frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity)
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
@@ -259,14 +260,16 @@ struct ChatSidebar: View {
                                     if a.avatar != nil { AgentAvatar(agent: a, size: 18) } else { Circle().fill(a.tint).frame(width: 8, height: 8) }
                                     Text(a.name).font(.system(size: 13, weight: .medium))
                                     Spacer()
-                                    if busy { ProgressView().controlSize(.mini) }
-                                    Text("\(store.list(a.id).count)").font(.system(size: 11)).foregroundStyle(.tertiary)
+                                    let chats = store.list(a.id).count
+                                    if busy { ProgressView().controlSize(.mini).help("\(a.name) is working") }
+                                    if chats > 0 { Text("\(chats)").font(.system(size: 11)).foregroundStyle(.tertiary).help("\(chats) chat\(chats == 1 ? "" : "s")") }
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(RoundedRectangle(cornerRadius: 7).fill(controller.agentID == a.id && controller.groupID == nil ? Color.white.opacity(0.09) : .clear))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .help("Chat with \(a.name) — \(a.role)")
                         }
                         if !rooms.rooms.isEmpty {
                             SectionLabel("Groups")
@@ -390,11 +393,7 @@ struct ConversationView: View {
             Text(session.title.isEmpty ? "New chat" : session.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary) }
-            ChatFilesButton(controller: controller, conversationIDs: [session.conversationID])
-            Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible.toggle() } } label: {
-                Image(systemName: "sidebar.right")
-            }
-            .buttonStyle(.borderless).help("Canvas")
+            if !controller.canvasVisible { CanvasToggle(controller: controller, conversationIDs: [session.conversationID]) }
         }
         .padding(.horizontal, 18).frame(height: 44).padding(.top, 8)
     }
@@ -549,7 +548,7 @@ struct Composer: View {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 13, height: 13)
                             Text((p as NSString).lastPathComponent).font(.system(size: 11)).lineLimit(1)
                             Button { controller.pendingAttachments.removeAll { $0 == p } } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove attachment")
                         }
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.07)))
@@ -576,10 +575,10 @@ struct Composer: View {
                             .buttonStyle(.bordered).controlSize(.small).help("Steer the current run (⌘↩)")
                             .keyboardShortcut(.return, modifiers: .command)
                     }
-                    Button { session.cancel() } label: { Image(systemName: "stop.fill") }.buttonStyle(.borderedProminent).controlSize(.small)
+                    Button { session.cancel() } label: { Image(systemName: "stop.fill") }.buttonStyle(.borderedProminent).controlSize(.small).help("Stop")
                 } else {
                     Button { controller.send(asGoal: goal); goal = false } label: { Image(systemName: "arrow.up") }
-                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .buttonStyle(.borderedProminent).controlSize(.small).help(goal ? "Send as a goal (↩)" : "Send (↩)")
                         .disabled(controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty)
                         .keyboardShortcut(.return, modifiers: .command)
                 }
@@ -641,5 +640,26 @@ struct ModelEffortMenu: View {
 
     @ViewBuilder private func check(_ on: Bool, _ title: String) -> some View {
         if on { Label(title, systemImage: "checkmark") } else { Text(title) }
+    }
+}
+
+
+/// Shows the canvas (and the chat's files in it). Hidden while the canvas is open: the canvas has its own hide button.
+struct CanvasToggle: View {
+    @ObservedObject var controller: ChatWindowController
+    let conversationIDs: [String]
+    @ObservedObject var history = FileHistory.shared
+
+    var body: some View {
+        let count = history.records(conversations: conversationIDs).count
+        Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = true } } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "sidebar.right")
+                if count > 0 { Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Palette.mint) }
+            }
+            .padding(.horizontal, 5).frame(height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .hint(count > 0 ? "Show canvas · \(count) file\(count == 1 ? "" : "s") from this chat" : "Show canvas", edge: .leading)
     }
 }

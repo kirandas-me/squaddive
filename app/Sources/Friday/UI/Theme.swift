@@ -199,3 +199,85 @@ struct Keycap: View {
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.18), lineWidth: 0.6))
     }
 }
+
+/// A hover hint drawn by Friday itself. AppKit tooltips (`.help`) are unreliable in windows that animate constantly:
+/// every redraw restarts their timer, so they often never appear. This one shows after a short rest on the control.
+struct HoverHint: ViewModifier {
+    let text: String
+    var edge: Edge = .bottom
+    @State private var shown = false
+    @State private var showing: Task<Void, Never>?
+    @State private var hiding: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityHint(Text(text))
+            .onHover { inside in
+                // Hover can flicker off and on while the window redraws; ride over short gaps instead of restarting.
+                if inside {
+                    hiding?.cancel(); hiding = nil
+                    guard !shown, showing == nil else { return }
+                    showing = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        showing = nil
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.12)) { shown = true }
+                    }
+                } else {
+                    hiding?.cancel()
+                    hiding = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                        guard !Task.isCancelled else { return }
+                        showing?.cancel(); showing = nil; hiding = nil
+                        if shown { withAnimation(.easeOut(duration: 0.1)) { shown = false } }
+                    }
+                }
+            }
+            .overlay(alignment: alignment) {
+                if shown {
+                    Text(text)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.ultraThinMaterial))
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.55)))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
+                        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                        // A zero-size frame pinned to the control's edge, with the label hanging off its far side.
+                        .frame(width: horizontal ? 0 : nil, height: horizontal ? nil : 0, alignment: hang)
+                        .offset(x: edge == .leading ? -6 : edge == .trailing ? 6 : 0, y: edge == .top ? -6 : edge == .bottom ? 6 : 0)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .zIndex(shown ? 10 : 0)
+    }
+
+    private var horizontal: Bool { edge == .leading || edge == .trailing }
+    private var hang: Alignment {
+        switch edge {
+        case .leading: .trailing
+        case .trailing: .leading
+        case .top: .bottom
+        case .bottom: .top
+        }
+    }
+    private var alignment: Alignment {
+        switch edge {
+        case .leading: .leading
+        case .trailing: .trailing
+        case .top: .top
+        case .bottom: .bottom
+        }
+    }
+}
+
+extension View {
+    /// Makes a small icon easy to point at: a fixed square that reacts to clicks and hover across its whole area.
+    func iconHitArea(_ side: CGFloat = 24) -> some View { frame(width: side, height: side).contentShape(Rectangle()) }
+
+    /// Shows `text` beside the view while the pointer rests on it. `edge` is the side it appears on.
+    func hint(_ text: String, edge: Edge = .bottom) -> some View { modifier(HoverHint(text: text, edge: edge)) }
+}

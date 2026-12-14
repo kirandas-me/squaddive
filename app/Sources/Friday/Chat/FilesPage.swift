@@ -54,17 +54,19 @@ struct FilesPage: View {
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible.toggle() } } label: {
-                    Image(systemName: "sidebar.right")
+                if !controller.canvasVisible {
+                    Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = true } } label: {
+                        Image(systemName: "sidebar.right")
+                    }
+                    .buttonStyle(.borderless).help("Show canvas")
                 }
-                .buttonStyle(.borderless).help("Canvas")
             }
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
                     TextField("Search names, folders, chats", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
                     if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }.help("Clear search")
                             .buttonStyle(.plain).foregroundStyle(.secondary)
                     }
                 }
@@ -223,40 +225,11 @@ struct FileRowView: View {
     }
 }
 
-/// The files of the open chat, from its header: always there, so every chat has a way to its files.
-struct ChatFilesButton: View {
-    @ObservedObject var controller: ChatWindowController
-    let conversationIDs: [String]          // one chat, or every member's chat in a group
-    @ObservedObject var history = FileHistory.shared
-    @State private var open = false
-
-    var body: some View {
-        let count = history.records(conversations: conversationIDs).count
-        Button { open.toggle() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "doc.on.doc").font(.system(size: 11.5))
-                Text("Files").font(.system(size: 12, weight: .medium))
-                if count > 0 {
-                    Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(Capsule().fill(Palette.mint.opacity(0.2))).foregroundStyle(Palette.mint)
-                }
-            }
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(Capsule().fill(Color.white.opacity(open ? 0.12 : 0.06)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
-        }
-        .buttonStyle(.plain).help("Files from this chat")
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            ChatFilesList(controller: controller, conversationIDs: conversationIDs) { open = false }
-        }
-    }
-}
-
-/// The list inside the chat's Files button. Click a file to view it in the canvas; hover for Finder and its app.
+/// A chat's files, in the canvas beside it. Click a file to view it; hover for Finder and its app.
 struct ChatFilesList: View {
     @ObservedObject var controller: ChatWindowController
     let conversationIDs: [String]
+    var embedded = false                 // filling the canvas rather than a popover
     var close: () -> Void = {}
     @ObservedObject var history = FileHistory.shared
 
@@ -286,12 +259,13 @@ struct ChatFilesList: View {
                     }
                     .padding(.horizontal, 6).padding(.bottom, 8)
                 }
-                .frame(maxHeight: 380)
+                .frame(maxHeight: embedded ? .infinity : 380)
                 Text("Click to view · double-click to open in its app · right-click for more")
                     .font(.system(size: 10.5)).foregroundStyle(.tertiary)
                     .padding(.horizontal, 12).padding(.bottom, 9)
             }
         }
-        .frame(width: 400)
+        .frame(width: embedded ? nil : 400)
+        .frame(maxWidth: .infinity, maxHeight: embedded ? .infinity : nil, alignment: .top)
     }
 }

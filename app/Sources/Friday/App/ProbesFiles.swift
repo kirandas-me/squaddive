@@ -114,8 +114,11 @@ extension Probes {
         c.openChat(agentID: atlas.id, conversation: cid)
         c.route = .chat
         await render(ChatRootView(controller: c), NSSize(width: 1200, height: 300), "chat-header.png")
-        await render(ChatFilesList(controller: c, conversationIDs: [cid]), NSSize(width: 400, height: 300), "chat-files-list.png")
-        await render(ChatFilesList(controller: c, conversationIDs: ["c-none"]), NSSize(width: 400, height: 180), "chat-files-empty.png")
+        c.canvasVisible = true
+        CanvasModel.shared.items.removeAll()
+        await render(ChatRootView(controller: c), NSSize(width: 1400, height: 620), "chat-canvas-files.png")
+        CanvasModel.shared.open(dir.appendingPathComponent("sales.csv").path, reveal: false)
+        await render(ChatRootView(controller: c), NSSize(width: 1400, height: 620), "chat-canvas-open.png")
     }
 }
 

@@ -82,8 +82,8 @@ struct VaultPage: View {
                 Task { if let v = await vault.reveal(e.name) { revealed[e.name] = v } }
             } label: { Image(systemName: revealed[e.name] == nil ? "eye" : "eye.slash") }
                 .buttonStyle(.borderless).help("Show for 15 seconds (asks for Touch ID or your password)")
-            Button { isNew = false; editing = e } label: { Image(systemName: "pencil") }.buttonStyle(.borderless)
-            Button(role: .destructive) { vault.delete(e.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+            Button { isNew = false; editing = e } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).help("Edit")
+            Button(role: .destructive) { vault.delete(e.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Delete")
         }
         .padding(.vertical, 8)
     }

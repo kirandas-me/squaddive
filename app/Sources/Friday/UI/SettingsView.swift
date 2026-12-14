@@ -447,7 +447,7 @@ struct ExtensionsTab: View {
                         if let c, c.status == "ready" { Text("\(c.tools.count) tools").font(.system(size: 11)).foregroundStyle(.secondary) }
                         if s.source == "friday" {
                             Toggle("", isOn: Binding(get: { !s.disabled }, set: { ext.setServer(s.name, disabled: !$0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                            Button { ext.removeServer(s.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                            Button { ext.removeServer(s.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this server")
                         } else {
                             Tag(text: s.source.uppercased(), color: .white.opacity(0.6))
                         }
@@ -499,7 +499,7 @@ struct ExtensionsTab: View {
                         }
                         Spacer()
                         Toggle("", isOn: Binding(get: { p.enabled }, set: { ext.setPlugin(p.name, enabled: $0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                        Button { ext.uninstallPlugin(p) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        Button { ext.uninstallPlugin(p) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Uninstall this plugin")
                     }
                 }
                 HStack {
@@ -554,7 +554,7 @@ struct AutomationsTab: View {
                         Spacer()
                         Button("Run now") { board.run(t.id) }.controlSize(.small)
                         Toggle("", isOn: Binding(get: { t.enabled }, set: { var x = t; x.enabled = $0; board.update(x) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                        Button { board.remove(t.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        Button { board.remove(t.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Delete this task")
                     }
                 }
                 Button("Open Mission Control (⌃⌥T)") { board.onOpenBoard?() }

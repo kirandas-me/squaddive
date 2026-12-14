@@ -145,7 +145,7 @@ struct WakePill: View {
                 Text("Pause to send").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
             }
             Spacer(minLength: 8)
-            CloseX { WakeWord.shared.cancelHeard() }
+            CloseX { WakeWord.shared.cancelHeard() }.help("Stop listening")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(width: 440)
