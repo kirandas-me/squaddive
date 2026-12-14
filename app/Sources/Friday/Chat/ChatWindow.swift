@@ -390,7 +390,7 @@ struct ConversationView: View {
             Text(session.title.isEmpty ? "New chat" : session.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary) }
-            ChatFilesButton(controller: controller, session: session)
+            ChatFilesButton(controller: controller, conversationIDs: [session.conversationID])
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible.toggle() } } label: {
                 Image(systemName: "sidebar.right")
             }

@@ -137,6 +137,8 @@ struct FileRowView: View {
     var selected = false
     var showChat = true
     var compact = false
+    var onOpen: (() -> Void)? = nil      // after a click opens the file (closes a popover)
+    var showAgent = false                // who made it, when the list mixes several agents' chats
     @State private var hovering = false
 
     var body: some View {
@@ -151,7 +153,7 @@ struct FileRowView: View {
                     if !exists { tag("Moved or deleted", Palette.amber) }
                     else if record.created { tag("New", Palette.mint) } else { tag("Edited", .secondary) }
                 }
-                Text(record.folder).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text((showAgent ? "\(record.agentName) · " : "") + record.folder).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
             if hovering && exists {
@@ -183,8 +185,8 @@ struct FileRowView: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.white.opacity(0.1) : hovering ? Color.white.opacity(0.05) : .clear))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
-        .onTapGesture(count: 2) { if exists { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)) } }
-        .onTapGesture { if exists { CanvasModel.shared.open(record.path) } }
+        .onTapGesture(count: 2) { if exists { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)); onOpen?() } }
+        .onTapGesture { if exists { CanvasModel.shared.open(record.path); onOpen?() } }
         .contextMenu {
             Button("Open in Canvas") { CanvasModel.shared.open(record.path) }.disabled(!exists)
             Button("Open in Its App") { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)) }.disabled(!exists)
@@ -221,41 +223,75 @@ struct FileRowView: View {
     }
 }
 
-/// The files of the open chat, from its header.
+/// The files of the open chat, from its header: always there, so every chat has a way to its files.
 struct ChatFilesButton: View {
     @ObservedObject var controller: ChatWindowController
-    @ObservedObject var session: AgentSession
+    let conversationIDs: [String]          // one chat, or every member's chat in a group
     @ObservedObject var history = FileHistory.shared
     @State private var open = false
 
     var body: some View {
-        let files = history.records(conversation: session.conversationID)
-        if !files.isEmpty {
-            Button { open.toggle() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "doc.on.doc")
-                    Text("\(files.count)").font(.system(size: 11, weight: .medium)).monospacedDigit()
+        let count = history.records(conversations: conversationIDs).count
+        Button { open.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "doc.on.doc").font(.system(size: 11.5))
+                Text("Files").font(.system(size: 12, weight: .medium))
+                if count > 0 {
+                    Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.mint.opacity(0.2))).foregroundStyle(Palette.mint)
                 }
             }
-            .buttonStyle(.borderless).help("Files from this chat")
-            .popover(isPresented: $open, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("Files from this chat").font(.system(size: 12.5, weight: .semibold))
-                        Spacer()
-                        Button("All files") { open = false; controller.go(.files) }.buttonStyle(.borderless).font(.system(size: 11.5))
-                    }
-                    .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(files) { FileRowView(record: $0, controller: controller, showChat: false, compact: true) }
-                        }
-                        .padding(.horizontal, 6).padding(.bottom, 8)
-                    }
-                    .frame(maxHeight: 360)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(Capsule().fill(Color.white.opacity(open ? 0.12 : 0.06)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
+        }
+        .buttonStyle(.plain).help("Files from this chat")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            ChatFilesList(controller: controller, conversationIDs: conversationIDs) { open = false }
+        }
+    }
+}
+
+/// The list inside the chat's Files button. Click a file to view it in the canvas; hover for Finder and its app.
+struct ChatFilesList: View {
+    @ObservedObject var controller: ChatWindowController
+    let conversationIDs: [String]
+    var close: () -> Void = {}
+    @ObservedObject var history = FileHistory.shared
+
+    var body: some View {
+        let files = history.records(conversations: conversationIDs)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Files from this chat").font(.system(size: 12.5, weight: .semibold))
+                if !files.isEmpty { Text("\(files.count)").font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                Spacer()
+                Button("All files") { close(); controller.go(.files) }.buttonStyle(.borderless).font(.system(size: 11.5))
+            }
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            if files.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "doc.on.doc").font(.system(size: 20)).foregroundStyle(.tertiary)
+                    Text("No files yet").font(.system(size: 12.5, weight: .medium))
+                    Text("Anything this chat creates or changes shows up here.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
-                .frame(width: 380)
+                .frame(maxWidth: .infinity).padding(.vertical, 22).padding(.horizontal, 16)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(files) { FileRowView(record: $0, controller: controller, showChat: false, compact: true, onOpen: close,
+                                                     showAgent: Set(files.map(\.agentName)).count > 1) }
+                    }
+                    .padding(.horizontal, 6).padding(.bottom, 8)
+                }
+                .frame(maxHeight: 380)
+                Text("Click to view · double-click to open in its app · right-click for more")
+                    .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                    .padding(.horizontal, 12).padding(.bottom, 9)
             }
         }
+        .frame(width: 400)
     }
 }

@@ -55,6 +55,7 @@ struct GroupChatView: View {
                 Button { GroupChats.shared.stop(room) } label: { Label("Stop all", systemImage: "stop.fill").font(.system(size: 11.5)) }
                     .buttonStyle(.bordered).controlSize(.small)
             }
+            ChatFilesButton(controller: controller, conversationIDs: Array(room.conversations.values))
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible.toggle() } } label: {
                 Image(systemName: "sidebar.right")
             }

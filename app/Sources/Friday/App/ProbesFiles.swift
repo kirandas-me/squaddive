@@ -96,6 +96,26 @@ extension Probes {
             try? rep.representation(using: .png, properties: [:])?.write(to: out)
             line("  rendered \(out.path)")
         }
+
+        // 8. The chat's own Files button and its list (with files, and empty).
+        @MainActor func render<V: View>(_ v: V, _ size: NSSize, _ name: String) async {
+            let hv = NSHostingView(rootView: v.frame(width: size.width, height: size.height).background(Color(white: 0.11)).environment(\.colorScheme, .dark))
+            let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -5000, y: -5000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            w.contentView = hv; w.appearance = NSAppearance(named: .darkAqua)
+            hv.layoutSubtreeIfNeeded(); try? await Task.sleep(nanoseconds: 800_000_000); hv.layoutSubtreeIfNeeded()
+            if let rep = hv.bitmapImageRepForCachingDisplay(in: hv.bounds) {
+                hv.cacheDisplay(in: hv.bounds, to: rep)
+                let out = Brand.dataDir.appendingPathComponent(name)
+                try? rep.representation(using: .png, properties: [:])?.write(to: out)
+                line("  rendered \(out.path)")
+            }
+        }
+        c.canvasVisible = false
+        c.openChat(agentID: atlas.id, conversation: cid)
+        c.route = .chat
+        await render(ChatRootView(controller: c), NSSize(width: 1200, height: 300), "chat-header.png")
+        await render(ChatFilesList(controller: c, conversationIDs: [cid]), NSSize(width: 400, height: 300), "chat-files-list.png")
+        await render(ChatFilesList(controller: c, conversationIDs: ["c-none"]), NSSize(width: 400, height: 180), "chat-files-empty.png")
     }
 }
 

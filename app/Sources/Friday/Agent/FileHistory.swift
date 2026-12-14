@@ -40,6 +40,10 @@ final class FileHistory: ObservableObject {
     }
 
     func records(conversation id: String) -> [FileRecord] { records.filter { $0.conversationID == id } }
+    func records(conversations ids: [String]) -> [FileRecord] {
+        let set = Set(ids)
+        return records.filter { $0.conversationID.map(set.contains) ?? false }
+    }
 
     // MARK: Recording
 
@@ -97,6 +101,18 @@ final class FileHistory: ObservableObject {
             under.contains { w.path.hasPrefix($0 + "/") } || mention.contains((w.path as NSString).lastPathComponent)
         }
         for w in picked.prefix(60) { add(w.path, w.created) }
+        // The watch can miss a write still on its way when a fast command returns: look directly for files the call
+        // names, in the folders it names or ran in, that were written since it started.
+        let names = Set(Self.names(in: mention))
+        let since = t0.addingTimeInterval(-1)
+        for d in Set(under + Self.folders(in: mention)) where d != home && !names.isEmpty {
+            for k in ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).prefix(400) where names.contains(k) {
+                let p = (d as NSString).appendingPathComponent(k)
+                guard !picked.contains(where: { $0.path == p }), let a = try? FileManager.default.attributesOfItem(atPath: p),
+                      (a[.type] as? FileAttributeType) == .typeRegular, let mod = a[.modificationDate] as? Date, mod >= since else { continue }
+                add(p, ((a[.creationDate] as? Date) ?? mod) >= since)
+            }
+        }
         // Any tool that reports a path it just wrote (artifacts, downloads, captures, exports, coding agents).
         for p in Self.paths(in: text) {
             guard let a = try? FileManager.default.attributesOfItem(atPath: p),
@@ -197,7 +213,8 @@ final class FileHistory: ObservableObject {
 
     func backfillIfNeeded() async {
         let key = Self.backfillKey
-        guard UserDefaults.standard.integer(forKey: key) < Self.backfillVersion, !backfilling else { return }
+        let noHistory = !FileManager.default.fileExists(atPath: file.path)
+        guard noHistory || UserDefaults.standard.integer(forKey: key) < Self.backfillVersion, !backfilling else { return }
         backfilling = true
         defer { backfilling = false; save(); UserDefaults.standard.set(Self.backfillVersion, forKey: key) }
         let store = ConversationStore.shared
