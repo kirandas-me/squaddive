@@ -136,7 +136,7 @@ final class FileHistory: ObservableObject {
         // The data folder in each spelling a path can arrive in (/private/tmp and /tmp, symlinks resolved or not).
         let d = Brand.dataDir.path
         let spellings = Set([d, (d as NSString).standardizingPath, Brand.dataDir.resolvingSymlinksInPath().path])
-        if spellings.contains(where: { p.hasPrefix($0 + "/artifacts/") }) { return true }
+        if spellings.contains(where: { p.hasPrefix($0 + "/artifacts/") || p.hasPrefix($0 + "/briefings/") }) { return true }
         if spellings.contains(where: { p.hasPrefix($0 + "/") }) { return false }
         let home = NSHomeDirectory()
         if p.hasPrefix(home + "/Library/") || p.hasPrefix(home + "/.Trash/") { return false }
@@ -190,18 +190,29 @@ final class FileHistory: ObservableObject {
     // MARK: Earlier chats
 
     /// First launch with this feature: rebuild the history from saved chats, so files made before it are listed too.
+    /// Bumped when the backfill learns to find more, so files made before then are picked up once more.
+    nonisolated static let backfillVersion = 2
+    /// Per data folder, so a run against another folder (tests) doesn't mark the real history as done.
+    nonisolated static var backfillKey: String { "files.backfillVersion:" + Brand.dataDir.path }
+
     func backfillIfNeeded() async {
-        guard !FileManager.default.fileExists(atPath: file.path), !backfilling else { return }
+        let key = Self.backfillKey
+        guard UserDefaults.standard.integer(forKey: key) < Self.backfillVersion, !backfilling else { return }
         backfilling = true
-        defer { backfilling = false; save() }
+        defer { backfilling = false; save(); UserDefaults.standard.set(Self.backfillVersion, forKey: key) }
         let store = ConversationStore.shared
+        if store.index.isEmpty { store.reloadIndex() }
         for agent in Crew.shared.agents {
             for meta in store.list(agent.id) {
                 guard let c = store.load(meta.id, agentID: agent.id) else { continue }
                 backfill(c.transcript, agentID: agent.id, conversationID: meta.id, title: meta.title)
+                backfill(messages: c.messages, agent: agent, meta: meta)
                 await Task.yield()
             }
         }
+        // Daily activity logs remember work whose chat has since been cleared.
+        for agent in Crew.shared.agents { backfillLog(agent); await Task.yield() }
+        backfillBriefings()
         records.sort { $0.lastAt > $1.lastAt }
     }
 
@@ -213,36 +224,121 @@ final class FileHistory: ObservableObject {
             guard item.role == .assistant else { continue }
             let turnEnd = item.at.addingTimeInterval(30)   // replies are saved when the turn ends
             var sure: [(String, Bool)] = []     // written by the file editor or logged by the run
-            var maybe: [String] = []            // named in a step's output or the reply
-            var folders: [String] = []          // folders the turn worked in
+            var texts = [item.text]             // what the turn said and did (older chats keep only step titles)
             for s in item.steps {
                 if s.tool == "str_replace_based_edit_tool", let input = s.input {
                     let json = (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: Any]
                     let cmd = json?["command"] as? String ?? ""
                     if ["create", "str_replace", "insert"].contains(cmd), let p = json?["path"] as? String { sure.append((p, cmd == "create")) }
                 }
-                if let o = s.output { maybe += Self.paths(in: o) }
-                if let i = s.input { maybe += Self.paths(in: i); folders += Self.folders(in: i) }
-            }
-            maybe += Self.paths(in: item.text)
-            // Files that appeared in those folders during the turn (written by scripts the turn ran).
-            for f in Set(folders) {
-                let kids = (try? FileManager.default.contentsOfDirectory(atPath: f)) ?? []
-                maybe += kids.prefix(300).map { (f as NSString).appendingPathComponent($0) }
+                texts += [s.title, s.input, s.output, s.detail].compactMap { $0 }
             }
             for op in UndoJournal.shared.group(item.undoGroup)?.ops ?? [] where op.kind == .created || op.kind == .modified {
                 sure.append((op.path, op.kind == .created))
             }
-            let window = turnStart.addingTimeInterval(-1)...turnEnd
             for (p, created) in sure { note(p, created: created, agent: owner, conversationID: conversationID, chatTitle: title, at: item.at) }
-            for p in Set(maybe) {
-                guard let a = try? FileManager.default.attributesOfItem(atPath: p) else { continue }
-                let made = a[.creationDate] as? Date ?? .distantPast, mod = a[.modificationDate] as? Date ?? .distantPast
-                if window.contains(made) || window.contains(mod) {
-                    note(p, created: window.contains(made), agent: owner, conversationID: conversationID, chatTitle: title, at: item.at)
+            noteMentioned(in: texts.joined(separator: "\n"), window: turnStart.addingTimeInterval(-1)...turnEnd,
+                          agent: owner, conversationID: conversationID, title: title, at: item.at, sweep: true)
+        }
+    }
+
+    /// The model-side record of a chat: every tool call and result in full, which older transcripts don't keep.
+    /// Only what the agent did and got back counts (not the user's words or the screen context they carried).
+    private func backfill(messages: [[String: Any]], agent: AgentProfile, meta: ConversationStore.Meta) {
+        var texts: [String] = []
+        for m in messages {
+            let role = m["role"] as? String
+            if let t = m["content"] as? String { if role == "assistant" { texts.append(t) }; continue }
+            for block in m["content"] as? [[String: Any]] ?? [] {
+                switch (role, block["type"] as? String) {
+                case ("assistant", "text"?): texts.append(block["text"] as? String ?? "")
+                case ("assistant", "tool_use"?):
+                    if let i = block["input"], let d = try? JSONSerialization.data(withJSONObject: i) { texts.append(String(decoding: d, as: UTF8.self)) }
+                case ("user", "tool_result"?):
+                    if let c = block["content"] as? String { texts.append(c) }
+                    for part in block["content"] as? [[String: Any]] ?? [] { if let t = part["text"] as? String { texts.append(t) } }
+                default: break
                 }
             }
         }
+        guard !texts.isEmpty else { return }
+        noteMentioned(in: texts.joined(separator: "\n"), window: meta.created.addingTimeInterval(-1)...meta.updated.addingTimeInterval(60),
+                      agent: agent, conversationID: meta.id, title: meta.title, at: meta.updated, onlyNew: true)
+    }
+
+    /// Entries in an agent's daily log: "- **8:55 PM** [chat] request" then "  → reply". Logged when the turn ends.
+    private func backfillLog(_ agent: AgentProfile) {
+        let dir = MemoryStore.shared.memoryDir(agent.id)
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let entry = try? NSRegularExpression(pattern: #"^- \*\*([^*]+)\*\* \[([^\]]+)\] (.*)$"#)
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        for name in files where name.hasSuffix(".md") {
+            let day = String(name.dropLast(3))
+            guard let text = try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8) else { continue }
+            let lines = text.components(separatedBy: "\n")
+            for (i, line) in lines.enumerated() {
+                guard let m = entry?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                      let tr = Range(m.range(at: 1), in: line), let rr = Range(m.range(at: 3), in: line) else { continue }
+                let time = line[tr].replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
+                var at: Date?
+                for fmt in ["yyyy-MM-dd h:mm a", "yyyy-MM-dd HH:mm"] where at == nil { f.dateFormat = fmt; at = f.date(from: "\(day) \(time)") }
+                guard let at else { continue }
+                let request = String(line[rr])
+                guard !request.hasPrefix("#remember") else { continue }
+                var reply = ""
+                if i + 1 < lines.count, lines[i + 1].hasPrefix("  →") { reply = String(lines[i + 1].dropFirst(3)) }
+                noteMentioned(in: request + "\n" + reply, window: at.addingTimeInterval(-20 * 60)...at.addingTimeInterval(120),
+                              agent: agent, conversationID: nil, title: String(request.prefix(80)), at: at, onlyNew: true)
+            }
+        }
+    }
+
+    /// Morning and evening briefings Friday wrote.
+    private func backfillBriefings() {
+        guard let chief = Crew.shared.agents.first(where: \.isChief) else { return }
+        let dir = Brand.dataDir.appendingPathComponent("briefings", isDirectory: true)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".md") {
+            let p = dir.appendingPathComponent(name).path
+            guard !records.contains(where: { $0.path == p }) else { continue }
+            let mod = (try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date ?? Date()
+            let kind = name.contains("evening") ? "Evening" : name.contains("morning") ? "Morning" : ""
+            note(p, created: true, agent: chief, conversationID: nil, chatTitle: "\(kind) briefing".trimmingCharacters(in: .whitespaces), at: mod)
+        }
+    }
+
+    /// Files a piece of work names — in full, or by bare name in a folder it names — that were made or changed
+    /// while it ran.
+    private func noteMentioned(in text: String, window: ClosedRange<Date>, agent: AgentProfile, conversationID: String?,
+                               title: String, at: Date, onlyNew: Bool = false, sweep: Bool = false) {
+        let text = text.replacingOccurrences(of: "\\/", with: "/")
+        var candidates = Self.paths(in: text)
+        let names = Set(Self.names(in: text))
+        let home = NSHomeDirectory()
+        // Folders the work named by path: within one turn, anything new there is its doing (scripts it ran).
+        let worked = sweep ? Set(Self.folders(in: text)) : []
+        var named = Set(candidates.map { ($0 as NSString).deletingLastPathComponent } + [home])
+        for word in ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music"] where text.contains(word) {
+            named.insert((home as NSString).appendingPathComponent(word))
+        }
+        for f in worked.union(named) {
+            let kids = (try? FileManager.default.contentsOfDirectory(atPath: f)) ?? []
+            for k in kids.prefix(400) where names.contains(k) || (worked.contains(f) && f != home) {
+                candidates.append((f as NSString).appendingPathComponent(k))
+            }
+        }
+        for p in Set(candidates) {
+            if onlyNew, records.contains(where: { $0.path == p }) { continue }
+            guard let a = try? FileManager.default.attributesOfItem(atPath: p) else { continue }
+            let made = a[.creationDate] as? Date ?? .distantPast, mod = a[.modificationDate] as? Date ?? .distantPast
+            guard window.contains(made) || window.contains(mod) else { continue }
+            note(p, created: window.contains(made), agent: agent, conversationID: conversationID, chatTitle: title, at: at)
+        }
+    }
+
+    /// Bare file names in text ("report.pdf"), for matching against the folders a turn names.
+    nonisolated static func names(in text: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: #"[A-Za-z0-9][A-Za-z0-9_.+-]{0,120}\.[A-Za-z][A-Za-z0-9]{0,7}"#) else { return [] }
+        return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
     }
 
     // MARK: Tool

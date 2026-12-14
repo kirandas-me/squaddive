@@ -98,3 +98,23 @@ extension Probes {
         }
     }
 }
+
+extension Probes {
+    /// `--files-backfill-probe`: runs the backfill over whatever chats and logs FRIDAY_DATA_DIR holds (point it at a
+    /// copy of real data) and prints what it found.
+    @MainActor static func filesBackfill() async {
+        print("— Files backfill —")
+        Crew.shared.load()
+        UndoJournal.shared.start()
+        try? FileManager.default.removeItem(at: Brand.dataDir.appendingPathComponent("files.json"))
+        UserDefaults.standard.removeObject(forKey: FileHistory.backfillKey)
+        defer { UserDefaults.standard.removeObject(forKey: FileHistory.backfillKey) }
+        let t = Date()
+        await FileHistory.shared.backfillIfNeeded()
+        let f = DateFormatter(); f.dateFormat = "MM-dd HH:mm"
+        for r in FileHistory.shared.records {
+            print("  \(f.string(from: r.lastAt))  \(r.agentName.padding(toLength: 6, withPad: " ", startingAt: 0)) \((r.path as NSString).abbreviatingWithTildeInPath)  ·  \(r.chatTitle.prefix(50))\(r.conversationID == nil ? "  (no chat)" : "")")
+        }
+        line("· \(FileHistory.shared.records.count) files in \(String(format: "%.1f", Date().timeIntervalSince(t)))s")
+    }
+}

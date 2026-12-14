@@ -407,6 +407,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let file = dirB.appendingPathComponent("\(f.string(from: Date())) \(kind).md")
         try? "# \(kind.capitalized) briefing — \(Date().formatted(date: .complete, time: .omitted))\n\n\(text)".write(to: file, atomically: true, encoding: .utf8)
         lastBriefing = file
+        FileHistory.shared.note(file.path, created: true, agent: chief, conversationID: nil, chatTitle: "\(kind.capitalized) briefing")
         digest.removeAll(); save()
         let summary = text.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") } ?? text
         if let fwd = forwardWhenAway, await fwd("\(kind.capitalized) briefing", String(text.prefix(3500))) { return text }

@@ -5,6 +5,8 @@ import AppKit
 final class WorldState {
     static let shared = WorldState()
     private(set) var lastUserApp: NSRunningApplication?
+    /// Probes set this to stand in for "the user is typing in Friday's chat window".
+    var testInFridayChat: Bool?
 
     private init() {
         lastUserApp = Self.nonFriday(NSWorkspace.shared.frontmostApplication)
@@ -33,8 +35,12 @@ final class WorldState {
         var lines: [String] = []
         let fmt = DateFormatter(); fmt.dateFormat = "EEEE yyyy-MM-dd HH:mm zzz"
         lines.append("now: \(fmt.string(from: Date()))")
+        // Where the request was typed matters for what "it" and "this" mean: in Friday's own chat the user is talking
+        // to the agent, and the app behind Friday is only background; from the command bar or voice it's what they're on.
+        let inFridayChat = testInFridayChat ?? (NSApp.isActive && ChatWindowController.shared.isKey)
+        if inFridayChat { lines.append("user_is_in: Friday's chat window (the app below is behind it, not necessarily what they mean)") }
         if let app = lastUserApp {
-            lines.append("frontmost_app: \(app.localizedName ?? "?") (\(app.bundleIdentifier ?? "?"))")
+            lines.append("\(inFridayChat ? "app_behind_friday" : "frontmost_app"): \(app.localizedName ?? "?") (\(app.bundleIdentifier ?? "?"))")
             if AXIsProcessTrusted(), let title = AX.focusedWindowTitle(pid: app.processIdentifier) {
                 lines.append("window_title: \(title)")
             }

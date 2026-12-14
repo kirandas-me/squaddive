@@ -84,6 +84,16 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var effortOverride: String? { didSet { saveOverrides() } }
     /// The model the last turn actually ran on (differs from the chosen one after a fallback).
     @Published var lastModel = ""
+    /// Whether this turn already brought the user's app back to the front for a screen tool.
+    private(set) var userAppForward = false
+    /// Tools that act on whatever app is in front (pointer, keyboard, screenshots, menus, UI actions).
+    static let screenTools: Set<String> = Tools.computerToolsetMembers.union(["ax_act", "menu"])
+    static func drivesScreen(_ name: String, _ input: [String: Any]) -> Bool {
+        if screenTools.contains(name) { return true }
+        // Scripts that send keystrokes or clicks through System Events go to whatever is frontmost.
+        guard name == "run_applescript", let script = (input["script"] as? String)?.lowercased() else { return false }
+        return script.contains("keystroke") || script.contains("key code") || (script.contains("system events") && script.contains("click"))
+    }
 
     // Conversation (persisted under the agent; see ConversationStore)
     @Published var conversationID = "c-" + UUID().uuidString.prefix(8).lowercased()
@@ -493,7 +503,9 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         appendUser(userContent)
         checkpoint()
-        if !isSubtask { WorldState.shared.reactivateUserApp() }
+        // The user's app comes back to the front only when a tool is about to work on the screen (see runTool),
+        // so a reply that needs no screen leaves the window the user is in alone.
+        userAppForward = false
 
         let system = pinned?.system ?? Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
         var model = settings.resolve(effectiveModel)
@@ -876,6 +888,11 @@ final class AgentSession: ObservableObject, Identifiable {
         if steps.indices.contains(stepIndex) {
             steps[stepIndex].kind = .tool; steps[stepIndex].tool = name
             steps[stepIndex].input = Step.pretty(use["input"], cap: 4000)
+        }
+        // Screen-driving tools act on the user's app: bring it back in front of Friday once, right before the first.
+        if !isSubtask, !userAppForward, Self.drivesScreen(name, input) {
+            WorldState.shared.reactivateUserApp(); userAppForward = true
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
         let t0 = Date()
         // Note every file this call writes, so it shows up in Files and in this chat's file list later.
