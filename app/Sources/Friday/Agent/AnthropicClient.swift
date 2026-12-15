@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Messages API client over raw HTTPS (Swift has no official Anthropic SDK), with SSE streaming.
 /// Content blocks are rebuilt verbatim from the stream (incl. thinking signatures) so they can be echoed back unchanged.
@@ -20,6 +21,8 @@ final class AnthropicClient: @unchecked Sendable {
         case compacting
         /// A content block finished streaming. For tool_use blocks, `input` is parsed; `invalidJSON` flags a bad input.
         case blockDone(block: [String: Any], invalidJSON: Bool)
+        /// The next piece of a tool call's input JSON, as it streams.
+        case toolInputDelta(id: String, json: String)
     }
 
     private let session: URLSession = {
@@ -29,10 +32,23 @@ final class AnthropicClient: @unchecked Sendable {
         return URLSession(configuration: c)
     }()
 
+    private var lastWarm = Date.distantPast
+    /// Opens the connection to the API ahead of a request (DNS, TCP, TLS), so the request that follows starts
+    /// streaming sooner. Free: it carries no key and no tokens.
+    func preconnect() {
+        guard Date().timeIntervalSince(lastWarm) > 20 else { return }
+        lastWarm = Date()
+        var req = URLRequest(url: URL(string: "https://api.anthropic.com/")!)
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = 5
+        session.dataTask(with: req).resume()
+    }
+
     /// Optional features turned off for the rest of the process if the API rejects them.
     private(set) var useFallbacks = true
     private(set) var useProgressUpdates = true
     private(set) var useCompaction = true
+    private(set) var useToolClearing = true
     private let openai = OpenAIClient()
 
     /// Resolves the model and finds the provider's key. Returns the OpenAI key when the call goes to OpenAI.
@@ -104,9 +120,23 @@ final class AnthropicClient: @unchecked Sendable {
         // Server-side compaction: once the context nears the trigger, the API summarizes older turns into a
         // `compaction` block. We echo the full content back; the API drops everything before that block.
         let structured = (b["output_config"] as? [String: Any])?["format"] != nil
-        if useCompaction, !structured, b["context_management"] == nil {
-            b["context_management"] = ["edits": [["type": "compact_20260112"]]]
-            betas.append("compact-2026-01-12")
+        // `_clearOldTools` (Live mode): once the context passes 30k tokens, the API drops old tool results, mostly
+        // screenshots, at least 10k tokens at a time so the prompt cache is rebuilt rarely.
+        let clearOld = b.removeValue(forKey: "_clearOldTools") as? Bool == true && useToolClearing
+        if !structured, b["context_management"] == nil, clearOld || useCompaction {
+            var edits: [[String: Any]] = []
+            if clearOld {
+                edits.append(["type": "clear_tool_uses_20250919",
+                              "trigger": ["type": "input_tokens", "value": 30_000],
+                              "keep": ["type": "tool_uses", "value": 6],
+                              "clear_at_least": ["type": "input_tokens", "value": 10_000]])
+                betas.append("context-management-2025-06-27")
+            }
+            if useCompaction {
+                edits.append(["type": "compact_20260112"])
+                betas.append("compact-2026-01-12")
+            }
+            b["context_management"] = ["edits": edits]
         }
         if stream { b["stream"] = true }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
@@ -122,8 +152,12 @@ final class AnthropicClient: @unchecked Sendable {
     /// Disables an optional feature if a 400 names it. Returns true if the request should be retried.
     private func adapt(to message: String) -> Bool {
         let m = message.lowercased()
+        Logger(subsystem: "com.agentos.shell", category: "agent").info("api 400, adapting: \(message.prefix(300), privacy: .public)")
         if useFallbacks, m.contains("fallback") { useFallbacks = false; return true }
         if useProgressUpdates, m.contains("display") || m.contains("thinking-display") { useProgressUpdates = false; return true }
+        if useToolClearing, m.contains("clear_tool_uses") || m.contains("context-management") || m.contains("context_management") {
+            useToolClearing = false; return true
+        }
         if useCompaction, m.contains("context_management") || m.contains("compact") { useCompaction = false; return true }
         return false
     }
@@ -206,7 +240,11 @@ final class AnthropicClient: @unchecked Sendable {
                         case "signature_delta":
                             block["signature"] = (block["signature"] as? String ?? "") + (delta["signature"] as? String ?? "")
                         case "input_json_delta":
-                            partialJSON[i, default: ""] += delta["partial_json"] as? String ?? ""
+                            let piece = delta["partial_json"] as? String ?? ""
+                            partialJSON[i, default: ""] += piece
+                            if !piece.isEmpty, block["type"] as? String == "tool_use", let id = block["id"] as? String {
+                                await onEvent(.toolInputDelta(id: id, json: piece))
+                            }
                         case "citations_delta":
                             var cites = block["citations"] as? [Any] ?? []
                             if let c = delta["citation"] { cites.append(c) }

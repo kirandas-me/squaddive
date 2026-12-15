@@ -26,8 +26,12 @@ final class WorldState {
     }
 
     /// Bring the user's app back to the front before Friday acts on it.
-    func reactivateUserApp() {
-        lastUserApp?.activate()
+    /// Puts the user's app back in front, but only when Friday's own window is in the way: if something else is
+    /// frontmost (an app the agent just opened, say), that is what the agent is working on, so leave it.
+    @discardableResult
+    func reactivateUserApp() -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier else { return false }
+        return lastUserApp?.activate() ?? false
     }
 
     /// Compact context block sent with each request. Cheap calls only (no AppleScript round-trips to slow apps).

@@ -272,6 +272,7 @@ struct GeneralTab: View {
                 Toggle("Show the crew dock — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
                 Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))
                 Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { BackgroundMode.shared.isOn }, set: { BackgroundMode.shared.set($0) }))
+                LiveModeSettings()
                 Toggle("Wake word: say “Hey Friday” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
                 if case .unavailable(let why) = wake.state { Hint(why) }
                 else if wake.enabled {
@@ -752,6 +753,26 @@ struct ModelOptions: View {
                 ForEach(models.filter { Settings.provider(of: $0.id) == p }, id: \.id) { m in
                     Text(short ? Settings.shortLabel(m.id) : m.label).tag(m.id)
                 }
+            }
+        }
+    }
+}
+
+/// Live mode on/off and its speed.
+struct LiveModeSettings: View {
+    @ObservedObject var live = LiveMode.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Live mode: always listening, acts as you talk, until you turn it off — ⌃⌥L (Esc Esc stops it)",
+                   isOn: Binding(get: { live.isOn }, set: { $0 ? live.start() : live.stop() }))
+            Picker("Live speed", selection: Binding(get: { live.speed }, set: { live.speed = $0 })) {
+                ForEach(LiveMode.Speed.allCases) { s in Text("\(s.label) — \(s.detail)").tag(s) }
+            }
+            .pickerStyle(.menu).fixedSize()
+            Hint("Speech is transcribed on this Mac as you talk. Each pause hands your words to \(Brand.appName) right away; keep talking to steer it. Moving your mouse or typing pauses its clicks until you stop.")
+            if let t = live.lastTiming {
+                Hint(String(format: "Last turn: end of speech detected in %d ms, text ready %d ms later%@", t.endMs, t.textMs,
+                            t.actMs.map { String(format: ", acting %.1f s after you stopped talking", Double($0) / 1000) } ?? ""))
             }
         }
     }

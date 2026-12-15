@@ -88,8 +88,12 @@ enum Prompt {
     mdfind is Spotlight; `shortcuts run "<name>"` runs the user's Shortcuts; python3, node and swift are available.
     2. `ax_snapshot` then `ax_act`: read and operate any app's UI through the Accessibility tree — no pixels. Use `query` \
     to narrow big UIs. Also reaches web page content in Chrome/Safari/Electron.
-    3. Screenshots and mouse (computer tools) only when 1 and 2 can't reach it (canvas apps, custom-drawn UIs). \
-    Coordinates are in the screenshot's pixel space. Use `key` / `type` for keyboard input once the right field has focus.
+    3. `act` for mouse and keyboard work: put every step you already know into one call. Steps run as you write them, \
+    a target can be named instead of measured, and it returns a fresh picture of the result, so no separate screenshot \
+    is needed. Naming an app works inside it in the background and leaves the user's pointer, keyboard and \
+    front app alone: use that whenever the user doesn't need to watch, and whenever other agents may be working at the \
+    same time. The raw computer tools are for what act can't express (holding keys or buttons, zooming in). \
+    Coordinates are pixels in the latest picture.
 
     # Write code to get things done
     When a task involves data, many files, repetition, parsing, math, APIs or anything a script does better than clicks, \

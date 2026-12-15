@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import os
+
+private let runLog = Logger(subsystem: "com.agentos.shell", category: "agent")
 
 struct Step: Identifiable, Equatable {
     enum State { case running, ok, failed, blocked }
@@ -88,9 +91,12 @@ final class AgentSession: ObservableObject, Identifiable {
     private(set) var userAppForward = false
     /// Tools that act on whatever app is in front (pointer, keyboard, screenshots). Accessibility actions and menu
     /// picks aren't here: they reach an app in the background, so the user keeps their screen.
-    static let screenTools: Set<String> = Tools.computerToolsetMembers
+    static let screenTools: Set<String> = Tools.computerToolsetMembers.union(["press_keys"])
+    static let inputActions: Set<String> = screenTools.subtracting(["screenshot", "zoom", "cursor_position"])
     static func drivesScreen(_ name: String, _ input: [String: Any]) -> Bool {
         if screenTools.contains(name) { return true }
+        // act drives the screen unless it works inside an app in the background.
+        if name == "act" { return Act.appName(input["app"]) == nil }
         // Scripts that send keystrokes or clicks through System Events go to whatever is frontmost.
         guard name == "run_applescript", let script = (input["script"] as? String)?.lowercased() else { return false }
         return script.contains("keystroke") || script.contains("key code") || (script.contains("system events") && script.contains("click"))
@@ -110,6 +116,13 @@ final class AgentSession: ObservableObject, Identifiable {
     var viaVoice = false
     /// Spoken requests: the reply is read aloud sentence by sentence as it streams.
     private var speech = VoiceConversation.SentenceChunker()
+    /// Warms the connection to the model's API, e.g. while the user is still speaking.
+    func warmConnection() {
+        if Settings.provider(of: effectiveModel) == .anthropic { client.preconnect() }
+    }
+
+    /// Live mode already said this run's reply aloud.
+    private var liveSpoke = false
     private var speaksAloud: Bool { viaVoice && Settings.shared.speakReplies && !isSubtask && origin.isEmpty }
     var onPhaseChange: ((Phase) -> Void)?
     /// An outside voice (a live phone call) that speaks the reply as it streams: every text delta, and a break
@@ -229,7 +242,7 @@ final class AgentSession: ObservableObject, Identifiable {
         speech = VoiceConversation.SentenceChunker()
         self.origin = origin
         lastCommand = resuming?.command ?? command
-        steps.removeAll(); finalText = ""; note = ""; liveText = ""; offers = []
+        steps.removeAll(); finalText = ""; note = ""; liveText = ""; offers = []; liveSpoke = false
         inbox.removeAll()
         if let objective = resuming?.goalObjective {
             goal = Goal(objective: objective, file: Self.goalFile(for: objective))
@@ -244,7 +257,8 @@ final class AgentSession: ObservableObject, Identifiable {
         tools.undoGroup = gid
         UndoJournal.shared.begin(gid, agent: agent.name, title: lastCommand)
         audit("start", title: lastCommand)
-        if !isSubtask {
+        // Live runs happen while the user watches; one cut off by a quit or crash isn't picked up again later.
+        if !isSubtask, liveProfile == nil {
             RunLedger.shared.begin(.init(id: gid, agentID: agent.id, conversationID: conversationID, command: lastCommand,
                                          goalObjective: goal?.objective, origin: origin, startedAt: startedAt, updatedAt: Date(),
                                          resumes: (resuming?.resumes ?? -1) + 1))
@@ -306,7 +320,9 @@ final class AgentSession: ObservableObject, Identifiable {
         }
     }
 
-    var effectiveModel: String { modelOverride ?? agent.model ?? Settings.shared.model }
+    var effectiveModel: String { liveProfile?.model ?? modelOverride ?? agent.model ?? Settings.shared.model }
+    /// Model and effort used while Live mode is on (set by `LiveMode`); nil otherwise.
+    var liveProfile: (model: String, effort: String)?
 
     private func saveOverrides() {
         guard !loadingOverrides else { return }
@@ -493,7 +509,7 @@ final class AgentSession: ObservableObject, Identifiable {
             pinned = (pinKey, Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil), mem.core, mem.notes)
             pinnedSoul = agent.soul
         }
-        var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(viaVoice ? "\nThis request was spoken: reply in 1–3 plain sentences that read well aloud (no tables or code blocks)." : "")\(memoryNote)\n</context>"]]
+        var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(viaVoice && liveProfile == nil ? "\nThis request was spoken: reply in 1–3 plain sentences that read well aloud (no tables or code blocks)." : "")\(memoryNote)\n</context>"]]
         if resumingRun != nil {
             // Close any tool calls the restart cut off, then explain the situation.
             if let last = messages.last, last["role"] as? String == "assistant" {
@@ -522,8 +538,11 @@ final class AgentSession: ObservableObject, Identifiable {
 
         let system = pinned?.system ?? Prompt.system(for: agent, isSubtask: isSubtask, goalMode: goal != nil)
         var model = settings.resolve(effectiveModel)
-        let effort = effortOverride ?? agent.effort ?? (goal != nil ? "medium" : settings.effort)
+        let effort = liveProfile?.effort ?? effortOverride ?? agent.effort ?? (goal != nil ? "medium" : settings.effort)
         var nudges = 0
+        // Live mode: a run that stops gets one "finish it or say DONE" check, re-armed whenever it acts again.
+        var liveChecked = false
+        var liveReply = ""
         repeats = [:]
 
         for _ in 0..<maxSteps {
@@ -537,7 +556,7 @@ final class AgentSession: ObservableObject, Identifiable {
             speechStep?()
             var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots) + Tools.webTools(model: model)
             if goal != nil { defs.insert(contentsOf: Self.goalTools, at: 0) }
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "model": model,
                 "max_tokens": 32000,
                 "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
@@ -546,10 +565,13 @@ final class AgentSession: ObservableObject, Identifiable {
                 "cache_control": ["type": "ephemeral"],
                 "messages": messages,
             ]
+            if liveProfile != nil { body["_clearOldTools"] = true }
 
             let exec = ExecState()
             let resp: [String: Any]
             let tAPI = Date()
+            runLog.info("agent \(self.agent.name, privacy: .public): model call (\(model, privacy: .public))")
+            defer { runLog.info("agent \(self.agent.name, privacy: .public): step done in \(Int(Date().timeIntervalSince(tAPI) * 1000))ms") }
             do {
                 resp = try await client.stream(body, apiKey: key) { [weak self] ev in
                     guard let self else { return }
@@ -558,7 +580,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         if exec.thought != nil { self.closeThought(exec); exec.thinking = "" }
                         self.liveText += t
                         self.speechSink?(t)
-                        if self.speaksAloud {
+                        if self.speaksAloud, self.liveProfile == nil {
                             let sentences = self.speech.feed(t)
                             if !sentences.isEmpty, self.speech.emitted == sentences.count { VoiceConversation.shared.replyStarted(agent: self.agent) }
                             for s in sentences { Speaker.shared.enqueue(s, voice: self.agent.voice) }
@@ -576,7 +598,11 @@ final class AgentSession: ObservableObject, Identifiable {
                         self.addStep(icon: name == "web_fetch" ? "doc.richtext" : "magnifyingglass", title: name == "web_fetch" ? "Reading a web page" : "Searching the web", state: .ok)
                     case .compacting:
                         self.addStep(icon: "rectangle.compress.vertical", title: "Compacting older context", state: .ok)
-                    case .toolStarted:
+                    case .toolInputDelta(let id, let json):
+                        guard let a = exec.acts[id] else { return }
+                        for step in a.parser.feed(json) { a.feed.yield(step) }
+                    case .toolStarted(let id, let name):
+                        if name == "act" { self.beginActStream(id: id, exec: exec) }
                         self.speechBreak?()
                         self.closeThought(exec)
                         self.flushText()
@@ -592,8 +618,18 @@ final class AgentSession: ObservableObject, Identifiable {
                             })
                             return
                         }
-                        // Start this tool now, while the model keeps streaming; other tools run one after another.
                         let prev = exec.chain
+                        // An act call's steps have been running as they streamed; the tool run finishes it.
+                        if let id = block["id"] as? String, let a = exec.acts[id] {
+                            a.feed.finish()
+                            exec.chain = Task { @MainActor in
+                                await prev?.value
+                                await a.task?.value
+                                exec.results[id] = await self.execute(block, invalidJSON: invalid, exec: exec)
+                            }
+                            return
+                        }
+                        // Start this tool now, while the model keeps streaming; other tools run one after another.
                         exec.chain = Task { @MainActor in
                             await prev?.value
                             let r = await self.execute(block, invalidJSON: invalid, exec: exec)
@@ -602,6 +638,7 @@ final class AgentSession: ObservableObject, Identifiable {
                     }
                 }
             } catch {
+                for a in exec.acts.values { a.halted = true; a.feed.finish() }
                 if Task.isCancelled { return }
                 // Overloaded or rate-limited even after retries: continue this turn on the next model down.
                 if let e = error as? AnthropicClient.APIError, e.retryable, settings.autoFallback, exec.results.isEmpty,
@@ -650,6 +687,34 @@ final class AgentSession: ObservableObject, Identifiable {
                 // Something arrived while the model was answering (a steer, a finished helper): keep going.
                 if !inbox.isEmpty { appendUser(drainInbox()); continue }
                 let reply = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if liveProfile != nil, !isSubtask, goal == nil {
+                    // Carried out what was asked and has nothing to say: finish quietly, no reply and no check.
+                    if reply.isEmpty || reply.range(of: #"^\W*DONE\W*$"#, options: .regularExpression) != nil {
+                        finalText = ""; note = ""; liveText = ""
+                        setPhase(.done); finishTurn(); return
+                    }
+                    if !liveChecked, !reply.hasSuffix("?") {
+                        liveChecked = true; liveReply = reply
+                        // An answer or a question for the user: say it now, then make sure nothing was left undone.
+                        if speaksAloud {
+                            liveSpoke = true
+                            VoiceConversation.shared.replyStarted(agent: agent)
+                            Speaker.shared.say(reply, voice: agent.voice)
+                        }
+                        appendUser([["type": "text", "text": "<live_check>If the user's request is not fully done yet, carry on now without asking. If it is done, or you need something only the user can give, reply with just DONE.</live_check>"]])
+                        continue
+                    }
+                    // "DONE", optionally followed by a fresh summary.
+                    let isDone = reply.isEmpty || reply.range(of: #"^\W*DONE\b"#, options: .regularExpression) != nil
+                    if isDone {
+                        let rest = reply.replacingOccurrences(of: #"^\W*DONE\W*"#, with: "", options: .regularExpression)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !rest.isEmpty { liveSpoke = false }
+                        finalText = !rest.isEmpty ? rest : liveReply
+                        note = ""; liveText = ""
+                        setPhase(.done); finishTurn(); return
+                    }
+                }
                 // Goal mode: an agent that stops talking before proving the goal is done gets nudged to keep going.
                 if var g = goal, g.outcome == nil, nudges < 8, Date().timeIntervalSince(g.started) < g.maxMinutes * 60 {
                     nudges += 1
@@ -664,6 +729,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 finishTurn()
                 return
             }
+            liveChecked = false
             if !texts.isEmpty { note = texts.joined(separator: " ") }
 
             // Results in the same order as the tool_use blocks.
@@ -707,7 +773,12 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     private func finishTurn() {
-        if speaksAloud {
+        if speaksAloud, liveProfile != nil {
+            if !finalText.isEmpty, !liveSpoke {
+                VoiceConversation.shared.replyStarted(agent: agent)
+                Speaker.shared.say(finalText, voice: agent.voice)
+            }
+        } else if speaksAloud {
             if speech.emitted == 0 {
                 VoiceConversation.shared.replyStarted(agent: agent)
                 Speaker.shared.say(finalText, voice: agent.voice)
@@ -785,7 +856,79 @@ final class AgentSession: ObservableObject, Identifiable {
     // MARK: Tool execution
 
     final class ExecState { var chain: Task<Void, Never>?; var parallel: [Task<Void, Never>] = []; var results: [String: [String: Any]] = [:]; var computerBatchFailed = false; var thinking = ""
-        var thought: Int?; var thoughtStart = Date() }
+        var thought: Int?; var thoughtStart = Date()
+        /// `act` calls whose steps run while their input is still streaming, by tool_use id.
+        var acts: [String: ActStream] = [:] }
+
+    /// An `act` call in flight: steps arrive from the stream one by one and run as they come.
+    final class ActStream {
+        var parser = StepStream()
+        let steps: AsyncStream<[String: Any]>
+        let feed: AsyncStream<[String: Any]>.Continuation
+        var task: Task<Void, Never>?
+        var run: Act.Run?
+        var stepIndex: Int?
+        /// A step needs the user's OK (or the app wasn't found): the rest waits for the tool's own run.
+        var halted = false
+        init() { (steps, feed) = AsyncStream.makeStream(of: [String: Any].self) }
+    }
+
+    /// Replays one streamed `act` call through the same path a model turn uses (for probes; no model call).
+    func replayActStream(_ json: String, chunk: Int = 4) async -> [String: Any] {
+        let exec = ExecState()
+        let id = "toolu_replay_" + UUID().uuidString.prefix(6)
+        beginActStream(id: id, exec: exec)
+        var i = json.startIndex
+        while i < json.endIndex {
+            let j = json.index(i, offsetBy: chunk, limitedBy: json.endIndex) ?? json.endIndex
+            if let a = exec.acts[id] { for step in a.parser.feed(String(json[i..<j])) { a.feed.yield(step) } }
+            i = j
+            try? await Task.sleep(nanoseconds: 3_000_000)
+        }
+        let input = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        let block: [String: Any] = ["type": "tool_use", "id": id, "name": "act", "input": input]
+        let a = exec.acts[id]!
+        a.feed.finish()
+        await a.task?.value
+        return await execute(block, invalidJSON: false, exec: exec)
+    }
+
+    /// Starts running an `act` call's steps as the model writes them, after any tool before it in this turn.
+    private func beginActStream(id: String, exec: ExecState) {
+        let a = ActStream()
+        exec.acts[id] = a
+        let prev = exec.chain
+        let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
+        a.task = Task { @MainActor [weak self] in
+            await prev?.value
+            var driving = false
+            defer { if driving { Takeover.shared.agentInput(false, begin: false) } }
+            for await step in a.steps {
+                guard let self, !a.halted, !Task.isCancelled, !exec.computerBatchFailed else { continue }
+                if a.run == nil {
+                    // Steps only run early once it's known where they go: an app named after them waits for the tool run.
+                    guard a.parser.appKnown, let r = Act.makeRun(appName: a.parser.app) else { a.halted = true; continue }
+                    a.run = r
+                    if !r.background {
+                        if !self.isSubtask, !self.userAppForward {
+                            self.userAppForward = true
+                            if WorldState.shared.reactivateUserApp() { try? await Task.sleep(nanoseconds: 150_000_000) }
+                        }
+                        Takeover.shared.agentInput(false, begin: true); driving = true
+                    }
+                    if self.phase != .acting { self.setPhase(.acting) }
+                    a.stepIndex = self.addStep(icon: Self.icon("act"), title: r.appName.map { "Acting in \($0)…" } ?? "Acting…", state: .running)
+                }
+                guard let r = a.run, r.failed == nil, !r.stopped else { continue }
+                // Each step passes the same safety gate as a whole call; one that needs the user's OK waits for the tool run.
+                guard case .allow = Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: trust) else {
+                    a.halted = true; continue
+                }
+                await Act.perform(step, r)
+                if let i = a.stepIndex { self.updateStep(i, title: "\(r.appName.map { "Acting in \($0)" } ?? "Acting") · \(r.done) step\(r.done == 1 ? "" : "s")", state: .running, ms: 0) }
+            }
+        }
+    }
 
     /// Reasoning streams into a "thought" step; it closes when the model starts acting or answering.
     private func thinkingChunk(_ exec: ExecState) {
@@ -867,6 +1010,9 @@ final class AgentSession: ObservableObject, Identifiable {
         }
 
         var input = Tools.annotate(name, use["input"] as? [String: Any] ?? [:])
+        let streamed = name == "act" ? exec.acts[id] : nil
+        // The run is handed over by id: tool inputs must stay plain JSON (they're logged, audited and serialized).
+        if let r = streamed?.run { Act.streamed[id] = r; input["_actRun"] = id; input["_startAt"] = r.done }
         let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
         switch Policy.check(tool: name, input: input, trust: trust) {
         case .deny(let why):
@@ -891,27 +1037,39 @@ final class AgentSession: ObservableObject, Identifiable {
 
         // Loop guard: a call that keeps returning the same thing is not making progress.
         let callKey = name + "|" + Self.canonical(use["input"] ?? [:])
-        if let r = repeats[callKey], r.count >= 6 {
+        if !Self.inputActions.contains(name), let r = repeats[callKey], r.count >= 6 {
             addStep(icon: "arrow.triangle.2.circlepath", title: "Stopped a repeating \(name) call", state: .blocked)
             return fail("Not run again: this exact call returned the same result \(r.count) times. Change your approach (different input, another tool, or ask the user) — do not repeat it.")
         }
 
         if phase != .acting { setPhase(.acting) }
-        let stepIndex = addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input), state: .running)
+        let stepIndex = streamed?.stepIndex ?? addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input), state: .running)
         if steps.indices.contains(stepIndex) {
             steps[stepIndex].kind = .tool; steps[stepIndex].tool = name
             steps[stepIndex].input = Step.pretty(use["input"], cap: 4000)
         }
         // Screen-driving tools act on the user's app: bring it back in front of Friday once, right before the first.
         if !isSubtask, !userAppForward, Self.drivesScreen(name, input) {
-            WorldState.shared.reactivateUserApp(); userAppForward = true
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            userAppForward = true
+            if WorldState.shared.reactivateUserApp() { try? await Task.sleep(nanoseconds: 150_000_000) }
+        }
+        // You outrank the agent: while you're using the mouse or keyboard, screen actions wait for you to let go.
+        if !isSubtask, Self.drivesScreen(name, input), Takeover.shared.userActive {
+            updateStep(stepIndex, title: "You have control — continuing when you pause", state: .running, ms: 0)
+            _ = await Takeover.shared.yield()
+            if Task.isCancelled { return fail("Stopped.") }
+            updateStep(stepIndex, title: Self.pendingTitle(name, input), state: .running, ms: 0)
         }
         let t0 = Date()
+        let drives = Self.drivesScreen(name, input)
+        if drives { Takeover.shared.agentInput(name == "run_applescript", begin: true) }
+        defer { if drives { Takeover.shared.agentInput(name == "run_applescript", begin: false) } }
         // Note every file this call writes, so it shows up in Files and in this chat's file list later.
         let cwdBefore = tools.cwd
         let watch = name == "bash" || name == "coding_agent" ? FileWatch() : nil
         let opsBefore = UndoJournal.shared.group(undoGroupID)?.ops.count ?? 0
+        runLog.info("tool start \(name, privacy: .public)")
+        defer { runLog.info("tool end \(name, privacy: .public) \(Int(Date().timeIntervalSince(t0) * 1000))ms") }
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
             : await Tools.run(name, input, ctx: tools)
@@ -937,6 +1095,10 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         if let text = out.content as? String {
             out.content = Self.capped(text, id: id)
+        }
+        // Input actions (a key, a click, a scroll) answer "OK" every time while the screen changes underneath, so a
+        // run of identical ones is progress — a game, a long list — not a loop.
+        if let text = out.content as? String, !Self.inputActions.contains(name) {
             let h = text.hashValue
             let n = repeats[callKey].map { $0.result == h ? $0.count + 1 : 1 } ?? 1
             repeats[callKey] = (h, n)
@@ -1102,7 +1264,8 @@ final class AgentSession: ObservableObject, Identifiable {
         case "learn_by_watching": return "eye"
         case "meeting": return "person.2.wave.2"
         case "type": return "keyboard"
-        case "key", "hold_key": return "command"
+        case "key", "hold_key", "press_keys": return "command"
+        case "act": return "cursorarrow.rays"
         case "scroll": return "scroll"
         default: return "cursorarrow.click.2"
         }

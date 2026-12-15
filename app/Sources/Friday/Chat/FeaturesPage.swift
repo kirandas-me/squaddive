@@ -13,6 +13,8 @@ enum ShortcutCatalog {
             Group(title: "Anywhere on your Mac", note: "These work from any app.", items: [
                 Item(name: "Ask \(Brand.appName)", keys: "⌥Space or ⌃⌥Space"),
                 Item(name: "Talk", keys: "hold Right ⌥"),
+                Item(name: "Live mode — always listening, acts as you talk", keys: "⌃⌥L"),
+                Item(name: "Stop everything (agents and Live mode)", keys: "Esc Esc"),
                 Item(name: "Open the \(Brand.appName) window", keys: "⌃⌥F"),
                 Item(name: "Watch and learn / done watching", keys: "⌃⌥W"),
                 Item(name: "Undo the last agent action", keys: "⌃⌥Z"),
@@ -91,6 +93,9 @@ private enum FeatureCatalog {
 
     static var highlights: [Feature] {
         [
+            Feature(symbol: "dot.radiowaves.left.and.right", tint: AppleStyle.red, title: "Live mode",
+                    body: "Turn it on and just talk. \(Brand.appName) keeps listening and works on your Mac as you speak, and anything you add steers what it's doing. Move your mouse to take over; Esc twice stops it. Speech stays on your Mac.",
+                    keys: "⌃⌥L", link: ("Go Live", { LiveMode.shared.start() })),
             Feature(symbol: "hand.point.up.left.and.text", tint: AppleStyle.pink, title: "Watch and learn",
                     body: "Do a task once while \(Brand.appName) watches. It becomes a skill that replays in seconds, with no model calls. What you typed becomes an input you can change each run.",
                     keys: "⌃⌥W", link: ("Start teaching", { Teach.shared.start() })),

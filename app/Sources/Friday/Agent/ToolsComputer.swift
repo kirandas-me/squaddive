@@ -57,8 +57,29 @@ extension Tools {
             return Outcome(content: "OK", summary: "Type “\(text.prefix(40))\(text.count > 40 ? "…" : "")”")
         case "key":
             let combo = input["text"] as? String ?? ""
+            // Back-to-back key calls get a short gap: apps that animate after each keystroke drop ones that arrive mid-animation.
+            let since = Date().timeIntervalSince(Input.lastKey)
+            if since < Input.keyGap { try? await Task.sleep(nanoseconds: UInt64((Input.keyGap - since) * 1_000_000_000)) }
+            defer { Input.lastKey = Date() }
             let ok = Input.press(combo: combo, repeatCount: input["repeat"] as? Int ?? 1)
             return Outcome(content: ok ? "OK" : "Error: unknown key '\(combo)'", isError: !ok, summary: "Key \(combo)")
+        case "press_keys":
+            let keys = (input["keys"] as? [Any] ?? []).compactMap { $0 as? String }.prefix(200)
+            guard !keys.isEmpty else { return Outcome(content: "Error: keys is empty", isError: true, summary: "Keys") }
+            let gap = Input.keyGap
+            var done = 0
+            for k in keys {
+                let since = Date().timeIntervalSince(Input.lastKey)
+                if since < gap { try? await Task.sleep(nanoseconds: UInt64((gap - since) * 1_000_000_000)) }
+                if Task.isCancelled { break }
+                if k.count == 1, Input.keyCode(k) == nil { Input.type(k) }
+                else if !Input.press(combo: k) {
+                    return Outcome(content: "Error: unknown key '\(k)' after \(done) presses", isError: true, summary: "Keys · stopped at \(k)")
+                }
+                Input.lastKey = Date(); done += 1
+            }
+            let shown = keys.prefix(6).joined(separator: " ") + (keys.count > 6 ? " …" : "")
+            return Outcome(content: "OK, pressed \(done)", summary: "Keys \(shown) (\(done))")
         case "wait":
             let s = min(input["duration"] as? Double ?? Double(input["duration"] as? Int ?? 1), 30)
             try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))

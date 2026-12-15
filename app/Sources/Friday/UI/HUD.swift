@@ -18,7 +18,7 @@ final class HUDController: ObservableObject {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
         // Show/hide the panel whenever anything visible changes.
-        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange, BackgroundMode.shared.objectWillChange, MeetingCopilot.shared.objectWillChange, ScreenRecorder.shared.objectWillChange, Demonstration.shared.objectWillChange)
+        Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange, LiveMode.shared.objectWillChange, BackgroundMode.shared.objectWillChange, MeetingCopilot.shared.objectWillChange, ScreenRecorder.shared.objectWillChange, Demonstration.shared.objectWillChange)
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &bag)
@@ -28,7 +28,7 @@ final class HUDController: ObservableObject {
     var frame: NSRect { panel.frame }
 
     var hasContent: Bool {
-        VoiceEngine.shared.isActive || WakeWord.shared.isHeard || MeetingCopilot.shared.recording || ScreenRecorder.shared.recording || Self.voiceError != nil || !Self.shownSessions.isEmpty
+        LiveMode.shared.isOn || VoiceEngine.shared.isActive || WakeWord.shared.isHeard || MeetingCopilot.shared.recording || ScreenRecorder.shared.recording || Self.voiceError != nil || !Self.shownSessions.isEmpty
     }
 
     /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
@@ -92,9 +92,14 @@ struct HUDStackView: View {
     @ObservedObject var meeting = MeetingCopilot.shared
     @ObservedObject var recorder = ScreenRecorder.shared
     @ObservedObject var demo = Demonstration.shared
+    @ObservedObject var live = LiveMode.shared
 
     var body: some View {
         VStack(spacing: 10) {
+            if live.isOn {
+                LivePill(live: live, session: crew.session(for: crew.chief))
+                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
+            }
             if recorder.recording {
                 RecordingPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
@@ -119,12 +124,98 @@ struct HUDStackView: View {
         .fixedSize()                     // measure the natural height so the panel can grow to fit every pill
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: controller.visibleIDs)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: voice.isActive)
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: live.isOn)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: wake.isHeard)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: meeting.recording)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: recorder.recording)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: demo.recording)
         .reportSize { controller.resize(to: $0) }
     }
+}
+
+// MARK: Live pill
+
+/// Live mode: always listening. Shows what it hears as you speak, how fast it reacted, and how to stop.
+struct LivePill: View {
+    @ObservedObject var live: LiveMode
+    @ObservedObject var session: AgentSession
+    private let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            LiveMeterRing(meter: live.meter, active: live.state == .listening)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("LIVE").font(.system(size: 9.5, weight: .heavy, design: .rounded)).tracking(0.8)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Palette.red))
+                    Text(status).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(0.55))
+                        .lineLimit(1).fixedSize()
+                }
+                Group {
+                    switch live.state {
+                    case .loading:
+                        ShimmerText(text: "Getting the realtime speech model ready…", font: .system(size: 13, weight: .medium, design: .rounded))
+                    case .failed(let m):
+                        Text(m).font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Palette.amber)
+                    default:
+                        if !live.caption.isEmpty {
+                            Text(live.caption).font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+                        } else if live.userHasControl {
+                            Text("You have control — I'll continue when you pause").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(Palette.amber)
+                        } else {
+                            Text(live.lastHeard.isEmpty ? "Just talk — I'm listening" : "“\(live.lastHeard)”")
+                                .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(live.lastHeard.isEmpty ? 0.85 : 0.6))
+                        }
+                    }
+                }
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(.easeOut(duration: 0.12), value: live.caption)
+            }
+            if live.state == .listening { LiveMeterWave(meter: live.meter) }
+            Menu {
+                Picker("Speed", selection: Binding(get: { live.speed }, set: { live.speed = $0 })) {
+                    ForEach(LiveMode.Speed.allCases) { s in Text("\(s.label) — \(s.detail)").tag(s) }
+                }
+            } label: {
+                Image(systemName: "hare.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.6))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Speed: \(live.speed.label)")
+            CloseX { live.stop() }.help("Stop Live mode — ⌃⌥L, or Esc twice")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(width: 500)
+        .glass(shape, tint: Palette.cyan)
+        .overlay(BorderBeam(shape: shape, intensity: live.state == .listening ? 0.75 : 0.4, speed: 1.2))
+        .panelShadow()
+    }
+
+    private var status: String {
+        var parts: [String] = []
+        switch session.phase {
+        case .thinking: parts.append("Thinking")
+        case .acting: parts.append("Acting")
+        case .awaitingApproval: parts.append("Needs your OK")
+        default: parts.append("Listening")
+        }
+        if let a = live.lastTiming?.actMs { parts.append(String(format: "reacted in %.1f s", Double(a) / 1000)) }
+        parts.append(live.speed.label)
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct LiveMeterRing: View {
+    @ObservedObject var meter: LiveMode.Meter
+    var active: Bool
+    var body: some View { VoiceRing(level: meter.level, size: 34, active: active) }
+}
+
+private struct LiveMeterWave: View {
+    @ObservedObject var meter: LiveMode.Meter
+    var body: some View { Waveform(levels: Array(meter.levels.suffix(14)), height: 22) }
 }
 
 // MARK: Voice pill

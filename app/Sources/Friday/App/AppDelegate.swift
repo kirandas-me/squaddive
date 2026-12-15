@@ -82,8 +82,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Voice: hold Right ⌥ anywhere. If a drop bubble is open, the words go to that agent and target.
-        ptt.onStart = { WakeWord.shared.pause(); VoiceEngine.shared.start() }
-        ptt.onStop = { submit in VoiceEngine.shared.stop(submit: submit); WakeWord.shared.resume() }
+        // While Live mode is on it already hears everything, so push-to-talk stays out of its way.
+        ptt.onStart = { guard !LiveMode.shared.isOn else { return }; WakeWord.shared.pause(); VoiceEngine.shared.start() }
+        ptt.onStop = { submit in guard !LiveMode.shared.isOn else { return }; VoiceEngine.shared.stop(submit: submit); WakeWord.shared.resume() }
+        Takeover.shared.install()
         Gateway.shared.start()
         // Personal layer: dashboard widgets, reminders/alarms, people, and the proactive heartbeat.
         People.shared.load()
@@ -125,7 +127,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.register(keyCode: kVK_ANSI_Z, modifiers: Int(optionKey | controlKey)) { [weak self] in self?.undoLast() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_F, modifiers: Int(optionKey | controlKey)) { ChatWindowController.shared.show() }
         Hotkeys.shared.register(keyCode: kVK_ANSI_W, modifiers: Int(optionKey | controlKey)) { Self.toggleTeach() }
+        Hotkeys.shared.register(keyCode: kVK_ANSI_L, modifiers: Int(optionKey | controlKey)) { LiveMode.shared.toggle() }
 
+        // Test hook: FRIDAY_LIVE=1 switches Live mode on a few seconds after launch.
+        if ProcessInfo.processInfo.environment["FRIDAY_LIVE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { LiveMode.shared.start() }
+        }
         // Test hook: FRIDAY_TEST_RUN="text" runs a command a few seconds after launch, as if typed in the command bar.
         if let t = ProcessInfo.processInfo.environment["FRIDAY_TEST_RUN"], !t.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
@@ -171,6 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Ask \(Brand.appName)…  (\(Self.summonLabel))", action: #selector(openBar), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open \(Brand.appName)  (⌃⌥F)", action: #selector(openChat), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
+        let liveItem = menu.addItem(withTitle: "Go Live — always listening  (⌃⌥L)", action: #selector(toggleLive), keyEquivalent: "")
+        liveItem.target = self; liveItem.tag = 4248
         menu.addItem(withTitle: "Tasks  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
         let dockItem = menu.addItem(withTitle: "Show Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "")
         dockItem.target = self
@@ -210,6 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openBar() { bar.show() }
+    @objc func toggleLive() { LiveMode.shared.toggle() }
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }
     @objc private func toggleCapture() { ScreenPrivacy.shared.toggleHideFromCapture() }
@@ -260,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.item(withTag: 4242)?.state = BackgroundMode.shared.isOn ? .on : .off
+        menu.item(withTag: 4248)?.title = LiveMode.shared.isOn ? "Stop Live Mode  (⌃⌥L · Esc Esc)" : "Go Live — always listening  (⌃⌥L)"
         menu.item(withTag: 4243)?.state = dock.isVisible ? .on : .off
         menu.item(withTag: 4244)?.state = ScreenPrivacy.shared.hideFromCapture ? .on : .off
         menu.item(withTag: 4247)?.title = Demonstration.shared.recording ? "Done Watching  (⌃⌥W)" : "Watch and Learn  (⌃⌥W)"

@@ -40,6 +40,9 @@ enum BackgroundHands {
                 return Tools.Outcome(content: "Error: couldn't encode the picture.", isError: true, summary: "Capture failed")
             }
             HandsStats.shared.record(background: true)
+            // Coordinates in this picture can drive `act` with app set.
+            Act.windows[app.processIdentifier] = Act.WindowMap(windowID: w.windowID, origin: w.frame.origin,
+                                                               scale: CGFloat(img.width) / max(w.frame.width, 1), size: w.frame.size)
             let name = app.localizedName ?? q
             return Tools.Outcome(content: [
                 ["type": "text", "text": "\(name) — “\(w.title ?? "")”, \(Int(w.frame.width))×\(Int(w.frame.height)) pt\(w.isOnScreen ? "" : ", not visible on screen right now")."],

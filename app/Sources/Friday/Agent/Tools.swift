@@ -23,7 +23,7 @@ enum Tools {
     /// Names an agent's `tools` allowlist can use for whole families.
     static func family(of name: String) -> String {
         if name.hasPrefix("mcp__") { return "mcp" }
-        if computerToolsetMembers.contains(name) { return "computer" }
+        if computerToolsetMembers.contains(name) || name == "press_keys" || name == "act" { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
         case "spawn_subagents", "delegate", "subagents", "team_up": return "agents"
@@ -190,6 +190,11 @@ enum Tools {
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
+        if wantsComputer {
+            var act = Act.definition
+            act["eager_input_streaming"] = true
+            defs.append(act)
+        }
         if screenshots && wantsComputer {
             defs.append(["type": "computer_toolset_20260801", "configs": ["hold_key": ["enabled": false]]])
         } else {
@@ -462,7 +467,8 @@ enum Tools {
                     return Outcome(content: "MCP error: \(error.localizedDescription)", isError: true, summary: "\(client.config.name) › \(t.name) failed")
                 }
             }
-            if computerToolsetMembers.contains(name) { return await runComputer(name, input) }
+            if computerToolsetMembers.contains(name) || name == "press_keys" { return await runComputer(name, input) }
+            if name == "act" { return await Act.run(input, ctx: ctx) }
             return Outcome(content: "Unknown tool \(name)", isError: true, summary: "Unknown tool \(name)")
         }
     }

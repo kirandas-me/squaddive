@@ -375,6 +375,8 @@ struct DockView: View {
     @ObservedObject var controller: DockController
     @ObservedObject var crew = Crew.shared
     @ObservedObject var voice = VoiceEngine.shared
+    @ObservedObject var live = LiveMode.shared
+    @ObservedObject var demo = Demonstration.shared
     @State private var hovering = false
 
     var body: some View {
@@ -393,6 +395,10 @@ struct DockView: View {
             Divider().frame(width: controller.vertical ? 26 : nil, height: controller.vertical ? nil : 26).opacity(0.35)
             DockButton(symbol: voice.state == .listening ? "waveform" : "mic.fill", active: voice.state == .listening) { voice.toggle() }
                 .help("Talk (or hold Right ⌥)")
+            DockButton(symbol: "dot.radiowaves.left.and.right", active: live.isOn, tint: Palette.red, pulsing: live.state == .listening) { live.toggle() }
+                .help(live.isOn ? "Live mode is ON — always listening, acting as you talk. Click to stop (⌃⌥L · Esc Esc)" : "Go Live — keeps listening and acts as you talk, until you stop it (⌃⌥L)")
+            DockButton(symbol: "hand.point.up.left.and.text", active: demo.recording, tint: AppleStyle.pink, pulsing: demo.recording) { AppDelegate.toggleTeach() }
+                .help(demo.recording ? "Watching — click when you're done to turn it into a skill (⌃⌥W)" : "Watch and learn — do a task once and \(Brand.appName) learns it (⌃⌥W)")
             DockButton(symbol: "bubble.left.and.bubble.right.fill") { controller.onChat?(Crew.shared.chief) }
                 .help("Chats & canvas (⌃⌥F)")
             DockButton(symbol: "rectangle.3.group.fill") { controller.onBoard?() }
@@ -445,20 +451,36 @@ struct Grip: View {
 struct DockButton: View {
     var symbol: String
     var active = false
+    /// Colour when active (defaults to violet).
+    var tint: Color = Palette.violet
+    /// A soft ring that breathes while something is running (Live mode listening, a lesson being watched).
+    var pulsing = false
     var action: () -> Void
     @State private var hover = false
+    @State private var breathe = false
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(active ? Palette.violet : Color.primary.opacity(hover ? 0.95 : 0.65))
+                .foregroundStyle(active ? (pulsing ? Color.white : tint) : Color.primary.opacity(hover ? 0.95 : 0.65))
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(Color.primary.opacity(hover || active ? 0.12 : 0.05)))
+                .background(Circle().fill(active && pulsing ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.primary.opacity(hover || active ? 0.12 : 0.05))))
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+                .background(
+                    Circle().stroke(tint.opacity(0.7), lineWidth: 2)
+                        .scaleEffect(breathe ? 1.45 : 1).opacity(pulsing && breathe ? 0 : (pulsing ? 0.8 : 0))
+                )
                 .scaleEffect(hover ? 1.08 : 1)
         }
+        .onAppear { if pulsing { startBreathing() } }
+        .onChange(of: pulsing) { _, on in if on { startBreathing() } else { breathe = false } }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h } }
+    }
+
+    private func startBreathing() {
+        breathe = false
+        withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) { breathe = true }
     }
 }
 

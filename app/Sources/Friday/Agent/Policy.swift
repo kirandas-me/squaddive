@@ -112,11 +112,31 @@ enum Policy {
             let label = (input["_label"] as? String ?? "").lowercased()
             return isRisky(label) ? .ask("Click “\(input["_label"] as? String ?? "")”") : .allow
 
-        case "key":
+        case "key", "press_keys":
             if trust == .autonomous { return .allow }
-            let k = (input["text"] as? String ?? "").lowercased().replacingOccurrences(of: "super", with: "cmd")
-            if k == "cmd+delete" || k == "cmd+backspace" || k.hasPrefix("cmd+shift+delete") || k.hasPrefix("cmd+shift+backspace") {
-                return .ask("Press \(k) (moves to Trash / deletes)")
+            let all = tool == "key" ? [input["text"] as? String ?? ""] : (input["keys"] as? [Any] ?? []).compactMap { $0 as? String }
+            for raw in all {
+                let k = raw.lowercased().replacingOccurrences(of: "super", with: "cmd")
+                if k == "cmd+delete" || k == "cmd+backspace" || k.hasPrefix("cmd+shift+delete") || k.hasPrefix("cmd+shift+backspace") {
+                    return .ask("Press \(k) (moves to Trash / deletes)")
+                }
+            }
+            return .allow
+
+        case "act":
+            if trust == .autonomous { return .allow }
+            let app = Act.appName(input["app"])
+            let steps = (input["steps"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.dropFirst(input["_startAt"] as? Int ?? 0)
+            for s in steps {
+                if let k = (s["key"] as? String)?.lowercased().replacingOccurrences(of: "super", with: "cmd"),
+                   k == "cmd+delete" || k == "cmd+backspace" || k.hasPrefix("cmd+shift+delete") || k.hasPrefix("cmd+shift+backspace") {
+                    return .ask("Press \(k) (moves to Trash / deletes)")
+                }
+                for key in ["click", "double_click", "right_click"] {
+                    guard let t = s[key] else { continue }
+                    let label = Act.label(of: t, appName: app)
+                    if isRisky(label) { return .ask("Click “\(label.prefix(60))”\(app.map { " in \($0)" } ?? "")") }
+                }
             }
             return .allow
 

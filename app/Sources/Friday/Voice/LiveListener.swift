@@ -1,0 +1,281 @@
+import AVFoundation
+import FluidAudio
+import os
+
+/// The always-open microphone behind Live mode. Audio streams through Parakeet's realtime model on-device, which
+/// gives partial words every ~160 ms and an end-of-turn signal. When a turn ends, the turn's audio is read again by
+/// the larger Parakeet model (the one push-to-talk uses) so the text acted on is accurate. Nothing leaves the Mac.
+final class LiveListener: @unchecked Sendable {
+    static let log = Logger(subsystem: "com.agentos.shell", category: "live")
+
+    struct Turn {
+        let text: String
+        /// What the streaming model heard, before the accurate re-read.
+        let draft: String
+        /// When the last new word was heard (≈ when the speaker stopped).
+        let speechEnd: Date
+        /// When the end of the turn was detected.
+        let endDetected: Date
+        /// When the final text was ready.
+        let ready: Date
+        let audioSeconds: Double
+    }
+
+    /// Main-actor callbacks.
+    var onPartial: (@MainActor (String) -> Void)?
+    var onTurn: (@MainActor (Turn) -> Void)?
+    var onLevel: (@MainActor (Double) -> Void)?
+
+    /// Silence after the model's end-of-turn signal before the turn is final. Short = snappy; long = fewer cut-offs.
+    var endPauseMs: Int
+
+    private var engine = AVAudioEngine()
+    private var asr: StreamingEouAsrManager?
+    private var feed: AsyncStream<[Float]>.Continuation?
+    private var consumer: Task<Void, Never>?
+    private var configObserver: NSObjectProtocol?
+
+    private let lock = NSLock()
+    private var rate: Double = 48_000
+    /// Audio of the current turn at the hardware rate. Until speech starts, only the last 2 s are kept.
+    private var turnAudio: [Float] = []
+    private var inSpeech = false
+    private var lastPartial = ""
+    private var lastPartialAt = Date.distantPast
+    private var running = false
+    /// Background level of the room, tracked so "quiet" means quiet relative to this room.
+    private var noiseFloor: Float = 0.003
+    private var lastLoud = Date.distantPast
+    /// The last turn ended early, so a late end-of-turn signal for the same words isn't taken as a second turn.
+    private var lastEnded = (text: "", at: Date.distantPast)
+
+    init(endPauseMs: Int = 400) { self.endPauseMs = endPauseMs }
+
+    var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
+
+    /// The words heard so far in this turn, and when they last changed.
+    var partial: (text: String, changed: Date) { lock.lock(); defer { lock.unlock() }; return (lastPartial, lastPartialAt) }
+
+    /// How long the audio has been at the room's background level.
+    var quietFor: TimeInterval { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(lastLoud) }
+
+    private func measure(_ s: [Float]) -> Float {
+        var sum: Float = 0
+        for v in s { sum += v * v }
+        let rms = (sum / Float(max(s.count, 1))).squareRoot()
+        lock.lock()
+        // The floor drops at once to quieter audio and creeps up over ~10 s, so speech never becomes the floor.
+        noiseFloor = rms < noiseFloor ? rms : noiseFloor + (rms - noiseFloor) * 0.002
+        if rms > max(0.008, noiseFloor * 3) { lastLoud = Date() }
+        lock.unlock()
+        return rms
+    }
+
+    // MARK: Models
+
+    /// Loads the realtime model (first run downloads it once) and the accurate model used for the final read.
+    func loadModels() async throws {
+        if asr != nil { return }
+        let m = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: endPauseMs)
+        try await m.loadModels()
+        await m.setPartialCallback { [weak self] t in self?.heardPartial(t) }
+        await m.setEouCallback { [weak self] t in self?.endOfTurn(draft: t) }
+        asr = m
+        await MainActor.run { VoiceEngine.shared.preload() }
+    }
+
+    // MARK: Microphone
+
+    /// `withoutMicrophone` (tests only): no audio device is opened; audio arrives through `inject`.
+    @MainActor
+    func start(withoutMicrophone: Bool = false) throws {
+        guard !isRunning else { return }
+        engine = AVAudioEngine()
+        let input = engine.inputNode
+        let fmt = withoutMicrophone ? nil : VoiceEngine.tapFormat(input)
+        guard withoutMicrophone || fmt != nil else {
+            throw NSError(domain: "Friday", code: 20, userInfo: [NSLocalizedDescriptionKey: "No microphone found — connect or select one in System Settings › Sound › Input."])
+        }
+        let r = fmt?.sampleRate ?? 48_000
+        lock.lock(); rate = r; turnAudio = []; inSpeech = false; lastPartial = ""; running = true; lock.unlock()
+
+        let (stream, cont) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(600))
+        feed = cont
+        consumer = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: r, channels: 1, interleaved: false) else { return }
+            for await chunk in stream {
+                guard let self, let asr = self.asr else { continue }
+                guard let buf = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(chunk.count)) else { continue }
+                buf.frameLength = AVAudioFrameCount(chunk.count)
+                chunk.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: chunk.count) }
+                do { _ = try await asr.process(audioBuffer: buf) } catch { Self.log.error("live: asr \(error.localizedDescription, privacy: .public)") }
+            }
+        }
+
+        guard let fmt else { return }
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] pcm, _ in
+            guard let self, let ch = pcm.floatChannelData?[0] else { return }
+            let n = Int(pcm.frameLength)
+            let samples = Array(UnsafeBufferPointer(start: ch, count: n))
+            let rms = self.measure(samples)
+            self.store(samples)
+            self.feed?.yield(samples)
+            let lvl = min(1, Double(rms) * 14)
+            if let cb = self.onLevel { Task { @MainActor in cb(lvl) } }
+        }
+        engine.prepare()
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            stop()
+            throw error
+        }
+        // The input device changed (headphones plugged in, AirPods connected): rebuild on the new device.
+        configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isRunning else { return }
+                Self.log.info("live: audio device changed, restarting")
+                self.stop(); try? self.start()
+            }
+        }
+        Self.log.info("live: listening on \(VoiceEngine.defaultInputName() ?? "default input", privacy: .public)")
+    }
+
+    @MainActor
+    func stop() {
+        if let o = configObserver { NotificationCenter.default.removeObserver(o); configObserver = nil }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        feed?.finish(); feed = nil
+        consumer?.cancel(); consumer = nil
+        lock.lock(); running = false; turnAudio = []; inSpeech = false; lastPartial = ""; lock.unlock()
+        if let asr { Task { await asr.reset() } }
+    }
+
+    private func store(_ s: [Float]) {
+        lock.lock(); defer { lock.unlock() }
+        turnAudio.append(contentsOf: s)
+        let keep = Int(rate * (inSpeech ? 45 : 2))
+        if turnAudio.count > keep { turnAudio.removeFirst(turnAudio.count - keep) }
+    }
+
+    // MARK: Streaming results
+
+    private func heardPartial(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.lock()
+        guard running, t != lastPartial else { lock.unlock(); return }
+        if !t.isEmpty { inSpeech = true }
+        lastPartial = t; lastPartialAt = Date()
+        lock.unlock()
+        if let cb = onPartial { Task { @MainActor in cb(t) } }
+    }
+
+    /// Ends the current turn now (used when the end-of-turn signal never comes, e.g. in a noisy room).
+    func forceEnd() { endOfTurn(draft: partial.text) }
+
+    private func endOfTurn(draft: String) {
+        let detected = Date()
+        lock.lock()
+        let audio = turnAudio, r = rate, speechEnd = lastPartialAt
+        let heard = lastPartial.isEmpty ? draft : lastPartial
+        let draftText = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = draftText.lowercased().filter { $0.isLetter || $0.isNumber }
+        if lastPartial.isEmpty, !key.isEmpty, key == lastEnded.text, detected.timeIntervalSince(lastEnded.at) < 4 {
+            lock.unlock(); return
+        }
+        lastEnded = (key, detected)
+        turnAudio = []; inSpeech = false; lastPartial = ""
+        lock.unlock()
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.asr?.rearm(keepTranscript: false)
+            guard !draftText.isEmpty else { return }
+            var text = draftText
+            if audio.count > Int(r * 0.3),
+               let precise = try? await VoiceEngine.shared.transcribe(audio, rate: r),
+               !precise.trimmingCharacters(in: .whitespaces).isEmpty {
+                text = precise
+            }
+            let turn = Turn(text: text, draft: draftText, speechEnd: speechEnd, endDetected: detected, ready: Date(),
+                            audioSeconds: Double(audio.count) / r)
+            if let cb = self.onTurn { await MainActor.run { cb(turn) } }
+            if let cb = self.onPartial { await MainActor.run { cb("") } }
+        }
+    }
+
+    /// Test hook: plays an audio file into the running listener at real-time pace, exactly as if the microphone heard it.
+    func inject(_ url: URL) async {
+        guard isRunning, let file = try? AVAudioFile(forReading: url),
+              let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: pcm)) != nil else { return }
+        let src = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
+        lock.lock(); let r = rate; lock.unlock()
+        let samples = VoiceID.resample(src, from: file.processingFormat.sampleRate, to: r) + Array(repeating: 0, count: Int(r * 1.5))
+        let block = 1024, start = Date()
+        var i = 0
+        while i < samples.count, isRunning {
+            let chunk = Array(samples[i..<min(i + block, samples.count)])
+            _ = measure(chunk); store(chunk); feed?.yield(chunk)
+            i += chunk.count
+            let wait = start.addingTimeInterval(Double(i) / r).timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+        }
+    }
+
+    // MARK: Benchmark
+
+    /// Streams an audio file through the live pipeline at real-time pace and reports how fast each turn came back.
+    @MainActor static func benchmark(_ url: URL) async -> String {
+        do {
+            let file = try AVAudioFile(forReading: url)
+            let fmt = file.processingFormat
+            guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(file.length)) else { return "can't read file" }
+            try file.read(into: pcm)
+            let rate = fmt.sampleRate
+            let samples = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
+            let l = LiveListener()
+            let tLoad = Date()
+            try await l.loadModels()
+            _ = try await VoiceEngine.shared.transcribe(Array(repeating: 0, count: Int(rate)), rate: rate)  // warm the accurate model
+            let loadMs = Int(Date().timeIntervalSince(tLoad) * 1000)
+            var turns: [Turn] = []
+            var firstPartial: Date?
+            l.onTurn = { turns.append($0) }
+            l.onPartial = { if !$0.isEmpty, firstPartial == nil { firstPartial = Date() } }
+            l.lock.lock(); l.rate = rate; l.running = true; l.lock.unlock()
+            guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false), let asr = l.asr else { return "no model" }
+            let block = 1024
+            let start = Date()
+            var audioEnd = Date()
+            // The file, then 2.5 s of silence, fed at the speed a microphone would deliver it.
+            let total = samples + Array(repeating: 0, count: Int(rate * 2.5))
+            var i = 0
+            while i < total.count {
+                let chunk = Array(total[i..<min(i + block, total.count)])
+                l.store(chunk)
+                let buf = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(chunk.count))!
+                buf.frameLength = AVAudioFrameCount(chunk.count)
+                chunk.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: chunk.count) }
+                _ = try await asr.process(audioBuffer: buf)
+                i += chunk.count
+                if i >= samples.count, i - chunk.count < samples.count { audioEnd = Date() }
+                let due = start.addingTimeInterval(Double(i) / rate)
+                let wait = due.timeIntervalSinceNow
+                if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+            }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            var out = "models loaded in \(loadMs) ms\n"
+            if let f = firstPartial { out += String(format: "first words on screen %.0f ms after audio started\n", f.timeIntervalSince(start) * 1000) }
+            for (n, t) in turns.enumerated() {
+                out += String(format: "turn %d: \"%@\"\n  draft \"%@\"\n  end detected %.0f ms after the last word · final text %.0f ms later · %.1fs of audio\n",
+                              n + 1, t.text, t.draft, t.endDetected.timeIntervalSince(t.speechEnd) * 1000, t.ready.timeIntervalSince(t.endDetected) * 1000, t.audioSeconds)
+            }
+            if let last = turns.last { out += String(format: "audio ended → last turn ready: %.0f ms\n", last.ready.timeIntervalSince(audioEnd) * 1000) }
+            if turns.isEmpty { out += "no turn detected\n" }
+            return out
+        } catch {
+            return "benchmark failed: \(error.localizedDescription)"
+        }
+    }
+}
