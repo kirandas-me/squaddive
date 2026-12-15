@@ -1,16 +1,41 @@
+import AppKit
 import SwiftUI
 import ThinkingOrbsKit
 
 /// Restrained palette: one accent for interaction and live work, amber only for "needs you", red only for failure.
 /// Agent colors are identity marks (dots, names) — never panel tints. `violet` is kept as a neutral highlight alias.
 enum Palette {
-    static let accent = Color(red: 0.40, green: 0.78, blue: 0.98)
+    /// Bright cyan on dark, a deeper blue on light so it stays readable on white.
+    static let accent = Color.adaptive(light: NSColor(srgbRed: 0.00, green: 0.45, blue: 0.85, alpha: 1), dark: NSColor(srgbRed: 0.40, green: 0.78, blue: 0.98, alpha: 1))
     static let cyan = accent
     static let blue = accent
-    static let violet = Color.white.opacity(0.85)
-    static let amber = Color(red: 1.0, green: 0.74, blue: 0.34)
-    static let mint = Color(red: 0.45, green: 0.85, blue: 0.62)
-    static let red = Color(red: 1.0, green: 0.42, blue: 0.42)
+    static let violet = Color.primary.opacity(0.85)
+    static let amber = Color.adaptive(light: NSColor(srgbRed: 0.78, green: 0.45, blue: 0.00, alpha: 1), dark: NSColor(srgbRed: 1.0, green: 0.74, blue: 0.34, alpha: 1))
+    static let mint = Color.adaptive(light: NSColor(srgbRed: 0.10, green: 0.55, blue: 0.30, alpha: 1), dark: NSColor(srgbRed: 0.45, green: 0.85, blue: 0.62, alpha: 1))
+    static let red = Color.adaptive(light: NSColor(srgbRed: 0.85, green: 0.18, blue: 0.18, alpha: 1), dark: NSColor(srgbRed: 1.0, green: 0.42, blue: 0.42, alpha: 1))
+
+    /// Page behind content: Apple's light grey or near-black.
+    static let page = Color(nsColor: pageNS)
+    static let pageNS = NSColor.adaptive(light: NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1), dark: NSColor(white: 0.11, alpha: 1))
+    /// A recessed area inside a card or panel (code blocks, inputs, payload previews).
+    static let well = Color.adaptive(light: NSColor(white: 0, alpha: 0.05), dark: NSColor(white: 0, alpha: 0.25))
+    /// Raised surface: white cards on the light page, a lighter grey on dark.
+    static let card = Color.adaptive(light: NSColor(white: 1, alpha: 1), dark: NSColor(white: 1, alpha: 0.055))
+    static let cardHover = Color.adaptive(light: NSColor(white: 0.985, alpha: 1), dark: NSColor(white: 1, alpha: 0.085))
+    /// Hairlines and quiet fills that should read in both modes.
+    static let hairline = Color.primary.opacity(0.1)
+    /// Behind hover hints, over a material.
+    static let tooltip = Color.adaptive(light: NSColor(white: 1, alpha: 0.65), dark: NSColor(white: 0, alpha: 0.55))
+}
+
+extension NSColor {
+    static func adaptive(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
+    }
+}
+
+extension Color {
+    static func adaptive(light: NSColor, dark: NSColor) -> Color { Color(nsColor: .adaptive(light: light, dark: dark)) }
 }
 
 // MARK: Glass surface
@@ -18,19 +43,26 @@ enum Palette {
 struct GlassSurface<S: InsettableShape>: ViewModifier {
     var shape: S
     var tint: Color = Palette.accent     // accepted for API compatibility; surfaces stay neutral
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        // A soft underlay keeps text legible over busy windows while the glass still refracts: dark glass in dark mode,
+        // milky glass in light mode. The rim is a bright specular edge in light, a faint one in dark.
+        let underlay = dark ? Color.black.opacity(0.36) : Color.white.opacity(0.42)
+        let rim = dark ? Color.white.opacity(0.13) : Color.white.opacity(0.75)
         if #available(macOS 26.0, *) {
             content
-                // A soft dark underlay keeps text legible over busy windows while the glass still refracts.
-                .background(shape.fill(Color.black.opacity(0.36)))
+                .background(shape.fill(underlay))
                 .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.13), lineWidth: 0.7))
+                .overlay(shape.strokeBorder(rim, lineWidth: dark ? 0.7 : 1))
+                .shadow(color: .black.opacity(dark ? 0 : 0.08), radius: 12, y: 4)
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
-                .background(shape.fill(Color.black.opacity(0.30)))
-                .overlay(shape.strokeBorder(Color.white.opacity(0.13), lineWidth: 0.7))
+                .background(shape.fill(underlay))
+                .overlay(shape.strokeBorder(rim, lineWidth: dark ? 0.7 : 1))
+                .shadow(color: .black.opacity(dark ? 0 : 0.08), radius: 12, y: 4)
         }
     }
 }
@@ -38,7 +70,7 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
 extension View {
     func glass<S: InsettableShape>(_ shape: S, tint: Color = Palette.accent) -> some View { modifier(GlassSurface(shape: shape, tint: tint)) }
     /// The one shadow style used by floating panels: neutral, soft, no colored halo.
-    func panelShadow() -> some View { shadow(color: .black.opacity(0.35), radius: 16, y: 8) }
+    func panelShadow() -> some View { shadow(color: .black.opacity(0.25), radius: 16, y: 8) }
 }
 
 // MARK: Border beam: a comet of light orbiting the edge while Friday works
@@ -80,7 +112,7 @@ struct ShimmerText: View {
     var text: String
     var font: Font = .system(size: 13, weight: .medium, design: .rounded)
     var active = true
-    var base: Color = .white.opacity(0.62)
+    var base: Color = Color.primary.opacity(0.62)
 
     var body: some View {
         TimelineView(.animation(paused: !active)) { ctx in
@@ -91,7 +123,7 @@ struct ShimmerText: View {
                 .overlay {
                     GeometryReader { geo in
                         let w = geo.size.width
-                        LinearGradient(colors: [.clear, .white.opacity(0.9), .clear],
+                        LinearGradient(colors: [.clear, Color.primary.opacity(0.9), .clear],
                                        startPoint: .leading, endPoint: .trailing)
                             .frame(width: max(60, w * 0.35))
                             .offset(x: -w * 0.4 + (w * 1.8) * phase)
@@ -118,7 +150,7 @@ struct HUDRings: View {
             ZStack {
                 Circle()
                     .trim(from: 0, to: 0.72)
-                    .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 3]))
+                    .stroke(Color.primary.opacity(0.28), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 3]))
                     .rotationEffect(.degrees(t * 70))
                 Circle()
                     .trim(from: 0.1, to: 0.36)
@@ -181,7 +213,7 @@ struct AgentMark: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(agent.tint).frame(width: 6, height: 6)
-            Text(agent.name).font(.system(size: size, weight: .semibold, design: .rounded)).foregroundStyle(.white.opacity(0.9))
+            Text(agent.name).font(.system(size: size, weight: .semibold, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9))
         }
     }
 }
@@ -193,10 +225,10 @@ struct Keycap: View {
     var body: some View {
         Text(text)
             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white.opacity(0.75))
+            .foregroundStyle(Color.primary.opacity(0.75))
             .padding(.horizontal, 6).padding(.vertical, 2.5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.18), lineWidth: 0.6))
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.6))
     }
 }
 
@@ -242,8 +274,8 @@ struct HoverHint: ViewModifier {
                         .fixedSize()
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.ultraThinMaterial))
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.55)))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.tooltip))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
                         .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
                         // A zero-size frame pinned to the control's edge, with the label hanging off its far side.
                         .frame(width: horizontal ? 0 : nil, height: horizontal ? nil : 0, alignment: hang)

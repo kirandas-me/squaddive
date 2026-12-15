@@ -182,15 +182,15 @@ struct BasketView: View {
                         .onEnded { _ in controller.basketMoveEnded() })
                     .help("Drag to move the basket")
                 Text("Group · \(controller.basket.count)")
-                    .font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    .font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 Button { controller.openBasketChat() } label: {
                     Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.plain).foregroundStyle(.white.opacity(0.75))
+                .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.75))
                 .help("Open a group chat with them")
                 Button { controller.clearBasket() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.5))
+                    .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.5))
                     .help("Empty the basket")
             }
             HStack(spacing: 6) {
@@ -198,7 +198,7 @@ struct BasketView: View {
                     ZStack(alignment: .topTrailing) {
                         VStack(spacing: 3) {
                             AgentAvatar(agent: a, phase: dragging ? .acting : .idle, size: 36)
-                            Text(a.name).font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(.white.opacity(0.85))
+                            Text(a.name).font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.primary.opacity(0.85))
                         }
                         if hovered == a.id {
                             Image(systemName: "minus.circle.fill").font(.system(size: 13)).foregroundStyle(.white, .black.opacity(0.7))
@@ -217,7 +217,7 @@ struct BasketView: View {
                 .onChanged { _ in dragging = true; controller.basketDragChanged() }
                 .onEnded { _ in dragging = false; controller.basketDragEnded() })
             Text(controller.basket.count < 2 ? "⇧-drag more agents here" : "Drag onto a folder, file, tab or window")
-                .font(.system(size: 10, design: .rounded)).foregroundStyle(.white.opacity(0.45))
+                .font(.system(size: 10, design: .rounded)).foregroundStyle(Color.primary.opacity(0.45))
         }
         .padding(14)
         .frame(minWidth: 200)
@@ -228,7 +228,6 @@ struct BasketView: View {
         .padding(16)
         .fixedSize()
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: controller.basket.map(\.id))
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -252,6 +251,5 @@ struct GroupGhost: View {
         .frame(width: 180, height: 130)
         .scaleEffect(appear ? 1 : 0.6)
         .onAppear { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { appear = true } }
-        .preferredColorScheme(.dark)
     }
 }

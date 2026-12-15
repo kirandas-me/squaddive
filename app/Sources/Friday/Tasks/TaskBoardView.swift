@@ -19,7 +19,6 @@ final class TaskBoardWindowController {
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.backgroundColor = .clear
-            w.appearance = NSAppearance(named: .darkAqua)
             w.minSize = NSSize(width: 880, height: 520)
             w.title = "Mission Control"
             let effect = NSVisualEffectView()
@@ -59,12 +58,12 @@ struct TaskBoardView: View {
     @State private var search = ""
 
     static let columns: [(TaskItem.Status, String, String, Color)] = [
-        (.inbox, "Inbox", "tray", .white.opacity(0.55)),
-        (.todo, "To Do", "circle", .white.opacity(0.55)),
-        (.scheduled, "Scheduled", "clock", .white.opacity(0.55)),
+        (.inbox, "Inbox", "tray", Color.primary.opacity(0.55)),
+        (.todo, "To Do", "circle", Color.primary.opacity(0.55)),
+        (.scheduled, "Scheduled", "clock", Color.primary.opacity(0.55)),
         (.running, "Running", "bolt.fill", Palette.accent),
         (.needsYou, "Needs You", "hand.raised.fill", Palette.amber),
-        (.done, "Done", "checkmark", .white.opacity(0.55)),
+        (.done, "Done", "checkmark", Color.primary.opacity(0.55)),
     ]
 
     var body: some View {
@@ -90,7 +89,6 @@ struct TaskBoardView: View {
         }
         .padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 16)
         .frame(minWidth: 560, minHeight: 420)
-        .preferredColorScheme(.dark)
     }
 
     private func filtered(_ list: [TaskItem]) -> [TaskItem] {
@@ -102,11 +100,11 @@ struct TaskBoardView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Image(systemName: "rectangle.3.group").font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.8))
+            Image(systemName: "rectangle.3.group").font(.system(size: 20, weight: .medium)).foregroundStyle(Color.primary.opacity(0.8))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Tasks").font(.system(size: 20, weight: .semibold, design: .rounded))
                 Text("\(board.openCount) open · \(board.live.count) running · \(board.column(.scheduled).count) scheduled")
-                    .font(.system(size: 11.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
+                    .font(.system(size: 11.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
             }
             Spacer(minLength: 20)
             // Crew avatars: click to filter, drop a card on one to assign it.
@@ -119,11 +117,11 @@ struct TaskBoardView: View {
                 }
             }
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.primary.opacity(0.5))
                 TextField("Search", text: $search).textFieldStyle(.plain).font(.system(size: 12.5)).frame(width: 130)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Capsule().fill(.white.opacity(0.07)))
+            .background(Capsule().fill(Color.primary.opacity(0.07)))
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { composing.toggle() } } label: {
                 Label("New task", systemImage: "plus")
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
@@ -174,16 +172,16 @@ struct TaskColumn: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(accent)
-                Text(title.uppercased()).font(.system(size: 11, weight: .bold, design: .rounded)).kerning(1).foregroundStyle(.white.opacity(0.85))
-                Text("\(tasks.count)").font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(.white.opacity(0.5))
-                    .padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(.white.opacity(0.08)))
+                Text(title.uppercased()).font(.system(size: 11, weight: .bold, design: .rounded)).kerning(1).foregroundStyle(Color.primary.opacity(0.85))
+                Text("\(tasks.count)").font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
+                    .padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Color.primary.opacity(0.08)))
                 Spacer()
             }
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 9) {
                     ForEach(tasks) { t in TaskCard(task: t).draggable(t.id) }
                     if tasks.isEmpty {
-                        Text(emptyHint).font(.system(size: 11, design: .rounded)).foregroundStyle(.white.opacity(0.3))
+                        Text(emptyHint).font(.system(size: 11, design: .rounded)).foregroundStyle(Color.primary.opacity(0.3))
                             .frame(maxWidth: .infinity).padding(.vertical, 18)
                     }
                 }
@@ -193,8 +191,8 @@ struct TaskColumn: View {
         .padding(12)
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(shape.fill(.white.opacity(targeted ? 0.07 : 0.03)))
-        .overlay(shape.strokeBorder(targeted ? Palette.accent.opacity(0.7) : .white.opacity(0.07), lineWidth: targeted ? 1.4 : 0.7))
+        .background(shape.fill(Color.primary.opacity(targeted ? 0.07 : 0.03)))
+        .overlay(shape.strokeBorder(targeted ? Palette.accent.opacity(0.7) : Color.primary.opacity(0.07), lineWidth: targeted ? 1.4 : 0.7))
         .animation(.easeOut(duration: 0.15), value: targeted)
         .dropDestination(for: String.self) { ids, _ in
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { ids.forEach { TaskBoard.shared.move($0, to: status) } }
@@ -225,50 +223,50 @@ struct TaskCard: View {
 
     var body: some View {
         let agent = task.agent
-        let tint = agent?.tint ?? .white.opacity(0.6)
+        let tint = agent?.tint ?? Color.primary.opacity(0.6)
         let session = board.live[task.id]
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 8) {
                 if session?.isBusy == true { FridayOrb(phase: session!.phase, size: 18) }
                 else if let agent { Circle().fill(agent.tint).frame(width: 7, height: 7).padding(.top, 5).padding(.horizontal, 3) }
-                else { Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1).frame(width: 8, height: 8).padding(.top, 5).padding(.horizontal, 3) }
-                Text(task.title).font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                else { Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1).frame(width: 8, height: 8).padding(.top, 5).padding(.horizontal, 3) }
+                Text(task.title).font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
                     .lineLimit(expanded ? 6 : 2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if task.priority == .high { Image(systemName: "flag.fill").font(.system(size: 9)).foregroundStyle(Palette.amber) }
             }
             if !task.notes.isEmpty, task.notes != task.title {
-                Text(task.notes).font(.system(size: 11, design: .rounded)).foregroundStyle(.white.opacity(0.55))
+                Text(task.notes).font(.system(size: 11, design: .rounded)).foregroundStyle(Color.primary.opacity(0.55))
                     .lineLimit(expanded ? 12 : 2).fixedSize(horizontal: false, vertical: true)
             }
             if let s = session, s.isBusy {
                 if let a = s.approval, s.phase == .awaitingApproval {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(a.title).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(Palette.amber)
-                        Text(a.detail).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.75)).lineLimit(4)
+                        Text(a.detail).font(.system(size: 10, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.75)).lineLimit(4)
                         HStack(spacing: 6) {
                             Button("Approve") { s.resolveApproval(true) }.buttonStyle(CardButton(tint: Palette.amber))
-                            Button("Deny") { s.resolveApproval(false) }.buttonStyle(CardButton(tint: .white.opacity(0.5)))
+                            Button("Deny") { s.resolveApproval(false) }.buttonStyle(CardButton(tint: Color.primary.opacity(0.5)))
                         }
                     }
                 } else {
                     ShimmerText(text: s.steps.last(where: { $0.state == .running })?.title ?? (s.note.isEmpty ? "Working…" : s.note),
-                                font: .system(size: 10.5, weight: .medium, design: .monospaced), base: .white.opacity(0.6))
+                                font: .system(size: 10.5, weight: .medium, design: .monospaced), base: Color.primary.opacity(0.6))
                 }
             } else if let r = task.lastResult, task.status == .done || task.status == .failed || (expanded && task.recurrence != nil) {
                 Text(r).font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(task.status == .failed ? Palette.red.opacity(0.9) : .white.opacity(0.7))
+                    .foregroundStyle(task.status == .failed ? Palette.red.opacity(0.9) : Color.primary.opacity(0.7))
                     .lineLimit(expanded ? 12 : 3).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             HStack(alignment: .bottom, spacing: 6) {
                 FlowLayout(spacing: 4) {
                 if let sched = task.scheduleLabel {
-                    Badge(symbol: task.recurrence != nil ? "repeat" : "clock", text: task.status == .scheduled ? (task.nextRun.map(TaskItem.short) ?? sched) : sched, tint: .white.opacity(0.6))
-                    if task.recurrence != nil, task.status == .scheduled { Badge(symbol: nil, text: task.recurrence!.label, tint: .white.opacity(0.5)) }
+                    Badge(symbol: task.recurrence != nil ? "repeat" : "clock", text: task.status == .scheduled ? (task.nextRun.map(TaskItem.short) ?? sched) : sched, tint: Color.primary.opacity(0.6))
+                    if task.recurrence != nil, task.status == .scheduled { Badge(symbol: nil, text: task.recurrence!.label, tint: Color.primary.opacity(0.5)) }
                 }
-                if let n = agent?.name { Badge(symbol: nil, text: n, tint: .white.opacity(0.6)) }
+                if let n = agent?.name { Badge(symbol: nil, text: n, tint: Color.primary.opacity(0.6)) }
                 }
                 Spacer(minLength: 0)
                 if hover { actions }
@@ -280,7 +278,7 @@ struct TaskCard: View {
                             Image(systemName: run.ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 9))
                                 .foregroundStyle(run.ok ? Palette.mint : Palette.red)
                             Text("\(TaskItem.short(run.at)) · \(run.result)").font(.system(size: 10, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.55)).lineLimit(2)
+                                .foregroundStyle(Color.primary.opacity(0.55)).lineLimit(2)
                         }
                     }
                 }
@@ -288,7 +286,7 @@ struct TaskCard: View {
             }
         }
         .padding(10)
-        .background(shape.fill(Color.white.opacity(hover ? 0.07 : 0.045)))
+        .background(shape.fill(Color.primary.opacity(hover ? 0.07 : 0.045)))
         .overlay(shape.strokeBorder(borderColor(session).opacity(hover ? 0.35 : 0.18), lineWidth: 0.7))
         .overlay(BorderBeam(shape: shape, colors: session?.phase == .awaitingApproval ? [Palette.amber, .white, Palette.amber] : [Palette.accent, .white, Palette.accent],
                             intensity: session?.isBusy == true ? 0.7 : 0, speed: 0.5, lineWidth: 1))
@@ -302,7 +300,7 @@ struct TaskCard: View {
     private func borderColor(_ s: AgentSession?) -> Color {
         if s?.phase == .awaitingApproval { return Palette.amber }
         if task.status == .failed { return Palette.red }
-        return .white
+        return .primary
     }
 
     private var actions: some View {
@@ -378,15 +376,15 @@ struct Badge: View {
 
 struct IconButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.85))
-            .frame(width: 18, height: 18).background(Circle().fill(.white.opacity(configuration.isPressed ? 0.25 : 0.12)))
+        configuration.label.font(.system(size: 9, weight: .bold)).foregroundStyle(Color.primary.opacity(0.85))
+            .frame(width: 18, height: 18).background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.25 : 0.12)))
     }
 }
 
 struct CardButton: ButtonStyle {
     var tint: Color
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+        configuration.label.font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
             .padding(.horizontal, 9).padding(.vertical, 3)
             .background(Capsule().fill(tint.opacity(configuration.isPressed ? 0.45 : 0.28)))
             .overlay(Capsule().strokeBorder(tint.opacity(0.6), lineWidth: 0.7))
@@ -417,25 +415,25 @@ struct TaskComposer: View {
                 TextField("What needs doing?", text: $title).textFieldStyle(.plain)
                     .font(.system(size: 17, weight: .light, design: .rounded)).focused($focused)
                     .onSubmit(add)
-                Button { onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.5)).help("Close")
+                Button { onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.5)).help("Close")
             }
             TextField("Brief for the agent (optional) — details, files, links, what done looks like", text: $notes, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: 12.5, design: .rounded)).lineLimit(1...4)
-                .padding(8).background(RoundedRectangle(cornerRadius: 9).fill(.black.opacity(0.22)))
+                .padding(8).background(RoundedRectangle(cornerRadius: 9).fill(Palette.well))
             HStack(spacing: 14) {
                 HStack(spacing: 5) {
-                    Text("Who").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                    Text("Who").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.5))
                     Button { agentID = nil } label: {
                         Text("Me").font(.system(size: 11, weight: .semibold, design: .rounded))
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Capsule().fill(.white.opacity(agentID == nil ? 0.25 : 0.06)))
+                            .background(Capsule().fill(Color.primary.opacity(agentID == nil ? 0.25 : 0.06)))
                     }.buttonStyle(.plain)
                     ForEach(crew.agents) { a in
                         Button { agentID = a.id } label: {
                             Text(a.name).font(.system(size: 11, weight: .semibold, design: .rounded))
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(Capsule().fill(.white.opacity(agentID == a.id ? 0.18 : 0.05)))
-                                .overlay(Capsule().strokeBorder(agentID == a.id ? a.tint : .white.opacity(0.12), lineWidth: agentID == a.id ? 1.2 : 0.7))
+                                .background(Capsule().fill(Color.primary.opacity(agentID == a.id ? 0.18 : 0.05)))
+                                .overlay(Capsule().strokeBorder(agentID == a.id ? a.tint : Color.primary.opacity(0.12), lineWidth: agentID == a.id ? 1.2 : 0.7))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -444,7 +442,7 @@ struct TaskComposer: View {
                     .pickerStyle(.segmented).labelsHidden().frame(width: 190)
             }
             HStack(spacing: 10) {
-                Text("When").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                Text("When").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.5))
                 Picker("", selection: $when) { Text("Now").tag(0); Text("Later").tag(1); Text("Repeat").tag(2); Text("No time").tag(3) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 260)
                 if when == 1 { DatePicker("", selection: $at).labelsHidden() }
@@ -465,7 +463,7 @@ struct TaskComposer: View {
                                 Button { if on { weekdays.remove(d) } else { weekdays.insert(d) } } label: {
                                     Text(["S", "M", "T", "W", "T", "F", "S"][d - 1]).font(.system(size: 10.5, weight: .bold))
                                         .frame(width: 20, height: 20)
-                                        .background(Circle().fill(on ? Palette.violet.opacity(0.5) : .white.opacity(0.07)))
+                                        .background(Circle().fill(on ? Palette.violet.opacity(0.5) : Color.primary.opacity(0.07)))
                                 }.buttonStyle(.plain)
                             }
                         }
@@ -483,8 +481,8 @@ struct TaskComposer: View {
             }
         }
         .padding(14)
-        .background(shape.fill(.white.opacity(0.06)))
-        .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.7))
+        .background(shape.fill(Color.primary.opacity(0.06)))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
         .onAppear { focused = true }
     }
 

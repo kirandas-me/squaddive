@@ -26,9 +26,9 @@ struct KnowledgeGraphView: View {
         HStack(alignment: .top, spacing: 12) {
             MemoryGraphWeb(payload: payload, filter: filter, selected: $selected)
                 .frame(minHeight: 380)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.22)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             if let s = selected, let n = memory.nodes.first(where: { $0.key == s }) {
                 NodeDetail(node: n) { k in selected = k; MemoryGraphWeb.focus(k) }
                     .frame(width: 260)
@@ -177,7 +177,7 @@ private struct NodeDetail: View {
             }
             .padding(12)
         }
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
     }
 
     private func relationRow(_ e: KGEdge, past: Bool) -> some View {

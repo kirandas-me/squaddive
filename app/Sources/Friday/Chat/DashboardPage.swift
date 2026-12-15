@@ -259,9 +259,9 @@ private struct ResizeGrip: View {
     var body: some View {
         Image(systemName: "arrow.up.left.and.arrow.down.right")
             .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(.white.opacity(hover ? 0.9 : 0.4))
+            .foregroundStyle(Color.primary.opacity(hover ? 0.9 : 0.4))
             .frame(width: 22, height: 22)
-            .background(Circle().fill(.white.opacity(hover ? 0.16 : 0.06)))
+            .background(Circle().fill(Color.primary.opacity(hover ? 0.16 : 0.06)))
             .contentShape(Rectangle())
             .onHover { h in hover = h; if h { NSCursor.crosshair.push() } else { NSCursor.pop() } }
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
@@ -438,7 +438,7 @@ private struct ListBody: View {
                         Button { open(str(it, "url")) } label: {
                             HStack(alignment: .top, spacing: 9) {
                                 if let img = str(it, "image"), let u = URL(string: img) {
-                                    AsyncImage(url: u) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.05) }
+                                    AsyncImage(url: u) { $0.resizable().scaledToFill() } placeholder: { Color.primary.opacity(0.05) }
                                         .frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 6))
                                 } else if let ic = str(it, "icon") {
                                     Image(systemName: ic).font(.system(size: 12)).foregroundStyle(accent).frame(width: 18)
@@ -598,7 +598,7 @@ private struct ChartBody: View {
                     PointMark(x: .value("x", x), y: .value(str(d, "unit") ?? "value", series[i])).foregroundStyle(accent).symbolSize(16)
                 }
             }
-            .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.06)); AxisValueLabel().foregroundStyle(.secondary) } }
+            .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(Color.primary.opacity(0.06)); AxisValueLabel().foregroundStyle(.secondary) } }
             .chartXAxis { AxisMarks { _ in AxisValueLabel().foregroundStyle(.secondary) } }
         }
     }
@@ -630,7 +630,7 @@ private struct CounterBody: View {
         let v = num(d, "value") ?? 0, goal = num(d, "goal")
         HStack(spacing: 14) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.08), lineWidth: 7)
+                Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
                 Circle().trim(from: 0, to: goal.map { min(1, v / max($0, 1)) } ?? 0)
                     .stroke(accent.gradient, style: StrokeStyle(lineWidth: 7, lineCap: .round)).rotationEffect(.degrees(-90))
                     .animation(.spring(response: 0.5, dampingFraction: 0.8), value: v)
@@ -967,7 +967,7 @@ private struct RecipeSheet: View {
             } else {
                 Text("An agent runs this every \(recipe.every / 60) minutes and fills the widget. Edit it to fit you:").font(.system(size: 12)).foregroundStyle(.secondary)
                 TextEditor(text: $prompt).font(.system(size: 12.5)).frame(height: 150).scrollContentBackground(.hidden)
-                    .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+                    .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
                 if !recipe.extra.isEmpty { Text(recipe.extra).font(.system(size: 11)).foregroundStyle(Palette.amber) }
             }
             HStack {
@@ -1022,7 +1022,7 @@ private struct ConnectPopover: View {
                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(cmd.replacingOccurrences(of: "<token>", with: dash.apiToken), forType: .string) } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.borderless).help("Copy")
             }
-            .padding(8).background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.05)))
+            .padding(8).background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.05)))
         }
     }
 }
@@ -1080,8 +1080,8 @@ struct WidgetFix: View {
         } label: {
             Text(label).font(.system(size: 10.5, weight: .medium))
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Capsule().fill(primary ? Palette.accent.opacity(0.8) : Color.white.opacity(0.1)))
-                .foregroundStyle(.white)
+                .background(Capsule().fill(primary ? Palette.accent.opacity(0.8) : Color.primary.opacity(0.1)))
+                .foregroundStyle(primary ? Color.white : Color.primary)
         }
         .buttonStyle(.plain).disabled(busy)
     }

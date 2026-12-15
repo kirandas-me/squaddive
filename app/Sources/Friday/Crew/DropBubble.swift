@@ -78,35 +78,35 @@ struct DropBubbleView: View {
                     else { FridayOrb(phase: .idle, size: 26, tint: tint, colored: true) }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
-                            Text(controller.isGroup ? GroupChats.list(controller.team.map(\.name)) : a.name).foregroundStyle(.white)
-                            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
-                            Image(systemName: t.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.8))
-                            Text(t.shortLabel).foregroundStyle(.white).lineLimit(1)
+                            Text(controller.isGroup ? GroupChats.list(controller.team.map(\.name)) : a.name).foregroundStyle(.primary)
+                            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.primary.opacity(0.5))
+                            Image(systemName: t.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(Color.primary.opacity(0.8))
+                            Text(t.shortLabel).foregroundStyle(.primary).lineLimit(1)
                         }
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         Text(t.kind == .web ? (t.url ?? "") : t.kind == .dropped ? t.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") : (t.path ?? t.appName))
-                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.4)).lineLimit(1).truncationMode(.middle)
+                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.4)).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
-                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)) }.help("Close")
+                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.primary.opacity(0.5)) }.help("Close")
                         .buttonStyle(.plain)
                 }
                 HStack {
                     TextField(controller.isGroup ? "What should the group do here?" : "What should \(a.name) do here?", text: $controller.text)
                         .textFieldStyle(.plain)
                         .font(.system(size: 16, weight: .light, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .focused($focused)
                         .onSubmit { controller.submit() }
                         .onExitCommand { controller.close() }
                     Keycap(text: "↩")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.25)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
                 FlowChips(items: t.suggestions(for: a), tint: tint) { controller.submit($0) }
                 Text(controller.isGroup ? "They'll work on it together in a group chat · or hold Right ⌥ and say it" : "or hold Right ⌥ and say it")
-                    .font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.35))
+                    .font(.system(size: 10.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.35))
             }
         }
         .padding(16)
@@ -119,7 +119,6 @@ struct DropBubbleView: View {
         .fixedSize()
         .reportSize { controller.resize($0) }
         .onChange(of: controller.visible) { _, v in if v { DispatchQueue.main.async { focused = true } } }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -134,10 +133,10 @@ struct FlowChips: View {
                 Button { onTap(s) } label: {
                     Text(s)
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(Color.primary.opacity(0.88))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(.white.opacity(0.07)))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
             }

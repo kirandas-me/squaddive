@@ -424,7 +424,7 @@ struct PageText: NSViewRepresentable {
         tv.textContainerInset = NSSize(width: 56, height: 48)
         tv.textStorage?.setAttributedString(text)
         tv.appearance = NSAppearance(named: .aqua)   // documents keep their own (dark-on-white) colors
-        scroll.drawsBackground = true; scroll.backgroundColor = NSColor(white: 0.16, alpha: 1)
+        scroll.drawsBackground = true; scroll.backgroundColor = .adaptive(light: NSColor(white: 0.86, alpha: 1), dark: NSColor(white: 0.16, alpha: 1))
         scroll.allowsMagnification = true; scroll.minMagnification = 0.5; scroll.maxMagnification = 3
         return scroll
     }

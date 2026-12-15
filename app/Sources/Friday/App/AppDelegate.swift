@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         _ = WorldState.shared
+        Settings.applyAppearance(Settings.shared.appearance)
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
 
         Extensions.shared.reload()

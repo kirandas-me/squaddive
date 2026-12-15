@@ -172,7 +172,7 @@ struct ApprovalPreview: View {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(a.preview.split(separator: "\n", omittingEmptySubsequences: false).prefix(30).enumerated()), id: \.offset) { _, l in
                             Text(String(l)).font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(l.hasPrefix("+ ") ? Palette.mint : l.hasPrefix("- ") ? Palette.red.opacity(0.9) : l.contains("⚠︎") ? Palette.amber : .white.opacity(0.8))
+                                .foregroundStyle(l.hasPrefix("+ ") ? Palette.mint : l.hasPrefix("- ") ? Palette.red.opacity(0.9) : l.contains("⚠︎") ? Palette.amber : Color.primary.opacity(0.8))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -180,7 +180,7 @@ struct ApprovalPreview: View {
                 }
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.3)))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.well))
         }
     }
 }
@@ -294,7 +294,7 @@ struct AuditPage: View {
                 TextField("Search requests, tools, files, commands…", text: $query).textFieldStyle(.plain).font(.system(size: 13))
                 Text("\(runs.count) runs · \(runs.reduce(0) { $0 + $1.actions.count }) actions (7 days)").font(.system(size: 11)).foregroundStyle(.tertiary)
             }
-            .padding(10).background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.05)))
+            .padding(10).background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
             LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(runs.prefix(300)) { r in row(r) }
             }
@@ -345,6 +345,6 @@ struct AuditPage: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(isOpen ? 0.06 : 0.035)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(isOpen ? 0.06 : 0.035)))
     }
 }

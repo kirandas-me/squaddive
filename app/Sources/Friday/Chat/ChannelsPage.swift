@@ -135,7 +135,7 @@ struct ChannelsPage: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(c.name).font(.system(size: 13, weight: .semibold))
-                                    Tag(text: c.owner ? "OWNER" : "GUEST", color: c.owner ? Palette.accent : .white.opacity(0.6))
+                                    Tag(text: c.owner ? "OWNER" : "GUEST", color: c.owner ? Palette.accent : Color.primary.opacity(0.6))
                                 }
                                 Text("\(Gateway.label(c.channel)) · \(c.handle)").font(.system(size: 11.5)).foregroundStyle(.secondary)
                             }

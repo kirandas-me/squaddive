@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Security
 
@@ -102,6 +103,14 @@ final class Settings: ObservableObject {
     @Published var autoFallback: Bool { didSet { d.set(autoFallback, forKey: "autoFallback") } }
     /// Keep a long chat's prompt cache warm for this many minutes after the agent finishes (0 = off).
     @Published var keepWarmMinutes: Int { didSet { d.set(keepWarmMinutes, forKey: "keepWarmMinutes") } }
+    /// "system", "light" or "dark". Applied app-wide, so every window and panel follows it at once.
+    @Published var appearance: String { didSet { d.set(appearance, forKey: "appearance"); Self.applyAppearance(appearance) } }
+
+    static func applyAppearance(_ mode: String) {
+        DispatchQueue.main.async {
+            NSApp.appearance = mode == "light" ? NSAppearance(named: .aqua) : mode == "dark" ? NSAppearance(named: .darkAqua) : nil
+        }
+    }
 
     /// Next model to try when one is overloaded or rate-limited.
     static func fallback(after model: String) -> String? {
@@ -131,6 +140,7 @@ final class Settings: ObservableObject {
         ttsVoice = d.string(forKey: "ttsVoice") ?? "en_gb_Maeve"
         autoFallback = d.object(forKey: "autoFallback") as? Bool ?? true
         keepWarmMinutes = d.object(forKey: "keepWarmMinutes") as? Int ?? 15
+        appearance = d.string(forKey: "appearance") ?? "system"
     }
 
     // MARK: API key (macOS Keychain; never written to disk in plain text)

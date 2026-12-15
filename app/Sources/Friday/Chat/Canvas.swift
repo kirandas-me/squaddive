@@ -108,8 +108,8 @@ struct CanvasView: View {
                             if !files.isEmpty { Text("\(files.count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Palette.mint) }
                         }
                         .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(showFiles ? Color.white.opacity(0.12) : .clear))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(showFiles ? 0 : 0.1)))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(showFiles ? Color.primary.opacity(0.12) : .clear))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(showFiles ? 0 : 0.1)))
                     }
                     .buttonStyle(.plain).hint(showFiles ? "Back to what's open" : "Files from this chat", edge: .trailing)
                     .zIndex(1)
@@ -126,7 +126,7 @@ struct CanvasView: View {
                                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Close \(item.title)")
                             }
                             .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.white.opacity(0.12) : .clear))
+                            .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.12) : .clear))
                             .contentShape(Rectangle())
                             .onTapGesture { model.selected = item.id; filesOpen = false }
                         }

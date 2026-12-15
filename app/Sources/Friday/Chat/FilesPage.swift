@@ -71,7 +71,7 @@ struct FilesPage: View {
                     }
                 }
                 .padding(.horizontal, 9).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
                 .frame(maxWidth: 320)
                 Menu {
                     Button("All agents") { agentFilter = nil }
@@ -104,7 +104,7 @@ struct FilesPage: View {
                             .textCase(.uppercase)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 4)
-                            .background(Color(white: 0.11))
+                            .background(Palette.page)
                     }
                 }
             }
@@ -184,7 +184,7 @@ struct FileRowView: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, compact ? 5 : 7)
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.white.opacity(0.1) : hovering ? Color.white.opacity(0.05) : .clear))
+        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.primary.opacity(0.1) : hovering ? Color.primary.opacity(0.05) : .clear))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
         .onTapGesture(count: 2) { if exists { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)); onOpen?() } }

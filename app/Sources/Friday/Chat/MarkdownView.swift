@@ -148,7 +148,7 @@ enum MD {
         // Give inline `code` a visible chip colour.
         for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
             a[run.range].foregroundColor = Color(nsColor: .systemTeal)
-            a[run.range].backgroundColor = Color.white.opacity(0.08)
+            a[run.range].backgroundColor = Color.primary.opacity(0.08)
         }
         for run in a.runs where run.link != nil { a[run.range].foregroundColor = Palette.cyan }
         return a
@@ -234,7 +234,7 @@ struct MarkdownView: View {
             }
         case .quote(let t):
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 1.5).fill(.white.opacity(0.25)).frame(width: 3)
+                RoundedRectangle(cornerRadius: 1.5).fill(Color.primary.opacity(0.25)).frame(width: 3)
                 Text(MD.inline(t)).font(.system(size: fontSize)).foregroundStyle(.secondary)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
@@ -271,7 +271,7 @@ struct CodeBlockView: View {
                 .buttonStyle(.plain).foregroundStyle(copied ? Palette.mint : .secondary)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color.white.opacity(0.04))
+            .background(Color.primary.opacity(0.04))
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(MD.highlighted(code, fence: language, size: fontSize))
                     .lineSpacing(2)
@@ -280,8 +280,8 @@ struct CodeBlockView: View {
                     .padding(.horizontal, 12).padding(.vertical, 10)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.35)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.well))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
@@ -304,7 +304,7 @@ struct MDTable: View {
                         Text(MD.inline(header[c])).font(.system(size: fontSize, weight: .semibold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: a(c))
-                            .background(Color.white.opacity(0.07))
+                            .background(Color.primary.opacity(0.07))
                     }
                 }
                 ForEach(rows.indices, id: \.self) { r in
@@ -314,13 +314,13 @@ struct MDTable: View {
                                 .textSelection(.enabled)
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .frame(maxWidth: .infinity, alignment: a(c))
-                                .background(r % 2 == 1 ? Color.white.opacity(0.025) : .clear)
+                                .background(r % 2 == 1 ? Color.primary.opacity(0.025) : .clear)
                         }
                     }
                     if r < rows.count - 1 { Divider().opacity(0.4).gridCellUnsizedAxes(.horizontal) }
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.1)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.1)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }

@@ -178,20 +178,20 @@ struct CommandBarView: View {
                     if let a = routed, !a.isChief || controller.target != nil {
                         AgentMark(agent: a, size: 12)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(.white.opacity(0.08)))
+                            .background(Capsule().fill(Color.primary.opacity(0.08)))
                             .transition(.scale.combined(with: .opacity))
                     }
                     ZStack(alignment: .leading) {
                         if controller.text.isEmpty {
                             ShimmerText(text: controller.target.map { "What should \($0.name) do?" } ?? "What should I do?  ·  try “Maya, …” or /goal",
                                         font: .system(size: 22, weight: .light, design: .rounded),
-                                        active: true, base: .white.opacity(0.38))
+                                        active: true, base: Color.primary.opacity(0.38))
                                 .allowsHitTesting(false)
                         }
                         TextField("", text: $controller.text)
                             .textFieldStyle(.plain)
                             .font(.system(size: 22, weight: .light, design: .rounded))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .focused($focused)
                             .onSubmit { controller.submit() }
                             .onExitCommand { controller.hide() }
@@ -200,7 +200,7 @@ struct CommandBarView: View {
                     HStack(spacing: 6) {
                         Text(SidebarFooter.modelName(settings.resolve(routed?.model ?? settings.model)))
                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.primary.opacity(0.5))
                         Keycap(text: "↩")
                     }
                 }
@@ -209,13 +209,13 @@ struct CommandBarView: View {
                 .animation(.spring(response: 0.3, dampingFraction: 0.8), value: routed?.id)
 
                 if !controller.slashMatches.isEmpty {
-                    Rectangle().fill(LinearGradient(colors: [.clear, .white.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 0.8)
+                    Rectangle().fill(LinearGradient(colors: [.clear, Color.primary.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 0.8)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(controller.slashMatches, id: \.0) { m in
                             Button { controller.text = "/\(m.0) " } label: {
                                 HStack(spacing: 10) {
                                     Text("/\(m.0)").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.accent)
-                                    Text(m.1).font(.system(size: 12, design: .rounded)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                                    Text(m.1).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1)
                                     Spacer()
                                 }
                             }
@@ -224,7 +224,7 @@ struct CommandBarView: View {
                     }
                     .padding(.horizontal, 18).padding(.vertical, 12)
                 } else if !session.steps.isEmpty || !session.finalText.isEmpty {
-                    Rectangle().fill(LinearGradient(colors: [.clear, .white.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing))
+                    Rectangle().fill(LinearGradient(colors: [.clear, Color.primary.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing))
                         .frame(height: 0.8)
                     RecentRunView(session: session)
                         .padding(.horizontal, 18).padding(.vertical, 12)
@@ -245,7 +245,6 @@ struct CommandBarView: View {
         .onChange(of: controller.visible) { _, v in
             if v { DispatchQueue.main.async { focused = true } }
         }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -258,14 +257,14 @@ struct RecentRunView: View {
             if !session.lastCommand.isEmpty {
                 Text("“\(session.lastCommand)”")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Color.primary.opacity(0.45))
                     .lineLimit(1)
             }
             ForEach(session.steps.suffix(6)) { step in StepRow(step: step) }
             if !session.finalText.isEmpty {
                 Text(session.finalText)
                     .font(.system(size: 13.5, weight: .regular, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.primary.opacity(0.92))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
@@ -276,7 +275,7 @@ struct RecentRunView: View {
                 if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)) }
             }
             .font(.system(size: 10.5, design: .rounded))
-            .foregroundStyle(.white.opacity(0.32))
+            .foregroundStyle(Color.primary.opacity(0.32))
         }
     }
 }
@@ -295,14 +294,14 @@ struct StepRow: View {
             } else {
                 Text(step.title)
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.white.opacity(step.state == .failed || step.state == .blocked ? 0.55 : 0.78))
+                    .foregroundStyle(Color.primary.opacity(step.state == .failed || step.state == .blocked ? 0.55 : 0.78))
                     .lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 4)
             if let ms = step.ms {
                 Text(ms < 1000 ? "\(ms) ms" : String(format: "%.1f s", Double(ms) / 1000))
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(Color.primary.opacity(0.35))
             }
         }
         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))

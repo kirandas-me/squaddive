@@ -60,6 +60,80 @@ enum UIDemo {
         s.contentView.scroll(to: NSPoint(x: 0, y: y)); s.reflectScrolledClipView(s.contentView)
     }
 
+    /// Every main-window page and the floating panels, once in light and once in dark (`--demo-theme`).
+    static func themes() async {
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots/theme", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        let crew = Crew.shared
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func winShot(_ n: Int?, _ name: String) async {
+            guard let n else { print("no window for \(name)"); return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+        }
+        func shot(_ rect: NSRect, _ name: String) async {
+            do { try await capture(rect, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+        }
+        let chat = ChatWindowController.shared
+        let bar = CommandBarController()
+        let hud = HUDController()
+        let dock = DockController()
+        let now = Date()
+        var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
+        var t2 = TaskItem(title: "Call the dentist"); t2.status = .inbox
+        var t3 = TaskItem(title: "Draft Q4 investor update", notes: "Keep it under 300 words.", agentID: "friday", priority: .high); t3.status = .running
+        var t4 = TaskItem(title: "Email Jake the renewal summary", agentID: "fred"); t4.status = .needsYou
+        var t5 = TaskItem(title: "Report installed git version", agentID: "atlas"); t5.status = .done; t5.lastResult = "Git 2.50.1 at /usr/bin/git."
+        var t6 = TaskItem(title: "Rename screenshots by date", agentID: "maya"); t6.status = .todo
+        TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6])
+        for mode in ["light", "dark"] {
+            NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            await wait(0.8)
+            for r in MainRoute.allCases {
+                chat.go(r); await wait(r == .memory ? 5 : 1.6)
+                await winShot(chat.windowNumber, "\(mode)-\(r.rawValue.lowercased()).png")
+            }
+            chat.go(.settings, settingsTab: .permissions); await wait(1.6)
+            await winShot(chat.windowNumber, "\(mode)-settings-access.png")
+            // A real conversation (read-only) so bubbles, markdown and tool steps show up.
+            if let m = ConversationStore.shared.list(crew.chief.id).first(where: { $0.title.lowercased().contains("briefing") }) ?? ConversationStore.shared.list(crew.chief.id).first {
+                chat.show(agent: crew.chief, conversation: m.id); chat.go(.chat); await wait(2.0)
+                await winShot(chat.windowNumber, "\(mode)-chat.png")
+            }
+
+            bar.show(target: crew.chief); bar.text = "Summarize my unread email"; await wait(1.0)
+            await shot(bar.frame, "\(mode)-panel-commandbar.png")
+            bar.hide()
+
+            dock.snap(to: .right); dock.show(); await wait(1.2)
+            await shot(dock.frame, "\(mode)-panel-dock.png")
+            dock.hide()
+
+            // The HUD skips the agent whose chat is focused, so step off the chief's chat first.
+            chat.go(.dashboard); await wait(0.4)
+            let s = crew.session(for: crew.chief)
+            s.lastCommand = "Prep me for the renewal call"
+            s.steps = [Step(icon: "terminal", title: "~/Documents $ ls -la · 41 ms", state: .ok, ms: 41),
+                       Step(icon: "doc.text", title: "View Pricing_Schedule.xlsx", state: .running)]
+            s.approval = Approval(title: "Send email to Jake", detail: "To: jake@example.com\nSubject: Renewal prep")
+            s.phase = .awaitingApproval; s.hudVisible = true
+            hud.refresh(); await wait(1.4)
+            await shot(hud.frame, "\(mode)-panel-hud.png")
+            s.approval = nil; s.phase = .idle; s.hudVisible = false; hud.refresh()
+
+            // Panels are shot as screen regions so the desktop behind their glass is included.
+            func panelFrame(_ n: Int?) -> NSRect { n.flatMap { NSApp.window(withWindowNumber: $0)?.frame } ?? .zero }
+            let t = Teach.shared
+            t.preview(.watching); await wait(0.8)
+            await shot(panelFrame(t.panelWindowNumber).insetBy(dx: -20, dy: -20), "\(mode)-panel-teach.png")
+            t.nameDraft = "File weekly receipts"; t.preview(.naming(suggested: "File weekly receipts")); await wait(0.8)
+            await shot(panelFrame(t.panelWindowNumber).insetBy(dx: -20, dy: -20), "\(mode)-panel-teach-naming.png")
+            t.hide()
+        }
+        chat.close()
+        print("theme shots in \(dir.path)")
+    }
+
     static func run() async {
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

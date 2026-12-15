@@ -374,13 +374,13 @@ struct MeetingPill: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let secs = Int(ctx.date.timeIntervalSince(m.started ?? ctx.date))
                 Text("Taking notes · \(m.source) · \(secs / 60):\(String(format: "%02d", secs % 60))")
-                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.9))
+                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9))
             }
             if let last = m.lines.last {
-                Text("\(last.who): \(last.text)").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).frame(maxWidth: 260, alignment: .leading)
+                Text("\(last.who): \(last.text)").font(.system(size: 11)).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1).frame(maxWidth: 260, alignment: .leading)
             }
             Button { Task { await m.stop() } } label: { Image(systemName: "stop.fill").font(.system(size: 10)) }
-                .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85)).help("Stop and write notes")
+                .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.85)).help("Stop and write notes")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .glass(Capsule(), tint: Palette.red)

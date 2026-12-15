@@ -34,7 +34,6 @@ final class SettingsWindowController {
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.backgroundColor = .clear
-            w.appearance = NSAppearance(named: .darkAqua)
             let effect = NSVisualEffectView()
             effect.material = .hudWindow
             effect.blendingMode = .behindWindow
@@ -76,9 +75,9 @@ struct SettingsView: View {
                             Spacer()
                         }
                         .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(model.tab == t ? .white : .white.opacity(0.6))
+                        .foregroundStyle(model.tab == t ? .white : Color.primary.opacity(0.6))
                         .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(model.tab == t ? Color.white.opacity(0.1) : .clear))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(model.tab == t ? Color.primary.opacity(0.1) : .clear))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -87,7 +86,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 14)
             .frame(width: 180)
-            .background(.black.opacity(0.18))
+            .background(Palette.well)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -118,8 +117,8 @@ struct SettingsSection<C: View>: View {
             content()
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.8))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8))
         }
     }
 }
@@ -155,6 +154,18 @@ struct GeneralTab: View {
     @State private var openAISaved = Settings.shared.hasOpenAIKey
 
     var body: some View {
+        SettingsSection(title: "Appearance") {
+            HStack {
+                Text("Theme").font(.system(size: 12.5))
+                Spacer()
+                Picker("", selection: $settings.appearance) {
+                    Label("System", systemImage: "circle.lefthalf.filled").tag("system")
+                    Label("Light", systemImage: "sun.max").tag("light")
+                    Label("Dark", systemImage: "moon").tag("dark")
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+            }
+        }
         SettingsSection(title: "Brain") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -381,7 +392,7 @@ struct AgentRow: View {
                 HStack(spacing: 6) {
                     Text(agent.name).font(.system(size: 13.5, weight: .semibold, design: .rounded))
                     if agent.isChief { Tag(text: "CHIEF", color: agent.tint) }
-                    if agent.id.hasPrefix("plugin-") { Tag(text: "PLUGIN", color: .white.opacity(0.6)) }
+                    if agent.id.hasPrefix("plugin-") { Tag(text: "PLUGIN", color: Color.primary.opacity(0.6)) }
                 }
                 Text(agent.role).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -443,7 +454,7 @@ struct ExtensionsTab: View {
                             Toggle("", isOn: Binding(get: { !s.disabled }, set: { ext.setServer(s.name, disabled: !$0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
                             Button { ext.removeServer(s.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this server")
                         } else {
-                            Tag(text: s.source.uppercased(), color: .white.opacity(0.6))
+                            Tag(text: s.source.uppercased(), color: Color.primary.opacity(0.6))
                         }
                     }
                 }
@@ -476,7 +487,7 @@ struct ExtensionsTab: View {
                         Text("/\(s.name)").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(.primary)
                         Text(s.description).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                         Spacer()
-                        Tag(text: s.source.uppercased(), color: .white.opacity(0.5))
+                        Tag(text: s.source.uppercased(), color: Color.primary.opacity(0.5))
                     }
                 }
                 if ext.skills.count > 60 { Hint("…and \(ext.skills.count - 60) more") }
@@ -627,7 +638,7 @@ struct MemorySection: View {
                 if !memory.coreMemory.isEmpty {
                     Text(memory.coreMemory).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(6)
                         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.04)))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
                 }
                 HStack {
                     Button(memory.dreaming ? "Dreaming…" : "Dream now") { Task { result = await memory.dream() } }.disabled(memory.dreaming)

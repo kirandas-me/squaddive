@@ -19,7 +19,7 @@ struct VoiceRing: View {
                     .blur(radius: 3)
                 Image(systemName: "waveform")
                     .font(.system(size: size * 0.38, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.primary.opacity(0.92))
                     .symbolEffect(.variableColor.iterative, isActive: active)
             }
             .frame(width: size, height: size)

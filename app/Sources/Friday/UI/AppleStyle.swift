@@ -4,8 +4,8 @@ import SwiftUI
 /// The quiet, Apple-like look used by the Dashboard and the Features page: plain page, flat cards with no borders,
 /// large bold titles, one tint per label, and blue text links. Nothing glows.
 enum AppleStyle {
-    static let cardFill = Color.white.opacity(0.055)
-    static let cardHover = Color.white.opacity(0.085)
+    static let cardFill = Palette.card
+    static let cardHover = Palette.cardHover
     static let radius: CGFloat = 18
     static let pageWidth: CGFloat = 1160
 
@@ -23,7 +23,21 @@ enum AppleStyle {
 extension View {
     /// A flat card: a slightly lighter surface, continuous corners, no stroke.
     func appleCard(radius: CGFloat = AppleStyle.radius, hover: Bool = false) -> some View {
-        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(hover ? AppleStyle.cardHover : AppleStyle.cardFill))
+        modifier(AppleCard(radius: radius, hover: hover))
+    }
+}
+
+/// Flat card. In light mode a white card on the grey page with a whisper of shadow; in dark mode a lighter grey, no shadow.
+struct AppleCard: ViewModifier {
+    var radius: CGFloat
+    var hover: Bool
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content.background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(hover ? AppleStyle.cardHover : AppleStyle.cardFill)
+                .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.06), radius: 2, y: 1)
+        )
     }
 }
 
@@ -105,7 +119,7 @@ struct KeyCombo: View {
                         .foregroundStyle(.primary.opacity(0.85))
                         .padding(.horizontal, k.count > 1 ? 7 : 0)
                         .frame(minWidth: 22, minHeight: 22)
-                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.09)))
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
                 }
             }
         }
@@ -132,4 +146,17 @@ struct KeyCombo: View {
         }
         return merged
     }
+}
+
+/// Behind-window vibrancy, the frosted glass macOS uses for sidebars: the desktop shows through, blurred.
+struct WindowGlass: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .sidebar
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = material
+        v.blendingMode = .behindWindow
+        v.state = .followsWindowActiveState
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
 }

@@ -45,7 +45,7 @@ struct GroupChatView: View {
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.06)))
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
                 .help(t.context)
             }
             Spacer()
@@ -70,7 +70,7 @@ struct GroupChatView: View {
             }
             .padding(.horizontal, 24).padding(.vertical, 8)
         }
-        .background(Color.white.opacity(0.02))
+        .background(Color.primary.opacity(0.02))
     }
 
     private var emptyState: some View {
@@ -95,7 +95,7 @@ private struct MemberChipIdle: View {
             Text("idle").font(.system(size: 11)).foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(Capsule().fill(Color.white.opacity(0.05)))
+        .background(Capsule().fill(Color.primary.opacity(0.05)))
     }
 }
 
@@ -118,7 +118,7 @@ private struct MemberChip: View {
             }
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(Capsule().fill(session.isBusy ? agent.tint.opacity(0.12) : Color.white.opacity(0.05)))
+        .background(Capsule().fill(session.isBusy ? agent.tint.opacity(0.12) : Color.primary.opacity(0.05)))
         .overlay(Capsule().strokeBorder(session.phase == .awaitingApproval ? Palette.amber.opacity(0.7) : agent.tint.opacity(session.isBusy ? 0.4 : 0), lineWidth: 0.8))
     }
 }
@@ -153,7 +153,7 @@ struct GroupMessageRow: View {
                     if !message.attachments.isEmpty { AttachmentChips(paths: message.attachments) }
                     MarkdownView(text: message.text, fontSize: 14, fill: false)
                         .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.09)))
                 }
             }
         case .post, .reply:
@@ -174,7 +174,7 @@ struct GroupMessageRow: View {
                 }
             }
             .padding(message.kind == .post ? 10 : 0)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(message.kind == .post ? Color.white.opacity(0.035) : .clear))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(message.kind == .post ? Color.primary.opacity(0.035) : .clear))
         }
     }
 }
@@ -215,8 +215,8 @@ private struct GroupComposer: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(focused ? 0.2 : 0.1), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.2 : 0.1), lineWidth: 0.8))
         .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
         .frame(maxWidth: 860)
         .onAppear { focused = true }
@@ -256,7 +256,7 @@ struct GroupRow: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.white.opacity(0.1) : hover ? Color.white.opacity(0.04) : .clear))
+        .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.primary.opacity(0.1) : hover ? Color.primary.opacity(0.04) : .clear))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { controller.showGroup(room.id) }

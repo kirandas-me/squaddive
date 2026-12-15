@@ -197,8 +197,8 @@ struct ToolCallView: View {
                     if step.input != nil, step.output != nil { Divider().opacity(0.5) }
                     if let output = step.output { io(step.state == .failed ? "ERR" : "OUT", output) }
                 }
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.22)))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.well))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
                 .padding(.leading, 22)
                 .transition(.opacity)
             }

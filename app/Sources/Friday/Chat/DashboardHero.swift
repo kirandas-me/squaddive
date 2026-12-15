@@ -115,7 +115,7 @@ private struct StatCard<Trailing: View>: View {
             if let progress {
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule().fill(Color.primary.opacity(0.08))
                         Capsule().fill(tint).frame(width: max(4, g.size.width * min(1, progress)))
                     }
                 }

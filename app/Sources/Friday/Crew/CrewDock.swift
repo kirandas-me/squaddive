@@ -350,13 +350,12 @@ struct DockLabelView: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.78)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.7))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7))
         .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
         .padding(6)
         .fixedSize()
         .opacity(model.visible ? 1 : 0)
         .scaleEffect(model.visible ? 1 : 0.92)
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -426,14 +425,13 @@ struct DockView: View {
         .reportSize { controller.contentSizeChanged($0) }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: controller.vertical)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: crew.agents.map(\.id))
-        .preferredColorScheme(.dark)
     }
 }
 
 struct Grip: View {
     var vertical: Bool
     var body: some View {
-        let dots = (0..<3).map { _ in Circle().fill(.white.opacity(0.35)).frame(width: 3, height: 3) }
+        let dots = (0..<3).map { _ in Circle().fill(Color.primary.opacity(0.35)).frame(width: 3, height: 3) }
         Group {
             if vertical { HStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in dots[i] } } }
             else { VStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in dots[i] } } }
@@ -453,10 +451,10 @@ struct DockButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(active ? Palette.violet : .white.opacity(hover ? 0.95 : 0.65))
+                .foregroundStyle(active ? Palette.violet : Color.primary.opacity(hover ? 0.95 : 0.65))
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(.white.opacity(hover || active ? 0.12 : 0.05)))
-                .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
+                .background(Circle().fill(Color.primary.opacity(hover || active ? 0.12 : 0.05)))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                 .scaleEffect(hover ? 1.08 : 1)
         }
         .buttonStyle(.plain)
@@ -553,7 +551,6 @@ struct GhostOrb: View {
         .frame(width: 120, height: 120)
         .scaleEffect(appear ? 1 : 0.6)
         .onAppear { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { appear = true } }
-        .preferredColorScheme(.dark)
     }
 }
 

@@ -60,12 +60,12 @@ struct SidebarNavItem: View {
                 if badge > 0 {
                     Text("\(badge)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Capsule().fill(.white.opacity(0.08)))
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
                 }
             }
             .foregroundStyle(controller.route == route ? .primary : .secondary)
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(controller.route == route ? Color.white.opacity(0.09) : .clear))
+            .background(RoundedRectangle(cornerRadius: 7).fill(controller.route == route ? Color.primary.opacity(0.09) : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -212,7 +212,7 @@ struct MemoryPage: View {
                         if memory.extracting { ProgressView().controlSize(.mini).help("Learning from recent conversations") }
                     }
                     .padding(.horizontal, 9).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.05)))
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.05)))
                     if graphMode == 0 { KnowledgeGraphView(filter: query).frame(height: 580) }
                     if graphMode == 2 { GraphHistoryView() }
                     let list = graphMode == 1 ? nodes : []
@@ -225,7 +225,7 @@ struct MemoryPage: View {
                                 Text(n.name).font(.system(size: 12.5, weight: .medium))
                                 Text(n.type).font(.system(size: 10.5)).foregroundStyle(.secondary)
                                     .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(Capsule().fill(.white.opacity(0.06)))
+                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
                                 if n.owner != nil { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary) }
                                 Spacer()
                                 Text(n.updated.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.tertiary)
@@ -291,8 +291,8 @@ struct MemoryPage: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.035)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.06)))
     }
 }
 

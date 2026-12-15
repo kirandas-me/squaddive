@@ -231,7 +231,6 @@ struct TeachPanelView: View {
             .frame(width: 380)
             .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(10)
-            .preferredColorScheme(.dark)
             .onHover { if $0 { teach.keepOpen() } }
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: teach.phase)
     }
@@ -301,7 +300,7 @@ struct TeachPanelView: View {
                 .buttonStyle(.borderedProminent).tint(Color(nsColor: .systemBlue)).controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             Button { teach.discard() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 22, height: 22) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).background(Circle().fill(.white.opacity(0.08)))
+                .buttonStyle(.plain).foregroundStyle(.secondary).background(Circle().fill(Color.primary.opacity(0.08)))
                 .help("Stop without saving")
         }
     }
@@ -333,7 +332,7 @@ struct TeachPanelView: View {
 
     private var closeButton: some View {
         Button { teach.hide() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20) }
-            .buttonStyle(.plain).foregroundStyle(.secondary).background(Circle().fill(.white.opacity(0.08)))
+            .buttonStyle(.plain).foregroundStyle(.secondary).background(Circle().fill(Color.primary.opacity(0.08)))
     }
 
     private func save() {

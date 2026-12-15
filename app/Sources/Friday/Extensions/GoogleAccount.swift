@@ -298,7 +298,7 @@ struct GoogleAccountSettings: View {
 
     private func step<V: View>(_ n: Int, _ text: String, @ViewBuilder _ extra: () -> V) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n)").font(.system(size: 11, weight: .bold)).frame(width: 16, height: 16).background(Circle().fill(.white.opacity(0.12)))
+            Text("\(n)").font(.system(size: 11, weight: .bold)).frame(width: 16, height: 16).background(Circle().fill(Color.primary.opacity(0.12)))
             VStack(alignment: .leading, spacing: 4) {
                 Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                 extra()

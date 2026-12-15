@@ -124,7 +124,6 @@ struct HUDStackView: View {
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: recorder.recording)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: demo.recording)
         .reportSize { controller.resize(to: $0) }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -138,8 +137,8 @@ struct WakePill: View {
         HStack(spacing: 12) {
             VoiceRing(level: 0.6, size: 30, active: true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(text.isEmpty ? "I'm listening" : text).font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.white).lineLimit(2)
-                Text("Pause to send").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
+                Text(text.isEmpty ? "I'm listening" : text).font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary).lineLimit(2)
+                Text("Pause to send").font(.system(size: 10.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
             }
             Spacer(minLength: 8)
             CloseX { WakeWord.shared.cancelHeard() }.help("Stop listening")
@@ -162,8 +161,8 @@ struct VoicePill: View {
             VStack(alignment: .leading, spacing: 3) {
                 switch voice.state {
                 case .listening:
-                    Text("Listening").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.white)
-                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
+                    Text("Listening").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
                 case .transcribing:
                     ShimmerText(text: voice.modelsReady ? "Transcribing…" : "Loading speech model (first time only)…",
                                 font: .system(size: 13, weight: .medium, design: .rounded))
@@ -208,7 +207,7 @@ struct SessionPill: View {
             else if isResult { resultBody }
             else if !session.liveText.isEmpty, session.phase == .thinking {
                 Text(session.liveText.suffix(280))
-                    .font(.system(size: 12.5, design: .rounded)).foregroundStyle(.white.opacity(0.8))
+                    .font(.system(size: 12.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.8))
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
@@ -218,8 +217,8 @@ struct SessionPill: View {
             }
             if let g = session.goal, session.isBusy, let last = g.progress.last {
                 HStack(spacing: 6) {
-                    Image(systemName: "target").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5))
-                    Text(last).font(.system(size: 11, design: .rounded)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    Image(systemName: "target").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.primary.opacity(0.5))
+                    Text(last).font(.system(size: 11, design: .rounded)).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
                 }
             }
         }
@@ -249,15 +248,15 @@ struct SessionPill: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     AgentMark(agent: session.agent)
-                    if session.goal != nil { Tag(text: "GOAL", color: .white.opacity(0.6)) }
-                    if !session.origin.isEmpty { Tag(text: session.origin.uppercased(), color: .white.opacity(0.6)) }
-                    else if session.isSubtask { Tag(text: "DELEGATED", color: .white.opacity(0.6)) }
+                    if session.goal != nil { Tag(text: "GOAL", color: Color.primary.opacity(0.6)) }
+                    if !session.origin.isEmpty { Tag(text: session.origin.uppercased(), color: Color.primary.opacity(0.6)) }
+                    else if session.isSubtask { Tag(text: "DELEGATED", color: Color.primary.opacity(0.6)) }
                 }
                 Group {
                     if isResult {
                         Label(session.phase == .done ? "Done" : "Stopped", systemImage: session.phase == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(Color.primary.opacity(0.9))
                             .symbolRenderingMode(.palette)
                             .labelStyle(TintedIconLabel(color: session.phase == .done ? Palette.mint : Palette.red))
                     } else {
@@ -268,14 +267,14 @@ struct SessionPill: View {
             Spacer(minLength: 6)
             if session.isBusy {
                 Button { session.cancel() } label: { Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.55)).help("Stop (⌥⎋)")
+                    .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.55)).help("Stop (⌥⎋)")
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                     Text(String(format: "%.1fs", session.elapsed))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.45))
                 }
                 Keycap(text: "⌥⎋")
             } else if session.costUSD > 0 {
-                Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.4))
+                Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.4))
             }
             CloseX { session.dismissHUD() }.help(session.isBusy ? "Hide (keeps working)" : "Dismiss")
         }
@@ -293,7 +292,7 @@ struct SessionPill: View {
         VStack(alignment: .leading, spacing: 8) {
             let (shown, cut) = MD.excerpt(session.finalText)
             MarkdownView(text: shown, fontSize: 13)
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(Color.primary.opacity(0.92))
             if cut {
                 Button { ChatWindowController.shared.show(agent: session.agent) } label: {
                     Label("Read the full reply in chat", systemImage: "text.bubble").font(.system(size: 11.5, weight: .medium))
@@ -317,18 +316,18 @@ struct SessionPill: View {
 
     private func approvalCard(_ a: Approval) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(a.title).font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+            Text(a.title).font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
             if !a.detail.isEmpty {
                 // The exact payload (recipient, command, script). Shown verbatim so injected content can't disguise it.
                 Text(a.detail)
                     .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Color.primary.opacity(0.85))
                     .lineLimit(12)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.30)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.well))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.amber.opacity(0.25), lineWidth: 0.7))
             }
             ApprovalPreview(a: a)
@@ -343,12 +342,12 @@ struct SessionPill: View {
                 Button { session.resolveApproval(false) } label: {
                     HStack(spacing: 6) { Text("Deny"); Keycap(text: "⌥⎋") }
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(.white.opacity(0.08)))
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
                 }
                 .buttonStyle(.plain)
             }
             .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
@@ -383,9 +382,9 @@ struct CloseX: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(.white.opacity(hover ? 0.95 : 0.55))
+                .foregroundStyle(Color.primary.opacity(hover ? 0.95 : 0.55))
                 .frame(width: 18, height: 18)
-                .background(Circle().fill(.white.opacity(hover ? 0.18 : 0.08)))
+                .background(Circle().fill(Color.primary.opacity(hover ? 0.18 : 0.08)))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }

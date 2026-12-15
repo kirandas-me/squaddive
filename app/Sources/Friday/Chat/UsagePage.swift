@@ -63,7 +63,7 @@ struct UsagePage: View {
                             .annotation(position: .top, alignment: .leading) { Text("daily budget").font(.system(size: 10)).foregroundStyle(.secondary) }
                     }
                 }
-                .chartYAxis { AxisMarks(position: .leading) { v in AxisGridLine().foregroundStyle(.white.opacity(0.06)); AxisValueLabel { if let d = v.as(Double.self) { Text(usd(d)).font(.system(size: 10)) } } } }
+                .chartYAxis { AxisMarks(position: .leading) { v in AxisGridLine().foregroundStyle(Color.primary.opacity(0.06)); AxisValueLabel { if let d = v.as(Double.self) { Text(usd(d)).font(.system(size: 10)) } } } }
                 .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day()).font(.system(size: 10)) } }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
@@ -133,8 +133,8 @@ struct StatTile: View {
             Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8))
     }
 }
 
@@ -165,7 +165,7 @@ struct AgentSpendRow: View {
         let cap = agent.budgetUSD ?? 0
         let frac = cap > 0 ? min(spent / cap, 1) : 0
         let state = cap <= 0 ? "" : spent >= cap ? "Over budget" : frac >= 0.8 ? "Near budget" : ""
-        let color: Color = spent >= cap && cap > 0 ? Palette.red : frac >= 0.8 ? Palette.amber : .white.opacity(0.55)
+        let color: Color = spent >= cap && cap > 0 ? Palette.red : frac >= 0.8 ? Palette.amber : Color.primary.opacity(0.55)
         HStack(spacing: 12) {
             AgentAvatar(agent: agent, size: 26)
             VStack(alignment: .leading, spacing: 5) {
@@ -178,7 +178,7 @@ struct AgentSpendRow: View {
                 if cap > 0 {
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.07))
+                            Capsule().fill(Color.primary.opacity(0.07))
                             Capsule().fill(color).frame(width: max(4, g.size.width * frac))
                         }
                     }.frame(height: 5)

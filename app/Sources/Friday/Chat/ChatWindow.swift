@@ -67,10 +67,11 @@ final class ChatWindowController: ObservableObject {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.isReleasedWhenClosed = false
-            w.appearance = NSAppearance(named: .darkAqua)
             w.minSize = NSSize(width: 760, height: 480)
             w.title = Brand.appName
-            w.backgroundColor = NSColor(white: 0.11, alpha: 1)
+            // Clear so the sidebar's glass shows the desktop; the content area paints its own page colour.
+            w.isOpaque = false
+            w.backgroundColor = .clear
             let host = NSHostingView(rootView: ChatRootView(controller: self))
             host.sizingOptions = []
             w.contentView = host
@@ -185,6 +186,7 @@ struct ChatRootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.page.ignoresSafeArea())
             .overlay(alignment: .topLeading) {
                 // With the sidebar hidden, keep a way back next to the window buttons.
                 if !controller.sidebarVisible {
@@ -196,8 +198,6 @@ struct ChatRootView: View {
                 }
             }
         }
-        .background(Color(white: 0.11))
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -245,7 +245,7 @@ struct ChatSidebar: View {
                 TextField("Search all chats", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
             }
             .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
             .padding(.horizontal, 12).padding(.bottom, 10)
 
             ScrollView {
@@ -267,7 +267,7 @@ struct ChatSidebar: View {
                                     if chats > 0 { Text("\(chats)").font(.system(size: 11)).foregroundStyle(.tertiary).help("\(chats) chat\(chats == 1 ? "" : "s")") }
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(controller.agentID == a.id && controller.groupID == nil ? Color.white.opacity(0.09) : .clear))
+                                .background(RoundedRectangle(cornerRadius: 7).fill(controller.agentID == a.id && controller.groupID == nil ? Color.primary.opacity(0.09) : .clear))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -287,7 +287,7 @@ struct ChatSidebar: View {
             }
             SidebarFooter(controller: controller)
         }
-        .background(Color(white: 0.085))
+        .background(WindowGlass(material: .sidebar).ignoresSafeArea())
     }
 
     private var groups: [(String, [ConversationStore.Meta])] {
@@ -341,7 +341,7 @@ struct ConversationRow: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.white.opacity(0.1) : hover ? Color.white.opacity(0.04) : .clear))
+        .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.primary.opacity(0.1) : hover ? Color.primary.opacity(0.04) : .clear))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture {
@@ -440,7 +440,7 @@ struct ChatItemView: View {
                     if !item.attachments.isEmpty { AttachmentChips(paths: item.attachments) }
                     MarkdownView(text: item.text, fontSize: 14, fill: false)
                         .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.09)))
                 }
             }
         case .assistant:
@@ -484,8 +484,8 @@ struct AttachmentChips: View {
                         if let label { Text(label).font(.system(size: 10.5)).foregroundStyle(Palette.accent) }
                     }
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.6))
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
                 .help("Open in canvas: \(p)")
@@ -517,7 +517,7 @@ struct LiveTurnView: View {
                     Text(a.title).font(.system(size: 13, weight: .semibold))
                     Text(a.detail).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(14)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.3)))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Palette.well))
                     ApprovalPreview(a: a)
                     HStack {
                         Button("Approve") { session.resolveApproval(true) }.buttonStyle(.borderedProminent).tint(Palette.amber)
@@ -553,7 +553,7 @@ struct Composer: View {
                                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove attachment")
                         }
                         .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.07)))
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
                     }
                 }
             }
@@ -587,8 +587,8 @@ struct Composer: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(focused ? 0.2 : 0.1), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.2 : 0.1), lineWidth: 0.8))
         .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
         .frame(maxWidth: 860)
         .onAppear { focused = true }

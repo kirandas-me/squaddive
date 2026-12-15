@@ -195,7 +195,6 @@ MainActor.assumeIsolated {
             let out = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
             try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             let win = NSWindow(contentRect: NSRect(x: 200, y: 120, width: 820, height: 620), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-            win.appearance = NSAppearance(named: .darkAqua)
             win.titlebarAppearsTransparent = true
             win.contentView = NSHostingView(rootView: CanvasView(onClose: {}).background(.ultraThinMaterial))
             win.orderFrontRegardless()
@@ -220,6 +219,11 @@ MainActor.assumeIsolated {
     if args.contains("--demo-trust") {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in await UIDemo.trust(); exit(0) }
+        app.run()
+    }
+    if args.contains("--demo-theme") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.themes(); exit(0) }
         app.run()
     }
     if args.contains("--demo-dash") {

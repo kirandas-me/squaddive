@@ -64,7 +64,7 @@ struct VaultPage: View {
                 HStack(spacing: 6) {
                     Text(e.name).font(.system(size: 13, weight: .semibold, design: .monospaced))
                     if e.shell { Tag(text: "SHELL", color: Palette.amber) }
-                    if !e.agents.isEmpty { Tag(text: e.agents.compactMap { id in crew.agents.first { $0.id == id }?.name }.joined(separator: ", ").uppercased(), color: .white.opacity(0.6)) }
+                    if !e.agents.isEmpty { Tag(text: e.agents.compactMap { id in crew.agents.first { $0.id == id }?.name }.joined(separator: ", ").uppercased(), color: Color.primary.opacity(0.6)) }
                 }
                 let detail = [e.username.map { "user \($0)" }, e.note.isEmpty ? nil : e.note,
                               e.sites.isEmpty ? nil : "only on \(e.sites.joined(separator: ", "))"].compactMap { $0 }.joined(separator: " · ")

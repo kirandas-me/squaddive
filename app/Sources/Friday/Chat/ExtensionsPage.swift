@@ -56,7 +56,7 @@ struct ExtensionsPage: View {
                     if cat.searchingMCP || cat.loadingPlugins || cat.loadingSkills { ProgressView().controlSize(.small) }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
             }
             switch kind {
             case .mcp: mcpGrid
@@ -129,7 +129,7 @@ struct ExtensionsPage: View {
                         Button { category = c } label: {
                             Text(c.capitalized).font(.system(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(Capsule().fill(category == c ? Palette.accent.opacity(0.25) : .white.opacity(0.06)))
+                                .background(Capsule().fill(category == c ? Palette.accent.opacity(0.25) : Color.primary.opacity(0.06)))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -223,7 +223,7 @@ struct ExtensionCard: View {
             Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             HStack(spacing: 5) {
-                ForEach(badges, id: \.self) { Tag(text: $0, color: .white.opacity(0.55)) }
+                ForEach(badges, id: \.self) { Tag(text: $0, color: Color.primary.opacity(0.55)) }
                 Spacer()
                 if let url = URL(string: link), !link.isEmpty {
                     Button { NSWorkspace.shared.open(url) } label: { Image(systemName: "arrow.up.right.square") }
@@ -233,8 +233,8 @@ struct ExtensionCard: View {
         }
         .padding(12)
         .frame(minHeight: 128, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(hover ? 0.075 : 0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(hover ? 0.16 : 0.08), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(hover ? 0.075 : 0.045)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(hover ? 0.16 : 0.08), lineWidth: 0.8))
         .onHover { hover = $0 }
         .animation(.easeOut(duration: 0.12), value: hover)
     }

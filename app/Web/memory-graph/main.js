@@ -23,9 +23,18 @@ const typeColor = (t) => {
   let h = 0; for (const c of k) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return SPARE[h % SPARE.length];
 };
-const DIM = "#2e2e34";
-const EDGE = "#4b505c";
-const EDGE_DIM = "#25252a";
+// Follows the app's light/dark setting (WKWebView reports it as prefers-color-scheme).
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+const THEMES = {
+  dark: { dim: "#2e2e34", edge: "#4b505c", edgeDim: "#25252a", label: "rgba(255,255,255,.88)", labelDim: "rgba(255,255,255,.28)",
+          labelShadow: "rgba(0,0,0,.85)", hoverBg: "rgba(30,30,34,.92)", hoverStroke: "rgba(255,255,255,.16)", hoverText: "#fff",
+          ring: "rgba(255,255,255,.85)", edgeLabel: "rgba(255,255,255,.7)", focusEdge: "#64D2FF", past: "#3a3020" },
+  light: { dim: "#dcdce2", edge: "#b9bdc7", edgeDim: "#e6e6eb", label: "rgba(0,0,0,.82)", labelDim: "rgba(0,0,0,.28)",
+           labelShadow: "rgba(255,255,255,.95)", hoverBg: "rgba(255,255,255,.96)", hoverStroke: "rgba(0,0,0,.1)", hoverText: "#1d1d1f",
+           ring: "rgba(0,0,0,.65)", edgeLabel: "rgba(0,0,0,.6)", focusEdge: "#0071E3", past: "#e9dcc4" },
+};
+const T = () => (darkQuery.matches ? THEMES.dark : THEMES.light);
+const EDGE = THEMES.dark.edge;
 const typeLabel = (t) => (t || "thing").toLowerCase();
 
 const post = (msg) => { try { window.webkit?.messageHandlers?.friday?.postMessage(msg); } catch (_) {} };
@@ -55,8 +64,8 @@ function drawLabel(ctx, d, s) {
   const size = s.labelSize, weight = d.highlighted ? "600" : s.labelWeight;
   ctx.font = `${weight} ${size}px ${s.labelFont}`;
   ctx.textAlign = "center";
-  ctx.shadowColor = "rgba(0,0,0,.85)"; ctx.shadowBlur = 4;
-  ctx.fillStyle = d.dim ? "rgba(255,255,255,.28)" : "rgba(255,255,255,.88)";
+  ctx.shadowColor = T().labelShadow; ctx.shadowBlur = 4;
+  ctx.fillStyle = d.dim ? T().labelDim : T().label;
   ctx.fillText(d.label, d.x, d.y + d.size + size + 2);
   ctx.shadowBlur = 0; ctx.textAlign = "left";
 }
@@ -71,16 +80,16 @@ function drawHover(ctx, d, s) {
   const w2 = ctx.measureText(type).width;
   const w = Math.max(w1, w2) + 20, h = size * 2 + 14;
   const x = d.x - w / 2, y = d.y - d.size - h - 8;
-  ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
-  ctx.fillStyle = "rgba(30,30,34,.92)"; roundRect(ctx, x, y, w, h, 9); ctx.fill();
+  ctx.shadowColor = darkQuery.matches ? "rgba(0,0,0,.45)" : "rgba(0,0,0,.15)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
+  ctx.fillStyle = T().hoverBg; roundRect(ctx, x, y, w, h, 9); ctx.fill();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = "rgba(255,255,255,.16)"; ctx.lineWidth = 0.8; roundRect(ctx, x, y, w, h, 9); ctx.stroke();
+  ctx.strokeStyle = T().hoverStroke; ctx.lineWidth = 0.8; roundRect(ctx, x, y, w, h, 9); ctx.stroke();
   ctx.textAlign = "center";
-  ctx.fillStyle = "#fff"; ctx.font = `600 ${size}px ${s.labelFont}`; ctx.fillText(d.label || "", d.x, y + size + 4);
+  ctx.fillStyle = T().hoverText; ctx.font = `600 ${size}px ${s.labelFont}`; ctx.fillText(d.label || "", d.x, y + size + 4);
   ctx.fillStyle = d.color; ctx.font = `500 ${size - 2}px ${s.labelFont}`; ctx.fillText(type, d.x, y + size * 2 + 6);
   ctx.textAlign = "left";
   ctx.beginPath(); ctx.arc(d.x, d.y, d.size + 3, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = T().ring; ctx.lineWidth = 1.5; ctx.stroke();
 }
 
 function focusKey() { return hovered || selected; }
@@ -92,10 +101,10 @@ function nodeReducer(node, data) {
   if (f) {
     if (node === f) { res.highlighted = true; res.zIndex = 2; res.forceLabel = true; }
     else if (neighbours.has(node)) { res.forceLabel = true; res.zIndex = 1; }
-    else { res.color = DIM; res.label = ""; res.dim = true; res.zIndex = 0; }
+    else { res.color = T().dim; res.label = ""; res.dim = true; res.zIndex = 0; }
   } else if (matches) {
     if (matches.has(node)) { res.forceLabel = true; res.highlighted = true; res.zIndex = 1; }
-    else { res.color = DIM; res.label = ""; res.dim = true; }
+    else { res.color = T().dim; res.label = ""; res.dim = true; }
   }
   return res;
 }
@@ -107,14 +116,15 @@ function edgeReducer(edge, data) {
     res.hidden = true; return res;
   }
   const f = focusKey();
+  res.color = T().edge;
   if (f) {
-    if (s === f || t === f) { res.color = "#64D2FF"; res.size = 1.6; res.forceLabel = true; res.zIndex = 1; }
-    else { res.hidden = graph.size > 4000; res.color = EDGE_DIM; res.label = ""; }
+    if (s === f || t === f) { res.color = T().focusEdge; res.size = 1.6; res.forceLabel = true; res.zIndex = 1; }
+    else { res.hidden = graph.size > 4000; res.color = T().edgeDim; res.label = ""; }
   } else {
     res.label = "";
-    if (matches && !(matches.has(s) && matches.has(t))) res.color = EDGE_DIM;
+    if (matches && !(matches.has(s) && matches.has(t))) res.color = T().edgeDim;
   }
-  if (data.past) { res.color = f && (s === f || t === f) ? "#FF9F0A" : "#3a3020"; }
+  if (data.past) { res.color = f && (s === f || t === f) ? "#FF9F0A" : T().past; }
   return res;
 }
 
@@ -276,9 +286,9 @@ function createRenderer() {
     defaultEdgeType: "arrow",
     labelFont: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
     labelSize: 11, labelWeight: "500",
-    labelColor: { color: "rgba(255,255,255,.88)" },
+    labelColor: { color: T().label },
     edgeLabelFont: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-    edgeLabelSize: 10, edgeLabelColor: { color: "rgba(255,255,255,.7)" },
+    edgeLabelSize: 10, edgeLabelColor: { color: T().edgeLabel },
     labelDensity: 0.9, labelGridCellSize: 90, labelRenderedSizeThreshold: 7,
     minCameraRatio: 0.02, maxCameraRatio: 12,
     zIndex: true,
@@ -330,3 +340,11 @@ window.FridayGraph = {
 };
 
 post({ type: "ready" });
+
+// Repaint when the app switches between light and dark.
+darkQuery.addEventListener("change", () => {
+  if (!renderer) return;
+  renderer.setSetting("labelColor", { color: T().label });
+  renderer.setSetting("edgeLabelColor", { color: T().edgeLabel });
+  renderer.refresh({ skipIndexation: true });
+});

@@ -128,7 +128,7 @@ struct PersonalitySettings: View {
                 Text("In your own words").font(.system(size: 12))
                 TextEditor(text: $p.notes).font(.system(size: 12)).frame(height: 54)
                     .scrollContentBackground(.hidden).padding(6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.2)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Palette.well))
             }
             Hint("Applies to the whole crew from the next message; an agent's own tone (Crew tab) wins. You can also just tell Friday — “be funnier”, “keep it short”.")
         }

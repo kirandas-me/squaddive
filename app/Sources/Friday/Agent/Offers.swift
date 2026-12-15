@@ -288,8 +288,8 @@ struct OfferCard: View {
                             Text(a.label).font(.system(size: 12, weight: .medium))
                         }
                         .padding(.horizontal, 11).padding(.vertical, 5)
-                        .background(Capsule().fill(a.id == offer.actions.first?.id ? Palette.accent.opacity(0.85) : Color.white.opacity(0.1)))
-                        .foregroundStyle(.white)
+                        .background(Capsule().fill(a.id == offer.actions.first?.id ? Palette.accent.opacity(0.85) : Color.primary.opacity(0.1)))
+                        .foregroundStyle(a.id == offer.actions.first?.id ? Color.white : Color.primary)
                     }
                     .buttonStyle(.plain)
                     .disabled(offer.resolved != nil && a.kind != "settings" && a.kind != "url")
@@ -301,7 +301,7 @@ struct OfferCard: View {
         }
         .padding(12)
         .frame(maxWidth: 520, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.cyan.opacity(0.25)))
     }
 }

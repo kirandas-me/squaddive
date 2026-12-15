@@ -81,7 +81,7 @@ struct PersonAvatar: View {
             }
         }
         .frame(width: size, height: size).clipShape(Circle())
-        .overlay(Circle().strokeBorder(Color.white.opacity(0.12)))
+        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12)))
     }
 }
 

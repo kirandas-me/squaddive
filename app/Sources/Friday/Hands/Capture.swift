@@ -264,10 +264,10 @@ struct RecordingPill: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let secs = Int(ctx.date.timeIntervalSince(r.started ?? ctx.date))
                 Text("Recording \(r.label) · \(secs / 60):\(String(format: "%02d", secs % 60))")
-                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9)).lineLimit(1)
             }
             Button { Task { _ = await r.stop() } } label: { Image(systemName: "stop.fill").font(.system(size: 10)) }
-                .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85)).help("Stop recording")
+                .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.85)).help("Stop recording")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .glass(Capsule(), tint: Palette.red)
