@@ -1,7 +1,7 @@
 # Setting up Friday
 
-This guide takes you from a fresh clone to a running Friday, then covers the optional pieces. Only the first four steps are
-required.
+**Most people don't need this page:** [download Friday](../README.md#install) and it walks you through setup. This guide is for
+building it from source, and for the optional pieces. Only the first four steps are required.
 
 - [1. Install the toolchain](#1-install-the-toolchain)
 - [2. Add your API key](#2-add-your-api-key)
@@ -27,10 +27,13 @@ Check it with `swift --version`; it should report Swift 6.0 or later.
 
 ## 2. Add your API key
 
-Friday needs an [Anthropic API key](https://console.anthropic.com/). Usage is billed to that key, so set a spending limit in
-the Anthropic console if you want a hard cap. Friday also has its own budgets in Settings › Usage.
+Friday needs an [Anthropic](https://console.anthropic.com/settings/keys) **or** an
+[OpenAI](https://platform.openai.com/api-keys) API key. Either one is enough; with both, every agent and chat can pick either
+provider's models. Usage is billed to that key, so set a spending limit with the provider if you want a hard cap. Friday also
+has its own budgets in Settings › Usage.
 
-Copy the example file and fill in the key:
+The easiest way is to skip this step: Friday asks for the key when it first opens, checks it, and saves it in your Keychain. To
+keep it in a file instead, copy the example and fill in one or both keys:
 
 ```bash
 cp .env.example .env
@@ -39,12 +42,10 @@ open -e .env
 
 `.env` is git-ignored. Friday reads keys in this order, and the first one found wins:
 
-1. The environment variables `FRIDAY_ANTHROPIC_KEY` or `ANTHROPIC_API_KEY`
+1. The environment variables `ANTHROPIC_API_KEY` (or `FRIDAY_ANTHROPIC_KEY`) and `OPENAI_API_KEY`
 2. `.env` in the project root, then `app/.env` (the build records where the project is)
 3. `~/.friday/.env`
-4. The macOS Keychain (Settings › General › Brain › paste a key › Save)
-
-An OpenAI key (`OPENAI_API_KEY`) is optional. With both keys, every agent and chat can pick either provider's models.
+4. The macOS Keychain (the setup window, or Settings › General › Brain › paste a key › Save)
 
 ## 3. (Recommended) Create a signing identity
 
@@ -96,8 +97,7 @@ open the right pane of System Settings.
 | Accessibility | Reading app UI and sending clicks and keystrokes | Almost everything that works in apps |
 | Screen Recording | Pictures of app windows when the UI can't be read as text | Vision fallback, background hands |
 | Automation (per app) | AppleScript control of apps like Finder, Mail and your browser | Scripting apps |
-| Microphone | Push-to-talk, wake word and Live mode | Voice |
-| Speech Recognition | The wake word | "Hey Friday" |
+| Microphone | Push-to-talk, "Hey Friday" and Live mode. Speech is recognized on the Mac, so macOS Speech Recognition isn't needed | Voice |
 | Full Disk Access (optional) | Reading Messages and other protected folders | iMessage channel, personal index |
 | Contacts, Calendars, Reminders (optional) | Names, events and reminders | Personal features |
 
@@ -136,6 +136,10 @@ open -n --env FRIDAY_DATA_DIR=/tmp/friday-scratch app/build/Friday.app
 
 ## Troubleshooting
 
+**macOS says it can't check Friday, or that it's damaged.**
+The download isn't signed with an Apple Developer ID yet. Open **System Settings › Privacy & Security** and click **Open Anyway**,
+or use the [one-line installer](../README.md#install), which checks the download's SHA-256 instead.
+
 **"Friday would like to control this computer" keeps coming back, or a permission is on but doesn't work.**
 The app was rebuilt with a different signature. Create the signing identity in [step 3](#3-recommended-create-a-signing-identity),
 rebuild, then in System Settings › Privacy & Security remove Friday from the list and add it again.
@@ -144,7 +148,7 @@ rebuild, then in System Settings › Privacy & Security remove Friday from the l
 Use `make test` (or `app/scripts/test.sh`). It adds the framework paths that the Command Line Tools need.
 
 **It says there is no API key.**
-Check the key name in `.env` is exactly `ANTHROPIC_API_KEY` and that the file is in the repository root. Settings › General
+Check the key name in `.env` is exactly `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` and that the file is in the repository root. Settings › General
 shows where the key was found.
 
 **Hotkeys do nothing.**
@@ -160,7 +164,7 @@ Press ⌃⌥Z, type `/undo`, or open Activity › Files and use Rewind.
 ## Uninstall
 
 1. Quit Friday from the menu bar.
-2. Delete `app/build/Friday.app` (and the repository, if you like).
+2. Delete Friday from Applications. If you built it, delete `app/build/Friday.app` and the repository.
 3. Delete your data: `~/.friday`.
 4. Remove saved keys and Vault items: in Keychain Access, search for `com.agentos.shell` and delete the entries.
 5. Remove preferences: `defaults delete com.agentos.shell`.

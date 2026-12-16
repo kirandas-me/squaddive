@@ -112,7 +112,6 @@ struct DropBubbleView: View {
         .padding(16)
         .frame(width: 460)
         .glass(shape, tint: tint)
-        .panelShadow()
         .scaleEffect(controller.visible ? 1 : 0.85, anchor: .topLeading)
         .opacity(controller.visible ? 1 : 0)
         .padding(20)

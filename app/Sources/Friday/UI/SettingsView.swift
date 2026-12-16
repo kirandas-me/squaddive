@@ -63,21 +63,22 @@ struct GeneralTab: View {
         SettingsSection(title: "Brain") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    SecureField(keySaved ? "Anthropic key stored in Keychain ✓  (paste to replace)" : "Paste Anthropic API key", text: $keyDraft)
+                    SecureField(keySaved ? "Anthropic key stored in Keychain ✓  (paste to replace)" : "Paste an Anthropic API key", text: $keyDraft)
                         .textFieldStyle(.tile)
                     Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }.disabled(keyDraft.isEmpty)
                 }
-                Text(settings.keySource.isEmpty ? "Tip: put ANTHROPIC_API_KEY=… in a .env file in your project folder or ~/.friday/.env to skip Keychain prompts."
+                Text(settings.keySource.isEmpty ? "One key is enough, from either provider. You can also put ANTHROPIC_API_KEY=… in ~/.friday/.env."
                      : "Using the Anthropic key from \(settings.keySource == "Keychain" ? "the Keychain" : (settings.keySource as NSString).abbreviatingWithTildeInPath).")
                     .font(.system(size: 11)).foregroundStyle(DS.ink2)
                 HStack {
-                    SecureField(openAISaved ? "OpenAI key stored in Keychain ✓  (paste to replace)" : "Paste OpenAI API key (optional)", text: $openAIDraft)
+                    SecureField(openAISaved ? "OpenAI key stored in Keychain ✓  (paste to replace)" : "Paste an OpenAI API key", text: $openAIDraft)
                         .textFieldStyle(.tile)
                     Button("Save") { openAISaved = settings.saveOpenAIKey(openAIDraft); openAIDraft = "" }.disabled(openAIDraft.isEmpty)
                 }
-                Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in the same .env file. With both keys, every agent and chat can pick either provider's models."
+                Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in ~/.friday/.env. With both keys, every agent and chat can use either provider's models."
                      : "Using the OpenAI key from \(settings.openAIKeySource == "Keychain" ? "the Keychain" : (settings.openAIKeySource as NSString).abbreviatingWithTildeInPath).")
                     .font(.system(size: 11)).foregroundStyle(DS.ink2)
+                Button("Run setup again") { SetupWindow.shared.show() }
                 Picker("Default model", selection: $settings.model) { ModelOptions() }
                 HStack {
                     Text("Effort")

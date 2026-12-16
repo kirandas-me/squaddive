@@ -99,7 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Proactive.shared.start()
         AwayMode.shared.start()
         // Hands-free: "Hey Friday" / "Hey <agent>" (Settings › General › Voice).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() }
+        // A new Mac is asked for the microphone in setup, with the switch for this next to it, not out of nowhere.
+        if !SetupWindow.isDue { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() } }
         ptt.install()
         VoiceEngine.shared.onTranscript = { [weak self] text in
             guard let self else { return }
@@ -139,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let t = ProcessInfo.processInfo.environment["FRIDAY_TEST_RUN"], !t.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
         }
-        if !Settings.shared.hasAnyKey || !AXIsProcessTrusted() { ChatWindowController.shared.go(.settings, settingsTab: .general) }
+        if SetupWindow.isDue { SetupWindow.shared.show() }
     }
 
     /// friday:// links from other apps.

@@ -120,10 +120,10 @@ extension Probes {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { return }
         let me = ProcessInfo.processInfo.processIdentifier
-        let apps = content.applications.filter { $0.processID == me || bundles.contains($0.bundleIdentifier) }
+        let shown = content.windows.filter { $0.owningApplication?.processID == me || bundles.contains($0.owningApplication?.bundleIdentifier ?? "") }
         let cfg = SCStreamConfiguration()
         cfg.width = d.width; cfg.height = d.height; cfg.showsCursor = false
-        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: apps, exceptingWindows: []), configuration: cfg) else { return }
+        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: shown), configuration: cfg) else { return }
         try? NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.8])?
             .write(to: dir.appendingPathComponent(String(format: "f%03d.jpg", i)))
     }

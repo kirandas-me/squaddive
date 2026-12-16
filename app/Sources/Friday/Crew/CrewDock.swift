@@ -39,6 +39,9 @@ final class DockController: ObservableObject {
     var highlight: HUDPanel?
     var lastProbe = Date.distantPast
     let highlightModel = HighlightModel()
+    /// Where the drag is and whether ⇧ is held. `--drops-probe` stands in for the user's hand here.
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+    var shiftHeld: () -> Bool = { NSEvent.modifierFlags.contains(.shift) }
 
     init() {
         let d = UserDefaults.standard
@@ -256,7 +259,7 @@ final class DockController: ObservableObject {
     // MARK: Dragging an orb onto a target
 
     func orbDragChanged(_ agent: AgentProfile) {
-        let m = NSEvent.mouseLocation
+        let m = pointer()
         if draggingAgent?.id != agent.id {
             draggingAgent = agent
             ghost = PanelFactory.make(HUDPanel.self, root: GhostOrb(agent: agent, model: ghostModel), size: NSSize(width: 120, height: 120))
@@ -267,7 +270,7 @@ final class DockController: ObservableObject {
         }
         ghost?.setFrameOrigin(NSPoint(x: m.x - 60, y: m.y - 60))
         // Holding ⇧ (or hovering the basket) puts the agent in the group basket instead of on a target.
-        let grouping = NSEvent.modifierFlags.contains(.shift) || overBasket(m)
+        let grouping = shiftHeld() || overBasket(m)
         if ghostModel.grouping != grouping { withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { ghostModel.grouping = grouping } }
         guard Date().timeIntervalSince(lastProbe) > 0.06 else { return }
         lastProbe = Date()
@@ -281,8 +284,8 @@ final class DockController: ObservableObject {
     }
 
     func orbDragEnded(_ agent: AgentProfile) {
-        let m = NSEvent.mouseLocation
-        if NSEvent.modifierFlags.contains(.shift) || overBasket(m) {
+        let m = pointer()
+        if shiftHeld() || overBasket(m) {
             showHighlight(nil, agent: agent)
             hoveredTarget = nil; draggingAgent = nil; ghostModel.grouping = false
             let g = ghost; ghost = nil

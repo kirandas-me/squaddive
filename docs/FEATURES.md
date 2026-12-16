@@ -85,6 +85,13 @@ Hold Right ⌥, or turn on the wake word in Settings.
 - **Channels:** reach the crew from Telegram or iMessage/SMS, with pairing codes for anyone new. Agents can message you when
   work is done. Incoming webhooks wake agents from other apps.
 
+### Knows what you mean
+
+- **"This", "that", "here":** with each request the agent is told the app and window in front, the open document or page, the
+  text you've selected, and what's readable in the window. After a drop, "this" is the thing you dropped the agent on.
+- **Looks before it asks:** if words aren't enough, it looks at the window itself.
+- **Never sends what looks like a password or key** from your selection or clipboard.
+
 ### Work on your Mac
 
 - **Hands:** in-process AppleScript and JXA, the accessibility tree, menu navigation, the shell, and screenshots with mouse
@@ -104,10 +111,13 @@ Hold Right ⌥, or turn on the wake word in Settings.
 
 ### Your crew
 
-- **Agents:** you start with Friday. Add ready-made specialists (Fred, Maya, Atlas) or create your own, each with its own soul, memory, model, voice and
-  permissions. Agents can edit their own `SOUL.md` and write skills, with backups and rollback.
-- **Crew dock:** a draggable rail of orbs. Click one to talk to that agent, drag one onto a folder, file, browser tab or
-  window to give it work there, or ⇧-drag several into a basket to hand work to a group.
+- **Agents:** Friday runs the crew. Setup offers three ready-made specialists (Fred, Maya, Atlas), and you can create your
+  own. Each has its own soul, memory, model (Claude or OpenAI), voice and permissions. Agents can edit their own `SOUL.md` and write skills, with backups and rollback.
+- **Crew dock:** a draggable rail with everyone on it. Click an agent to talk to them.
+- **Drop an agent on something:** drag one onto a file, folder, window or browser tab. What's under the pointer lights up,
+  and a small box asks what to do there. You can also drop files on an agent in the dock.
+- **Drop a group:** hold ⇧ while you drag to gather agents in a basket, then drop the basket. They get a group chat for that
+  file, folder or window, split the work, and one of them gives you the joint answer.
 - **Working together:** agents see what the others are doing, message each other, and spin up temporary helpers that work in
   parallel.
 - **Tasks** (⌃⌥T): one list to assign work, schedule it, or make it recur. Agents add to it too.
@@ -134,10 +144,17 @@ Hold Right ⌥, or turn on the wake word in Settings.
 
 - **Access:** see everything Friday can reach on this Mac, read live from the system.
 - **Vault:** passwords, keys and cards in the Keychain; agents use them without seeing them.
-- **Rewind and undo:** every agent run's file changes can be reversed (⌃⌥Z, `/undo`, or Activity › Files).
+- **Rewind and undo:** put back the files an agent run changed (⌃⌥Z, `/undo`, or Activity › Files). Friday copies the files a
+  command names before it runs, and the whole folder before a known bulk command. A script that changes files without naming
+  them can slip past it.
 - **Activity:** every action agents took, who approved it, and the files they made.
 - **Usage and budgets:** spend by day, agent and model, with overall and per-agent caps.
 - **Hide from screen sharing** (⌃⌥H) and **Background mode** (⌃⌥B).
+
+### Models
+
+- **Claude:** Opus 5.5, Sonnet 5.5, Haiku 5.5. **OpenAI:** GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna.
+- **One key is enough.** With both, each agent and chat can use either, and a chat can switch in the middle.
 
 ### Extensible
 

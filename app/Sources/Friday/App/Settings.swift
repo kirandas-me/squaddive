@@ -157,7 +157,7 @@ final class Settings: ObservableObject {
             out.append(URL(fileURLWithPath: project).appendingPathComponent(".env"))
             out.append(URL(fileURLWithPath: project).appendingPathComponent("app/.env"))
         }
-        out.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friday/.env"))
+        out.append(Brand.dataDir.appendingPathComponent(".env"))
         return out
     }
 

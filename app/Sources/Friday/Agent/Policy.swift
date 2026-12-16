@@ -165,7 +165,7 @@ enum Policy {
         return riskyWords.contains { l.range(of: "\\b\($0)\\b", options: .regularExpression) != nil }
     }
 
-    private static func shellIsReadOnly(_ cmd: String) -> Bool {
+    static func shellIsReadOnly(_ cmd: String) -> Bool {
         let friday = (Brand.dataDir.path as NSString).standardizingPath + "/"
         /// Inside Friday's own folder after resolving `~`, `..` and `.` (so `~/.friday/../.zshrc` doesn't count).
         func inFriday(_ path: String) -> Bool { ((path as NSString).expandingTildeInPath as NSString).standardizingPath.hasPrefix(friday) }

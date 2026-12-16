@@ -105,6 +105,20 @@ extension Probes {
             check(cost > 0, String(format: "cost recorded ($%.6f)", cost))
         } catch { check(false, "plain call: \(error.localizedDescription)") }
 
+        // The same instructions and tools twice: the second call must read them from the cache, at a tenth of the price.
+        do {
+            let filler = (0..<400).map { "Rule \($0): keep entry \($0 * 7 % 101) in column \($0 % 13)." }.joined(separator: " ")
+            var read = 0
+            for i in 0..<3 where read == 0 {
+                let resp = try await client.send(["model": cheap, "max_tokens": 200, "system": filler,
+                                                  "tools": [["name": "note", "description": "Saves a note.", "input_schema": ["type": "object", "required": ["text", "tag"],
+                                                             "properties": ["text": ["type": "string", "description": "The note"], "tag": ["type": "string", "description": "A label"]]]]],
+                                                  "messages": [["role": "user", "content": "Reply with the number \(i)."]]])
+                read = (resp["usage"] as? [String: Any])?["cache_read_input_tokens"] as? Int ?? 0
+            }
+            check(read > 1024, "the second call reuses the cached prompt (\(read) tokens)")
+        } catch { check(false, "cache call: \(error.localizedDescription)") }
+
         do {
             let schema: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["verdict", "n"],
                                          "properties": ["verdict": ["type": "string", "enum": ["yes", "no"]], "n": ["type": "integer"]]]

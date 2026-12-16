@@ -41,8 +41,8 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        // A floating sheet: a near-opaque neutral surface over a touch of glass, a hairline edge and a long soft
-        // shadow, so it reads as one calm object above whatever window is underneath.
+        // A floating sheet: a near-opaque neutral surface over a touch of glass, a hairline edge and a soft
+        // shadow that fits in the panel's own margin (16 pt; a longer one is cut off square), so it reads as one calm object above whatever window is underneath.
         let underlay = dark ? Color(white: 0.11).opacity(0.86) : Color.white.opacity(0.84)
         let rim = dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
         let lift = dark ? 0.45 : 0.13
@@ -51,23 +51,19 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
                 .background(shape.fill(underlay))
                 .glassEffect(.regular, in: shape)
                 .overlay(shape.strokeBorder(rim, lineWidth: 1))
-                .shadow(color: .black.opacity(lift), radius: 26, y: 12)
-                .shadow(color: .black.opacity(lift * 0.4), radius: 2, y: 1)
+                .shadow(color: .black.opacity(lift), radius: 7, y: 3)
         } else {
             content
                 .background(shape.fill(underlay))
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.strokeBorder(rim, lineWidth: 1))
-                .shadow(color: .black.opacity(lift), radius: 26, y: 12)
-                .shadow(color: .black.opacity(lift * 0.4), radius: 2, y: 1)
+                .shadow(color: .black.opacity(lift), radius: 7, y: 3)
         }
     }
 }
 
 extension View {
     func glass<S: InsettableShape>(_ shape: S, tint: Color = Palette.accent) -> some View { modifier(GlassSurface(shape: shape, tint: tint)) }
-    /// The one shadow style used by floating panels: neutral, soft, no colored halo.
-    func panelShadow() -> some View { shadow(color: .black.opacity(0.25), radius: 16, y: 8) }
 }
 
 // MARK: Border beam: a comet of light orbiting the edge while Friday works

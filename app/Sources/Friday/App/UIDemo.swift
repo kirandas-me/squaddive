@@ -234,6 +234,16 @@ enum UIDemo {
                 await winShot("\(mode)-chat-thinking.png")
                 mayaSession.steps = []; mayaSession.phase = .idle
             }
+            if want("setup") {
+                for i in 0..<4 {
+                    SetupWindow.shared.show(step: i); await wait(1.0)
+                    if let w = SetupWindow.shared.window {
+                        do { try await captureWindow(w.windowNumber, to: dir.appendingPathComponent("\(mode)-setup-\(i + 1).png")); print("saved \(mode)-setup-\(i + 1).png") }
+                        catch { print("capture setup failed: \(error.localizedDescription)") }
+                    }
+                }
+                SetupWindow.shared.window?.close()
+            }
             if want("groupchat") {
                 let room = GroupChats.shared.start(members: [maya, atlas, fred], target: GroupTarget(target), request: nil)
                 room.messages += [
@@ -631,13 +641,13 @@ enum UIDemo {
 
     /// Captures one window by itself (works even when other windows cover it).
     /// A plain gradient behind the floating panels while they're photographed, in place of the real desktop.
-    private static func showBackdrop() -> NSWindow {
+    static func showBackdrop(_ colors: [Color] = [Color(white: 0.16), Color(white: 0.07)]) -> NSWindow {
         let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let w = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         w.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
         w.isReleasedWhenClosed = false
         w.ignoresMouseEvents = true
-        w.contentView = NSHostingView(rootView: LinearGradient(colors: [Color(white: 0.16), Color(white: 0.07)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        w.contentView = NSHostingView(rootView: LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
         w.orderFrontRegardless()
         return w
     }
@@ -660,9 +670,10 @@ enum UIDemo {
         let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
-        // Only Friday's own windows (panels plus the neutral backdrop): nothing else on the screen ends up in docs images.
-        let mine = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, including: mine, exceptingWindows: [])
+        // Only this process's windows (panels plus the neutral backdrop): nothing else on the screen ends up in docs images.
+        // By window, not by app: an app filter matches the bundle ID, so it would include the user's own running Friday.
+        let mine = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, including: mine)
         let r = rect.insetBy(dx: -12, dy: -12).intersection(screen.frame)
         let local = CGRect(x: r.minX - screen.frame.minX, y: screen.frame.maxY - r.maxY, width: r.width, height: r.height)
         let cfg = SCStreamConfiguration()

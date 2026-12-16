@@ -93,7 +93,7 @@ final class Crew: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let existing = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         if existing.filter({ $0.hasDirectoryPath }).isEmpty {
-            // A new user starts with the chief alone and adds specialists from the Agents page. Demos and probes use the full crew.
+            // A new user starts with the chief alone; setup and the Agents page add the specialists. Demos and probes use the full crew.
             let full = CommandLine.arguments.contains { $0.hasPrefix("--demo") || $0.hasSuffix("-probe") }
             (full ? [Self.chiefProfile] + Self.specialists : [Self.chiefProfile]).forEach { save($0) }
         }

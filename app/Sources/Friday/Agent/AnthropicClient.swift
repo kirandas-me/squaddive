@@ -96,7 +96,7 @@ final class AnthropicClient: @unchecked Sendable {
                 case "tool_use" where b["_p"] != nil:
                     let id = b["id"] as? String ?? "", name = b["name"] as? String ?? ""
                     foreign[id] = name
-                    let args = (try? JSONSerialization.data(withJSONObject: b["input"] as? [String: Any] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                    let args = (try? JSONSerialization.data(withJSONObject: b["input"] as? [String: Any] ?? [:], options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                     return [["type": "text", "text": "[Called \(name) \(args.prefix(4000))]"]]
                 case "tool_result" where foreign[b["tool_use_id"] as? String ?? ""] != nil:
                     let name = foreign[b["tool_use_id"] as? String ?? ""] ?? "tool"
@@ -160,7 +160,7 @@ final class AnthropicClient: @unchecked Sendable {
         req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
         if !betas.isEmpty { req.setValue(betas.joined(separator: ","), forHTTPHeaderField: "anthropic-beta") }
-        req.httpBody = try JSONSerialization.data(withJSONObject: b)
+        req.httpBody = try JSONSerialization.data(withJSONObject: b, options: .sortedKeys)   // see OpenAIClient.request
         return req
     }
 

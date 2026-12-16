@@ -69,7 +69,7 @@ extension DockController {
     // Moving the basket by its grip.
     func basketMoveChanged() {
         guard let b = basketPanel else { return }
-        let m = NSEvent.mouseLocation
+        let m = pointer()
         if basketMoveOrigin == nil { basketMoveOrigin = (m, b.frame.origin) }
         guard let o = basketMoveOrigin else { return }
         b.setFrameOrigin(NSPoint(x: o.panel.x + m.x - o.mouse.x, y: o.panel.y + m.y - o.mouse.y))
@@ -82,7 +82,7 @@ extension DockController {
 
     func basketDragChanged() {
         guard let lead = basket.first else { return }
-        let m = NSEvent.mouseLocation
+        let m = pointer()
         if ghost == nil {
             ghost = PanelFactory.make(HUDPanel.self, root: GroupGhost(members: basket), size: NSSize(width: 180, height: 130))
             ghost?.ignoresMouseEvents = true
@@ -103,7 +103,7 @@ extension DockController {
 
     func basketDragEnded() {
         guard let lead = basket.first else { return }
-        let m = NSEvent.mouseLocation
+        let m = pointer()
         let target = overOwnPanels(m) ? nil : (TargetDetector.target(at: m.cgPoint) ?? hoveredTarget)
         showHighlight(nil, agent: lead)
         hoveredTarget = nil
@@ -223,7 +223,6 @@ struct BasketView: View {
         .frame(minWidth: 200)
         .glass(shape, tint: tint)
         .overlay(BorderBeam(shape: shape, intensity: dragging ? 0.9 : 0.4, speed: 0.4))
-        .panelShadow()
         .opacity(dragging ? 0.6 : 1)
         .padding(16)
         .fixedSize()

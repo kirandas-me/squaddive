@@ -185,7 +185,6 @@ struct LivePill: View {
         .frame(width: 500)
         .glass(shape, tint: DS.accent)
         .overlay(BorderBeam(shape: shape, intensity: live.state == .listening ? 0.75 : 0.4, speed: 1.2))
-        .panelShadow()
     }
 
     private var status: String {
@@ -233,7 +232,6 @@ struct WakePill: View {
         .frame(width: 440)
         .glass(shape, tint: DS.accent)
         .overlay(BorderBeam(shape: shape, intensity: 0.8, speed: 0.9))
-        .panelShadow()
     }
 }
 
@@ -265,7 +263,6 @@ struct VoicePill: View {
         .frame(width: 440)
         .glass(shape, tint: DS.accent)
         .overlay(BorderBeam(shape: shape, intensity: voice.state == .listening ? 0.5 + voice.level * 0.5 : 0.4, speed: 0.9))
-        .panelShadow()
     }
 }
 
@@ -314,7 +311,6 @@ struct SessionPill: View {
         .overlay(BorderBeam(shape: shape,
                             colors: session.phase == .awaitingApproval ? [DS.amber, .white, DS.amber] : [DS.accent, .white, DS.accent],
                             intensity: session.isBusy ? 1 : 0, speed: session.phase == .awaitingApproval ? 0.9 : 0.6))
-        .panelShadow()
         .onHover { h in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { session.hudHovering = h } }
         .onTapGesture { if isResult { onOpen() } }
         .contextMenu {

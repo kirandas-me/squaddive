@@ -4,7 +4,8 @@ import Foundation
 enum Brand {
     static let appName = "Friday"
     static let bundleID = "com.agentos.shell"
-    static let keychainService = "com.agentos.shell"
+    /// FRIDAY_KEYCHAIN points tests of the first-run setup at their own, empty Keychain entry.
+    static let keychainService = ProcessInfo.processInfo.environment["FRIDAY_KEYCHAIN"] ?? "com.agentos.shell"
     static let keychainAccount = "anthropic-api-key"
     static let openAIKeychainAccount = "openai-api-key"
     /// ~/.friday by default; FRIDAY_DATA_DIR points tests at an isolated folder.

@@ -98,7 +98,7 @@ final class OpenAIClient: @unchecked Sendable {
                         pendingText += (pendingText.isEmpty ? "" : "\n") + (b["text"] as? String ?? "")
                     case "tool_use":
                         flush()
-                        let args = (try? JSONSerialization.data(withJSONObject: b["input"] as? [String: Any] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                        let args = (try? JSONSerialization.data(withJSONObject: b["input"] as? [String: Any] ?? [:], options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                         out.append(["type": "function_call", "call_id": b["id"] as? String ?? "", "name": b["name"] as? String ?? "", "arguments": args])
                     case "openai_reasoning":
                         flush()
@@ -287,7 +287,8 @@ final class OpenAIClient: @unchecked Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: translate(body, stream: stream))
+        // Sorted keys: both providers reuse a cached prompt only when the same request is written byte for byte the same.
+        req.httpBody = try JSONSerialization.data(withJSONObject: translate(body, stream: stream), options: .sortedKeys)
         return req
     }
 

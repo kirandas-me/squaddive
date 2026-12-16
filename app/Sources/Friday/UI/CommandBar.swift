@@ -234,7 +234,6 @@ struct CommandBarView: View {
             .frame(width: 720)
             .glass(shape, tint: tint)
             .overlay(BorderBeam(shape: shape, intensity: session.isBusy ? 0.6 : 0, speed: 0.3))
-            .panelShadow()
             .scaleEffect(controller.visible ? 1 : 0.965)
             .opacity(controller.visible ? 1 : 0)
             .blur(radius: controller.visible ? 0 : 6)

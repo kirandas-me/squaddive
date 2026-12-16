@@ -15,29 +15,24 @@ extension Tools {
         let marker = "__FRIDAY_CWD_\(UUID().uuidString.prefix(8))__"
         let wrapped = UndoJournal.shared.shellPrelude(ctx.undoGroup)
             + "cd \(quote(ctx.cwd)) 2>/dev/null || cd ~\n\(cmd)\n__rc=$?\nprintf '\\n\(marker)%s' \"$PWD\"\nexit $__rc"
-        // Files the command writes through shell redirection or tee aren't seen by the rm/mv/cp wrappers:
-        // back up existing targets now and record new ones afterwards, so the run stays undoable.
-        // Commands that rewrite many files in place (sed -i, find -delete, git reset --hard, formatters…) get an
-        // instant snapshot of the working folder first, so the whole run can be rewound.
-        if UndoJournal.isBulkRewrite(cmd), ctx.undoGroup != nil {
-            _ = UndoJournal.shared.checkpoint(ctx.undoGroup, folder: ctx.cwd)
-        }
-        let targets = redirectTargets(cmd, cwd: ctx.cwd)
-        var fresh: [String] = []
-        for t in targets {
-            if FileManager.default.fileExists(atPath: t) {
-                if let b = backup(URL(fileURLWithPath: t)) { UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .modified, path: t, backup: b)) }
-            } else { fresh.append(t) }
-        }
         let (env, denied) = Vault.shared.shellEnv(for: cmd, agent: ctx.agent)
         if !denied.isEmpty {
             return Outcome(content: "Not run: vault items unavailable — \(denied.joined(separator: "; ")). Use vault action=list.", isError: true, summary: "Vault item unavailable")
         }
         let level = Sandbox.level(for: ctx.agent)
+        // The wrappers only see rm, mv, cp and mkdir: copy the files this command names first, so any other edit can be
+        // undone too. Commands that rewrite files they don't name (find -delete, git reset --hard, formatters…) get a
+        // snapshot of the folder they work in.
+        let watch = ctx.undoGroup == nil || Policy.shellIsReadOnly(cmd) ? nil : ShellWatch(cmd, cwd: ctx.cwd)
+        if let watch, UndoJournal.isBulkRewrite(cmd), !watch.covers(cmd) {
+            _ = UndoJournal.shared.checkpoint(ctx.undoGroup, folder: watch.folders.last ?? ctx.cwd)
+        }
+        let logged = UndoJournal.shared.group(ctx.undoGroup)?.ops.count ?? 0
         let r = await Shell.run(wrapped, timeout: 600, env: env, sandbox: level)
         UndoJournal.shared.drain(ctx.undoGroup)
-        for t in fresh where FileManager.default.fileExists(atPath: t) {
-            UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .created, path: t))
+        if let watch {
+            let seen = Array((UndoJournal.shared.group(ctx.undoGroup)?.ops ?? []).dropFirst(logged))
+            for op in watch.changes(seen: seen) { UndoJournal.shared.record(ctx.undoGroup, op) }
         }
         var out = r.output
         if let range = out.range(of: marker, options: .backwards) {
@@ -55,31 +50,6 @@ extension Tools {
         if r.exitCode != 0 { body += "\n[exit \(r.exitCode)]" }
         let dir = (ctx.cwd as NSString).abbreviatingWithTildeInPath
         return Outcome(content: body, isError: r.exitCode != 0, summary: "\(dir) $ \(cmd.replacingOccurrences(of: "\n", with: " ; ").prefix(70)) · \(r.ms) ms")
-    }
-
-    /// Absolute paths a command writes via `>`, `>>` or `tee`, resolving a leading `cd <dir> &&`.
-    static func redirectTargets(_ cmd: String, cwd: String) -> [String] {
-        var base = cwd
-        if let m = cmd.range(of: #"^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*(&&|;)"#, options: .regularExpression) {
-            var dir = String(cmd[m]).replacingOccurrences(of: #"^\s*cd\s+"#, with: "", options: .regularExpression)
-            dir = dir.replacingOccurrences(of: #"\s*(&&|;)$"#, with: "", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
-            dir = (dir as NSString).expandingTildeInPath
-            base = dir.hasPrefix("/") ? dir : (cwd as NSString).appendingPathComponent(dir)
-        }
-        var out: [String] = []
-        let patterns = [#"(?<![0-9&<>])>{1,2}\s*("[^"]+"|'[^']+'|[^\s;&|<>]+)"#, #"\btee\s+(?:-a\s+)?("[^"]+"|'[^']+'|[^\s;&|<>]+)"#]
-        for p in patterns {
-            guard let re = try? NSRegularExpression(pattern: p) else { continue }
-            for m in re.matches(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) {
-                guard let r = Range(m.range(at: 1), in: cmd) else { continue }
-                var t = String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-                if t.hasPrefix("&") || t == "/dev/null" || t.hasPrefix("/dev/") || t.contains("$") { continue }
-                t = (t as NSString).expandingTildeInPath
-                if !t.hasPrefix("/") { t = (base as NSString).appendingPathComponent(t) }
-                out.append((t as NSString).standardizingPath)
-            }
-        }
-        return Array(Set(out))
     }
 
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
