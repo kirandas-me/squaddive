@@ -59,7 +59,7 @@ extension Probes {
             }
 
             if let a = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.calculator" }),
-               let eight = ElementFinder.find("8", pid: a.processIdentifier), let c = eight.point, let m = Act.windows[a.processIdentifier] {
+               let eight = ElementFinder.find("8", pid: a.processIdentifier), let c = eight.point, let m = HeldWindows.get(a.processIdentifier)?.picture {
                 let px = [Double((c.x - m.origin.x) * m.scale), Double((c.y - m.origin.y) * m.scale)]
                 t0 = Date()
                 out = await Tools.run("act", ["app": "Calculator", "steps": [["key": "escape"], ["key": "escape"], ["click": px], ["click": "multiply"], ["click": "2"], ["click": "equals"]], "look": false], ctx: ctx)

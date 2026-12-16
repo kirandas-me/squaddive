@@ -93,6 +93,9 @@ Hold Right ⌥, or turn on the wake word in Settings.
   working.
 - **Browser and web:** control tabs and pages in your own browser; Friday's own headless Chrome (separate profile) for
   research and automation, with screenshots and PDF export; web search and fetch.
+- **Their own window:** each agent keeps to the window and browser tab it's working in, even when you bring another one to
+  the front, cover it, or another agent works in the same app. If that window closes, changes size or shows a different page
+  than the agent last saw, it doesn't click or type; it looks again first.
 - **Code and scripts:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself. Big
   coding tasks can go to the official Claude Code or Codex CLIs, under your own login.
 - **Screen recording:** records the screen, a window or an app, for you or to show you something.

@@ -1,7 +1,7 @@
 # Friday: common tasks. Run `make help` for the list.
 APP := app/build/Friday.app
 
-.PHONY: help app debug run test selftest prompt-check hands-probe cursors-probe screenshots clean
+.PHONY: help app debug run test selftest prompt-check hands-probe cursors-probe windows-probe screenshots clean
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -29,6 +29,9 @@ hands-probe: ## Background hands against real apps (TextEdit, Calculator; no mod
 
 cursors-probe: ## Three agents in three real apps at once, each with its own cursor (no model calls)
 	app/scripts/probe.sh --scratch --cursors-probe
+
+windows-probe: ## Two agents in overlapping Chrome windows keep to their own, whatever the user does (no model calls)
+	app/scripts/probe.sh --scratch --windows-probe
 
 screenshots: ## Retake docs/ui-shots with sample data in a scratch folder (no model calls)
 	app/scripts/probe.sh --scratch --demo-ui | tee /dev/stderr | awk '/^dir /{print $$2}' | xargs -I{} sh -c 'cp {}/*.png docs/ui-shots/'

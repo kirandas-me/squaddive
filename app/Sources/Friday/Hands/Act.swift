@@ -16,11 +16,12 @@ private let actLog = Logger(subsystem: "com.agentos.shell", category: "agent")
 enum Act {
     static let definition: [String: Any] = [
         "name": "act",
-        "description": "Carry out a sequence of mouse and keyboard steps in order, as one action. Each step runs as soon as you have written it, so put every step you already know into one call. Name an app to work inside it in the background: input goes straight to its window while the user keeps their own pointer, keyboard and front app, so it runs alongside the user and other agents; app \"screen\" acts on the screen as the user sees it. A target is either [x, y] pixels in the latest picture (of the screen, or of the app's window when an app is named) or a short description of the element, which is found through the app's accessibility tree. When the steps are done it waits for the screen to settle and returns a fresh picture (look: false skips it). With an app named and no steps, it just returns a picture of that app's window.",
+        "description": "Carry out a sequence of mouse and keyboard steps in order, as one action. Each step runs as soon as you have written it, so put every step you already know into one call. Name an app to work inside it in the background: input goes straight to its window while the user keeps their own pointer, keyboard and front app, so it runs alongside the user and other agents; app \"screen\" acts on the screen as the user sees it. A target is either [x, y] pixels in the latest picture (of the screen, or of the app's window when an app is named) or a short description of the element, which is found through the app's accessibility tree. When the steps are done it waits for the screen to settle and returns a fresh picture (look: false skips it). With an app named and no steps, it just returns a picture of that app's window. You keep working in the window you first used until it closes or you name another with window, whatever the user or other agents bring to the front. Every step checks that the window still shows what you last saw; if it doesn't, nothing more runs and you get a fresh picture to go on from.",
         "input_schema": [
             "type": "object",
             "properties": [
                 "app": ["type": "string", "description": "The app to work inside, in the background (name or bundle id), or \"screen\" to act on the screen as the user sees it."],
+                "window": ["type": "string", "description": "Which of the app's windows, by its title or part of it. Give it before steps when the app has several; omit to stay in the one you're in (at first, the front one)."],
                 "steps": ["type": "array", "description": "Steps in order. Each step has exactly one action key.", "items": [
                     "type": "object",
                     "properties": [
@@ -48,13 +49,10 @@ enum Act {
 
     // MARK: Where coordinates point
 
-    /// How a picture of an app's window maps back to the screen: pixel / scale + origin = global point (top-left).
-    struct WindowMap { let windowID: CGWindowID; let origin: CGPoint; let scale: CGFloat; let size: CGSize }
-    static var windows: [pid_t: WindowMap] = [:]
     /// Runs whose steps began while streaming, waiting for their tool run (by tool_use id).
     static var streamed: [String: Run] = [:]
-    /// A tiny luma grid of the last picture of each target (0 = the screen), to tell whether anything changed.
-    private static var lastGrid: [pid_t: [UInt8]] = [:]
+    /// A tiny luma grid of the last picture of each window (0 = the screen), to tell whether anything changed.
+    private static var lastGrid: [CGWindowID: [UInt8]] = [:]
 
     // MARK: One call
 
@@ -67,7 +65,20 @@ enum Act {
         var notes: [String] = []
         var failed: String?
         var stopped = false
-        init(app: NSRunningApplication?, appName: String?) { self.app = app; self.appName = appName }
+        /// The window title the call asked for, and the window the run works in once it's settled.
+        var wanted: String?
+        var window: CGWindowID?
+        /// What that window showed when the agent last looked, and the windows there were when the run began.
+        var page: String?
+        var known: Set<CGWindowID> = []
+        var lastStep: Date?
+        var hasKeyboard = false
+        init(app: NSRunningApplication?, appName: String?, window: String? = nil) {
+            self.app = app; self.appName = appName
+            wanted = window.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        }
+        /// Whether what just changed is most likely this run's own doing.
+        var justActed: Bool { lastStep.map { Date().timeIntervalSince($0) < 3 } ?? false }
         var pid: pid_t? { app?.processIdentifier }
         var background: Bool { app != nil }
     }
@@ -78,10 +89,10 @@ enum Act {
         return n
     }
 
-    static func makeRun(appName: String?) -> Run? {
+    static func makeRun(appName: String?, window: String? = nil) -> Run? {
         guard let n = Self.appName(appName) else { return Run(app: nil, appName: nil) }
         guard let a = runningApp(n) else { return nil }
-        return Run(app: a, appName: a.localizedName ?? n)
+        return Run(app: a, appName: a.localizedName ?? n, window: window)
     }
 
     private static func runningApp(_ q: String) -> NSRunningApplication? {
@@ -96,8 +107,9 @@ enum Act {
         let appName = Self.appName(input["app"])
         var run = (input["_actRun"] as? String).flatMap { streamed.removeValue(forKey: $0) }
         // app came after the steps in the stream, so the first steps ran on the screen: carry on in the app.
+        let wanted = input["window"] as? String
         if let r = run, r.background != (appName != nil) {
-            let moved = makeRun(appName: appName)
+            let moved = makeRun(appName: appName, window: wanted)
             moved?.done = r.done
             if r.done > 0 { moved?.notes.append("the first \(r.done) steps ran on the screen, not in the background") }
             run = moved
@@ -111,7 +123,14 @@ enum Act {
                     try? await Task.sleep(nanoseconds: 600_000_000)
                 }
             }
-            run = makeRun(appName: appName)
+            run = makeRun(appName: appName, window: wanted)
+        }
+        // The same for a window named after the steps.
+        if let r = run, r.wanted == nil, let wanted, !wanted.isEmpty {
+            let was = r.window
+            r.wanted = wanted; r.window = nil
+            if r.failed == nil, let e = take(r) { r.failed = e }
+            if r.done > 0, let was, r.window != was { r.notes.append("the first \(r.done) steps ran in another window, before you named this one") }
         }
         guard let run else {
             return Tools.Outcome(content: "Error: no app named '\(appName ?? "")' is running or installed.", isError: true, summary: "No such app")
@@ -135,7 +154,7 @@ enum Act {
             return Tools.Outcome(content: text, isError: run.failed != nil, summary: title(run, total: steps.count))
         }
         let tS = Date()
-        if !steps.isEmpty { await settle(pid: run.pid) }
+        if !steps.isEmpty { await settle(pid: run.pid, window: run.window) }
         let tP = Date()
         do {
             let pic = try await picture(of: run)
@@ -176,45 +195,200 @@ enum Act {
             if Task.isCancelled { run.stopped = true; return false }
         }
         let t0 = Date()
-        let err = await performStep(step, run)
+        var err = ready(step, run)
+        if err == nil {
+            err = await performStep(step, run)
+            run.lastStep = Date()
+            if !run.background { SeenScreen.acted() }
+        }
         actLog.info("act step \(step.keys.sorted().joined(separator: ","), privacy: .public) \(Int(Date().timeIntervalSince(t0) * 1000))ms\(err.map { " error: " + $0 } ?? "", privacy: .public)")
         if let err { run.failed = err; return false }
         run.done += 1
         return true
     }
 
+    // MARK: The right window
+
+    /// Settles which window the run works in: the one it names, else the one this agent is already in, else the front one.
+    private static func take(_ run: Run) -> String? {
+        guard let pid = run.pid, run.window == nil else { return nil }
+        let all = AppWindows.open(pid: pid), held = HeldWindows.get(pid), app = run.appName ?? "the app"
+        run.known = Set(all.map(\.id))
+        func hold(_ w: AppWindows.Window) {
+            let page = AppWindows.page(w.id, pid: pid)
+            HeldWindows.set(pid, .init(id: w.id, title: w.title, page: page))
+            run.window = w.id; run.page = page
+        }
+        if let want = run.wanted {
+            guard let w = AppWindows.match(want, in: all, prefer: held?.id) else {
+                return "\(app) has no window “\(want)”. Its windows: \(AppWindows.names(all))"
+            }
+            if w.id != held?.id { hold(w) } else { run.window = w.id; run.page = held?.page }
+            return nil
+        }
+        if let held {
+            if AppWindows.isOpen(held.id, pid: pid) { run.window = held.id; run.page = held.page; return nil }
+            HeldWindows.set(pid, nil)
+            if let b = held.back, let w = all.first(where: { $0.id == b }), AppWindows.isOpen(b, pid: pid) { hold(w); return nil }
+            return "your window “\(held.title)” has closed. \(app)'s windows: \(AppWindows.names(all)). Pick one with window"
+        }
+        if let w = all.first { hold(w) }
+        return nil
+    }
+
+    /// Whether it's unclear which window steps are for: the app has several and the agent hasn't chosen one yet.
+    static func unclearWindow(_ run: Run) -> Bool {
+        guard let pid = run.pid, run.wanted == nil, HeldWindows.get(pid) == nil else { return false }
+        return AppWindows.list(pid: pid).filter { $0.onScreen && !$0.title.isEmpty }.count > 1
+    }
+
+    /// Goes along to a window this run's own steps just opened.
+    private static func follow(_ run: Run) {
+        guard let pid = run.pid, let from = run.window, run.justActed, let f = AppWindows.focused(pid: pid), f != from, !run.known.contains(f),
+              let w = AppWindows.list(pid: pid).first(where: { $0.id == f }), w.onScreen, !w.title.isEmpty else { return }
+        run.known.insert(f)
+        run.window = f; run.page = AppWindows.page(f, pid: pid)
+        HeldWindows.set(pid, .init(id: f, title: w.title, page: run.page, back: from))
+        run.notes.append("that opened “\(w.title.prefix(60))”, where you are now")
+    }
+
+    private static func usesPoint(_ s: [String: Any]) -> Bool {
+        ["click", "double_click", "right_click", "into", "at", "drag"].contains { s[$0] is [Any] }
+    }
+
+    /// Checked before every step: the window is still there and still shows what the agent last saw. Returns why not.
+    private static func ready(_ s: [String: Any], _ run: Run) -> String? {
+        guard let pid = run.pid else {
+            // On the user's own screen, the first action has to find things where the agent saw them.
+            guard run.done == 0 else { return nil }
+            if s["type"] != nil && s["into"] == nil || s["key"] != nil { return SeenScreen.changed(at: nil) }
+            let target = s["click"] ?? s["double_click"] ?? s["right_click"] ?? s["into"] ?? s["at"] ?? (s["drag"] as? [Any])?.first
+            return target.flatMap { point($0, run) }.flatMap { SeenScreen.changed(at: $0) }
+        }
+        if let e = take(run) { return e }
+        follow(run)
+        guard let id = run.window, s["wait"] == nil else { return nil }
+        if !AppWindows.isOpen(id, pid: pid) {
+            let title = HeldWindows.get(pid)?.title ?? ""
+            run.window = nil
+            if !run.justActed { return take(run) ?? "your window “\(title)” has closed" }
+            // The run closed it itself: carry on in the one it came from, or the front one.
+            if take(run) != nil, let e = take(run) { return e }
+        }
+        guard let now = run.window else { return nil }
+        let page = AppWindows.page(now, pid: pid)
+        if !AppWindows.samePage(run.page, page) {
+            guard run.justActed else {
+                return "this window now shows \(AppWindows.shortPage(page ?? "")), not \(AppWindows.shortPage(run.page ?? "")) as when you last looked, so nothing was done"
+            }
+            run.page = page
+        }
+        if usesPoint(s) {
+            guard let pic = HeldWindows.get(pid)?.picture, let f = AppWindows.frame(of: now) else {
+                return "no picture of this \(run.appName ?? "app") window yet, so coordinates can't be placed: act with no steps first, or name the target"
+            }
+            if HeldWindows.resized(pic.window, f) { return "the window has changed size since your picture, so those coordinates no longer fit" }
+        }
+        return nil
+    }
+
+    /// The window an event at `p` belongs to: the run's own, or a pop-over or menu lying over it.
+    private static func hit(_ p: CGPoint, _ run: Run) -> CGWindowID? {
+        guard let pid = run.pid, let id = run.window else { return nil }
+        return over(id, pid: pid).first { AppWindows.frame(of: $0)?.contains(p) == true } ?? id
+    }
+
+    private static func over(_ id: CGWindowID, pid: pid_t) -> Set<CGWindowID> {
+        WindowPicture.attached(to: id, pid: pid, in: CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+    }
+
+    /// An app has one keyboard, so agents in different windows of it take turns. Waiting agents, by app.
+    private static var keyboard: [pid_t: [CheckedContinuation<Void, Never>]] = [:]
+
+    private static func takeKeyboard(_ pid: pid_t) async {
+        if keyboard[pid] == nil { keyboard[pid] = []; return }
+        await withCheckedContinuation { keyboard[pid]?.append($0) }
+    }
+
+    private static func releaseKeyboard(_ pid: pid_t) {
+        guard var waiting = keyboard[pid] else { return }
+        if waiting.isEmpty { keyboard[pid] = nil; return }
+        let next = waiting.removeFirst()
+        keyboard[pid] = waiting
+        next.resume()
+    }
+
+    /// Keys sent to an app go to whichever of its windows has the keyboard, and a click in another one only moves the
+    /// keyboard there, so the run's window has to have it first. When the user is in another window of the same app,
+    /// this waits for a pause and hands the keyboard back after.
+    private static func withKeyboard(_ run: Run, _ body: () async -> String?) async -> String? {
+        guard let pid = run.pid, let id = run.window, !run.hasKeyboard else { return await body() }
+        await takeKeyboard(pid)
+        run.hasKeyboard = true
+        defer { run.hasKeyboard = false; releaseKeyboard(pid) }
+        func has() -> Bool {
+            guard let f = AppWindows.focused(pid: pid) else { return true }
+            return f == id || !run.known.contains(f) || over(id, pid: pid).contains(f)
+        }
+        if has() { return await body() }
+        let shared = run.app?.isActive ?? false
+        if shared { _ = await Takeover.shared.yield() }
+        let before = AppWindows.focused(pid: pid)
+        guard await giveKeyboard(to: id, pid: pid) else {
+            return "another \(run.appName ?? "app") window has the keyboard and wouldn't give it up, so nothing was done"
+        }
+        let err = await body()
+        if shared, let before, AppWindows.focused(pid: pid) == id {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            _ = await giveKeyboard(to: before, pid: pid)
+        }
+        return err
+    }
+
+    /// A press just outside the window moves the app's keyboard there without reaching anything in it or changing which
+    /// window is on top. Bringing the window forward is the fallback.
+    static func giveKeyboard(to id: CGWindowID, pid: pid_t) async -> Bool {
+        func arrived() async -> Bool {
+            for _ in 0..<12 {
+                if AppWindows.focused(pid: pid) == id { return true }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            return false
+        }
+        if let f = AppWindows.frame(of: id) {
+            let p = CGPoint(x: f.minX - 40, y: f.minY - 40)
+            post(.leftMouseDown, at: p, button: .left, clicks: 1, flags: [], pid: pid, window: id)
+            post(.leftMouseUp, at: p, button: .left, clicks: 1, flags: [], pid: pid, window: id)
+            if await arrived() { return true }
+        }
+        guard let w = AppWindows.element(id, pid: pid) else { return false }
+        AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+        if await arrived() { return true }
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        return await arrived()
+    }
+
     private static func performStep(_ s: [String: Any], _ run: Run) async -> String? {
         let flags = Input.modifierFlags(s["modifiers"] as? String)
         for (key, button, count) in [("click", CGMouseButton.left, 1), ("double_click", .left, 2), ("right_click", .right, 1)] {
             guard let target = s[key] else { continue }
-            return click(target, button: button, count: count, flags: flags, run)
+            return await click(target, button: button, count: count, flags: flags, run)
         }
         if let text = s["type"] as? String {
-            if let into = s["into"] {
-                guard let f = locate(into, run) else { return "couldn't find \(describe(into))" }
-                if let el = f.element { focus(el, run: run, center: f.point) }
-                else if let p = f.point { click(at: p, button: .left, count: 1, flags: [], run) }
-                usleep(40_000)
+            return await withKeyboard(run) {
+                if let into = s["into"] {
+                    guard let f = locate(into, run) else { return "couldn't find \(describe(into))" }
+                    if let el = f.element { await focus(el, run: run, center: f.point) }
+                    else if let p = f.point, let e = await click(at: p, button: .left, count: 1, flags: [], run) { return e }
+                    usleep(40_000)
+                }
+                await typeText(text, run)
+                run.notes.append("typed \(text.count) characters")
+                return nil
             }
-            await typeText(text, run)
-            run.notes.append("typed \(text.count) characters")
-            return nil
         }
         if let combo = s["key"] as? String {
-            let n = max(1, min(s["repeat"] as? Int ?? 1, 100))
-            AgentCursor.show(.key(combo), pid: run.pid)
-            for _ in 0..<n {
-                // Keys about two frames apart, so an app that animates after each one doesn't drop the next.
-                let since = Date().timeIntervalSince(Input.lastKey)
-                if since < Input.keyGap { try? await Task.sleep(nanoseconds: UInt64((Input.keyGap - since) * 1_000_000_000)) }
-                defer { Input.lastKey = Date() }
-                guard Input.press(combo: combo, toPid: run.pid) else {
-                    // A lone character the key table doesn't name is typed as itself.
-                    if combo.count == 1 { await typeText(combo, run); continue }
-                    return "unknown key '\(combo)'"
-                }
-            }
-            return nil
+            return await withKeyboard(run) { await pressKey(combo, times: s["repeat"] as? Int ?? 1, run) }
         }
         if let dir = s["scroll"] as? String {
             let at = s["at"].flatMap { locate($0, run)?.point }
@@ -222,8 +396,7 @@ enum Act {
             return nil
         }
         if let d = s["drag"] as? [Any], d.count == 2, let a = point(d[0], run), let b = point(d[1], run) {
-            drag(from: a, to: b, flags: flags, run)
-            return nil
+            return await withKeyboard(run) { drag(from: a, to: b, flags: flags, run); return nil }
         }
         if let target = s["open"] as? String { return open(target, run) }
         if let ms = (s["wait"] as? Int) ?? (s["wait"] as? Double).map({ Int($0) }) {
@@ -231,6 +404,22 @@ enum Act {
             return nil
         }
         return "a step needs one of click, double_click, right_click, type, key, scroll, drag, open or wait"
+    }
+
+    private static func pressKey(_ combo: String, times: Int, _ run: Run) async -> String? {
+        AgentCursor.show(.key(combo), pid: run.pid)
+        for _ in 0..<max(1, min(times, 100)) {
+            // Keys about two frames apart, so an app that animates after each one doesn't drop the next.
+            let since = Date().timeIntervalSince(Input.lastKey)
+            if since < Input.keyGap { try? await Task.sleep(nanoseconds: UInt64((Input.keyGap - since) * 1_000_000_000)) }
+            defer { Input.lastKey = Date() }
+            guard Input.press(combo: combo, toPid: run.pid) else {
+                // A lone character the key table doesn't name is typed as itself.
+                if combo.count == 1 { await typeText(combo, run); continue }
+                return "unknown key '\(combo)'"
+            }
+        }
+        return nil
     }
 
     private static func describe(_ v: Any) -> String { (v as? String).map { "“\($0)”" } ?? "\(v)" }
@@ -244,7 +433,7 @@ enum Act {
         if let p = point(v, run) { return Found(point: p, element: nil, label: "", role: "") }
         guard let q = v as? String, !q.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         guard let pid = run.pid ?? frontPID() else { return nil }
-        return ElementFinder.find(q, pid: pid)
+        return ElementFinder.find(q, pid: pid, window: run.window)
     }
 
     static func point(_ v: Any, _ run: Run) -> CGPoint? {
@@ -254,14 +443,14 @@ enum Act {
         else if let a = v as? [Any], a.count == 2, let x = (a[0] as? NSNumber)?.doubleValue, let y = (a[1] as? NSNumber)?.doubleValue { c = [x, y] }
         else { return nil }
         if let pid = run.pid {
-            guard let m = windows[pid] else { return nil }
-            return CGPoint(x: m.origin.x + c[0] / m.scale, y: m.origin.y + c[1] / m.scale)
+            guard let h = HeldWindows.get(pid), let pic = h.picture, run.window == nil || run.window == h.id else { return nil }
+            return HeldWindows.point(CGPoint(x: c[0], y: c[1]), origin: pic.origin, scale: pic.scale, then: pic.window, now: AppWindows.frame(of: h.id) ?? pic.window)
         }
         return Screen.toScreenPoint(c)
     }
 
     /// The app the user is in (not Friday).
-    private static func frontPID() -> pid_t? {
+    static func frontPID() -> pid_t? {
         let me = ProcessInfo.processInfo.processIdentifier
         if let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != me { return f.processIdentifier }
         return WorldState.shared.lastUserApp?.processIdentifier
@@ -269,10 +458,7 @@ enum Act {
 
     // MARK: Hands
 
-    private static func click(_ target: Any, button: CGMouseButton, count: Int, flags: CGEventFlags, _ run: Run) -> String? {
-        if point(target, run) == nil, target is [Any], run.background {
-            return "no picture of \(run.appName ?? "the app")'s window yet, so coordinates can't be placed: act with no steps first, or name the target"
-        }
+    private static func click(_ target: Any, button: CGMouseButton, count: Int, flags: CGEventFlags, _ run: Run) async -> String? {
         guard let f = locate(target, run) else { return "couldn't find \(describe(target))" }
         // A named button in a background app: press it directly, which works even when its window is covered.
         if run.background, button == .left, count == 1, flags.isEmpty, let el = f.element, ElementFinder.pressable.contains(f.role),
@@ -282,36 +468,36 @@ enum Act {
             return nil
         }
         if run.background, let el = f.element, ElementFinder.textRoles.contains(f.role), button == .left, count == 1 {
-            focus(el, run: run, center: f.point)
+            await focus(el, run: run, center: f.point)
             return nil
         }
         guard let p = f.point else { return "\(describe(target)) has no position on screen" }
-        click(at: p, button: button, count: count, flags: flags, label: f.label, run)
+        if let e = await click(at: p, button: button, count: count, flags: flags, label: f.label, run) { return e }
         if !f.label.isEmpty { run.notes.append("clicked “\(f.label.prefix(40))”") }
         return nil
     }
 
-    private static func click(at p: CGPoint, button: CGMouseButton, count: Int, flags: CGEventFlags, label: String = "", _ run: Run) {
-        guard let pid = run.pid else { Input.click(at: p, button: button, count: count, flags: flags, label: label); return }
+    private static func click(at p: CGPoint, button: CGMouseButton, count: Int, flags: CGEventFlags, label: String = "", _ run: Run) async -> String? {
+        guard let pid = run.pid else { Input.click(at: p, button: button, count: count, flags: flags, label: label); return nil }
         let shown: HandAction = button == .right ? .rightClick : count > 1 ? .doubleClick : .click
         // A window that isn't in front ignores most first clicks, so a single click on a control goes through
         // accessibility: press a button, focus a field, open a context menu.
-        if count == 1, flags.isEmpty, let el = element(at: p, pid: pid) {
+        if count == 1, flags.isEmpty, let el = element(at: p, pid: pid, window: run.window) {
             let role: String = AX.attr(el, kAXRoleAttribute) ?? ""
             let name = [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? role
             let title = name == role ? label : name
             if button == .left, ElementFinder.pressable.contains(role), AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
                 AgentCursor.show(.click, at: p, pid: pid, label: title)
-                run.notes.append("pressed “\(name.prefix(40))”"); return
+                run.notes.append("pressed “\(name.prefix(40))”"); return nil
             }
             if button == .left, ElementFinder.textRoles.contains(role),
                AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
                 AgentCursor.show(.click, at: p, pid: pid, label: title)
-                run.notes.append("focused “\(name.prefix(40))”"); return
+                run.notes.append("focused “\(name.prefix(40))”"); return nil
             }
             if button == .right, AXUIElementPerformAction(el, kAXShowMenuAction as CFString) == .success {
                 AgentCursor.show(.rightClick, at: p, pid: pid, label: title)
-                run.notes.append("opened the menu of “\(name.prefix(40))”"); return
+                run.notes.append("opened the menu of “\(name.prefix(40))”"); return nil
             }
         }
         let (down, up): (CGEventType, CGEventType) = switch button {
@@ -320,29 +506,34 @@ enum Act {
         default: (.leftMouseDown, .leftMouseUp)
         }
         AgentCursor.show(shown, at: p, pid: pid, label: label)
-        let wid = windowID(pid: pid, at: p)
-        post(.mouseMoved, at: p, button: button, flags: flags, pid: pid, window: wid)
-        for i in 1...max(1, count) {
-            post(down, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
-            post(up, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+        return await withKeyboard(run) {
+            let wid = hit(p, run)
+            post(.mouseMoved, at: p, button: button, flags: flags, pid: pid, window: wid)
+            for i in 1...max(1, count) {
+                post(down, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+                post(up, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+            }
+            return nil
         }
     }
 
-    /// The app's own element at a screen point (its windows only, even when another app covers them).
-    static func element(at p: CGPoint, pid: pid_t) -> AXUIElement? {
+    /// The app's own element at a screen point, even when another app covers it. With several of the app's windows on
+    /// top of each other, only the one in `window` counts.
+    static func element(at p: CGPoint, pid: pid_t, window: CGWindowID?) -> AXUIElement? {
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.4)
         var el: AXUIElement?
         guard AXUIElementCopyElementAtPosition(appEl, Float(p.x), Float(p.y), &el) == .success, let el else { return nil }
         var got: pid_t = 0
         guard AXUIElementGetPid(el, &got) == .success, got == pid else { return nil }
-        return el
+        guard let window, let w = AppWindows.id(of: el), w != window, !over(window, pid: pid).contains(w) else { return el }
+        return nil
     }
 
     private static func drag(from a: CGPoint, to b: CGPoint, flags: CGEventFlags, _ run: Run) {
         guard let pid = run.pid else { Input.drag(from: a, to: b, flags: flags); return }
         AgentCursor.show(.drag(from: a), at: b, pid: pid)
-        let wid = windowID(pid: pid, at: a)
+        let wid = hit(a, run)
         post(.leftMouseDown, at: a, button: .left, clicks: 1, flags: flags, pid: pid, window: wid)
         for i in 1...12 {
             let t = CGFloat(i) / 12
@@ -354,20 +545,20 @@ enum Act {
 
     private static func scroll(_ dir: String, amount: Int, at: CGPoint?, _ run: Run) {
         guard let pid = run.pid else { Input.scroll(at: at, direction: dir, amount: amount); return }
-        let p = at ?? windows[pid].map { CGPoint(x: $0.origin.x + $0.size.width / 2, y: $0.origin.y + $0.size.height / 2) } ?? .zero
+        let p = at ?? run.window.flatMap(AppWindows.frame).map { CGPoint(x: $0.midX, y: $0.midY) } ?? .zero
         AgentCursor.show(.scroll(dir), at: at, pid: pid)
         let n = Int32(max(1, min(amount, 50)))
         let (dy, dx): (Int32, Int32) = switch dir { case "up": (n, 0); case "down": (-n, 0); case "left": (0, n); default: (0, -n) }
         guard let e = CGEvent(scrollWheelEvent2Source: bgSource, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
         e.location = p
-        tag(e, window: windowID(pid: pid, at: p), at: p)
+        tag(e, window: hit(p, run), at: p)
         e.postToPid(pid)
     }
 
-    private static func focus(_ el: AXUIElement, run: Run, center: CGPoint?) {
+    private static func focus(_ el: AXUIElement, run: Run, center: CGPoint?) async {
         if run.background {
             if AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) != .success, let c = center {
-                click(at: c, button: .left, count: 1, flags: [], run)
+                _ = await click(at: c, button: .left, count: 1, flags: [], run)
             } else {
                 AgentCursor.show(.click, at: center, pid: run.pid)
             }
@@ -482,46 +673,29 @@ enum Act {
             e.setIntegerValueField(windowUnder, value: Int64(w))
             e.setIntegerValueField(windowCanHandle, value: Int64(w))
             e.setIntegerValueField(windowNumber, value: Int64(w))
-            if let o = bounds(of: w)?.origin { setWindowLocation?(e, CGPoint(x: p.x - o.x, y: p.y - o.y)) }
+            if let o = AppWindows.frame(of: w)?.origin { setWindowLocation?(e, CGPoint(x: p.x - o.x, y: p.y - o.y)) }
         }
-    }
-
-    /// The app's window under `p`, else its frontmost normal window.
-    static func windowID(pid: pid_t, at p: CGPoint?) -> CGWindowID? {
-        // Only the on-screen list runs front to back, so it goes first; the full one adds the hidden windows.
-        let info = [CGWindowListOption.optionOnScreenOnly, .optionAll].flatMap {
-            CGWindowListCopyWindowInfo([$0, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        }
-        var front: CGWindowID?, hidden: (id: CGWindowID, area: CGFloat)?
-        for w in info {
-            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
-                  let id = w[kCGWindowNumber as String] as? CGWindowID,
-                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], (b["Width"] ?? 0) > 80, (b["Height"] ?? 0) > 60 else { continue }
-            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if (w[kCGWindowIsOnscreen as String] as? Bool) ?? false {
-                if let p, r.contains(p) { return id }
-                if front == nil { front = id }
-            } else if r.width * r.height > hidden?.area ?? 0 {
-                hidden = (id, r.width * r.height)
-            }
-        }
-        return front ?? hidden?.id
-    }
-
-    private static func bounds(of wid: CGWindowID) -> CGRect? {
-        guard let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]],
-              let b = info.first?[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
-        return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
     }
 
     // MARK: Seeing
 
     struct Picture { let image: [String: Any]; let note: String }
 
-    /// A fresh picture of the screen, or of the app's frontmost window, and whether it changed since the last one.
+    /// A fresh picture of the screen, or of the window the run is in, and whether it changed since the last one.
     static func picture(of run: Run) async throws -> Picture {
         if let pid = run.pid {
-            guard let wid = windowID(pid: pid, at: nil) else {
+            follow(run)
+            var gone = ""
+            if let id = run.window, !AppWindows.isOpen(id, pid: pid) {
+                gone = "\n“\(HeldWindows.get(pid)?.title ?? "That window")” has closed."
+                run.window = nil; run.wanted = nil
+            }
+            if let e = take(run) {
+                // A window the call named has to be that one. One that has closed was let go of just now: take the next.
+                if run.wanted != nil { throw NSError(domain: "Friday", code: 4, userInfo: [NSLocalizedDescriptionKey: e]) }
+                _ = take(run)
+            }
+            guard let wid = run.window else {
                 throw NSError(domain: "Friday", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(run.appName ?? "the app") has no open window"])
             }
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
@@ -530,32 +704,36 @@ enum Act {
             }
             let shot = try await WindowPicture.take(w, in: content, maxEdge: Screen.maxLongEdge)
             let cg = shot.image
-            windows[pid] = WindowMap(windowID: wid, origin: shot.area.origin, scale: shot.scale, size: shot.area.size)
-            let changed = noteChange(key: pid, grid(cg))
+            let page = AppWindows.page(wid, pid: pid), all = AppWindows.open(pid: pid)
+            let title = all.first { $0.id == wid }?.title ?? w.title ?? ""
+            HeldWindows.set(pid, .init(id: wid, title: title, page: page, picture: (shot.area.origin, shot.scale, w.frame), back: HeldWindows.get(pid)?.back))
+            let changed = noteChange(key: wid, grid(cg))
             guard let jpeg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
                 throw NSError(domain: "Friday", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encode failed"])
             }
-            let note = "\nPicture: \(run.appName ?? "app") window “\(w.title ?? "")”, \(cg.width)×\(cg.height) px; coordinates for this app's steps are pixels in it\(w.isOnScreen ? "" : " (the window is not visible on screen)")\(changed)."
+            let others = AppWindows.names(all, except: wid)
+            let note = "\(gone)\nPicture: \(run.appName ?? "app") window “\(title)”\(page.map { ", showing \(AppWindows.shortPage($0))" } ?? ""), \(cg.width)×\(cg.height) px; coordinates for this app's steps are pixels in it\(w.isOnScreen ? "" : " (the window is not visible on screen)")\(changed).\(others.isEmpty ? "" : " Other windows of it: \(others).")"
             return Picture(image: ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]], note: note)
         }
         let (shot, g) = try await Screen.captureWithGrid()
         Screen.lastScale = shot.scale; Screen.lastOrigin = shot.origin
+        SeenScreen.looked()
         let changed = noteChange(key: 0, g)
         return Picture(image: ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": shot.jpegBase64]],
                        note: "\nPicture: the screen, \(Int(shot.pixelSize.width))×\(Int(shot.pixelSize.height)) px\(changed).")
     }
 
-    private static func noteChange(key: pid_t, _ g: [UInt8]) -> String {
+    private static func noteChange(key: CGWindowID, _ g: [UInt8]) -> String {
         defer { lastGrid[key] = g }
         guard let prev = lastGrid[key] else { return "" }
         return differs(prev, g) ? "" : "; nothing visible changed since the previous picture"
     }
 
     /// Waits until the screen (or the app's window) stops changing: animations, page loads, redraws. Up to ~1.2 s.
-    static func settle(pid: pid_t?) async {
+    static func settle(pid: pid_t?, window: CGWindowID? = nil) async {
         let t0 = Date()
         // Finding the window to watch costs about as much as a capture: do it once, while the app reacts.
-        async let f = tinyFilter(pid: pid)
+        async let f = tinyFilter(pid: pid, window: window)
         try? await Task.sleep(nanoseconds: 50_000_000)
         guard let filter = await f else { return }
         let cfg = SCStreamConfiguration()
@@ -571,10 +749,10 @@ enum Act {
         }
     }
 
-    private static func tinyFilter(pid: pid_t?) async -> SCContentFilter? {
+    private static func tinyFilter(pid: pid_t?, window: CGWindowID?) async -> SCContentFilter? {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: pid == nil) else { return nil }
         if let pid {
-            guard let wid = windows[pid]?.windowID ?? windowID(pid: pid, at: nil),
+            guard let wid = window ?? AppWindows.list(pid: pid).first?.id,
                   let w = content.windows.first(where: { $0.windowID == wid }) else { return nil }
             return SCContentFilter(desktopIndependentWindow: w)
         }
@@ -609,9 +787,7 @@ enum Act {
         let run = makeRun(appName: appName) ?? Run(app: nil, appName: nil)
         guard let p = point(target, run) else { return "" }
         if let pid = run.pid {
-            let appEl = AXUIElementCreateApplication(pid)
-            var el: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(appEl, Float(p.x), Float(p.y), &el) == .success, let el else { return "" }
+            guard let el = element(at: p, pid: pid, window: HeldWindows.get(pid)?.id) else { return "" }
             return [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute), AX.attr(el, kAXValueAttribute) as String?]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         }
@@ -650,7 +826,7 @@ enum ElementFinder {
 
     struct Candidate { let el: AXUIElement; let role: String; let label: String; let frame: CGRect }
 
-    static func find(_ description: String, pid: pid_t) -> Act.Found? {
+    static func find(_ description: String, pid: pid_t, window: CGWindowID? = nil) -> Act.Found? {
         let ws = words(description)
         var kinds: Set<String>?
         var ordinal: Int?
@@ -663,12 +839,12 @@ enum ElementFinder {
         let quoted = description.lowercased().trimmingCharacters(in: .whitespaces)
         // A walk of a big UI (a web page) can take most of a second; steps in a row reuse it while the app's
         // windows are unchanged and the element picked from it is still where it was.
-        let sig = signature(pid: pid)
+        let sig = "\(window ?? 0)|" + signature(pid: pid)
         if let c = cache, c.pid == pid, c.sig == sig, Date().timeIntervalSince(c.at) < 4,
            let hit = pick(from: c.list, want: want, kinds: kinds, ordinal: ordinal, quoted: quoted), stillThere(hit) {
             return found(hit)
         }
-        let all = candidates(pid: pid)
+        let all = candidates(pid: pid, window: window)
         cache = (pid, sig, Date(), all)
         guard let hit = pick(from: all, want: want, kinds: kinds, ordinal: ordinal, quoted: quoted) else { return nil }
         return found(hit)
@@ -734,13 +910,21 @@ enum ElementFinder {
         return pick
     }
 
-    private static func candidates(pid: pid_t) -> [Candidate] {
+    private static func candidates(pid: pid_t, window: CGWindowID?) -> [Candidate] {
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.5)
         _ = AX.enableWebAccessibility(pid: pid)
         var roots: [AXUIElement] = []
         if let w: AXUIElement = AX.attr(appEl, kAXFocusedWindowAttribute) { roots.append(w) }
         for w in (AX.attr(appEl, kAXWindowsAttribute) as [AXUIElement]? ?? []) where !roots.contains(where: { CFEqual($0, w) }) { roots.append(w) }
+        // In one window: that one, and the app's dialogs and panels. Another document can have the same button.
+        if let window {
+            roots.removeAll { w in
+                guard let id = AppWindows.id(of: w), id != window else { return false }
+                return (AX.attr(w, kAXSubroleAttribute) as String? ?? kAXStandardWindowSubrole) == kAXStandardWindowSubrole
+            }
+            roots.sort { a, b in AppWindows.id(of: a) == window && AppWindows.id(of: b) != window }
+        }
         var out: [Candidate] = []
         var seen = 0
         let t0 = Date()
@@ -786,6 +970,7 @@ struct StepStream {
     private(set) var app: String?
     /// Whether the app value was complete before the steps began. If not, where the steps go isn't known yet.
     private(set) var appKnown = false
+    private(set) var window: String?
     /// True once the steps array has opened; `app` is final for streaming purposes from then on.
     private(set) var stepsOpen = false
     private var emitted = 0
@@ -810,9 +995,9 @@ struct StepStream {
                     if depth == 1 {
                         let s = String(decoding: b[strStart..<i], as: UTF8.self)
                         if expectKey { lastString = s }
-                        else if key == "app" && !stepsOpen {
-                            app = (try? JSONSerialization.jsonObject(with: Data(("\"" + s + "\"").utf8), options: .fragmentsAllowed)) as? String ?? s
-                            appKnown = true
+                        else if (key == "app" || key == "window") && !stepsOpen {
+                            let v = (try? JSONSerialization.jsonObject(with: Data(("\"" + s + "\"").utf8), options: .fragmentsAllowed)) as? String ?? s
+                            if key == "app" { app = v; appKnown = true } else { window = v }
                         }
                     }
                 }

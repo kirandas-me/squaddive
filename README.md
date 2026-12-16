@@ -25,16 +25,21 @@
 </p>
 
 <p align="center">
+  <img src="docs/media/two-agents-chess.gif" alt="A chess board in Chrome. Two cursors labelled Atlas and Maya take turns clicking a piece and its square, playing the opening of a Queen's Gambit." width="520"><br>
+  <sub>Atlas and Maya playing each other in a real Chrome window, each with their own mouse. A real run; only the thinking pauses are shortened.</sub>
+</p>
+
+Friday is a native macOS app. Say what you want, out loud or in a chat, and a crew of named agents does it in your real apps,
+files, terminal and browser. They work in windows behind yours while you carry on, and each one has its own coloured cursor
+with its name on it, so you can always see who is doing what.
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/dashboard-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/dashboard-light.png">
     <img src="docs/ui-shots/readme/dashboard-light.png" alt="Friday's dashboard: three agents working at once, each shown live in the app it is using with its own named cursor." width="900">
   </picture>
 </p>
-
-Friday is a native macOS app. Say what you want, out loud or in a chat, and a crew of named agents does it in your real apps,
-files, terminal and browser. They work in windows behind yours while you carry on, and each one has its own coloured cursor
-with its name on it, so you can always see who is doing what.
 
 It starts with one agent, Friday. Add specialists when you want them, and they can split up work, hand it over, or argue it
 out in a group chat.

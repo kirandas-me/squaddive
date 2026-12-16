@@ -50,6 +50,12 @@ Friday prefers the cheapest, most exact way to do something and falls back only 
 | 5 | Browser APIs (tabs via AppleScript, pages via DevTools) | tens of ms | `Hands/Browser.swift`, `Hands/AgentBrowser.swift` |
 | 6 | Screenshots plus mouse and keyboard | seconds | `Hands/Screen.swift`, `Hands/Act.swift` |
 
+**Held windows** (`Hands/AppWindows.swift`, `Hands/HeldTabs.swift`) tie each agent to one window per app, by the window
+server's id, and one tab per browser. Before every step `Act.ready` checks that the window is open and still shows the page
+the agent last saw; coordinates follow a window that moved and are refused for one that was resized. An app has one keyboard,
+so agents in different windows of it take turns, and it goes back to the window the user was in. Element numbers are never
+reused, so one from an old snapshot can't name something new. A new message from the user lets go of everything held.
+
 **Background hands** (`Hands/BackgroundHands.swift`) deliver events to a specific process and capture a specific window, so
 an agent can work in a covered window or another Space without moving your pointer or taking focus. **Takeover**
 (`Hands/Takeover.swift`) watches for your own mouse and keyboard and pauses an agent that is driving the screen.

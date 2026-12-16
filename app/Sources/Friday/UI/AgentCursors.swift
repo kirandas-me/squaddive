@@ -145,7 +145,8 @@ final class AgentCursors: NSObject, ObservableObject {
         if let pid { place.pid = pid }
         var point = p
         if point == nil, action.writes { point = Caret.point(pid: pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier) }
-        let target = WindowSight.look(pid: pid, at: point ?? (moved ? nil : place.point))
+        // The window the agent is working in, not whichever one of the app's lies on top there.
+        let target = WindowSight.look(pid: pid, at: point ?? (moved ? nil : place.point), window: pid.flatMap { HeldWindows.window(hand: hand.key, pid: $0) })
         if pid == nil { place.pid = target.pid }
         place.appName = place.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? ""
         place.windowID = target.window
@@ -389,7 +390,7 @@ enum WindowSight {
 
     /// `info` runs front to back.
     static func pick(_ info: [[String: Any]], me: pid_t, pid: pid_t?, at p: CGPoint?, window: CGWindowID?) -> Seen {
-        var front: pid_t?, first: Seen?, under: Seen?
+        var front: (pid: pid_t, id: CGWindowID, titled: Bool)?, first: Seen?, under: Seen?
         for w in info {
             guard let owner = w[kCGWindowOwnerPID as String] as? pid_t, (w[kCGWindowLayer as String] as? Int) == 0,
                   let id = w[kCGWindowNumber as String] as? CGWindowID, let b = w[kCGWindowBounds as String] as? [String: CGFloat],
@@ -397,15 +398,17 @@ enum WindowSight {
             let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
             guard r.width > 60, r.height > 40 else { continue }
             let hit = p.map { r.contains($0) } ?? false
-            if hit, front == nil { front = owner }
+            if hit, front == nil { front = (owner, id, !(w[kCGWindowName as String] as? String ?? "").isEmpty) }
             guard owner == (pid ?? owner), pid != nil || owner != me else { continue }
             let seen = Seen(window: id, pid: owner, frame: r, onScreen: true)
             if let window { if id == window { under = seen } } else if hit, under == nil { under = seen }
             if first == nil { first = seen }
         }
-        guard var s = under ?? first else { return Seen(pid: pid) }
-        s.covered = front != nil && front != s.pid
-        s.behindFriday = s.covered && front == me
+        // A known window that isn't here is closed, minimised or on another Space: another one won't do.
+        guard var s = under ?? (window == nil ? first : nil) else { return Seen(pid: pid) }
+        // The app's own pop-overs belong to the window; another of its documents on top covers it.
+        s.covered = front.map { $0.id != s.window && ($0.pid != s.pid || $0.titled) } ?? false
+        s.behindFriday = s.covered && front?.pid == me
         return s
     }
 }

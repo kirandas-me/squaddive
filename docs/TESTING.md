@@ -5,7 +5,7 @@ Friday has three layers of checks. The first two cost nothing; only the end-to-e
 | Layer | Command | Needs | Cost |
 |---|---|---|---|
 | Unit tests | `make test` | Nothing: no permissions, network or keys | Free |
-| On-device checks | `make selftest`, `make prompt-check`, `make hands-probe`, `make cursors-probe` | A built app and its permissions | Free |
+| On-device checks | `make selftest`, `make prompt-check`, `make hands-probe`, `make cursors-probe`, `make windows-probe` | A built app and its permissions | Free |
 | End-to-end probes | `app/scripts/probe.sh --scratch --<name>-probe` | A built app, permissions and an API key | Model calls, billed to your key |
 
 ## Unit tests
@@ -44,6 +44,7 @@ calls.
 | `make prompt-check` | Builds every agent's system prompt and tool set and checks for duplicates, unknown tool mentions, size limits and anything that looks like a secret. Uses the free token-counting endpoint for a size report |
 | `make hands-probe` | Drives TextEdit and Calculator in the background and checks the front app and pointer don't change; checks Live mode's turn-ending rules |
 | `make cursors-probe` | Three agents work in Calculator, Dictionary and Font Book at once: each has its own cursor in the right window, your pointer and front app don't change, and the dashboard shows all three live |
+| `make windows-probe` | Two agents share Chrome in windows that cover each other while the probe plays a user who moves, resizes, closes and browses away in them: clicks and keys land in the right window or not at all. Opens scratch pages in your Chrome and closes them again |
 
 `app/scripts/probe.sh` runs any flag the app understands. Pass `--scratch` to use a fresh, empty data folder:
 

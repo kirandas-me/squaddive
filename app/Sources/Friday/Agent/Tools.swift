@@ -57,12 +57,13 @@ enum Tools {
                  ["id": ["type": "string"], "tail_lines": ["type": "integer", "description": "default 80"]], required: ["id"]),
             tool("stop_job", "Stop a background job.", ["id": ["type": "string"]], required: ["id"]),
             tool("run_applescript",
-                 "Run AppleScript or JXA in-process (milliseconds). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Returns the script's result as text.",
+                 "Run AppleScript or JXA in-process (milliseconds). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Use it rather than osascript in bash, and address windows and tabs by id or name rather than \"front\": the user may switch at any moment. Returns the script's result as text.",
                  ["script": ["type": "string"], "language": ["type": "string", "enum": ["applescript", "javascript"]]],
                  required: ["script"]),
             tool("ax_snapshot",
-                 "Read an app's live UI through the Accessibility tree as an indented outline with element ids like [12]. Default: the user's frontmost app, focused window. Works for native apps, and for web pages in Chrome/Safari/Electron. Use `query` to keep only branches containing that text (fast for big UIs). Ids are valid until the next snapshot.",
+                 "Read an app's live UI through the Accessibility tree as an indented outline with element ids like [12]. Default: the user's frontmost app, and the window you're already working in or else its focused one. Works for native apps, and for web pages in Chrome/Safari/Electron. Use `query` to keep only branches containing that text (fast for big UIs). Ids are valid until the next snapshot.",
                  ["app": ["type": "string", "description": "app name or bundle id; omit for the user's frontmost app"],
+                  "window": ["type": "string", "description": "part of the window's title, when the app has several; omit to stay in the one you're in"],
                   "scope": ["type": "string", "enum": ["window", "app", "menubar"]],
                   "query": ["type": "string"],
                   "max_nodes": ["type": "integer", "description": "default 350"]]),
@@ -258,6 +259,7 @@ enum Tools {
             var o = AX.SnapshotOptions()
             o.scope = input["scope"] as? String ?? "window"
             o.query = input["query"] as? String
+            o.window = (input["window"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             o.maxNodes = min(input["max_nodes"] as? Int ?? 350, 1500)
             let out = AX.snapshot(appQuery: input["app"] as? String, options: o)
             return Outcome(content: out, isError: out.hasPrefix("Error"), summary: "Read UI · " + (out.split(separator: "\n").first.map(String.init) ?? ""))

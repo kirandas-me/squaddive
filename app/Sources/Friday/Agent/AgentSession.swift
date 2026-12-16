@@ -252,6 +252,8 @@ final class AgentSession: ObservableObject, Identifiable {
         } else {
             goal = asGoal && resuming == nil ? Goal(objective: command, file: Self.goalFile(for: command)) : nil
         }
+        // The user means the windows in front of them now; a message from the crew is about the ones already in hand.
+        if origin.isEmpty, resuming == nil { HeldWindows.letGo(hand: hand.key); HeldTabs.letGo(hand: hand.key) }
         startedAt = Date()
         keepWarm?.cancel()
         tools.agent = agent
@@ -917,7 +919,8 @@ final class AgentSession: ObservableObject, Identifiable {
                 guard let self, !a.halted, !Task.isCancelled, !exec.computerBatchFailed else { continue }
                 if a.run == nil {
                     // Steps only run early once it's known where they go: an app named after them waits for the tool run.
-                    guard a.parser.appKnown, let r = Act.makeRun(appName: a.parser.app) else { a.halted = true; continue }
+                    guard a.parser.appKnown, let r = Act.makeRun(appName: a.parser.app, window: a.parser.window) else { a.halted = true; continue }
+                    guard !Hand.$current.withValue(self.hand, operation: { Act.unclearWindow(r) }) else { a.halted = true; continue }
                     a.run = r
                     if !r.background {
                         if !self.isSubtask, !self.userAppForward {
@@ -931,7 +934,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 }
                 guard let r = a.run, r.failed == nil, !r.stopped else { continue }
                 // Each step passes the same safety gate as a whole call; one that needs the user's OK waits for the tool run.
-                guard case .allow = Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: trust) else {
+                guard case .allow = Hand.$current.withValue(self.hand, operation: { Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: trust) }) else {
                     a.halted = true; continue
                 }
                 await Hand.$current.withValue(self.hand) { _ = await Act.perform(step, r) }
@@ -1019,12 +1022,12 @@ final class AgentSession: ObservableObject, Identifiable {
             return result
         }
 
-        var input = Tools.annotate(name, use["input"] as? [String: Any] ?? [:])
+        var input = Hand.$current.withValue(hand) { Tools.annotate(name, use["input"] as? [String: Any] ?? [:]) }
         let streamed = name == "act" ? exec.acts[id] : nil
         // The run is handed over by id: tool inputs must stay plain JSON (they're logged, audited and serialized).
         if let r = streamed?.run { Act.streamed[id] = r; input["_actRun"] = id; input["_startAt"] = r.done }
         let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
-        switch Policy.check(tool: name, input: input, trust: trust) {
+        switch Hand.$current.withValue(hand, operation: { Policy.check(tool: name, input: input, trust: trust) }) {
         case .deny(let why):
             Act.streamed[id] = nil
             addStep(icon: "hand.raised.fill", title: why, state: .blocked)

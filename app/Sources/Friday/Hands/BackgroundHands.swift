@@ -23,13 +23,13 @@ enum BackgroundHands {
         }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-            let want = (input["title"] as? String)?.lowercased()
-            let wins = content.windows.filter {
-                $0.owningApplication?.processID == app.processIdentifier && $0.windowLayer == 0 && $0.frame.width > 80 && $0.frame.height > 60
+            let pid = app.processIdentifier, all = AppWindows.open(pid: pid), held = HeldWindows.get(pid)
+            let want = (input["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let pick = want.map { AppWindows.match($0, in: all, prefer: held?.id) } ?? (all.first { $0.id == held?.id } ?? all.first)
+            if pick == nil, let want, !all.isEmpty {
+                return Tools.Outcome(content: "Error: \(app.localizedName ?? q) has no window “\(want)”. Its windows: \(AppWindows.names(all)).", isError: true, summary: "No such window")
             }
-            let pick = wins.first { w in want.map { (w.title ?? "").lowercased().contains($0) } ?? false }
-                ?? wins.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
-            guard let w = pick else { return Tools.Outcome(content: "Error: \(app.localizedName ?? q) has no open window.", isError: true, summary: "No window") }
+            guard let pick, let w = content.windows.first(where: { $0.windowID == pick.id }) else { return Tools.Outcome(content: "Error: \(app.localizedName ?? q) has no open window.", isError: true, summary: "No window") }
             // Keep the long edge near 1400px: sharp enough to read, small enough for the model.
             let shot = try await WindowPicture.take(w, in: content, maxEdge: 1400)
             let img = shot.image
@@ -38,10 +38,11 @@ enum BackgroundHands {
             }
             HandsStats.shared.record(background: true)
             // Coordinates in this picture can drive `act` with app set.
-            Act.windows[app.processIdentifier] = Act.WindowMap(windowID: w.windowID, origin: shot.area.origin, scale: shot.scale, size: shot.area.size)
+            let page = AppWindows.page(w.windowID, pid: pid), others = AppWindows.names(all, except: w.windowID)
+            HeldWindows.set(pid, .init(id: w.windowID, title: pick.title, page: page, picture: (shot.area.origin, shot.scale, w.frame), back: held?.id == w.windowID ? held?.back : nil))
             let name = app.localizedName ?? q
             return Tools.Outcome(content: [
-                ["type": "text", "text": "\(name) — “\(w.title ?? "")”, \(Int(w.frame.width))×\(Int(w.frame.height)) pt\(w.isOnScreen ? "" : ", not visible on screen right now")."],
+                ["type": "text", "text": "\(name) — “\(w.title ?? "")”, \(Int(w.frame.width))×\(Int(w.frame.height)) pt\(w.isOnScreen ? "" : ", not visible on screen right now")\(page.map { ", showing \(AppWindows.shortPage($0))" } ?? "").\(others.isEmpty ? "" : " Other windows of it: \(others).")"],
                 ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data.base64EncodedString()]],
             ], summary: "Looked at \(name)")
         } catch {

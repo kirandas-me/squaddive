@@ -6,8 +6,8 @@ import Testing
 /// Where agents' cursors go and what their labels say.
 @Suite("Cursors") @MainActor
 struct CursorTests {
-    private func window(_ id: Int, pid: Int32, _ r: CGRect, layer: Int = 0) -> [String: Any] {
-        [kCGWindowNumber as String: CGWindowID(id), kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: 1.0,
+    private func window(_ id: Int, pid: Int32, _ r: CGRect, layer: Int = 0, title: String = "") -> [String: Any] {
+        [kCGWindowName as String: title, kCGWindowNumber as String: CGWindowID(id), kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: 1.0,
          kCGWindowBounds as String: ["X": r.minX, "Y": r.minY, "Width": r.width, "Height": r.height]]
     }
 
@@ -18,6 +18,15 @@ struct CursorTests {
         #expect(!WindowSight.pick(list, me: 99, pid: 20, at: CGPoint(x: 700, y: 100), window: nil).covered)
         // Friday's own window in front: the dashboard already shows the agent.
         #expect(WindowSight.pick(list, me: 10, pid: 20, at: CGPoint(x: 300, y: 100), window: nil).behindFriday)
+    }
+
+    @Test func staysWithItsOwnWindowOfAnApp() {
+        let r = CGRect(x: 0, y: 0, width: 400, height: 400), p = CGPoint(x: 50, y: 50)
+        let list = [window(1, pid: 20, r, title: "Other document"), window(2, pid: 20, r, title: "Mine")]
+        let mine = WindowSight.pick(list, me: 99, pid: 20, at: p, window: 2)
+        #expect(mine.window == 2 && mine.covered, "another document of the same app lies over it")
+        #expect(!WindowSight.pick([window(3, pid: 20, r), list[1]], me: 99, pid: 20, at: p, window: 2).covered, "a pop-over is part of it")
+        #expect(!WindowSight.pick([list[0]], me: 99, pid: 20, at: p, window: 2).onScreen, "closed or elsewhere: no cursor on the other one")
     }
 
     @Test func appWithNoWindowHereIsOffScreen() {

@@ -13,6 +13,17 @@ extension Tools {
             return Screen.toScreenPoint(c)
         }
         let flags = Input.modifierFlags(input["text"] as? String)
+        // The first action after a look has to find things where they were; what changes after that may be its own doing.
+        let aims = ["left_click", "right_click", "middle_click", "double_click", "triple_click", "scroll", "left_click_drag"].contains(name)
+        let types = ["type", "key", "press_keys"].contains(name)
+        if aims || types {
+            let p = aims ? (pt(name == "left_click_drag" ? "start_coordinate" : "coordinate") ?? Input.cursor) : nil
+            if let why = SeenScreen.changed(at: p) {
+                SeenScreen.acted()
+                return Outcome(content: "Error: \(why). Take a new screenshot first.", isError: true, summary: "Screen changed, looking again")
+            }
+            SeenScreen.acted()
+        }
         switch name {
         case "screenshot", "zoom":
             do {
@@ -22,7 +33,7 @@ extension Tools {
                     region = CGRect(x: a.x - Screen.lastOrigin.x, y: a.y - Screen.lastOrigin.y, width: b.x - a.x, height: b.y - a.y)
                 }
                 let shot = try await Screen.capture(region: region)
-                if name == "screenshot" { Screen.lastScale = shot.scale; Screen.lastOrigin = shot.origin }
+                if name == "screenshot" { Screen.lastScale = shot.scale; Screen.lastOrigin = shot.origin; SeenScreen.looked() }
                 return Outcome(content: [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": shot.jpegBase64]]],
                                summary: "\(name == "zoom" ? "Zoom" : "Look") · \(Int(shot.pixelSize.width))×\(Int(shot.pixelSize.height)) · \(shot.ms) ms")
             } catch {

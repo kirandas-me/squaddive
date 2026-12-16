@@ -201,28 +201,46 @@ final class Vault: ObservableObject {
             return (ok ? "Filled \(e.name) (\(field)) into [\(browserID)] on \(host)." : redact(out), ok)
         }
 
+        if let axID {
+            guard let el = AX.element(id: axID) else { return ("Element [\(axID)] not found — take a fresh ax_snapshot.", false) }
+            // What counts is the window the field is in, not the one the user has in front.
+            let pid = AX.pid(of: el), owner = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+            let win: AXUIElement? = AX.attr(el, kAXWindowAttribute)
+            let page = win.flatMap { AppWindows.id(of: $0) }.flatMap { id in pid.flatMap { AppWindows.page(id, pid: $0) } }
+            let site = page.flatMap { URL(string: $0)?.host }
+            guard siteAllowed(e, host: site, app: owner?.localizedName) else {
+                return ("Refused: \(e.name) may only be filled in \(e.sites.joined(separator: ", ")), not \(site ?? owner?.localizedName ?? "this app").", false)
+            }
+            AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, secret as CFString)
+            if err != .success {
+                // Secure fields often refuse AXValue: type it instead.
+                AX.makeMain(el)
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                let focused: AXUIElement? = pid.flatMap { AX.attr(AXUIElementCreateApplication($0), kAXFocusedUIElementAttribute) }
+                guard let pid, let focused, CFEqual(focused, el), AX.hasKeyboard(el, pid: pid) else {
+                    return ("Couldn't put the cursor in [\(axID)], so nothing was typed.", false)
+                }
+                Input.type(secret, toPid: pid)
+            }
+            markUsed(e.name)
+            return ("Filled \(e.name) (\(field)) into [\(axID)].", true)
+        }
         let app = WorldState.shared.lastUserApp
         let host = app.flatMap { WorldState.shared.browserURL(for: $0) }.flatMap { URL(string: $0)?.host }
         guard siteAllowed(e, host: host, app: app?.localizedName) else {
             return ("Refused: \(e.name) may only be filled in \(e.sites.joined(separator: ", ")), not \(host ?? app?.localizedName ?? "this app").", false)
         }
-        if let axID {
-            guard let el = AX.element(id: axID) else { return ("Element [\(axID)] not found — take a fresh ax_snapshot.", false) }
-            AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-            let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, secret as CFString)
-            if err != .success {
-                // Secure fields often refuse AXValue: type it instead.
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                Input.type(secret)
-            }
-            markUsed(e.name)
-            return ("Filled \(e.name) (\(field)) into [\(axID)].", true)
-        }
         app?.activate()
         try? await Task.sleep(nanoseconds: 150_000_000)
+        // The user may have switched while this got ready.
+        guard let app, app.isActive, app.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              WorldState.shared.browserURL(for: app).flatMap({ URL(string: $0)?.host }) == host else {
+            return ("The window in front changed, so nothing was typed. Try again.", false)
+        }
         Input.type(secret)
         markUsed(e.name)
-        return ("Typed \(e.name) (\(field)) into the focused field in \(app?.localizedName ?? "the frontmost app").", true)
+        return ("Typed \(e.name) (\(field)) into the focused field in \(app.localizedName ?? "the frontmost app").", true)
     }
 
     // MARK: Agent-facing listing
