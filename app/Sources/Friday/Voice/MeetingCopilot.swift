@@ -127,6 +127,8 @@ final class MeetingCopilot: ObservableObject {
     func stop(writeNotes: Bool = true) async -> String {
         guard recording else { return "Not taking notes." }
         await capture?.stop(); capture = nil
+        // The final segment arrives through a main-actor hop after stop(); accept it before closing the queue.
+        try? await Task.sleep(nanoseconds: 300_000_000)
         recording = false
         // Let queued audio finish transcribing.
         for _ in 0..<60 where transcribing || !queue.isEmpty { try? await Task.sleep(nanoseconds: 250_000_000) }
@@ -167,7 +169,8 @@ final class MeetingCopilot: ObservableObject {
         if let q = query?.lowercased(), !q.isEmpty {
             let words = q.split(separator: " ").map(String.init).filter { $0.count > 2 }
             let idx = ls.indices.filter { i in words.contains { ls[i].text.lowercased().contains($0) } }
-            ls = idx.flatMap { i in ls[max(0, i - 2)...min(ls.count - 1, i + 2)] }.reduce(into: [Line]()) { if $0.last != $1 { $0.append($1) } }
+            let keep = Set(idx.flatMap { max(0, $0 - 2)...min(ls.count - 1, $0 + 2) })
+            ls = ls.indices.filter(keep.contains).map { ls[$0] }
         }
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         return ls.map { "[\(f.string(from: $0.at))] \($0.who): \($0.text)" }.joined(separator: "\n")
@@ -369,20 +372,20 @@ struct MeetingPill: View {
     @ObservedObject var m = MeetingCopilot.shared
     var body: some View {
         HStack(spacing: 9) {
-            Circle().fill(Palette.red).frame(width: 8, height: 8)
-                .shadow(color: Palette.red.opacity(0.8), radius: 4)
+            Circle().fill(DS.red).frame(width: 8, height: 8)
+                .shadow(color: DS.red.opacity(0.8), radius: 4)
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let secs = Int(ctx.date.timeIntervalSince(m.started ?? ctx.date))
                 Text("Taking notes · \(m.source) · \(secs / 60):\(String(format: "%02d", secs % 60))")
-                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9))
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink)
             }
             if let last = m.lines.last {
-                Text("\(last.who): \(last.text)").font(.system(size: 11)).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1).frame(maxWidth: 260, alignment: .leading)
+                Text("\(last.who): \(last.text)").font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1).frame(maxWidth: 260, alignment: .leading)
             }
             Button { Task { await m.stop() } } label: { Image(systemName: "stop.fill").font(.system(size: 10)) }
-                .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.85)).help("Stop and write notes")
+                .buttonStyle(.plain).foregroundStyle(DS.ink).help("Stop and write notes")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .glass(Capsule(), tint: Palette.red)
+        .glass(Capsule(), tint: DS.red)
     }
 }

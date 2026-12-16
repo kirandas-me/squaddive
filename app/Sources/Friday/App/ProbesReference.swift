@@ -28,7 +28,7 @@ extension Probes {
         let haiku = dir.appendingPathComponent("haiku.md")
         _ = await s.runAndWait("Write a three-line haiku about autumn to \(haiku.path).", keepThread: true)
         let before = (try? String(contentsOf: haiku, encoding: .utf8)) ?? ""
-        let r2 = await s.runAndWait("make it about winter instead", keepThread: true)
+        _ = await s.runAndWait("make it about winter instead", keepThread: true)
         let after = (try? String(contentsOf: haiku, encoding: .utf8)) ?? ""
         let t2 = tools(s)
         check(!before.isEmpty && after != before && t2.allSatisfy { !screenish.contains($0) },

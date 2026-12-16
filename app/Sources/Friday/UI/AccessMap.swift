@@ -206,7 +206,7 @@ struct AccessMapView: View {
                         iconTile(p.symbol, tint: p.state == .granted ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).font(.system(size: 13, weight: .medium))
-                            Text(p.why).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                            Text(p.why).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                         }
                         Spacer(minLength: 8)
                         if p.state == .granted {
@@ -225,24 +225,21 @@ struct AccessMapView: View {
     private var sandboxCard: some View {
         card("Shell sandbox", symbol: "shield.lefthalf.filled") {
             VStack(alignment: .leading, spacing: 10) {
-                Picker("", selection: $settings.sandbox) {
-                    ForEach(Sandbox.Level.allCases) { Text($0.rawValue.capitalized).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                Text(settings.sandbox.label).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                PillTabs(selection: $settings.sandbox, options: Sandbox.Level.allCases.map { ($0, $0.rawValue.capitalized) })
+                Text(settings.sandbox.label).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 let overrides = crew.agents.filter { $0.sandbox != nil }
                 if !overrides.isEmpty {
                     ForEach(overrides) { a in
-                        HStack { Text(a.name).font(.system(size: 12)); Spacer(); Text((a.sandbox ?? "").capitalized).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                        HStack { Text(a.name).font(.system(size: 12)); Spacer(); Text((a.sandbox ?? "").capitalized).font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
                     }
                 }
                 if !Sandbox.available { Text("sandbox-exec isn't available on this Mac.").font(.system(size: 11)).foregroundStyle(Color(nsColor: .systemOrange)) }
                 Divider().opacity(0.4)
                 HStack(spacing: 6) {
-                    Image(systemName: "hand.raised.fingers.spread").foregroundStyle(.secondary)
+                    Image(systemName: "hand.raised.fingers.spread").foregroundStyle(DS.ink2)
                     Text(stats.total == 0 ? "No app actions yet" : "\(Int((stats.share * 100).rounded()))% of \(stats.total) app actions ran without taking your screen")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -258,7 +255,7 @@ struct AccessMapView: View {
                 accountRow("Vault", detail: vault.entries.isEmpty ? "No stored secrets" : "\(vault.entries.count) secret\(vault.entries.count == 1 ? "" : "s"), given to agents by name only",
                            ok: true, symbol: "key.fill")
                 Text("Credential stores (Keychains, SSH keys) are blocked to agent shells unless the sandbox is off.")
-                    .font(.system(size: 11)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 11)).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -267,7 +264,7 @@ struct AccessMapView: View {
         card("Apps \(Brand.appName) can script", symbol: "applescript",
              trailing: model.automation.isEmpty ? nil : "\(model.automation.filter { $0.state == .granted }.count) allowed · running apps") {
             if model.automation.isEmpty {
-                Text("No scriptable apps are running.").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("No scriptable apps are running.").font(.system(size: 12)).foregroundStyle(DS.ink2)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
                     ForEach(model.automation) { g in
@@ -284,7 +281,7 @@ struct AccessMapView: View {
                             }
                         }
                         .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.board))
                     }
                 }
             }
@@ -295,7 +292,7 @@ struct AccessMapView: View {
         card("Where agents worked · last 30 days", symbol: "folder.badge.gearshape",
              trailing: model.footprint.isEmpty ? nil : "\(model.footprint.reduce(0) { $0 + $1.files }) files in \(model.footprint.count) folders") {
             if model.footprint.isEmpty {
-                Text("Agents haven't created or changed any files in the last 30 days.").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Agents haven't created or changed any files in the last 30 days.").font(.system(size: 12)).foregroundStyle(DS.ink2)
             } else {
                 VStack(spacing: 0) {
                     ForEach(model.footprint.prefix(10)) { f in
@@ -304,7 +301,7 @@ struct AccessMapView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text((f.id as NSString).abbreviatingWithTildeInPath).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                                 Text("\(f.files) file\(f.files == 1 ? "" : "s") · \(f.agents.joined(separator: ", ")) · \(f.last.formatted(.relative(presentation: .named)))")
-                                    .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                                    .font(.system(size: 10.5)).foregroundStyle(DS.ink2).lineLimit(1)
                             }
                             Spacer()
                             Button { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: f.id) } label: { Image(systemName: "arrow.up.forward.square") }
@@ -322,20 +319,18 @@ struct AccessMapView: View {
     private func card<C: View>(_ title: String, symbol: String, trailing: String? = nil, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 7) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
+                Text(title).font(.system(size: 13, weight: .medium))
                 Spacer()
-                if let trailing { Text(trailing).font(.system(size: 11)).foregroundStyle(.secondary) }
+                if let trailing { Text(trailing).font(.system(size: 11)).foregroundStyle(DS.ink2) }
             }
             content()
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glass(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .board(padding: 16)
     }
 
     private func iconTile(_ symbol: String, tint: Color) -> some View {
-        Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+        Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
             .frame(width: 30, height: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.gradient))
     }
@@ -352,7 +347,7 @@ struct AccessMapView: View {
             iconTile(symbol, tint: ok ? Color(nsColor: .systemBlue) : Color(nsColor: .systemGray))
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.system(size: 12.5, weight: .medium))
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1)
             }
         }
     }

@@ -12,9 +12,9 @@ final class CommandBarController: ObservableObject {
     var slashMatches: [(String, String)] {
         guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
         let q = text.dropFirst().lowercased()
-        let builtins = [("goal", "Work autonomously until an objective is done"), ("task", "/task <title> — add to the Task Board"),
-                        ("tasks", "Open Mission Control (task board)"), ("every", "/every 30m <task> — recurring task"),
-                        ("daily", "/daily 09:00 <task> — daily task"), ("undo", "Undo the last agent action"), ("dream", "Consolidate memory into the knowledge graph now"), ("new", "Start a fresh conversation")]
+        let builtins = [("goal", "Work autonomously until an objective is done"), ("task", "Add a task to the board: /task <title>"),
+                        ("tasks", "Open Mission Control (task board)"), ("every", "Repeat on an interval: /every 30m <task>"),
+                        ("daily", "Repeat every day: /daily 09:00 <task>"), ("undo", "Undo the last agent action"), ("dream", "Consolidate memory into the knowledge graph now"), ("new", "Start a fresh conversation")]
         let wf = Extensions.shared.skills.map { ($0.name, String($0.description.prefix(70))) }
         return (builtins + wf).filter { q.isEmpty || $0.0.lowercased().hasPrefix(q) }.prefix(6).map { $0 }
     }
@@ -166,7 +166,7 @@ struct CommandBarView: View {
     var body: some View {
         let session = controller.session
         let routed = controller.target ?? (controller.text.isEmpty ? nil : crew.route(controller.text).0)
-        let tint = routed?.tint ?? Palette.cyan
+        let tint = routed?.tint ?? DS.accent
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 14) {
@@ -184,13 +184,13 @@ struct CommandBarView: View {
                     ZStack(alignment: .leading) {
                         if controller.text.isEmpty {
                             ShimmerText(text: controller.target.map { "What should \($0.name) do?" } ?? "What should I do?  ·  try “Maya, …” or /goal",
-                                        font: .system(size: 22, weight: .light, design: .rounded),
+                                        font: .system(size: 22, weight: .light),
                                         active: true, base: Color.primary.opacity(0.38))
                                 .allowsHitTesting(false)
                         }
                         TextField("", text: $controller.text)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 22, weight: .light, design: .rounded))
+                            .font(.system(size: 22, weight: .light))
                             .foregroundStyle(.primary)
                             .focused($focused)
                             .onSubmit { controller.submit() }
@@ -199,8 +199,8 @@ struct CommandBarView: View {
                     Spacer(minLength: 8)
                     HStack(spacing: 6) {
                         Text(SidebarFooter.modelName(settings.resolve(routed?.model ?? settings.model)))
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color.primary.opacity(0.5))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(DS.ink2)
                         Keycap(text: "↩")
                     }
                 }
@@ -214,8 +214,8 @@ struct CommandBarView: View {
                         ForEach(controller.slashMatches, id: \.0) { m in
                             Button { controller.text = "/\(m.0) " } label: {
                                 HStack(spacing: 10) {
-                                    Text("/\(m.0)").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.accent)
-                                    Text(m.1).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1)
+                                    Text("/\(m.0)").font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(DS.accent)
+                                    Text(m.1).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(1)
                                     Spacer()
                                 }
                             }
@@ -256,16 +256,17 @@ struct RecentRunView: View {
         VStack(alignment: .leading, spacing: 8) {
             if !session.lastCommand.isEmpty {
                 Text("“\(session.lastCommand)”")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(Color.primary.opacity(0.45))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(DS.ink2)
                     .lineLimit(1)
             }
             ForEach(session.steps.suffix(6)) { step in StepRow(step: step) }
             if !session.finalText.isEmpty {
                 Text(session.finalText)
-                    .font(.system(size: 13.5, weight: .regular, design: .rounded))
-                    .foregroundStyle(Color.primary.opacity(0.92))
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(DS.ink)
                     .textSelection(.enabled)
+                    .lineLimit(14)   // long answers would push the bar off screen; the full text is in Chats (⌃⌥F)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
             }
@@ -274,8 +275,8 @@ struct RecentRunView: View {
                 Spacer()
                 if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)) }
             }
-            .font(.system(size: 10.5, design: .rounded))
-            .foregroundStyle(Color.primary.opacity(0.32))
+            .font(.system(size: 10.5))
+            .foregroundStyle(DS.ink3)
         }
     }
 }
@@ -301,7 +302,7 @@ struct StepRow: View {
             if let ms = step.ms {
                 Text(ms < 1000 ? "\(ms) ms" : String(format: "%.1f s", Double(ms) / 1000))
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(Color.primary.opacity(0.35))
+                    .foregroundStyle(DS.ink3)
             }
         }
         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
@@ -309,10 +310,10 @@ struct StepRow: View {
 
     private var color: Color {
         switch step.state {
-        case .running: return Palette.cyan
-        case .ok: return Palette.mint
-        case .failed: return Palette.red
-        case .blocked: return Palette.amber
+        case .running: return DS.accent
+        case .ok: return DS.green
+        case .failed: return DS.red
+        case .blocked: return DS.amber
         }
     }
 }

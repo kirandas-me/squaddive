@@ -17,5 +17,7 @@ let package = Package(
             path: "Sources/Friday",
             linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ScreenCaptureKit"), .linkedFramework("OSAKit"), .linkedFramework("AVFoundation"), .linkedFramework("CoreAudio")]
         ),
+        // Unit tests (Swift Testing): `swift test`. No permissions, network or model calls needed.
+        .testTarget(name: "FridayTests", dependencies: ["Friday"], path: "Tests/FridayTests"),
     ]
 )

@@ -16,6 +16,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Friday"
 # Bundled web views (memory graph) and other resources.
 [[ -d "$ROOT/Resources" ]] && cp -R "$ROOT/Resources/." "$APP/Contents/Resources/"
+# License texts travel with the app.
+for f in LICENSE THIRD_PARTY_NOTICES.md; do [[ -f "$ROOT/../$f" ]] && cp "$ROOT/../$f" "$APP/Contents/Resources/"; done
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

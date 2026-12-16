@@ -289,12 +289,20 @@ struct AuditPage: View {
                      actions: {
                          Button { NSWorkspace.shared.open(Brand.dataDir.appendingPathComponent("audit")) } label: { Label("Raw log", systemImage: "doc.text") }
                      }) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
                 TextField("Search requests, tools, files, commands…", text: $query).textFieldStyle(.plain).font(.system(size: 13))
-                Text("\(runs.count) runs · \(runs.reduce(0) { $0 + $1.actions.count }) actions (7 days)").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text("\(runs.count) runs · \(runs.reduce(0) { $0 + $1.actions.count }) actions (7 days)")
+                    .font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3)
             }
-            .padding(10).background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+            .padding(.horizontal, 12).frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).fill(DS.tile))
+            .overlay(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+            if runs.isEmpty {
+                EmptyState(symbol: "checkmark.shield", title: query.isEmpty ? "Nothing to audit yet" : "Nothing matches",
+                           detail: query.isEmpty ? "Every action, approval and result the crew takes shows up here, with undo and replay." : "Try different words.")
+                    .frame(maxWidth: .infinity).padding(.vertical, 60)
+            }
             LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(runs.prefix(300)) { r in row(r) }
             }
@@ -312,10 +320,10 @@ struct AuditPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.command.isEmpty ? "(background work)" : r.command).font(.system(size: 13, weight: .medium)).lineLimit(isOpen ? 6 : 1)
                         Text("\(r.agent)\(r.origin.isEmpty ? "" : " · \(r.origin)") · \(r.started.formatted(date: .abbreviated, time: .shortened)) · \(r.actions.filter { $0.kind == "tool" }.count) action\(r.actions.filter { $0.kind == "tool" }.count == 1 ? "" : "s")\(r.actions.contains { $0.kind == "approval" } ? " · approvals" : "")\(r.actions.contains { $0.kind == "blocked" } ? " · blocked" : "")")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
                     Spacer()
-                    Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 10)).foregroundStyle(DS.ink3)
                 }
                 .contentShape(Rectangle())
             }

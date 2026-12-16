@@ -321,20 +321,3 @@ final class Demonstration: ObservableObject {
         }
     }
 }
-
-struct DemonstrationPill: View {
-    @ObservedObject var d = Demonstration.shared
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "eye.circle.fill").foregroundStyle(Palette.mint).font(.system(size: 13))
-            Text("Watching you · \(d.steps.count) step\(d.steps.count == 1 ? "" : "s")")
-                .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9))
-            Button("Done") { Task { _ = await Teach.shared.done(name: nil, goal: nil) } }.buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Palette.mint)
-            Button { Teach.shared.discard() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.6)).help("Stop without learning")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .glass(Capsule(), tint: Palette.mint)
-    }
-}

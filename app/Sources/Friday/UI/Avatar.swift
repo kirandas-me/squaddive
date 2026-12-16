@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ThinkingOrbsKit
 
 /// An agent's face: its avatar image or animated GIF when set, otherwise the animated orb.
 /// A tinted ring pulses around a picture avatar while the agent works.
@@ -8,6 +9,8 @@ struct AgentAvatar: View {
     var phase: AgentSession.Phase = .idle
     var size: CGFloat = 30
     var colored: Bool = true
+    /// While the agent works, play the orb animation around its face (the dock). Elsewhere a thin arc turns.
+    var orbMotion: Bool = false
 
     var body: some View {
         if let path = agent.avatar, FileManager.default.fileExists(atPath: path) {
@@ -18,6 +21,9 @@ struct AgentAvatar: View {
                 .overlay(Circle().strokeBorder(agent.tint.opacity(busy ? 0.95 : 0.35), lineWidth: max(1, size / 22)))
                 .shadow(color: agent.tint.opacity(busy ? 0.7 : 0), radius: busy ? size / 5 : 0)
                 .modifier(Pulse(active: busy))
+                .overlay { if orbMotion { HUDRings(size: size, active: busy, tint: phase == .awaitingApproval ? DS.amber : agent.tint) } }
+        } else if size <= 40 {
+            AgentMonogram(agent: agent, phase: phase, size: size, orbMotion: orbMotion)
         } else {
             FridayOrb(phase: phase, size: size, tint: agent.tint, colored: colored)
         }
@@ -29,8 +35,66 @@ struct AgentAvatar: View {
         func body(content: Content) -> some View {
             content.scaleEffect(active && on ? 1.06 : 1)
                 .animation(active ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: on)
-                .onAppear { on = true }
+                .onAppear { on = active }
+                .onChange(of: active) { _, now in on = now }
         }
+    }
+}
+
+/// A small agent face: the first letter on a soft wash of the agent's colour. A ring turns while it works.
+struct AgentMonogram: View {
+    let agent: AgentProfile
+    var phase: AgentSession.Phase = .idle
+    var size: CGFloat = 20
+    var orbMotion: Bool = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var orbState: OrbState {
+        switch phase {
+        case .thinking: return .solving
+        case .awaitingApproval: return .connecting
+        default: return .working
+        }
+    }
+
+    var body: some View {
+        let busy = phase == .thinking || phase == .acting || phase == .awaitingApproval
+        let live = phase == .awaitingApproval ? DS.amber : agent.tint
+        ZStack {
+            Circle().fill(LinearGradient(colors: [agent.tint.opacity(0.30), agent.tint.opacity(0.16)], startPoint: .top, endPoint: .bottom))
+            Circle().strokeBorder(agent.tint.opacity(0.35), lineWidth: 0.8)
+            if busy && orbMotion {
+                // The orb's particles move behind the letter, so the face stays readable.
+                ThinkingOrb(state: orbState, size: .px64, theme: .dark, displaySize: Double(size * 0.94))
+                    .colorMultiply(live)
+                    .opacity(scheme == .dark ? 0.6 : 0.32)
+                    .transition(.opacity)
+            }
+            Text(String(agent.name.prefix(1)).uppercased())
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundStyle(agent.tint)
+            if orbMotion {
+                HUDRings(size: size, active: busy, tint: live)
+            } else if busy {
+                TimelineView(.animation) { ctx in
+                    Circle().trim(from: 0, to: 0.3)
+                        .stroke(live, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                        .rotationEffect(.degrees(ctx.date.timeIntervalSinceReferenceDate * 300))
+                        .padding(-2)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .background {
+            if busy && orbMotion {
+                Circle()
+                    .fill(RadialGradient(stops: [.init(color: .clear, location: 0.58), .init(color: live.opacity(0.5), location: 0.72), .init(color: .clear, location: 1)],
+                                         center: .center, startRadius: 0, endRadius: size * 0.7))
+                    .frame(width: size * 1.4, height: size * 1.4)
+                    .blur(radius: 3)
+            }
+        }
+        .animation(.easeInOut(duration: 0.4), value: phase)
     }
 }
 

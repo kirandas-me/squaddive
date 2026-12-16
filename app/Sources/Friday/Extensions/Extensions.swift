@@ -47,6 +47,9 @@ final class Extensions: ObservableObject {
         didSet { UserDefaults.standard.set(useClaudeSkills, forKey: "useClaudeSkills"); reload() }
     }
 
+    /// Screenshot runs turn this off so the user's own Claude skills never show up in docs images.
+    static var importsClaudeSkills = true
+
     var skillsDir: URL { Brand.dataDir.appendingPathComponent("skills", isDirectory: true) }
     var pluginsDir: URL { Brand.dataDir.appendingPathComponent("plugins", isDirectory: true) }
     var mcpFile: URL { Brand.dataDir.appendingPathComponent("mcp.json") }
@@ -62,7 +65,7 @@ final class Extensions: ObservableObject {
             found += scanSkills(in: p.dir.appendingPathComponent("skills"), source: "plugin:\(p.name)")
             found += scanCommands(in: p.dir.appendingPathComponent("commands"), source: "plugin:\(p.name)")
         }
-        if useClaudeSkills {
+        if useClaudeSkills && Self.importsClaudeSkills {
             found += scanSkills(in: fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/skills"), source: "claude")
         }
         var seen = Set<String>()

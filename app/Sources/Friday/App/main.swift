@@ -1,6 +1,10 @@
 import SwiftUI
 import AppKit
 
+// Writing to a pipe whose reader has exited (an MCP server or CLI that crashed) must fail with an error,
+// not kill the app with SIGPIPE.
+signal(SIGPIPE, SIG_IGN)
+
 if CommandLine.arguments.contains("--mcp") { MCPServer.run() }
 
 MainActor.assumeIsolated {
@@ -227,6 +231,11 @@ MainActor.assumeIsolated {
     if args.contains("--demo-trust") {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in await UIDemo.trust(); exit(0) }
+        app.run()
+    }
+    if args.contains("--demo-gallery") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.gallery(); exit(0) }
         app.run()
     }
     if args.contains("--demo-theme") {

@@ -234,7 +234,7 @@ struct GoogleAccountSettings: View {
             if g.connected {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
-                    Text("Connected\(g.email.map { " as \($0)" } ?? "")").font(.system(size: 13, weight: .semibold))
+                    Text("Connected\(g.email.map { " as \($0)" } ?? "")").font(.system(size: 13, weight: .medium))
                     Spacer()
                     Button("Sign in again") { Task { try? await g.signIn() } }.controlSize(.small).disabled(g.busy)
                     Button("Disconnect") { Task { await g.signOut() } }.controlSize(.small)
@@ -244,15 +244,15 @@ struct GoogleAccountSettings: View {
                         let c = hub.clients[s.name]
                         HStack(spacing: 4) {
                             Circle().fill(c?.status == "ready" && c?.needsAuth == false ? Color.green : c == nil ? .gray : .orange).frame(width: 6, height: 6)
-                            Text("\(s.title)\(c.map { $0.status == "ready" ? " · \($0.tools.count)" : " · \($0.status)" } ?? "")").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                            Text("\(s.title)\(c.map { $0.status == "ready" ? " · \($0.tools.count)" : " · \($0.status)" } ?? "")").font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                         }
                     }
                 }
                 Text("Agents use Gmail, Google Calendar, Google Tasks and Google Contacts directly through Google's official connectors. Nothing is read from the Mac's Mail or Calendar apps.")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Connect Gmail, Google Calendar, Tasks and Contacts through Google's official connectors. Google needs you to create your own sign-in client once (about two minutes, free).")
-                    .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 DisclosureGroup(isExpanded: $showSetup) {
                     VStack(alignment: .leading, spacing: 6) {
                         step(1, "Open Google Cloud's personal setup and pick or create a project.") {
@@ -273,10 +273,10 @@ struct GoogleAccountSettings: View {
                         }
                     }.padding(.top, 4)
                 } label: { Text("How to set it up").font(.system(size: 12, weight: .medium)) }
-                TextField("Client ID (…apps.googleusercontent.com)", text: $g.clientID).textFieldStyle(.roundedBorder).font(.system(size: 12))
+                TextField("Client ID (…apps.googleusercontent.com)", text: $g.clientID).textFieldStyle(.tile).font(.system(size: 12))
                 HStack {
                     SecureField(g.hasSecret ? "Client secret saved in Keychain — paste to replace" : "Client secret", text: $secret)
-                        .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                        .textFieldStyle(.tile).font(.system(size: 12))
                         .onSubmit { if !secret.isEmpty { g.setSecret(secret); secret = "" } }
                     Button("Save") { g.setSecret(secret); secret = "" }.controlSize(.small).disabled(secret.isEmpty)
                 }
@@ -289,7 +289,7 @@ struct GoogleAccountSettings: View {
                         Text(g.busy ? "Waiting for Google in your browser…" : "Sign in with Google")
                     }
                 }
-                .buttonStyle(.borderedProminent).controlSize(.small)
+                .buttonStyle(.pill(.primary)).controlSize(.small)
                 .disabled(g.busy || g.clientID.trimmingCharacters(in: .whitespaces).isEmpty || (!g.hasSecret && secret.isEmpty))
             }
             if let e = g.lastError { Text(e).font(.system(size: 11.5)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
@@ -298,7 +298,7 @@ struct GoogleAccountSettings: View {
 
     private func step<V: View>(_ n: Int, _ text: String, @ViewBuilder _ extra: () -> V) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n)").font(.system(size: 11, weight: .bold)).frame(width: 16, height: 16).background(Circle().fill(Color.primary.opacity(0.12)))
+            Text("\(n)").font(.system(size: 11, weight: .semibold)).frame(width: 16, height: 16).background(Circle().fill(Color.primary.opacity(0.12)))
             VStack(alignment: .leading, spacing: 4) {
                 Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                 extra()

@@ -25,21 +25,24 @@ struct PeoplePage: View {
                          .controlSize(.small)
                      }) {
             if !result.isEmpty {
-                Text(result).font(.system(size: 12)).textSelection(.enabled)
-                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Palette.accent.opacity(0.08)))
+                HStack(alignment: .top, spacing: 10) {
+                    IconTile(symbol: "faceid", tint: DS.accent, size: 28)
+                    Text(result).text(.body).textSelection(.enabled)
+                }
+                .board(padding: 14)
+                .transition(.blurFade)
             }
             if people.people.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "person.2.crop.square.stack").font(.system(size: 34, weight: .light)).foregroundStyle(Palette.accent)
-                    Text("Tell Friday about the people in your life").font(.system(size: 15, weight: .semibold))
+                VStack(spacing: 12) {
+                    IconTile(symbol: "person.2", size: 44)
+                    Text("Tell Friday about the people in your life").text(.heading)
                     Text("Add friends and family with how they relate to you and anything worth knowing — birthdays, what they like, how to reach them. Add a few clear photos and the agents can recognise them in pictures, on screen or on camera. You can also just tell an agent: \"my sister Priya lives in Pune, here's her photo\".")
-                        .font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
-                    Button { editing = Person(name: "") } label: { Label("Add person", systemImage: "plus") }.padding(.top, 4)
+                        .font(.system(size: 12.5)).foregroundStyle(DS.ink2).multilineTextAlignment(.center).frame(maxWidth: 520)
+                    Button { editing = Person(name: "") } label: { Label("Add person", systemImage: "plus") }.buttonStyle(.pill(.primary)).padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 50)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 14)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 12) {
                 ForEach(people.people) { p in
                     Button { editing = p } label: { PersonCard(person: p) }.buttonStyle(.plain)
                 }
@@ -76,35 +79,42 @@ struct PersonAvatar: View {
             if let f = person.photos.first, let img = NSImage(contentsOf: People.shared.photoURL(person, f)) {
                 Image(nsImage: img).resizable().scaledToFill()
             } else {
-                Text(String(person.name.prefix(1)).uppercased()).font(.system(size: size * 0.42, weight: .semibold))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.accent.opacity(0.18))
+                Text(String(person.name.prefix(1)).uppercased()).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(DS.ink2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(DS.tile)
             }
         }
         .frame(width: size, height: size).clipShape(Circle())
-        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12)))
+        .overlay(Circle().strokeBorder(DS.lineStrong))
     }
 }
 
 private struct PersonCard: View {
     let person: Person
+    @State private var hover = false
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             PersonAvatar(person: person, size: 52)
             VStack(alignment: .leading, spacing: 3) {
-                Text(person.name).font(.system(size: 14, weight: .semibold))
-                if !person.relation.isEmpty { Text(person.relation).font(.system(size: 11.5)).foregroundStyle(Palette.accent) }
-                if !person.details.isEmpty { Text(person.details).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(3) }
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Text(person.name).text(.headline)
+                    if !person.relation.isEmpty { Chip(text: person.relation) }
+                }
+                if !person.details.isEmpty { Text(person.details).text(.caption, DS.ink2).lineLimit(3).padding(.top, 2) }
+                Spacer(minLength: 0)
+                HStack(spacing: 10) {
                     Label("\(person.faces.count)", systemImage: "faceid").help("Face photos")
                     if let b = person.birthday { Label(b, systemImage: "gift") }
                 }
-                .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                .font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3)
             }
             Spacer(minLength: 0)
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 128, maxHeight: 128, alignment: .topLeading)
-        .glass(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).fill(hover ? DS.boardHover : DS.board))
+        .contentShape(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous))
+        .onHover { hover = $0 }
+        .animation(Motion.snap, value: hover)
     }
 }
 
@@ -122,8 +132,8 @@ private struct PersonEditor: View {
             HStack(spacing: 12) {
                 PersonAvatar(person: p, size: 56)
                 VStack(alignment: .leading) {
-                    Text(p.name.isEmpty ? "New person" : p.name).font(.system(size: 16, weight: .semibold))
-                    Text("\(p.faces.count) face photo\(p.faces.count == 1 ? "" : "s")").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(p.name.isEmpty ? "New person" : p.name).font(.system(size: 16, weight: .medium))
+                    Text("\(p.faces.count) face photo\(p.faces.count == 1 ? "" : "s")").font(.system(size: 11)).foregroundStyle(DS.ink2)
                 }
             }
             Form {
@@ -147,15 +157,15 @@ private struct PersonEditor: View {
                     }
                 }
             }
-            if !status.isEmpty { Text(status).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+            if !status.isEmpty { Text(status).font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
             HStack {
                 Button { addPhotos() } label: { Label("Add face photos…", systemImage: "photo.badge.plus") }.disabled(p.name.isEmpty || busy)
                 if people.people.contains(where: { $0.id == p.id }) {
                     Button(role: .destructive) { people.remove(p.id); done() } label: { Text("Delete") }
                 }
                 Spacer()
-                Button("Cancel", action: done).keyboardShortcut(.cancelAction)
-                Button("Save") { commit(); done() }.keyboardShortcut(.defaultAction).disabled(p.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Cancel", action: done).buttonStyle(.pill).keyboardShortcut(.cancelAction)
+                Button("Save") { commit(); done() }.buttonStyle(.pill(.primary)).keyboardShortcut(.defaultAction).disabled(p.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(20).frame(width: 520)

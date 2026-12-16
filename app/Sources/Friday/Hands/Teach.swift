@@ -188,7 +188,6 @@ final class Teach: ObservableObject {
         panel?.orderOut(nil)
     }
 
-    private var userMoved: NSPoint?
     private func place(_ size: CGSize) {
         guard let p = panel else { return }
         if p.isVisible, let top = Optional(p.frame.maxY), p.frame.origin != .zero {
@@ -246,17 +245,17 @@ struct TeachPanelView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Color(nsColor: .systemGreen))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Learned “\(name)”").font(.system(size: 13, weight: .semibold))
+                        Text("Learned “\(name)”").font(.system(size: 13, weight: .medium))
                         Text("\(steps) steps\(inputs > 0 ? " · \(inputs) input\(inputs == 1 ? "" : "s")" : "") · replays without a model")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
                     Spacer()
                     closeButton
                 }
                 HStack(spacing: 8) {
                     Button { teach.runNow(id) } label: { Label("Run it now", systemImage: "play.fill") }
-                        .buttonStyle(.borderedProminent).tint(Color(nsColor: .systemBlue))
-                    Button("Show") { ChatWindowController.shared.go(.dashboard); teach.hide() }.buttonStyle(.bordered)
+                        .buttonStyle(.pill(.primary))
+                    Button("Show") { ChatWindowController.shared.go(.dashboard); teach.hide() }.buttonStyle(.pill)
                     Spacer()
                 }
                 .controlSize(.small)
@@ -266,7 +265,7 @@ struct TeachPanelView: View {
                 ProgressView().controlSize(.small)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Running “\(name)”").font(.system(size: 13, weight: .medium))
-                    if let p = Routines.shared.progress { Text("Step \(p.index) of \(p.of) · \(p.title)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
+                    if let p = Routines.shared.progress { Text("Step \(p.index) of \(p.of) · \(p.title)").font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1) }
                 }
                 Spacer()
             }
@@ -288,19 +287,19 @@ struct TeachPanelView: View {
             }
             .onAppear { withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { pulse = true } }
             VStack(alignment: .leading, spacing: 1) {
-                Text("Watching and learning").font(.system(size: 13, weight: .semibold))
+                Text("Watching and learning").font(.system(size: 13, weight: .medium))
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let secs = Int(Date().timeIntervalSince(demo.started ?? Date()))
                     Text("\(demo.steps.count) step\(demo.steps.count == 1 ? "" : "s") · \(secs / 60):\(String(format: "%02d", secs % 60)) · say “done” when finished")
-                        .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
+                        .font(.system(size: 11)).foregroundStyle(DS.ink2).monospacedDigit()
                 }
             }
             Spacer(minLength: 6)
             Button { Task { _ = await teach.done(name: nil, goal: nil) } } label: { Text("Done").frame(minWidth: 44) }
-                .buttonStyle(.borderedProminent).tint(Color(nsColor: .systemBlue)).controlSize(.regular)
+                .buttonStyle(.pill(.primary)).controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
-            Button { teach.discard() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 22, height: 22) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).background(Circle().fill(Color.primary.opacity(0.08)))
+            Button { teach.discard() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 22, height: 22) }
+                .buttonStyle(.plain).foregroundStyle(DS.ink2).background(Circle().fill(Color.primary.opacity(0.08)))
                 .help("Stop without saving")
         }
     }
@@ -308,21 +307,21 @@ struct TeachPanelView: View {
     private var naming: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Name this skill").font(.system(size: 13, weight: .semibold))
+                Text("Name this skill").font(.system(size: 13, weight: .medium))
                 Spacer()
-                Text("\(demo.steps.count) steps recorded").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("\(demo.steps.count) steps recorded").font(.system(size: 11)).foregroundStyle(DS.ink2)
             }
             TextField("Name", text: $teach.nameDraft)
-                .textFieldStyle(.roundedBorder).font(.system(size: 13))
+                .textFieldStyle(.tile).font(.system(size: 13))
                 .focused($nameFocused)
                 .onSubmit(save)
             TextField("What's it for? (optional)", text: $teach.goalDraft)
-                .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                .textFieldStyle(.tile).font(.system(size: 12))
                 .onSubmit(save)
             HStack {
-                Button("Discard", role: .destructive) { teach.discard() }.buttonStyle(.bordered)
+                Button("Discard", role: .destructive) { teach.discard() }.buttonStyle(.pill)
                 Spacer()
-                Button("Save", action: save).buttonStyle(.borderedProminent).tint(Color(nsColor: .systemBlue))
+                Button("Save", action: save).buttonStyle(.pill(.primary))
                     .disabled(teach.nameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .controlSize(.regular)
@@ -331,8 +330,8 @@ struct TeachPanelView: View {
     }
 
     private var closeButton: some View {
-        Button { teach.hide() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20) }
-            .buttonStyle(.plain).foregroundStyle(.secondary).background(Circle().fill(Color.primary.opacity(0.08)))
+        Button { teach.hide() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).frame(width: 20, height: 20) }
+            .buttonStyle(.plain).foregroundStyle(DS.ink2).background(Circle().fill(Color.primary.opacity(0.08)))
     }
 
     private func save() {

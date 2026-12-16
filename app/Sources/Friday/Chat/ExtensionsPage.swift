@@ -23,8 +23,7 @@ struct ExtensionsPage: View {
         PageScaffold(title: "Extensions",
                      subtitle: "\(ext.servers.count) MCP servers · \(ext.skills.count) skills · \(ext.plugins.count) plugins — every agent can use them, and can install more itself",
                      actions: {
-                         Picker("", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                             .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                         PillTabs(selection: $mode, options: Mode.allCases.map { ($0, $0.rawValue) })
                      }) {
             if mode == .installed {
                 ExtensionsTab()
@@ -46,17 +45,17 @@ struct ExtensionsPage: View {
     private var discover: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Picker("", selection: $kind) { ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 320)
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                PillTabs(selection: $kind, options: Kind.allCases.map { ($0, $0.rawValue) })
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
                     TextField(kind == .mcp ? "Search the MCP registry (e.g. notion, postgres, figma)" : "Filter", text: $query)
-                        .textFieldStyle(.plain)
+                        .textFieldStyle(.plain).font(.system(size: 13))
                         .onSubmit { if kind == .mcp { Task { await cat.searchMCP(query) } } }
                     if cat.searchingMCP || cat.loadingPlugins || cat.loadingSkills { ProgressView().controlSize(.small) }
                 }
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+                .padding(.horizontal, 12).frame(height: 34)
+                .background(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).fill(DS.tile))
+                .overlay(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
             }
             switch kind {
             case .mcp: mcpGrid
@@ -115,6 +114,7 @@ struct ExtensionsPage: View {
                 }
                 Button("Add manually…") { mode = .installed }
             }
+            .buttonStyle(.pill(.secondary, small: true))
         }
     }
 
@@ -127,9 +127,11 @@ struct ExtensionsPage: View {
                 HStack(spacing: 6) {
                     ForEach(cats, id: \.self) { c in
                         Button { category = c } label: {
-                            Text(c.capitalized).font(.system(size: 11.5, weight: .medium))
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(Capsule().fill(category == c ? Palette.accent.opacity(0.25) : Color.primary.opacity(0.06)))
+                            Text(c.capitalized).font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(category == c ? DS.ink : DS.ink2)
+                                .padding(.horizontal, 11).frame(height: 26)
+                                .background(Capsule(style: .continuous).fill(category == c ? DS.tile : DS.ink.opacity(0.04)))
+                                .overlay(Capsule(style: .continuous).strokeBorder(category == c ? DS.lineStrong : .clear, lineWidth: 1))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -179,7 +181,7 @@ struct ExtensionsPage: View {
 
     private func sourceAdder(placeholder: String, _ add: @escaping (String) -> Void) -> some View {
         HStack {
-            TextField(placeholder, text: $newSource).textFieldStyle(.roundedBorder)
+            TextField(placeholder, text: $newSource).textFieldStyle(.tile)
             Button("Add") { let s = newSource.trimmingCharacters(in: .whitespaces); newSource = ""; add(s) }
                 .disabled(newSource.trimmingCharacters(in: .whitespaces).isEmpty)
         }
@@ -205,36 +207,34 @@ struct ExtensionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: icon).font(.system(size: 15)).foregroundStyle(Palette.accent)
-                    .frame(width: 30, height: 30).background(RoundedRectangle(cornerRadius: 8).fill(Palette.accent.opacity(0.12)))
+                IconTile(symbol: icon, size: 32)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(subtitle).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(subtitle).font(.system(size: 10.5)).foregroundStyle(DS.ink2).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if installed {
-                    Label("Installed", systemImage: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.mint).labelStyle(.titleAndIcon)
+                    Label("Installed", systemImage: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.green).labelStyle(.titleAndIcon)
                 } else if working {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button("Install", action: install).controlSize(.small).buttonStyle(.borderedProminent).disabled(badges.contains("CLI ONLY"))
+                    Button("Install", action: install).buttonStyle(.pill(hover ? .primary : .secondary, small: true)).disabled(badges.contains("CLI ONLY"))
                 }
             }
-            Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             HStack(spacing: 5) {
-                ForEach(badges, id: \.self) { Tag(text: $0, color: Color.primary.opacity(0.55)) }
+                ForEach(badges, id: \.self) { Tag(text: $0, color: DS.ink2) }
                 Spacer()
                 if let url = URL(string: link), !link.isEmpty {
                     Button { NSWorkspace.shared.open(url) } label: { Image(systemName: "arrow.up.right.square") }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).help(link)
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).help(link)
                 }
             }
         }
-        .padding(12)
+        .padding(14)
         .frame(minHeight: 128, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(hover ? 0.075 : 0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(hover ? 0.16 : 0.08), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).fill(hover ? DS.boardHover : DS.board))
         .onHover { hover = $0 }
         .animation(.easeOut(duration: 0.12), value: hover)
     }
@@ -248,21 +248,21 @@ struct MCPSetupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Set up \(entry.title)").font(.system(size: 16, weight: .semibold))
-            Text(entry.description).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Set up \(entry.title)").font(.system(size: 16, weight: .medium))
+            Text(entry.description).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             ForEach(entry.inputs, id: \.key) { i in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(i.key + (i.required ? "" : " (optional)")).font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     let b = Binding(get: { values[i.key] ?? i.defaultValue }, set: { values[i.key] = $0 })
-                    if i.secret { SecureField(i.help, text: b).textFieldStyle(.roundedBorder) }
-                    else { TextField(i.help, text: b).textFieldStyle(.roundedBorder) }
+                    if i.secret { SecureField(i.help, text: b).textFieldStyle(.tile) }
+                    else { TextField(i.help, text: b).textFieldStyle(.tile) }
                 }
             }
             Hint("Stored in ~/.friday/mcp.json (readable only by you) and passed to the server as \(entry.config.isRemote ? "headers" : "environment variables").")
             HStack {
                 Spacer()
                 Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
-                Button("Install") { done(values) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Install") { done(values) }.keyboardShortcut(.defaultAction).buttonStyle(.pill(.primary))
                     .disabled(entry.inputs.contains { $0.required && (values[$0.key] ?? $0.defaultValue).trimmingCharacters(in: .whitespaces).isEmpty })
             }
         }

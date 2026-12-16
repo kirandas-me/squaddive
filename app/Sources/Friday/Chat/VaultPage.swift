@@ -24,7 +24,7 @@ struct VaultPage: View {
             SettingsSection(title: "\(vault.entries.count) item\(vault.entries.count == 1 ? "" : "s")") {
                 if vault.entries.isEmpty {
                     Text("Nothing here yet. Add the logins and API keys you want the crew to be able to use.")
-                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        .font(.system(size: 12.5)).foregroundStyle(DS.ink2)
                 } else {
                     VStack(spacing: 0) {
                         ForEach(vault.entries) { e in
@@ -42,8 +42,8 @@ struct VaultPage: View {
 
     private func explain(_ icon: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Palette.accent).frame(width: 16)
-            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: icon).font(.system(size: 11)).foregroundStyle(DS.accent).frame(width: 16)
+            Text(text).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -58,19 +58,19 @@ struct VaultPage: View {
 
     private func row(_ e: VaultEntry) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon(e.kind)).font(.system(size: 15)).foregroundStyle(Palette.accent)
-                .frame(width: 32, height: 32).background(Circle().fill(Palette.accent.opacity(0.12)))
+            Image(systemName: icon(e.kind)).font(.system(size: 15)).foregroundStyle(DS.accent)
+                .frame(width: 32, height: 32).background(Circle().fill(DS.accent.opacity(0.12)))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(e.name).font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    if e.shell { Tag(text: "SHELL", color: Palette.amber) }
-                    if !e.agents.isEmpty { Tag(text: e.agents.compactMap { id in crew.agents.first { $0.id == id }?.name }.joined(separator: ", ").uppercased(), color: Color.primary.opacity(0.6)) }
+                    Text(e.name).font(.system(size: 13, weight: .medium, design: .monospaced))
+                    if e.shell { Tag(text: "SHELL", color: DS.amber) }
+                    if !e.agents.isEmpty { Tag(text: e.agents.compactMap { id in crew.agents.first { $0.id == id }?.name }.joined(separator: ", "), color: DS.ink2) }
                 }
                 let detail = [e.username.map { "user \($0)" }, e.note.isEmpty ? nil : e.note,
                               e.sites.isEmpty ? nil : "only on \(e.sites.joined(separator: ", "))"].compactMap { $0 }.joined(separator: " · ")
-                if !detail.isEmpty { Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                if !detail.isEmpty { Text(detail).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(1) }
                 Text(e.uses == 0 ? "Never used" : "Used \(e.uses)× · last \(e.lastUsed?.formatted(.relative(presentation: .named)) ?? "")")
-                    .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                    .font(.system(size: 10.5)).foregroundStyle(DS.ink3)
             }
             Spacer()
             if let v = revealed[e.name] {
@@ -106,7 +106,7 @@ struct VaultEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(isNew ? "New vault item" : "Edit \(entry.name)").font(.system(size: 16, weight: .semibold))
+            Text(isNew ? "New vault item" : "Edit \(entry.name)").font(.system(size: 16, weight: .medium))
             Form {
                 TextField("Name", text: $entry.name, prompt: Text("GITHUB_TOKEN"))
                     .disabled(!isNew)
@@ -125,7 +125,7 @@ struct VaultEditor: View {
                 }
             }
             .formStyle(.grouped)
-            if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(Palette.red) }
+            if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(DS.red) }
             HStack {
                 Spacer()
                 Button("Cancel", action: done).keyboardShortcut(.cancelAction)

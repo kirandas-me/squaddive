@@ -105,7 +105,11 @@ final class UndoJournal: ObservableObject {
     /// Appends whatever the wrappers logged since last time, keeping ops in the order they happened.
     func drain(_ id: String?) {
         guard let id, let i = groups.firstIndex(where: { $0.id == id }) else { return }
-        let log = URL(fileURLWithPath: shellLog(id))
+        let live = URL(fileURLWithPath: shellLog(id))
+        // Move the log aside first, so lines the wrappers write while we read go to a fresh file, not lost.
+        let log = live.appendingPathExtension("draining")
+        try? FileManager.default.removeItem(at: log)
+        guard (try? FileManager.default.moveItem(at: live, to: log)) != nil else { return }
         if let text = try? String(contentsOf: log, encoding: .utf8) {
             for line in text.split(separator: "\n") {
                 let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -121,7 +125,6 @@ final class UndoJournal: ObservableObject {
 
     func group(_ id: String?) -> UndoGroup? { id.flatMap { id in groups.first { $0.id == id } } }
     func canUndo(_ id: String?) -> Bool { group(id).map { !$0.undone && !$0.ops.isEmpty } ?? false }
-    var lastUndoable: UndoGroup? { groups.last { !$0.undone && !$0.ops.isEmpty } }
 
     // MARK: Undoing
 

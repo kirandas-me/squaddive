@@ -146,27 +146,27 @@ struct LivePill: View {
             LiveMeterRing(meter: live.meter, active: live.state == .listening)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("LIVE").font(.system(size: 9.5, weight: .heavy, design: .rounded)).tracking(0.8)
+                    Text("LIVE").font(.system(size: 9.5, weight: .heavy)).tracking(0.8)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Palette.red))
-                    Text(status).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(0.55))
+                        .background(Capsule().fill(DS.red))
+                    Text(status).font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.ink2)
                         .lineLimit(1).fixedSize()
                 }
                 Group {
                     switch live.state {
                     case .loading:
-                        ShimmerText(text: "Getting the realtime speech model ready…", font: .system(size: 13, weight: .medium, design: .rounded))
+                        ShimmerText(text: "Getting the realtime speech model ready…", font: .system(size: 13, weight: .medium))
                     case .failed(let m):
-                        Text(m).font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Palette.amber)
+                        Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber)
                     default:
                         if !live.caption.isEmpty {
-                            Text(live.caption).font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+                            Text(live.caption).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary)
                         } else if live.userHasControl {
-                            Text("You have control — I'll continue when you pause").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(Palette.amber)
+                            Text("You have control — I'll continue when you pause").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.amber)
                         } else {
                             Text(live.lastHeard.isEmpty ? "Just talk — I'm listening" : "“\(live.lastHeard)”")
-                                .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(live.lastHeard.isEmpty ? 0.85 : 0.6))
+                                .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.primary.opacity(live.lastHeard.isEmpty ? 0.85 : 0.6))
                         }
                     }
                 }
@@ -180,7 +180,7 @@ struct LivePill: View {
                     ForEach(LiveMode.Speed.allCases) { s in Text("\(s.label) — \(s.detail)").tag(s) }
                 }
             } label: {
-                Image(systemName: "hare.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.6))
+                Image(systemName: "hare.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.ink2)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .help("Speed: \(live.speed.label)")
@@ -188,7 +188,7 @@ struct LivePill: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(width: 500)
-        .glass(shape, tint: Palette.cyan)
+        .glass(shape, tint: DS.accent)
         .overlay(BorderBeam(shape: shape, intensity: live.state == .listening ? 0.75 : 0.4, speed: 1.2))
         .panelShadow()
     }
@@ -228,15 +228,15 @@ struct WakePill: View {
         HStack(spacing: 12) {
             VoiceRing(level: 0.6, size: 30, active: true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(text.isEmpty ? "I'm listening" : text).font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary).lineLimit(2)
-                Text("Pause to send").font(.system(size: 10.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
+                Text(text.isEmpty ? "I'm listening" : text).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
+                Text("Pause to send").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
             }
             Spacer(minLength: 8)
             CloseX { WakeWord.shared.cancelHeard() }.help("Stop listening")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(width: 440)
-        .glass(shape, tint: Palette.violet)
+        .glass(shape, tint: DS.accent)
         .overlay(BorderBeam(shape: shape, intensity: 0.8, speed: 0.9))
         .panelShadow()
     }
@@ -252,13 +252,13 @@ struct VoicePill: View {
             VStack(alignment: .leading, spacing: 3) {
                 switch voice.state {
                 case .listening:
-                    Text("Listening").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
-                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
+                    Text("Listening").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
                 case .transcribing:
                     ShimmerText(text: voice.modelsReady ? "Transcribing…" : "Loading speech model (first time only)…",
-                                font: .system(size: 13, weight: .medium, design: .rounded))
+                                font: .system(size: 13, weight: .medium))
                 case .failed(let m):
-                    Text(m).font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Palette.amber).lineLimit(2)
+                    Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(2)
                 case .idle:
                     EmptyView()
                 }
@@ -268,7 +268,7 @@ struct VoicePill: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(width: 440)
-        .glass(shape, tint: Palette.violet)
+        .glass(shape, tint: DS.accent)
         .overlay(BorderBeam(shape: shape, intensity: voice.state == .listening ? 0.5 + voice.level * 0.5 : 0.4, speed: 0.9))
         .panelShadow()
     }
@@ -283,9 +283,9 @@ struct SessionPill: View {
     private var agentTint: Color { session.agent.tint }
     private var tint: Color {
         switch session.phase {
-        case .awaitingApproval: return Palette.amber
-        case .failed: return Palette.red
-        case .done: return Palette.mint
+        case .awaitingApproval: return DS.amber
+        case .failed: return DS.red
+        case .done: return DS.green
         default: return agentTint
         }
     }
@@ -298,7 +298,7 @@ struct SessionPill: View {
             else if isResult { resultBody }
             else if !session.liveText.isEmpty, session.phase == .thinking {
                 Text(session.liveText.suffix(280))
-                    .font(.system(size: 12.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.8))
+                    .font(.system(size: 12.5)).foregroundStyle(DS.ink)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
@@ -308,8 +308,8 @@ struct SessionPill: View {
             }
             if let g = session.goal, session.isBusy, let last = g.progress.last {
                 HStack(spacing: 6) {
-                    Image(systemName: "target").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.primary.opacity(0.5))
-                    Text(last).font(.system(size: 11, design: .rounded)).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
+                    Image(systemName: "target").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink2)
+                    Text(last).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1)
                 }
             }
         }
@@ -317,7 +317,7 @@ struct SessionPill: View {
         .frame(width: isExpanded ? 540 : 460, alignment: .leading)
         .glass(shape, tint: tint)
         .overlay(BorderBeam(shape: shape,
-                            colors: session.phase == .awaitingApproval ? [Palette.amber, .white, Palette.amber] : [Palette.accent, .white, Palette.accent],
+                            colors: session.phase == .awaitingApproval ? [DS.amber, .white, DS.amber] : [DS.accent, .white, DS.accent],
                             intensity: session.isBusy ? 1 : 0, speed: session.phase == .awaitingApproval ? 0.9 : 0.6))
         .panelShadow()
         .onHover { h in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { session.hudHovering = h } }
@@ -339,33 +339,33 @@ struct SessionPill: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     AgentMark(agent: session.agent)
-                    if session.goal != nil { Tag(text: "GOAL", color: Color.primary.opacity(0.6)) }
-                    if !session.origin.isEmpty { Tag(text: session.origin.uppercased(), color: Color.primary.opacity(0.6)) }
-                    else if session.isSubtask { Tag(text: "DELEGATED", color: Color.primary.opacity(0.6)) }
+                    if session.goal != nil { Tag(text: "GOAL", color: DS.ink2) }
+                    if !session.origin.isEmpty { Tag(text: session.origin, color: DS.ink2) }
+                    else if session.isSubtask { Tag(text: "DELEGATED", color: DS.ink2) }
                 }
                 Group {
                     if isResult {
                         Label(session.phase == .done ? "Done" : "Stopped", systemImage: session.phase == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.primary.opacity(0.9))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(DS.ink)
                             .symbolRenderingMode(.palette)
-                            .labelStyle(TintedIconLabel(color: session.phase == .done ? Palette.mint : Palette.red))
+                            .labelStyle(TintedIconLabel(color: session.phase == .done ? DS.green : DS.red))
                     } else {
-                        ShimmerText(text: currentLine, font: .system(size: 13, weight: .medium, design: .rounded), active: session.isBusy)
+                        ShimmerText(text: currentLine, font: .system(size: 13, weight: .medium), active: session.isBusy)
                     }
                 }
             }
             Spacer(minLength: 6)
             if session.isBusy {
-                Button { session.cancel() } label: { Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.55)).help("Stop (⌥⎋)")
+                Button { session.cancel() } label: { Image(systemName: "stop.fill").font(.system(size: 9, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(DS.ink2).help("Stop (⌥⎋)").accessibilityLabel("Stop")
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                     Text(String(format: "%.1fs", session.elapsed))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.45))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink2)
                 }
                 Keycap(text: "⌥⎋")
             } else if session.costUSD > 0 {
-                Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.4))
+                Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3)
             }
             CloseX { session.dismissHUD() }.help(session.isBusy ? "Hide (keeps working)" : "Dismiss")
         }
@@ -383,12 +383,12 @@ struct SessionPill: View {
         VStack(alignment: .leading, spacing: 8) {
             let (shown, cut) = MD.excerpt(session.finalText)
             MarkdownView(text: shown, fontSize: 13)
-                .foregroundStyle(Color.primary.opacity(0.92))
+                .foregroundStyle(DS.ink)
             if cut {
                 Button { ChatWindowController.shared.show(agent: session.agent) } label: {
                     Label("Read the full reply in chat", systemImage: "text.bubble").font(.system(size: 11.5, weight: .medium))
                 }
-                .buttonStyle(.plain).foregroundStyle(Palette.cyan)
+                .buttonStyle(.plain).foregroundStyle(DS.accent)
             }
             ForEach(session.offers) { OfferCard(offer: $0, session: session, compact: true) }
             if session.canUndo, let g = UndoJournal.shared.group(session.undoGroupID) {
@@ -396,9 +396,9 @@ struct SessionPill: View {
                     Button { session.undo() } label: {
                         Label("Undo", systemImage: "arrow.uturn.backward").font(.system(size: 11.5, weight: .medium))
                     }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.pill).controlSize(.small)
                     Text("\(g.ops.count) file change\(g.ops.count == 1 ? "" : "s") · ⌃⌥Z")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .font(.system(size: 11)).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -407,37 +407,39 @@ struct SessionPill: View {
 
     private func approvalCard(_ a: Approval) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(a.title).font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+            Text(a.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary)
             if !a.detail.isEmpty {
                 // The exact payload (recipient, command, script). Shown verbatim so injected content can't disguise it.
                 Text(a.detail)
                     .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(Color.primary.opacity(0.85))
+                    .foregroundStyle(DS.ink)
                     .lineLimit(12)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.well))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.amber.opacity(0.25), lineWidth: 0.7))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.well))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
             }
             ApprovalPreview(a: a)
             HStack(spacing: 8) {
                 Button { session.resolveApproval(true) } label: {
-                    HStack(spacing: 6) { Text("Approve"); Keycap(text: "⌥↩") }
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(Palette.amber.opacity(0.28)))
-                        .overlay(Capsule().strokeBorder(Palette.amber.opacity(0.6), lineWidth: 0.8))
+                    HStack(spacing: 7) { Text("Approve"); Text("⌥↩").font(.system(size: 10.5, weight: .medium)).opacity(0.6) }
+                        .foregroundStyle(DS.page)
+                        .padding(.horizontal, 13).frame(height: 30)
+                        .background(Capsule(style: .continuous).fill(DS.ink))
                 }
                 .buttonStyle(.plain)
                 Button { session.resolveApproval(false) } label: {
-                    HStack(spacing: 6) { Text("Deny"); Keycap(text: "⌥⎋") }
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    HStack(spacing: 7) { Text("Deny"); Text("⌥⎋").font(.system(size: 10.5, weight: .medium)).opacity(0.5) }
+                        .foregroundStyle(DS.ink)
+                        .padding(.horizontal, 13).frame(height: 30)
+                        .background(Capsule(style: .continuous).fill(DS.ink.opacity(0.06)))
+                        .overlay(Capsule(style: .continuous).strokeBorder(DS.line, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }
-            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+            .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.primary)
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
@@ -448,12 +450,11 @@ struct Tag: View {
     var text: String
     var color: Color
     var body: some View {
-        Text(text)
-            .font(.system(size: 8.5, weight: .heavy, design: .rounded)).kerning(0.6)
+        Text(text.count > 1 && text == text.uppercased() ? text.capitalized : text)
+            .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(color)
-            .padding(.horizontal, 5).padding(.vertical, 1.5)
-            .background(Capsule().fill(color.opacity(0.14)))
-            .overlay(Capsule().strokeBorder(color.opacity(0.35), lineWidth: 0.6))
+            .padding(.horizontal, 6).frame(height: 18)
+            .background(Capsule(style: .continuous).fill(color.opacity(0.1)))
             .lineLimit(1)
     }
 }
@@ -472,12 +473,13 @@ struct CloseX: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+            Image(systemName: "xmark").font(.system(size: 8.5, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(hover ? 0.95 : 0.55))
                 .frame(width: 18, height: 18)
                 .background(Circle().fill(Color.primary.opacity(hover ? 0.18 : 0.08)))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .accessibilityLabel("Close")
     }
 }

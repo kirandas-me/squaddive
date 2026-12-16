@@ -13,10 +13,15 @@ struct DashboardGreeting: View {
         }
     }
 
+    /// Screenshot runs use a placeholder name instead of the real account name.
+    nonisolated(unsafe) static var nameOverride: String?
+
     static func greeting(_ d: Date) -> String {
         let h = Calendar.current.component(.hour, from: d)
         let part = h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
-        let name = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+        // The name set in Settings › Personality ("Call me"), else the first name on the Mac account.
+        let callMe = Personality.shared.callMe.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = nameOverride ?? (callMe.isEmpty ? NSFullUserName().split(separator: " ").first.map(String.init) ?? "" : callMe)
         return name.isEmpty ? part : "\(part), \(name)"
     }
 }
@@ -29,7 +34,7 @@ struct DashboardTiles: View {
     @State private var undoNote = ""
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4), spacing: 16) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
             crewTile
             handsTile
             rewindTile
@@ -40,15 +45,22 @@ struct DashboardTiles: View {
 
     private var crewTile: some View {
         let busy = crew.sessions.filter(\.isBusy)
-        return StatCard(label: "Crew", symbol: "person.2.fill", tint: AppleStyle.blue,
-                        value: "\(busy.count)", unit: "working",
+        return StatCard(label: "Crew", symbol: "person.2", value: "\(busy.count)", unit: busy.count == 1 ? "working" : "working",
                         detail: busy.first.map { "\($0.agent.name) · \($0.title.isEmpty ? "on a task" : $0.title)" } ?? "\(crew.agents.count) agents ready",
-                        action: { ChatWindowController.shared.go(.agents) })
+                        live: !busy.isEmpty,
+                        action: { ChatWindowController.shared.go(.agents) }) {
+            HStack(spacing: -5) {
+                ForEach(crew.agents.prefix(5)) { a in
+                    AgentAvatar(agent: a, phase: busy.contains { $0.agent.id == a.id } ? .acting : .idle, size: 20)
+                        .overlay(Circle().strokeBorder(DS.board, lineWidth: 2))
+                }
+            }
+        }
     }
 
     private var handsTile: some View {
         let pct = Int((hands.share * 100).rounded())
-        return StatCard(label: "In the background", symbol: "macwindow.on.rectangle", tint: AppleStyle.green,
+        return StatCard(label: "In the background", symbol: "macwindow.on.rectangle",
                         value: hands.total == 0 ? "0" : "\(pct)", unit: hands.total == 0 ? "actions" : "%",
                         detail: hands.total == 0 ? "App actions show up here" : "\(hands.background) of \(hands.total) app actions left your screen alone",
                         progress: hands.total == 0 ? nil : hands.share, action: nil)
@@ -62,12 +74,12 @@ struct DashboardTiles: View {
             guard let g = last else { return "Agent changes you can undo" }
             return "\(g.title.isEmpty ? "\(g.agentName)'s run" : g.title) · \(g.at.formatted(.relative(presentation: .named)))"
         }()
-        return StatCard(label: "Rewind", symbol: "clock.arrow.circlepath", tint: AppleStyle.orange,
+        return StatCard(label: "Rewind", symbol: "clock.arrow.circlepath",
                         value: "\(open.count)", unit: open.count == 1 ? "run" : "runs", detail: detail,
                         action: { ChatWindowController.shared.go(.files) }) {
             if let g = last {
-                Button { undoNote = undo.undo(g.id) } label: { Text("Undo").font(.system(size: 12, weight: .semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(AppleStyle.orange)
+                Button("Undo") { undoNote = undo.undo(g.id) }
+                    .buttonStyle(.pill(.secondary, small: true))
                     .help("Undo \(g.agentName)'s last run (⌃⌥Z)")
             }
         }
@@ -75,22 +87,25 @@ struct DashboardTiles: View {
 
     private var accessTile: some View {
         let missing = access.permissions.filter { $0.state != .granted }.map { $0.name.components(separatedBy: " &").first ?? $0.name }
-        return StatCard(label: "Access", symbol: "lock.fill", tint: AppleStyle.indigo,
+        return StatCard(label: "Access", symbol: "lock",
                         value: "\(access.grantedCount)", unit: "of \(access.permissions.count)",
                         detail: missing.isEmpty ? "All permissions granted" : "\(missing.joined(separator: ", ")) off",
+                        progress: access.permissions.isEmpty ? nil : Double(access.grantedCount) / Double(access.permissions.count),
+                        warn: !missing.isEmpty,
                         action: { ChatWindowController.shared.go(.settings, settingsTab: .permissions) })
     }
 }
 
-/// A Health-style summary card: tinted label on top, a big number, one quiet line under it.
+/// A summary board: a quiet label, a big number with its unit, and one line under it (BoardUI's stat widget).
 private struct StatCard<Trailing: View>: View {
     let label: String
     let symbol: String
-    let tint: Color
     let value: String
     let unit: String
     let detail: String
     var progress: Double? = nil
+    var live = false
+    var warn = false
     let action: (() -> Void)?
     @ViewBuilder var trailing: () -> Trailing
     @State private var hover = false
@@ -98,45 +113,43 @@ private struct StatCard<Trailing: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
-                Text(label).font(.system(size: 13, weight: .semibold))
+                Image(systemName: symbol).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink3)
+                Text(label).text(.label)
+                if live { StatusDot(color: DS.accent, pulse: true, size: 6) }
+                if warn { StatusDot(color: DS.amber, size: 6) }
                 Spacer(minLength: 4)
                 trailing()
                 if action != nil, Trailing.self == EmptyView.self {
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                    Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+                        .opacity(hover ? 1 : 0).offset(x: hover ? 0 : -3, y: hover ? 0 : 3)
                 }
             }
-            .foregroundStyle(tint)
-            Spacer(minLength: 14)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.system(size: 34, weight: .semibold, design: .rounded)).contentTransition(.numericText())
-                Text(unit).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+            .frame(height: 22)
+            Spacer(minLength: 12)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(value).text(.number(30)).contentTransition(.numericText()).animation(Motion.soft, value: value)
+                Text(unit).text(.caption)
             }
             if let progress {
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.08))
-                        Capsule().fill(tint).frame(width: max(4, g.size.width * min(1, progress)))
-                    }
-                }
-                .frame(height: 4).padding(.top, 6).padding(.bottom, 2)
-                .animation(.spring(response: 0.6, dampingFraction: 0.9), value: progress)
+                SegmentMeter(fraction: min(1, progress), segments: 20, tint: warn ? DS.amber : DS.accent, height: 6)
+                    .padding(.top, 8).padding(.bottom, 2)
             }
-            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).padding(.top, 3)
+            Text(detail).text(.caption, DS.ink3).lineLimit(1).padding(.top, 5)
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 148, maxHeight: 148, alignment: .topLeading)
-        .appleCard(hover: hover && action != nil)
-        .contentShape(RoundedRectangle(cornerRadius: AppleStyle.radius, style: .continuous))
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 140, maxHeight: 140, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).fill(hover && action != nil ? DS.boardHover : DS.board))
+        .contentShape(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous))
         .onHover { hover = $0 }
         .onTapGesture { action?() }
-        .animation(.easeOut(duration: 0.15), value: hover)
+        .animation(Motion.snap, value: hover)
     }
 }
 
 extension StatCard where Trailing == EmptyView {
-    init(label: String, symbol: String, tint: Color, value: String, unit: String, detail: String, progress: Double? = nil, action: (() -> Void)?) {
-        self.init(label: label, symbol: symbol, tint: tint, value: value, unit: unit, detail: detail, progress: progress, action: action) { EmptyView() }
+    init(label: String, symbol: String, value: String, unit: String, detail: String, progress: Double? = nil,
+         live: Bool = false, warn: Bool = false, action: (() -> Void)?) {
+        self.init(label: label, symbol: symbol, value: value, unit: unit, detail: detail, progress: progress, live: live, warn: warn, action: action) { EmptyView() }
     }
 }
 
@@ -148,13 +161,14 @@ struct RoutinesStrip: View {
     @State private var result: [String: String] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionTitle(title: "Learned Skills") {
-                LinkButton(title: "Teach by Showing", symbol: "record.circle") { teach.start() }
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Learned skills", detail: "Show it once, \(Brand.appName) repeats it.") {
+                Button { teach.start() } label: { Label("Teach by showing", systemImage: "record.circle") }
+                    .buttonStyle(.pill(.ghost, small: true))
                     .help("Do a task once while \(Brand.appName) watches (⌃⌥W)")
             }
             if routines.all.isEmpty { emptyCard } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 3), spacing: 16) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
                     ForEach(routines.all) { r in routineCard(r) }
                 }
             }
@@ -162,21 +176,17 @@ struct RoutinesStrip: View {
     }
 
     private var emptyCard: some View {
-        HStack(alignment: .center, spacing: 18) {
-            Image(systemName: "hand.point.up.left.and.text")
-                .font(.system(size: 28, weight: .regular)).foregroundStyle(AppleStyle.pink)
-                .frame(width: 44)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Show it once. \(Brand.appName) does it from then on.").font(.system(size: 15, weight: .semibold))
+        HStack(alignment: .center, spacing: 14) {
+            IconTile(symbol: "hand.point.up.left", size: 40)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Teach a skill by doing it once").text(.headline)
                 Text("Press ⌃⌥W or say “watch this and learn”, do the task, then say “done”. It replays in seconds, without model calls.")
-                    .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .text(.body, DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
-            Button { teach.start() } label: { Text("Start Teaching").padding(.horizontal, 6) }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+            Button("Start teaching") { teach.start() }.buttonStyle(.pill(.primary))
         }
-        .padding(.horizontal, 22).padding(.vertical, 20)
-        .appleCard()
+        .board(padding: 16)
     }
 
     private func routineCard(_ r: Routine) -> some View {
@@ -190,21 +200,20 @@ struct RoutinesStrip: View {
                 }
             } label: {
                 ZStack {
-                    Circle().fill(AppleStyle.blue).frame(width: 32, height: 32)
+                    Circle().fill(DS.accent).frame(width: 30, height: 30)
                     if running == r.id { ProgressView().controlSize(.small).tint(.white) }
-                    else { Image(systemName: "play.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(.white).offset(x: 1) }
+                    else { Image(systemName: "play.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).offset(x: 1) }
                 }
             }
             .buttonStyle(.plain).disabled(running != nil || !r.inputs.isEmpty).opacity(r.inputs.isEmpty ? 1 : 0.4)
             .help(r.inputs.isEmpty ? "Run now" : "Needs \(r.inputs.map(\.name).joined(separator: ", ")) — ask an agent to run it")
             VStack(alignment: .leading, spacing: 2) {
-                Text(r.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(r.name).text(.headline).lineLimit(1)
                 Text(result[r.id] ?? "\(r.steps.count) steps\(r.inputs.isEmpty ? "" : " · \(r.inputs.count) input\(r.inputs.count == 1 ? "" : "s")") · run \(r.runs) time\(r.runs == 1 ? "" : "s")")
-                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    .text(.caption, DS.ink3).lineLimit(1).contentTransition(.opacity)
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
-        .appleCard(radius: 14)
+        .board(padding: 14)
     }
 }

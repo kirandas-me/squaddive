@@ -5,27 +5,21 @@ import ThinkingOrbsKit
 /// Restrained palette: one accent for interaction and live work, amber only for "needs you", red only for failure.
 /// Agent colors are identity marks (dots, names) — never panel tints. `violet` is kept as a neutral highlight alias.
 enum Palette {
-    /// Bright cyan on dark, a deeper blue on light so it stays readable on white.
-    static let accent = Color.adaptive(light: NSColor(srgbRed: 0.00, green: 0.45, blue: 0.85, alpha: 1), dark: NSColor(srgbRed: 0.40, green: 0.78, blue: 0.98, alpha: 1))
+    static let accent = DS.accent
     static let cyan = accent
     static let blue = accent
-    static let violet = Color.primary.opacity(0.85)
-    static let amber = Color.adaptive(light: NSColor(srgbRed: 0.78, green: 0.45, blue: 0.00, alpha: 1), dark: NSColor(srgbRed: 1.0, green: 0.74, blue: 0.34, alpha: 1))
-    static let mint = Color.adaptive(light: NSColor(srgbRed: 0.10, green: 0.55, blue: 0.30, alpha: 1), dark: NSColor(srgbRed: 0.45, green: 0.85, blue: 0.62, alpha: 1))
-    static let red = Color.adaptive(light: NSColor(srgbRed: 0.85, green: 0.18, blue: 0.18, alpha: 1), dark: NSColor(srgbRed: 1.0, green: 0.42, blue: 0.42, alpha: 1))
+    static let violet = DS.ink2
+    static let amber = DS.amber
+    static let mint = DS.green
+    static let red = DS.red
 
-    /// Page behind content: Apple's light grey or near-black.
-    static let page = Color(nsColor: pageNS)
-    static let pageNS = NSColor.adaptive(light: NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1), dark: NSColor(white: 0.11, alpha: 1))
-    /// A recessed area inside a card or panel (code blocks, inputs, payload previews).
-    static let well = Color.adaptive(light: NSColor(white: 0, alpha: 0.05), dark: NSColor(white: 0, alpha: 0.25))
-    /// Raised surface: white cards on the light page, a lighter grey on dark.
-    static let card = Color.adaptive(light: NSColor(white: 1, alpha: 1), dark: NSColor(white: 1, alpha: 0.055))
-    static let cardHover = Color.adaptive(light: NSColor(white: 0.985, alpha: 1), dark: NSColor(white: 1, alpha: 0.085))
-    /// Hairlines and quiet fills that should read in both modes.
-    static let hairline = Color.primary.opacity(0.1)
+    static let page = DS.page
+    static let pageNS = DS.pageNS
+    static let well = DS.well
+    static let card = DS.board
+    static let cardHover = DS.boardHover
     /// Behind hover hints, over a material.
-    static let tooltip = Color.adaptive(light: NSColor(white: 1, alpha: 0.65), dark: NSColor(white: 0, alpha: 0.55))
+    static let tooltip = Color.adaptive(light: NSColor(white: 1, alpha: 0.7), dark: NSColor(white: 0.1, alpha: 0.7))
 }
 
 extension NSColor {
@@ -47,22 +41,25 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        // A soft underlay keeps text legible over busy windows while the glass still refracts: dark glass in dark mode,
-        // milky glass in light mode. The rim is a bright specular edge in light, a faint one in dark.
-        let underlay = dark ? Color.black.opacity(0.36) : Color.white.opacity(0.42)
-        let rim = dark ? Color.white.opacity(0.13) : Color.white.opacity(0.75)
+        // A floating sheet: a near-opaque neutral surface over a touch of glass, a hairline edge and a long soft
+        // shadow, so it reads as one calm object above whatever window is underneath.
+        let underlay = dark ? Color(white: 0.11).opacity(0.86) : Color.white.opacity(0.84)
+        let rim = dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
+        let lift = dark ? 0.45 : 0.13
         if #available(macOS 26.0, *) {
             content
                 .background(shape.fill(underlay))
                 .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(rim, lineWidth: dark ? 0.7 : 1))
-                .shadow(color: .black.opacity(dark ? 0 : 0.08), radius: 12, y: 4)
+                .overlay(shape.strokeBorder(rim, lineWidth: 1))
+                .shadow(color: .black.opacity(lift), radius: 26, y: 12)
+                .shadow(color: .black.opacity(lift * 0.4), radius: 2, y: 1)
         } else {
             content
-                .background(.ultraThinMaterial, in: shape)
                 .background(shape.fill(underlay))
-                .overlay(shape.strokeBorder(rim, lineWidth: dark ? 0.7 : 1))
-                .shadow(color: .black.opacity(dark ? 0 : 0.08), radius: 12, y: 4)
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(rim, lineWidth: 1))
+                .shadow(color: .black.opacity(lift), radius: 26, y: 12)
+                .shadow(color: .black.opacity(lift * 0.4), radius: 2, y: 1)
         }
     }
 }
@@ -81,9 +78,12 @@ struct BorderBeam<S: InsettableShape>: View {
     var intensity: Double = 1      // 0 = off, 1 = full
     var speed: Double = 0.55       // revolutions per second
     var lineWidth: CGFloat = 1.2
+    /// Adds a soft blurred halo around the comet (the dock while agents work).
+    var glow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: intensity <= 0.01)) { ctx in
+        TimelineView(.animation(paused: intensity <= 0.01 || reduceMotion)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             let angle = Angle.degrees((t * speed * 360).truncatingRemainder(dividingBy: 360))
             let grad = AngularGradient(
@@ -97,10 +97,10 @@ struct BorderBeam<S: InsettableShape>: View {
                 ]),
                 center: .center, angle: angle)
             ZStack {
-                shape.strokeBorder(grad, lineWidth: lineWidth * 2.5).blur(radius: 4).opacity(0.3)
+                if glow { shape.strokeBorder(grad, lineWidth: lineWidth * 2.5).blur(radius: 4).opacity(0.3) }
                 shape.strokeBorder(grad, lineWidth: lineWidth)
             }
-            .opacity(intensity * 0.75)
+            .opacity(intensity * (glow ? 0.75 : 0.6))
         }
         .allowsHitTesting(false)
     }
@@ -114,8 +114,10 @@ struct ShimmerText: View {
     var active = true
     var base: Color = Color.primary.opacity(0.62)
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation(paused: !active)) { ctx in
+        TimelineView(.animation(paused: !active || reduceMotion)) { ctx in
             let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.2) / 2.2
             Text(text)
                 .font(font)
@@ -143,9 +145,10 @@ struct HUDRings: View {
     var size: CGFloat
     var active: Bool
     var tint: Color = Palette.accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: !active)) { ctx in
+        TimelineView(.animation(paused: !active || reduceMotion)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             ZStack {
                 Circle()
@@ -224,11 +227,12 @@ struct Keycap: View {
     var text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(Color.primary.opacity(0.75))
-            .padding(.horizontal, 6).padding(.vertical, 2.5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.6))
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(DS.ink2)
+            .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(DS.tile))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(DS.lineStrong, lineWidth: 1))
+            .shadow(color: .black.opacity(0.04), radius: 0, y: 1)
     }
 }
 

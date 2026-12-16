@@ -71,7 +71,7 @@ final class PersonalIndex: @unchecked Sendable {
                     sqlite3_bind_text(vec, 1, d.key, -1, Self.TRANSIENT); sqlite3_bind_text(vec, 2, d.source, -1, Self.TRANSIENT)
                     sqlite3_bind_double(vec, 3, d.date.timeIntervalSince1970)
                     let f16 = v.map { Float16($0) }
-                    f16.withUnsafeBytes { sqlite3_bind_blob(vec, 4, $0.baseAddress, Int32($0.count), Self.TRANSIENT) }
+                    _ = f16.withUnsafeBytes { sqlite3_bind_blob(vec, 4, $0.baseAddress, Int32($0.count), Self.TRANSIENT) }
                     sqlite3_step(vec)
                 }
             }
@@ -536,14 +536,6 @@ final class PersonalIndex: @unchecked Sendable {
         return true
     }
 
-    static func hasTable(_ db: OpaquePointer, _ name: String) -> Bool {
-        var st: OpaquePointer?
-        sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", -1, &st, nil)
-        sqlite3_bind_text(st, 1, name, -1, TRANSIENT)
-        defer { sqlite3_finalize(st) }
-        return sqlite3_step(st) == SQLITE_ROW
-    }
-
     static func rows(_ db: OpaquePointer, _ sql: String, _ args: [Double], _ each: (OpaquePointer) -> Void) {
         var st: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let st else { return }
@@ -659,7 +651,7 @@ struct PersonalIndexSettings: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(s.capitalized).font(.system(size: 12, weight: .medium)).frame(width: 80, alignment: .leading)
                     Text("\(ix.counts[s] ?? 0)").font(.system(size: 12).monospacedDigit()).frame(width: 60, alignment: .trailing)
-                    Text(ix.statuses[s] ?? "—").font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(ix.statuses[s] ?? "—").font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
                 }
             }
             HStack {

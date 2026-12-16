@@ -121,7 +121,7 @@ struct PersonalitySettings: View {
             row("Warmth", Personality.warmthLevels, $p.warmth)
             HStack {
                 Text("Call me").frame(width: 80, alignment: .leading)
-                TextField("your name or a nickname (optional)", text: $p.callMe).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                TextField("your name or a nickname (optional)", text: $p.callMe).textFieldStyle(.tile).frame(maxWidth: 260)
             }
             Toggle("Adapt to the moment (time of day, calls, when you're away)", isOn: $p.adapt)
             VStack(alignment: .leading, spacing: 4) {
@@ -137,8 +137,7 @@ struct PersonalitySettings: View {
     private func row(_ label: String, _ options: [String], _ value: Binding<Int>) -> some View {
         HStack {
             Text(label).frame(width: 80, alignment: .leading)
-            Picker("", selection: value) { ForEach(options.indices, id: \.self) { Text(options[$0]).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+            PillTabs(selection: value, options: options.indices.map { ($0, options[$0]) })
         }
     }
 }

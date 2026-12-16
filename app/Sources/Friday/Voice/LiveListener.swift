@@ -210,7 +210,7 @@ final class LiveListener: @unchecked Sendable {
               let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
               (try? file.read(into: pcm)) != nil else { return }
         let src = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
-        lock.lock(); let r = rate; lock.unlock()
+        let r = lock.withLock { rate }
         let samples = VoiceID.resample(src, from: file.processingFormat.sampleRate, to: r) + Array(repeating: 0, count: Int(r * 1.5))
         let block = 1024, start = Date()
         var i = 0
@@ -243,7 +243,7 @@ final class LiveListener: @unchecked Sendable {
             var firstPartial: Date?
             l.onTurn = { turns.append($0) }
             l.onPartial = { if !$0.isEmpty, firstPartial == nil { firstPartial = Date() } }
-            l.lock.lock(); l.rate = rate; l.running = true; l.lock.unlock()
+            l.lock.withLock { l.rate = rate; l.running = true }
             guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false), let asr = l.asr else { return "no model" }
             let block = 1024
             let start = Date()

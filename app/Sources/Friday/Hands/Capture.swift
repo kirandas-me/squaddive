@@ -260,16 +260,16 @@ struct RecordingPill: View {
     @ObservedObject var r = ScreenRecorder.shared
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: "record.circle").foregroundStyle(Palette.red).font(.system(size: 12, weight: .semibold))
+            Image(systemName: "record.circle").foregroundStyle(DS.red).font(.system(size: 12, weight: .medium))
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let secs = Int(ctx.date.timeIntervalSince(r.started ?? ctx.date))
                 Text("Recording \(r.label) · \(secs / 60):\(String(format: "%02d", secs % 60))")
-                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9)).lineLimit(1)
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1)
             }
             Button { Task { _ = await r.stop() } } label: { Image(systemName: "stop.fill").font(.system(size: 10)) }
-                .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.85)).help("Stop recording")
+                .buttonStyle(.plain).foregroundStyle(DS.ink).help("Stop recording")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .glass(Capsule(), tint: Palette.red)
+        .glass(Capsule(), tint: DS.red)
     }
 }

@@ -396,7 +396,7 @@ final class Dashboard: ObservableObject {
         if lat == nil || lon == nil || (data["resolved"] as? String) != place {
             guard !place.isEmpty, let q = place.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                   let u = URL(string: "https://geocoding-api.open-meteo.com/v1/search?count=1&name=\(q)") else {
-                throw SourceError(errorDescription: "Set a location (e.g. \"Bengaluru\").")
+                throw SourceError(errorDescription: "Set a location (e.g. \"London\").")
             }
             let (d, _) = try await URLSession.shared.data(from: u)
             guard let r = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["results"] as? [[String: Any]], let f = r.first,

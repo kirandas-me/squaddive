@@ -392,7 +392,8 @@ final class Gateway: ObservableObject {
         let path = NSHomeDirectory() + "/Library/Messages/chat.db"
         var lastRow: Int64 = -1
         while !Task.isCancelled {
-            let (rows, err) = Self.readMessages(path: path, after: lastRow)
+            let after = lastRow
+            let (rows, err) = await Task.detached { Self.readMessages(path: path, after: after) }.value   // SQLite off the main thread
             if let err {
                 status["imessage"] = err
                 try? await Task.sleep(nanoseconds: 10_000_000_000); continue
@@ -520,7 +521,7 @@ final class Gateway: ObservableObject {
         if parts.first == "hook", parts.count >= 2 { return await webhook(parts[1], req) }
         if parts.first == "twilio" { return await twilioRoute(Array(parts.dropFirst()), req) }
         if parts.first == "api" { return await Dashboard.shared.api(Array(parts.dropFirst()), req) }
-        if req.method == "GET", parts == ["oauth", "callback"] { return await MCPAuth.handleCallback(req.query) }
+        if req.method == "GET", parts == ["oauth", "callback"] { return MCPAuth.handleCallback(req.query) }
         return .text("Not found", status: 404)
     }
 
@@ -800,7 +801,8 @@ final class HTTPServer: @unchecked Sendable {
     static func parseQuery(_ s: String) -> [String: String] {
         var out: [String: String] = [:]
         for pair in s.split(separator: "&") {
-            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard !kv[0].isEmpty else { continue }
             let k = kv[0].replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? kv[0]
             let v = kv.count > 1 ? (kv[1].replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? kv[1]) : ""
             out[k] = v

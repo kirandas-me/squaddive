@@ -96,6 +96,7 @@ final class Alarms: ObservableObject {
         sound?.play()
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in if self?.ringing?.id == a.id { self?.stopRinging() } }
         guard NSApp != nil, Bundle.main.bundlePath.hasSuffix(".app") else { return }
+        ringPanel?.close()
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 150), styleMask: [.titled, .nonactivatingPanel, .hudWindow, .utilityWindow], backing: .buffered, defer: false)
         panel.title = Brand.appName
         panel.level = .floating
@@ -210,8 +211,8 @@ private struct RingView: View {
             HStack(spacing: 10) {
                 Image(systemName: "alarm.fill").font(.system(size: 26)).foregroundStyle(Palette.amber)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(alarm.title).font(.system(size: 15, weight: .semibold))
-                    if !alarm.note.isEmpty { Text(alarm.note).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2) }
+                    Text(alarm.title).font(.system(size: 15, weight: .medium))
+                    if !alarm.note.isEmpty { Text(alarm.note).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(2) }
                 }
                 Spacer()
             }

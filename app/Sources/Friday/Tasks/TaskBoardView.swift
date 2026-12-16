@@ -1,53 +1,6 @@
 import AppKit
 import SwiftUI
 
-@MainActor
-final class TaskBoardWindowController {
-    private var window: NSWindow?
-    var frame: NSRect? { window?.frame }
-    func close() { window?.orderOut(nil) }
-    var isVisible: Bool { window?.isVisible ?? false }
-
-    func toggle() { isVisible ? close() : show() }
-
-    func show() {
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1460, height: 800),
-                             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.isMovableByWindowBackground = true
-            w.isReleasedWhenClosed = false
-            w.backgroundColor = .clear
-            w.minSize = NSSize(width: 880, height: 520)
-            w.title = "Mission Control"
-            let effect = NSVisualEffectView()
-            effect.material = .hudWindow
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            let host = NSHostingView(rootView: TaskBoardView())
-            host.sizingOptions = []
-            host.translatesAutoresizingMaskIntoConstraints = false
-            effect.addSubview(host)
-            NSLayoutConstraint.activate([
-                host.leadingAnchor.constraint(equalTo: effect.leadingAnchor), host.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-                host.topAnchor.constraint(equalTo: effect.topAnchor), host.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-            ])
-            w.contentView = effect
-            // Center on first open; afterwards the saved frame (if any) wins.
-            if let screen = NSScreen.main {
-                let vf = screen.visibleFrame
-                let size = NSSize(width: min(1460, vf.width - 40), height: min(800, vf.height - 40))
-                w.setFrame(NSRect(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2, width: size.width, height: size.height), display: false)
-            }
-            w.setFrameAutosaveName("FridayMissionControl")
-            window = w
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-}
-
 // MARK: Board
 
 struct TaskBoardView: View {
@@ -58,12 +11,12 @@ struct TaskBoardView: View {
     @State private var search = ""
 
     static let columns: [(TaskItem.Status, String, String, Color)] = [
-        (.inbox, "Inbox", "tray", Color.primary.opacity(0.55)),
-        (.todo, "To Do", "circle", Color.primary.opacity(0.55)),
-        (.scheduled, "Scheduled", "clock", Color.primary.opacity(0.55)),
-        (.running, "Running", "bolt.fill", Palette.accent),
-        (.needsYou, "Needs You", "hand.raised.fill", Palette.amber),
-        (.done, "Done", "checkmark", Color.primary.opacity(0.55)),
+        (.inbox, "Inbox", "tray", DS.ink3),
+        (.todo, "To do", "circle.dashed", DS.ink3),
+        (.scheduled, "Scheduled", "clock", DS.ink3),
+        (.running, "Running", "circle.dotted.circle", DS.accent),
+        (.needsYou, "Needs you", "hand.raised", DS.amber),
+        (.done, "Done", "checkmark.circle", DS.green),
     ]
 
     var body: some View {
@@ -87,7 +40,7 @@ struct TaskBoardView: View {
                 }
             }
         }
-        .padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 16)
+        .padding(.horizontal, 20).padding(.top, 40).padding(.bottom, 16)
         .frame(minWidth: 560, minHeight: 420)
     }
 
@@ -100,12 +53,12 @@ struct TaskBoardView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Image(systemName: "rectangle.3.group").font(.system(size: 20, weight: .medium)).foregroundStyle(Color.primary.opacity(0.8))
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Tasks").font(.system(size: 20, weight: .semibold, design: .rounded))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Tasks").text(.title)
                 Text("\(board.openCount) open · \(board.live.count) running · \(board.column(.scheduled).count) scheduled")
-                    .font(.system(size: 11.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
+                    .text(.body, DS.ink2).contentTransition(.numericText())
             }
+            .padding(.leading, 4)
             Spacer(minLength: 20)
             // Crew avatars: click to filter, drop a card on one to assign it.
             HStack(spacing: 6) {
@@ -116,19 +69,9 @@ struct TaskBoardView: View {
                     }
                 }
             }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.primary.opacity(0.5))
-                TextField("Search", text: $search).textFieldStyle(.plain).font(.system(size: 12.5)).frame(width: 130)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Capsule().fill(Color.primary.opacity(0.07)))
-            Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { composing.toggle() } } label: {
-                Label("New task", systemImage: "plus")
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(Capsule().fill(Palette.accent.opacity(0.22)))
-            }
-            .buttonStyle(.plain)
+            SearchField(prompt: "Search tasks", text: $search).frame(width: 180)
+            Button { withAnimation(Motion.soft) { composing.toggle() } } label: { Label("New task", systemImage: "plus") }
+                .buttonStyle(.pill(.primary))
         }
     }
 }
@@ -143,14 +86,15 @@ struct AgentDropAvatar: View {
     var body: some View {
         AgentAvatar(agent: agent, phase: busy ? .acting : .idle, size: 24)
             .padding(3)
-            .background(Circle().fill(agent.tint.opacity(selected || targeted ? 0.3 : 0)))
-            .overlay(Circle().strokeBorder(agent.tint.opacity(selected || targeted ? 0.9 : 0), lineWidth: 1.2))
+            .background(Circle().fill(selected || targeted ? DS.tile : .clear))
+            .overlay(Circle().strokeBorder(selected || targeted ? DS.accent.opacity(0.8) : .clear, lineWidth: 1.2))
             .scaleEffect(targeted ? 1.2 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.65), value: targeted)
             .onTapGesture(perform: onTap)
             .help("\(agent.name) — click to filter, drop a task here to assign")
             .dropDestination(for: String.self) { ids, _ in
                 ids.forEach { TaskBoard.shared.assign($0, to: agent.id) }
+                if !ids.isEmpty { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
                 return !ids.isEmpty
             } isTargeted: { targeted = $0 }
     }
@@ -168,34 +112,38 @@ struct TaskColumn: View {
     @State private var targeted = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(accent)
-                Text(title.uppercased()).font(.system(size: 11, weight: .bold, design: .rounded)).kerning(1).foregroundStyle(Color.primary.opacity(0.85))
-                Text("\(tasks.count)").font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.primary.opacity(0.5))
-                    .padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Color.primary.opacity(0.08)))
+                Image(systemName: symbol).font(.system(size: 11.5, weight: .medium)).foregroundStyle(accent)
+                Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.ink)
+                Text("\(tasks.count)").font(.system(size: 11.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3)
+                    .contentTransition(.numericText())
                 Spacer()
             }
+            .padding(.horizontal, 4).frame(height: 22)
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 9) {
                     ForEach(tasks) { t in TaskCard(task: t).draggable(t.id) }
                     if tasks.isEmpty {
-                        Text(emptyHint).font(.system(size: 11, design: .rounded)).foregroundStyle(Color.primary.opacity(0.3))
-                            .frame(maxWidth: .infinity).padding(.vertical, 18)
+                        Text(emptyHint).font(.system(size: 11.5)).foregroundStyle(DS.ink3)
+                            .frame(maxWidth: .infinity).padding(.vertical, 22)
+                            .overlay(RoundedRectangle(cornerRadius: DS.rTile, style: .continuous)
+                                .strokeBorder(DS.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
                     }
                 }
                 .padding(.bottom, 8)
             }
         }
-        .padding(12)
+        .padding(10)
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(shape.fill(Color.primary.opacity(targeted ? 0.07 : 0.03)))
-        .overlay(shape.strokeBorder(targeted ? Palette.accent.opacity(0.7) : Color.primary.opacity(0.07), lineWidth: targeted ? 1.4 : 0.7))
+        .background(shape.fill(targeted ? DS.boardHover : DS.board))
+        .overlay(shape.strokeBorder(targeted ? DS.accent.opacity(0.6) : .clear, lineWidth: 1.2))
         .animation(.easeOut(duration: 0.15), value: targeted)
         .dropDestination(for: String.self) { ids, _ in
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { ids.forEach { TaskBoard.shared.move($0, to: status) } }
+            if !ids.isEmpty { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
             return !ids.isEmpty
         } isTargeted: { targeted = $0 }
     }
@@ -223,50 +171,49 @@ struct TaskCard: View {
 
     var body: some View {
         let agent = task.agent
-        let tint = agent?.tint ?? Color.primary.opacity(0.6)
         let session = board.live[task.id]
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 8) {
-                if session?.isBusy == true { FridayOrb(phase: session!.phase, size: 18) }
-                else if let agent { Circle().fill(agent.tint).frame(width: 7, height: 7).padding(.top, 5).padding(.horizontal, 3) }
-                else { Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1).frame(width: 8, height: 8).padding(.top, 5).padding(.horizontal, 3) }
-                Text(task.title).font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+                if let agent { AgentAvatar(agent: agent, phase: session?.phase ?? .idle, size: 18) }
+                else { Circle().strokeBorder(DS.lineStrong, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2])).frame(width: 16, height: 16).padding(1) }
+                Text(task.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.ink)
                     .lineLimit(expanded ? 6 : 2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if task.priority == .high { Image(systemName: "flag.fill").font(.system(size: 9)).foregroundStyle(Palette.amber) }
+                if task.priority == .high { Image(systemName: "flag.fill").font(.system(size: 9)).foregroundStyle(DS.amber).padding(.top, 3) }
             }
             if !task.notes.isEmpty, task.notes != task.title {
-                Text(task.notes).font(.system(size: 11, design: .rounded)).foregroundStyle(Color.primary.opacity(0.55))
+                Text(task.notes).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                     .lineLimit(expanded ? 12 : 2).fixedSize(horizontal: false, vertical: true)
             }
             if let s = session, s.isBusy {
                 if let a = s.approval, s.phase == .awaitingApproval {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(a.title).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(Palette.amber)
-                        Text(a.detail).font(.system(size: 10, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.75)).lineLimit(4)
+                        Text(a.title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.amber)
+                        Text(a.detail).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink2).lineLimit(4)
+                            .padding(8).frame(maxWidth: .infinity, alignment: .leading).well(radius: 8)
                         HStack(spacing: 6) {
-                            Button("Approve") { s.resolveApproval(true) }.buttonStyle(CardButton(tint: Palette.amber))
-                            Button("Deny") { s.resolveApproval(false) }.buttonStyle(CardButton(tint: Color.primary.opacity(0.5)))
+                            Button("Approve") { s.resolveApproval(true) }.buttonStyle(.pill(.primary, small: true))
+                            Button("Deny") { s.resolveApproval(false) }.buttonStyle(.pill(.secondary, small: true))
                         }
                     }
                 } else {
                     ShimmerText(text: s.steps.last(where: { $0.state == .running })?.title ?? (s.note.isEmpty ? "Working…" : s.note),
-                                font: .system(size: 10.5, weight: .medium, design: .monospaced), base: Color.primary.opacity(0.6))
+                                font: .system(size: 10.5, weight: .medium, design: .monospaced), base: DS.ink2)
                 }
             } else if let r = task.lastResult, task.status == .done || task.status == .failed || (expanded && task.recurrence != nil) {
-                Text(r).font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(task.status == .failed ? Palette.red.opacity(0.9) : Color.primary.opacity(0.7))
+                Text(r).font(.system(size: 11))
+                    .foregroundStyle(task.status == .failed ? DS.red : DS.ink2)
                     .lineLimit(expanded ? 12 : 3).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             HStack(alignment: .bottom, spacing: 6) {
                 FlowLayout(spacing: 4) {
                 if let sched = task.scheduleLabel {
-                    Badge(symbol: task.recurrence != nil ? "repeat" : "clock", text: task.status == .scheduled ? (task.nextRun.map(TaskItem.short) ?? sched) : sched, tint: Color.primary.opacity(0.6))
-                    if task.recurrence != nil, task.status == .scheduled { Badge(symbol: nil, text: task.recurrence!.label, tint: Color.primary.opacity(0.5)) }
+                    Badge(symbol: task.recurrence != nil ? "repeat" : "clock", text: task.status == .scheduled ? (task.nextRun.map(TaskItem.short) ?? sched) : sched, tint: DS.ink2)
+                    if task.recurrence != nil, task.status == .scheduled { Badge(symbol: nil, text: task.recurrence!.label, tint: DS.ink3) }
                 }
-                if let n = agent?.name { Badge(symbol: nil, text: n, tint: Color.primary.opacity(0.6)) }
+                if let n = agent?.name { Badge(symbol: nil, text: n, tint: DS.ink3) }
                 }
                 Spacer(minLength: 0)
                 if hover { actions }
@@ -276,21 +223,22 @@ struct TaskCard: View {
                     ForEach(Array(task.history.prefix(5).enumerated()), id: \.offset) { _, run in
                         HStack(alignment: .top, spacing: 5) {
                             Image(systemName: run.ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 9))
-                                .foregroundStyle(run.ok ? Palette.mint : Palette.red)
-                            Text("\(TaskItem.short(run.at)) · \(run.result)").font(.system(size: 10, design: .rounded))
-                                .foregroundStyle(Color.primary.opacity(0.55)).lineLimit(2)
+                                .foregroundStyle(run.ok ? DS.green : DS.red)
+                            Text("\(TaskItem.short(run.at)) · \(run.result)").font(.system(size: 10.5))
+                                .foregroundStyle(DS.ink2).lineLimit(2)
                         }
                     }
                 }
                 .padding(.top, 2)
             }
         }
-        .padding(10)
-        .background(shape.fill(Color.primary.opacity(hover ? 0.07 : 0.045)))
-        .overlay(shape.strokeBorder(borderColor(session).opacity(hover ? 0.35 : 0.18), lineWidth: 0.7))
-        .overlay(BorderBeam(shape: shape, colors: session?.phase == .awaitingApproval ? [Palette.amber, .white, Palette.amber] : [Palette.accent, .white, Palette.accent],
-                            intensity: session?.isBusy == true ? 0.7 : 0, speed: 0.5, lineWidth: 1))
-        .scaleEffect(hover ? 1.015 : 1)
+        .padding(11)
+        .background(shape.fill(hover ? DS.tileHover : DS.tile)
+            .shadow(color: .black.opacity(hover ? 0.07 : 0.035), radius: hover ? 8 : 1.5, y: hover ? 3 : 1))
+        .overlay(shape.strokeBorder(borderColor(session), lineWidth: 1))
+        .overlay(BorderBeam(shape: shape, colors: session?.phase == .awaitingApproval ? [DS.amber, .white, DS.amber] : [DS.accent, .white, DS.accent],
+                            intensity: session?.isBusy == true ? 0.6 : 0, speed: 0.5, lineWidth: 1))
+        .offset(y: hover ? -1 : 0)
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hover)
         .onHover { hover = $0 }
         .onTapGesture { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { expanded.toggle() } }
@@ -298,9 +246,9 @@ struct TaskCard: View {
     }
 
     private func borderColor(_ s: AgentSession?) -> Color {
-        if s?.phase == .awaitingApproval { return Palette.amber }
-        if task.status == .failed { return Palette.red }
-        return .primary
+        if s?.phase == .awaitingApproval { return DS.amber.opacity(0.5) }
+        if task.status == .failed { return DS.red.opacity(0.5) }
+        return DS.line
     }
 
     private var actions: some View {
@@ -365,18 +313,18 @@ struct Badge: View {
     var tint: Color
     var body: some View {
         HStack(spacing: 3) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 8.5, weight: .bold)) }
-            Text(text).font(.system(size: 9.5, weight: .semibold, design: .rounded)).lineLimit(1)
+            if let symbol { Image(systemName: symbol).font(.system(size: 8.5, weight: .semibold)) }
+            Text(text).font(.system(size: 10.5, weight: .medium)).monospacedDigit().lineLimit(1)
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 6).padding(.vertical, 2)
-        .background(Capsule().fill(tint.opacity(0.14)))
+        .padding(.horizontal, 6).frame(height: 19)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.board))
     }
 }
 
 struct IconButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 9, weight: .bold)).foregroundStyle(Color.primary.opacity(0.85))
+        configuration.label.font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink)
             .frame(width: 18, height: 18).background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.25 : 0.12)))
     }
 }
@@ -384,7 +332,7 @@ struct IconButton: ButtonStyle {
 struct CardButton: ButtonStyle {
     var tint: Color
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+        configuration.label.font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.primary)
             .padding(.horizontal, 9).padding(.vertical, 3)
             .background(Capsule().fill(tint.opacity(configuration.isPressed ? 0.45 : 0.28)))
             .overlay(Capsule().strokeBorder(tint.opacity(0.6), lineWidth: 0.7))
@@ -409,42 +357,29 @@ struct TaskComposer: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        VStack(alignment: .leading, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous)
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 TextField("What needs doing?", text: $title).textFieldStyle(.plain)
-                    .font(.system(size: 17, weight: .light, design: .rounded)).focused($focused)
+                    .font(.system(size: 17, weight: .medium)).tracking(-0.2).focused($focused)
                     .onSubmit(add)
-                Button { onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.5)).help("Close")
+                Button { onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.icon(26)).help("Close")
             }
             TextField("Brief for the agent (optional) — details, files, links, what done looks like", text: $notes, axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 12.5, design: .rounded)).lineLimit(1...4)
-                .padding(8).background(RoundedRectangle(cornerRadius: 9).fill(Palette.well))
+                .textFieldStyle(.plain).font(.system(size: 12.5)).lineLimit(1...4)
+                .padding(9).well(radius: DS.rControl)
             HStack(spacing: 14) {
                 HStack(spacing: 5) {
-                    Text("Who").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.5))
-                    Button { agentID = nil } label: {
-                        Text("Me").font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Capsule().fill(Color.primary.opacity(agentID == nil ? 0.25 : 0.06)))
-                    }.buttonStyle(.plain)
-                    ForEach(crew.agents) { a in
-                        Button { agentID = a.id } label: {
-                            Text(a.name).font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(Capsule().fill(Color.primary.opacity(agentID == a.id ? 0.18 : 0.05)))
-                                .overlay(Capsule().strokeBorder(agentID == a.id ? a.tint : Color.primary.opacity(0.12), lineWidth: agentID == a.id ? 1.2 : 0.7))
-                        }.buttonStyle(.plain)
-                    }
+                    Text("Who").text(.caption, DS.ink3)
+                    WhoChip(label: "Me", agent: nil, on: agentID == nil) { agentID = nil }
+                    ForEach(crew.agents) { a in WhoChip(label: a.name, agent: a, on: agentID == a.id) { agentID = a.id } }
                 }
                 Spacer()
-                Picker("", selection: $priority) { ForEach(TaskItem.Priority.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 190)
+                PillTabs(selection: $priority, options: TaskItem.Priority.allCases.map { ($0, $0.rawValue.capitalized) }, small: true)
             }
             HStack(spacing: 10) {
-                Text("When").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.5))
-                Picker("", selection: $when) { Text("Now").tag(0); Text("Later").tag(1); Text("Repeat").tag(2); Text("No time").tag(3) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+                Text("When").text(.caption, DS.ink3)
+                PillTabs(selection: $when, options: [(0, "Now"), (1, "Later"), (2, "Repeat"), (3, "No time")], small: true)
                 if when == 1 { DatePicker("", selection: $at).labelsHidden() }
                 if when == 2 {
                     Picker("", selection: $repeatKind) { Text("Every…").tag(0); Text("Daily").tag(1); Text("Weekdays").tag(2) }
@@ -461,28 +396,24 @@ struct TaskComposer: View {
                             ForEach(1...7, id: \.self) { d in
                                 let on = weekdays.contains(d)
                                 Button { if on { weekdays.remove(d) } else { weekdays.insert(d) } } label: {
-                                    Text(["S", "M", "T", "W", "T", "F", "S"][d - 1]).font(.system(size: 10.5, weight: .bold))
+                                    Text(["S", "M", "T", "W", "T", "F", "S"][d - 1]).font(.system(size: 10.5, weight: .semibold))
                                         .frame(width: 20, height: 20)
-                                        .background(Circle().fill(on ? Palette.violet.opacity(0.5) : Color.primary.opacity(0.07)))
+                                        .foregroundStyle(on ? .white : DS.ink2)
+                                        .background(Circle().fill(on ? DS.accent : DS.ink.opacity(0.06)))
                                 }.buttonStyle(.plain)
                             }
                         }
                     }
                 }
                 Spacer()
-                Button(action: add) {
-                    Text(when == 0 && agentID != nil ? "Start" : "Add")
-                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 16).padding(.vertical, 6)
-                        .background(Capsule().fill(Palette.cyan.opacity(0.35)))
-                }
-                .buttonStyle(.plain)
+                Button(when == 0 && agentID != nil ? "Start" : "Add", action: add)
+                    .buttonStyle(.pill(.primary))
                 .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .padding(14)
-        .background(shape.fill(Color.primary.opacity(0.06)))
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
+        .padding(16)
+        .background(shape.fill(DS.tile).shadow(color: .black.opacity(0.06), radius: 16, y: 6))
+        .overlay(shape.strokeBorder(DS.line, lineWidth: 1))
         .onAppear { focused = true }
     }
 
@@ -507,5 +438,28 @@ struct TaskComposer: View {
         if when == 0, agentID != nil { TaskBoard.shared.run(t.id) }
         title = ""; notes = ""
         onClose()
+    }
+}
+
+
+/// A selectable person in the task composer: an avatar and a name in a capsule.
+private struct WhoChip: View {
+    let label: String
+    let agent: AgentProfile?
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let agent { AgentAvatar(agent: agent, size: 16) } else { Image(systemName: "person.fill").font(.system(size: 9)).frame(width: 16, height: 16) }
+                Text(label).font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(on ? DS.ink : DS.ink2)
+            .padding(.leading, 4).padding(.trailing, 9).frame(height: 24)
+            .background(Capsule(style: .continuous).fill(on ? DS.tile : DS.ink.opacity(0.04)))
+            .overlay(Capsule(style: .continuous).strokeBorder(on ? DS.accent.opacity(0.7) : .clear, lineWidth: 1.2))
+        }
+        .buttonStyle(.plain)
+        .animation(Motion.snap, value: on)
     }
 }

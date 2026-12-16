@@ -1,0 +1,145 @@
+# Architecture
+
+Friday is one native macOS app written in Swift (SwiftUI and AppKit), built as a single SwiftPM package in `app/`. There is
+no server and no helper daemon: agents, tools, voice and the UI all run in the app process, and everything it stores lives in
+`~/.friday`.
+
+The original design notes, with measurements and the history of decisions, are in [design/](design/), mainly
+[06_NATIVE_AGENT_ARCHITECTURE.md](design/06_NATIVE_AGENT_ARCHITECTURE.md).
+
+## The big picture
+
+```
+ you ──► command bar · voice · chat · dock · channels · webhooks · MCP
+            │
+            ▼
+        CommandRouter ──► Crew (picks the agent) ──► AgentSession (one conversation)
+                                                        │
+                    ┌───────────────────────────────────┼─────────────────────────┐
+                    ▼                                   ▼                         ▼
+             Model clients                        Tools (hands)              Policy gate
+       Anthropic Messages API (SSE)     shell · AX tree · AppleScript ·   deterministic allow /
+       OpenAI Responses API             act (mouse+keys) · browser ·      ask / deny, then the
+       on-device Apple model            files · MCP · memory · tasks …    Seatbelt sandbox
+                    │                                   │
+                    └──────────────► UndoJournal · Audit · Spend · RunLedger ◄────────┘
+```
+
+1. **Input.** Every surface (command bar, push-to-talk, wake word, Live mode, the chat window, a dock drop, a channel
+   message, a webhook, an MCP call) turns into a request for an agent. `CommandRouter` handles slash commands; `Crew.route`
+   sends "Maya, …" to Maya, and everything else to the chief (Friday).
+2. **The agent loop.** `AgentSession` streams the model's reply and starts each tool the moment its input is complete, so
+   work begins before the model finishes writing. Results go back to the model until it stops. In goal mode an independent
+   checker decides whether the goal is really done.
+3. **Tools.** Each agent gets a tool set based on its capabilities: the shell, the accessibility tree, AppleScript, `act`
+   (a run of mouse and keyboard steps), the browser, files, memory, the task board, MCP tools, the crew itself, and more.
+4. **Safety.** Every tool call goes through `Policy` before it runs. Shell commands then run inside a Seatbelt sandbox.
+5. **Bookkeeping.** File changes go to the undo journal, actions to the audit log, costs to the spend ledger, and in-progress
+   runs to the run ledger so they can resume after a crash or reboot.
+
+## How agents see and act
+
+Friday prefers the cheapest, most exact way to do something and falls back only when it has to:
+
+| Order | Hand | Speed | Where |
+|---|---|---|---|
+| 1 | Shell and files | ms | `Hands/Shell.swift`, `Agent/ToolsCLI.swift` |
+| 2 | AppleScript / JXA, run in-process | ms | `Hands/ScriptRunner.swift` |
+| 3 | Accessibility tree: read UI as text, act by element id | tens of ms | `Hands/AX.swift` |
+| 4 | Menus and keyboard shortcuts | tens of ms | `Hands/AX.swift`, `Hands/Input.swift` |
+| 5 | Browser APIs (tabs via AppleScript, pages via DevTools) | tens of ms | `Hands/Browser.swift`, `Hands/AgentBrowser.swift` |
+| 6 | Screenshots plus mouse and keyboard | seconds | `Hands/Screen.swift`, `Hands/Act.swift` |
+
+**Background hands** (`Hands/BackgroundHands.swift`) deliver events to a specific process and capture a specific window, so
+an agent can work in a covered window or another Space without moving your pointer or taking focus. **Takeover**
+(`Hands/Takeover.swift`) watches for your own mouse and keyboard and pauses an agent that is driving the screen.
+
+## The crew
+
+An agent is a folder in `~/.friday/agents/<id>/`: `SOUL.md` (identity and instructions), `MEMORY.md` (always in its prompt,
+size-limited), dated logs, settings (model, voice, trust mode, capabilities) and an optional avatar. `Crew` loads them, owns
+one `AgentSession` per conversation, and routes requests. `CrewLink` is a live board where agents working at the same time
+see each other and message each other. `Background` runs temporary helpers in parallel.
+
+## Safety
+
+The guard rails are code, not prompts, and the model never decides whether its own action is allowed.
+
+- **`Agent/Policy.swift`: the gate.** Every tool call is classified as *allow*, *ask* or *deny* before it runs.
+  - *Deny* (every trust mode): reading credential stores (`security find-generic-password`, Keychain and browser cookie
+    files), `sudo`, turning off system security (`csrutil`, `spctl`), and wiping the home folder or disks.
+  - *Ask* (only for agents in ask-first mode): irreversible or outward actions such as sending, deleting, paying, submitting,
+    or shell writes outside safe places. Shell commands are parsed: command substitutions, pipes into `xargs`, wrappers
+    like `env` and `command`, and redirects are all checked, so a write can't hide inside a read-only-looking command.
+  - Everything else runs.
+- **`Agent/Trust.swift`: approvals you can judge.** An approval card shows what an action will really do: the files a
+  command would delete or overwrite, the diff of an edit, and where on screen a click lands.
+- **`Hands/Sandbox.swift`: Seatbelt.** Agent shell commands run under `sandbox-exec`. The *guarded* level blocks reading
+  the Keychain, browser cookies, Messages and the Vault index, and writing LaunchAgents or `~/.ssh`. The *strict* level also
+  confines writes to the working folder, temp and `~/.friday`, and blocks the network.
+- **`Agent/Vault.swift`: secrets without exposure.** Values live only in the Keychain. Agents fill them into fields or pass
+  them to commands as `$VAULT_NAME`; the value never enters the model's context. Clipboard text that looks like a secret is
+  redacted (`Hands/WorldState.swift`).
+- **`Undo/UndoJournal.swift`: reversibility.** File edits, folder checkpoints and app field changes are journaled per run
+  and can be rewound.
+- **`Agent/Spend.swift`: budgets.** Overall and per-agent caps stop runs before they overspend.
+
+Channels add their own rules (`Agent/Gateway.swift`): unknown senders get a pairing code instead of an answer, and
+webhooks are verified (for example, Twilio signatures).
+
+## Voice
+
+All speech runs on-device through FluidAudio on the Neural Engine.
+
+- `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe with Parakeet when you let go.
+- `Voice/WakeWord.swift`: listens for "Hey Friday" or an agent's name.
+- `Voice/LiveMode.swift` and `Voice/LiveListener.swift`: an always-open microphone with a streaming model; every pause in
+  your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs) without a
+  model call.
+- `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence.
+
+## Memory
+
+- `Memory/MemoryStore.swift`: the shared knowledge graph (people, projects, places, preferences, facts and their relations).
+- `Memory/Learning.swift`: each agent's `MEMORY.md`, nightly consolidation ("dreaming"), and rules learned from corrections.
+- `Memory/PersonalIndex.swift`: an on-device index of files, Messages, browser history and meeting notes, in SQLite.
+- `Memory/GraphView.swift`: the graph map, rendered by sigma.js in a web view (`app/Web/memory-graph`).
+
+## Map of the code
+
+All paths are under `app/Sources/Friday/`. Each file starts with a comment that says what it is for.
+
+| Folder | What's in it |
+|---|---|
+| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), and the on-device probes and screenshot demo |
+| `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`, `PhoneLine`), proactive check-ins, away mode, alarms, spend and the run ledger |
+| `Hands/` | Ways to act on the Mac: shell and sandbox, AX tree, AppleScript, `act`, input events, screen capture, browser control, background hands, takeover, watch-and-learn and routines |
+| `Chat/` | The main window: chats, the canvas and its viewers, Markdown, and the Dashboard, Files, Channels, Extensions, Usage, Vault, People and Features pages |
+| `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop bubble and the group basket |
+| `UI/` | The command bar, HUD, floating panels, settings, the theme (`Theme.swift`), access map and shared views |
+| `Voice/` | Push-to-talk, wake word, Live mode, meeting copilot, speech output and voice visuals |
+| `Memory/` | Knowledge graph, learning, personal index and graph view |
+| `Tasks/` | The task board (Mission Control) and its view |
+| `Extensions/` | MCP client and OAuth, skills and plugins, the extension catalog, Google account |
+| `Undo/` | The undo journal |
+
+Other parts of `app/`:
+
+| Path | What's in it |
+|---|---|
+| `Tests/FridayTests/` | Unit tests (Swift Testing) |
+| `Vendor/ThinkingOrbsKit/` | The animated orbs (MIT, vendored) |
+| `Web/memory-graph/` | Source of the memory graph view; built into `Resources/MemoryGraph/` |
+| `scripts/` | `build-app.sh`, `test.sh`, `probe.sh` |
+
+## Design choices worth knowing
+
+- **No Xcode project.** SwiftPM builds the binary; `build-app.sh` wraps it in a bundle and signs it.
+- **Raw HTTPS model clients.** There is no official Anthropic Swift SDK, so `AnthropicClient` speaks the Messages API
+  directly, with SSE streaming, prompt caching and server-side context compaction.
+- **Capability-first prompts.** Tool descriptions say what a tool can do, not lists of example uses, so agents generalise.
+  `--prompt-check` enforces size and secret-free prompts.
+- **One place for names.** `Brand.swift` holds the app name, bundle id, Keychain service and data folder, so a fork can
+  rename the app in one place.
+- **Restrained UI.** One accent colour for interaction and live work, amber only for "needs you", red only for failure,
+  agent colours only as small marks (`UI/Theme.swift`).

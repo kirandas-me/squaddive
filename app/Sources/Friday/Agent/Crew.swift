@@ -172,7 +172,10 @@ final class Crew: ObservableObject {
 
     /// The agent's main (persistent) session.
     func session(for agent: AgentProfile) -> AgentSession {
-        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask && $0.groupID == nil }) { s.agent = agent; return s }
+        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask && $0.groupID == nil }) {
+            if s.agent != agent { s.agent = agent }   // views call this while drawing: only publish real changes
+            return s
+        }
         let s = AgentSession(agent: agent)
         attach(s)
         return s
@@ -208,13 +211,12 @@ final class Crew: ObservableObject {
     private func attach(_ s: AgentSession) {
         s.onPhaseChange = { [weak self, weak s] p in
             guard let self, let s else { return }
+            self.objectWillChange.send()   // the dock and sidebars show each session's phase
             self.onPhaseChange?(s, p)
             if s.isSubtask, p == .idle { self.sessions.removeAll { $0 === s } }
         }
         sessions.append(s)
     }
-
-    func dropSubtask(_ s: AgentSession) { sessions.removeAll { $0 === s } }
 
     var oldestAwaitingApproval: AgentSession? { sessions.first { $0.phase == .awaitingApproval } }
     var busySessions: [AgentSession] { sessions.filter(\.isBusy) }

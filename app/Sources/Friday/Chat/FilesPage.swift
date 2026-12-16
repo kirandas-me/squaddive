@@ -22,57 +22,51 @@ struct FilesPage: View {
         }
     }
 
-    private var days: [(day: Date, records: [FileRecord])] {
+    private func days(_ records: [FileRecord]) -> [(day: Date, records: [FileRecord])] {
         let cal = Calendar.current
-        let groups = Dictionary(grouping: filtered) { cal.startOfDay(for: $0.lastAt) }
+        let groups = Dictionary(grouping: records) { cal.startOfDay(for: $0.lastAt) }
         return groups.keys.sorted(by: >).map { ($0, groups[$0]!.sorted { $0.lastAt > $1.lastAt }) }
     }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                header
-                Divider().opacity(0.5)
-                if filtered.isEmpty { empty } else { list }
+                let records = filtered   // filter once per redraw, not once per use
+                header(count: records.count)
+                if records.isEmpty { empty } else { list(records) }
             }
             .frame(minWidth: 440, maxWidth: .infinity)
             if controller.canvasVisible {
-                Divider()
-                CanvasView { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
-                    .frame(minWidth: 360, idealWidth: 560, maxWidth: .infinity)
+                CanvasView { withAnimation(Motion.soft) { controller.canvasVisible = false } }
+                    .background(DS.tile)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.07), radius: 24, x: -4, y: 8)
+                    .padding(.vertical, 10).padding(.trailing, 10)
+                    .frame(minWidth: 380, idealWidth: 560, maxWidth: .infinity)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
     }
 
-    private var header: some View {
+    private func header(count: Int) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Files").font(.system(size: 20, weight: .semibold))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Files").text(.title)
                     Text(history.backfilling ? "Finding files from earlier chats…" : "Everything your agents created or changed, with the chat it came from")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .text(.body, DS.ink2)
                 }
                 Spacer()
                 if !controller.canvasVisible {
-                    Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = true } } label: {
+                    Button { withAnimation(Motion.soft) { controller.canvasVisible = true } } label: {
                         Image(systemName: "sidebar.right")
                     }
-                    .buttonStyle(.borderless).help("Show canvas")
+                    .buttonStyle(.icon(28)).help("Show canvas")
                 }
             }
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-                    TextField("Search names, folders, chats", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }.help("Clear search")
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 9).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
-                .frame(maxWidth: 320)
+                SearchField(prompt: "Search names, folders, chats", text: $query).frame(maxWidth: 320)
                 Menu {
                     Button("All agents") { agentFilter = nil }
                     Divider()
@@ -80,55 +74,55 @@ struct FilesPage: View {
                         Button(a.name) { agentFilter = a.id }
                     }
                 } label: {
-                    Text(agentFilter.flatMap { id in crew.agents.first { $0.id == id }?.name } ?? "All agents").font(.system(size: 12))
+                    Text(agentFilter.flatMap { id in crew.agents.first { $0.id == id }?.name } ?? "All agents").font(.system(size: 12, weight: .medium))
                 }
                 .menuStyle(.borderlessButton).fixedSize()
-                Toggle("New files only", isOn: $newOnly).toggleStyle(.checkbox).font(.system(size: 12))
+                PillTabs(selection: $newOnly, options: [(false, "All"), (true, "New only")], small: true)
                 Spacer()
-                Text("\(filtered.count) file\(filtered.count == 1 ? "" : "s")").font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                Text("\(count) file\(count == 1 ? "" : "s")").font(.system(size: 11.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3)
             }
         }
-        .padding(.horizontal, 24).padding(.top, 40).padding(.bottom, 12)
+        .padding(.horizontal, 28).padding(.top, 44).padding(.bottom, 10)
     }
 
-    private var list: some View {
+    private func list(_ records: [FileRecord]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
-                ForEach(days, id: \.day) { group in
+                ForEach(days(records), id: \.day) { group in
                     Section {
                         ForEach(group.records) { r in
                             FileRowView(record: r, controller: controller, selected: CanvasModel.shared.current?.url.path == r.path && controller.canvasVisible)
                         }
                     } header: {
-                        Text(Self.dayLabel(group.day)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                            .textCase(.uppercase)
+                        Text(Self.dayLabel(group.day)).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 4)
-                            .background(Palette.page)
+                            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 6)
+                            .background(DS.page)
                     }
                 }
             }
-            .padding(.horizontal, 14).padding(.bottom, 20)
+            .padding(.horizontal, 18).padding(.bottom, 20)
         }
     }
 
     private var empty: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "folder").font(.system(size: 28)).foregroundStyle(.tertiary)
-            Text(history.records.isEmpty ? "No files yet" : "Nothing matches").font(.system(size: 14, weight: .semibold))
+        VStack(spacing: 10) {
+            IconTile(symbol: "folder", size: 40)
+            Text(history.records.isEmpty ? "No files yet" : "Nothing matches").text(.headline)
             Text(history.records.isEmpty ? "Reports, documents, images, code — anything an agent writes shows up here." : "Try a different search or filter.")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .font(.system(size: 12)).foregroundStyle(DS.ink2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private static let thisYear: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("EEEEMMMd"); return f }()
+    private static let otherYear: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMdyyyy"); return f }()
 
     static func dayLabel(_ d: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(d) { return "Today" }
         if cal.isDateInYesterday(d) { return "Yesterday" }
-        let f = DateFormatter()
-        f.dateFormat = cal.isDate(d, equalTo: Date(), toGranularity: .year) ? "EEEE, MMM d" : "MMM d, yyyy"
-        return f.string(from: d)
+        return (cal.isDate(d, equalTo: Date(), toGranularity: .year) ? thisYear : otherYear).string(from: d)
     }
 }
 
@@ -152,10 +146,10 @@ struct FileRowView: View {
                 HStack(spacing: 6) {
                     Text(record.name).font(.system(size: compact ? 12.5 : 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(exists ? .primary : .secondary)
-                    if !exists { tag("Moved or deleted", Palette.amber) }
-                    else if record.created { tag("New", Palette.mint) } else { tag("Edited", .secondary) }
+                    if !exists { tag("Moved or deleted", DS.amber) }
+                    else if record.created { tag("New", DS.green) } else { tag("Edited", DS.ink2) }
                 }
-                Text((showAgent ? "\(record.agentName) · " : "") + record.folder).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text((showAgent ? "\(record.agentName) · " : "") + record.folder).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
             if hovering && exists {
@@ -169,22 +163,25 @@ struct FileRowView: View {
                     if let a = Crew.shared.agents.first(where: { $0.id == record.agentID }) {
                         Button { controller.openChat(agentID: a.id, conversation: record.conversationID) } label: {
                             HStack(spacing: 5) {
-                                Circle().fill(a.tint).frame(width: 6, height: 6)
+                                AgentAvatar(agent: a, size: 14)
                                 Text(Self.chatTitle(record).isEmpty ? record.agentName : Self.chatTitle(record))
                                     .font(.system(size: 11.5)).lineLimit(1).frame(maxWidth: 220, alignment: .trailing)
                             }
                         }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .buttonStyle(.plain).foregroundStyle(DS.ink2)
                         .help("Open the chat with \(record.agentName) that made this")
                     }
-                    Text(record.lastAt, format: .dateTime.hour().minute()).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                    Text(record.lastAt, format: .dateTime.hour().minute()).font(.system(size: 10.5)).foregroundStyle(DS.ink3)
                 }
             } else {
-                Text(record.lastAt, style: .relative).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
+                Text(record.lastAt, style: .relative).font(.system(size: 10.5)).foregroundStyle(DS.ink3).lineLimit(1)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, compact ? 5 : 7)
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.primary.opacity(0.1) : hovering ? Color.primary.opacity(0.05) : .clear))
+        .background {
+            if selected { RoundedRectangle(cornerRadius: DS.rTile, style: .continuous).fill(DS.tile).overlay(RoundedRectangle(cornerRadius: DS.rTile, style: .continuous).strokeBorder(DS.line)) }
+            else if hovering { RoundedRectangle(cornerRadius: DS.rTile, style: .continuous).fill(DS.board) }
+        }
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
         .onTapGesture(count: 2) { if exists { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)); onOpen?() } }
@@ -204,14 +201,14 @@ struct FileRowView: View {
     }
 
     private func tag(_ t: String, _ c: Color) -> some View {
-        Text(t).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(c)
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(Capsule().fill(c.opacity(0.14)))
+        Text(t).font(.system(size: 10, weight: .medium)).foregroundStyle(c)
+            .padding(.horizontal, 6).frame(height: 17)
+            .background(Capsule(style: .continuous).fill(c.opacity(0.11)))
     }
 
     private func iconButton(_ symbol: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 11.5)).frame(width: 24, height: 22) }
-            .buttonStyle(.borderless).help(help)
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(.icon(26)).help(help)
     }
 
     static func icon(_ r: FileRecord, exists: Bool) -> NSImage {
@@ -237,18 +234,18 @@ struct ChatFilesList: View {
         let files = history.records(conversations: conversationIDs)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Files from this chat").font(.system(size: 12.5, weight: .semibold))
-                if !files.isEmpty { Text("\(files.count)").font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                Text("Files from this chat").font(.system(size: 12.5, weight: .medium))
+                if !files.isEmpty { Text("\(files.count)").font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
                 Spacer()
                 Button("All files") { close(); controller.go(.files) }.buttonStyle(.borderless).font(.system(size: 11.5))
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
             if files.isEmpty {
                 VStack(spacing: 6) {
-                    Image(systemName: "doc.on.doc").font(.system(size: 20)).foregroundStyle(.tertiary)
+                    Image(systemName: "doc.on.doc").font(.system(size: 20)).foregroundStyle(DS.ink3)
                     Text("No files yet").font(.system(size: 12.5, weight: .medium))
                     Text("Anything this chat creates or changes shows up here.")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .font(.system(size: 11.5)).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 22).padding(.horizontal, 16)
             } else {
@@ -261,7 +258,7 @@ struct ChatFilesList: View {
                 }
                 .frame(maxHeight: embedded ? .infinity : 380)
                 Text("Click to view · double-click to open in its app · right-click for more")
-                    .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                    .font(.system(size: 10.5)).foregroundStyle(DS.ink3)
                     .padding(.horizontal, 12).padding(.bottom, 9)
             }
         }

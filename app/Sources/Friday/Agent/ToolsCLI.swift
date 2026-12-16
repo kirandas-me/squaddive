@@ -110,6 +110,9 @@ extension Tools {
         if let h = try? FileHandle(forWritingTo: log) { p.standardOutput = h; p.standardError = h }
         p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { return Outcome(content: "Failed to start: \(error)", isError: true, summary: "Job failed to start") }
+        try? (p.standardOutput as? FileHandle)?.close()   // the child has its own copy
+        // Forget jobs that finished more than an hour ago.
+        jobs = jobs.filter { $0.value.process.isRunning || Date().timeIntervalSince($0.value.started) < 3600 }
         jobs[id] = Job(id: id, command: cmd, process: p, log: log)
         return Outcome(content: "Started \(id) (pid \(p.processIdentifier)). Log: \(log.path)", summary: "Started job · \(cmd.prefix(60))")
     }

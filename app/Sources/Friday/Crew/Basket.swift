@@ -173,7 +173,7 @@ struct BasketView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let tint = controller.basket.first?.tint ?? Palette.cyan
+        let tint = controller.basket.first?.tint ?? DS.accent
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Grip(vertical: true)
@@ -182,23 +182,23 @@ struct BasketView: View {
                         .onEnded { _ in controller.basketMoveEnded() })
                     .help("Drag to move the basket")
                 Text("Group · \(controller.basket.count)")
-                    .font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.primary)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 Button { controller.openBasketChat() } label: {
                     Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.75))
+                .buttonStyle(.plain).foregroundStyle(DS.ink)
                 .help("Open a group chat with them")
-                Button { controller.clearBasket() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(Color.primary.opacity(0.5))
+                Button { controller.clearBasket() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(DS.ink2)
                     .help("Empty the basket")
             }
             HStack(spacing: 6) {
                 ForEach(controller.basket) { a in
                     ZStack(alignment: .topTrailing) {
                         VStack(spacing: 3) {
-                            AgentAvatar(agent: a, phase: dragging ? .acting : .idle, size: 36)
-                            Text(a.name).font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.primary.opacity(0.85))
+                            AgentAvatar(agent: a, phase: dragging ? .acting : .idle, size: 36, orbMotion: true)
+                            Text(a.name).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(DS.ink)
                         }
                         if hovered == a.id {
                             Image(systemName: "minus.circle.fill").font(.system(size: 13)).foregroundStyle(.white, .black.opacity(0.7))
@@ -217,7 +217,7 @@ struct BasketView: View {
                 .onChanged { _ in dragging = true; controller.basketDragChanged() }
                 .onEnded { _ in dragging = false; controller.basketDragEnded() })
             Text(controller.basket.count < 2 ? "⇧-drag more agents here" : "Drag onto a folder, file, tab or window")
-                .font(.system(size: 10, design: .rounded)).foregroundStyle(Color.primary.opacity(0.45))
+                .font(.system(size: 10)).foregroundStyle(DS.ink2)
         }
         .padding(14)
         .frame(minWidth: 200)
@@ -235,13 +235,13 @@ struct GroupGhost: View {
     let members: [AgentProfile]
     @State private var appear = false
     var body: some View {
-        let tint = members.first?.tint ?? Palette.cyan
+        let tint = members.first?.tint ?? DS.accent
         ZStack {
             Circle().fill(RadialGradient(colors: [tint.opacity(0.5), .clear], center: .center, startRadius: 0, endRadius: 70))
                 .frame(width: 150, height: 110).blur(radius: 8)
             AvatarStack(members: members, size: 44, phase: .acting)
             Text(members.count <= 3 ? members.map(\.name).joined(separator: " · ") : "\(members.count) agents")
-                .font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(Capsule().fill(Color.black.opacity(0.75)))
                 .overlay(Capsule().strokeBorder(tint.opacity(0.8), lineWidth: 1))

@@ -328,9 +328,6 @@ final class MCPHub: ObservableObject {
         sync()
     }
 
-    /// Servers that need the user to sign in.
-    var needingSignIn: [String] { clients.filter { $0.value.needsAuth }.map(\.key).sorted() }
-
     private static func sanitize(_ s: String) -> String {
         String(s.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" ? $0 : "_" })
     }

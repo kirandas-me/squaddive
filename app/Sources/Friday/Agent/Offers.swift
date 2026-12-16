@@ -265,11 +265,11 @@ struct OfferCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: offer.icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.cyan)
+                Image(systemName: offer.icon).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.cyan)
                 Text(offer.title).font(.system(size: compact ? 12.5 : 13, weight: .semibold))
             }
             if !offer.body.isEmpty, !compact {
-                Text(offer.body).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(offer.body).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             FlowLayout(spacing: 6) {
                 ForEach(offer.actions) { a in
@@ -296,12 +296,12 @@ struct OfferCard: View {
                 }
             }
             if let r = result ?? offer.resolved.map({ "Chose “\($0)”" }) {
-                Text(r).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(r).font(.system(size: 11)).foregroundStyle(DS.ink2)
             }
         }
         .padding(12)
         .frame(maxWidth: 520, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.board))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.cyan.opacity(0.25)))
     }
 }

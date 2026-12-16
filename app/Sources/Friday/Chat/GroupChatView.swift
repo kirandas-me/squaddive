@@ -10,8 +10,8 @@ struct GroupChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().opacity(0.5)
             memberStrip
+            Hairline()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
@@ -22,8 +22,8 @@ struct GroupChatView: View {
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                    .padding(.horizontal, 28).padding(.vertical, 20)
-                    .frame(maxWidth: 820)
+                    .padding(.horizontal, 32).padding(.vertical, 24)
+                    .frame(maxWidth: 800)
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: room.messages.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
@@ -37,23 +37,15 @@ struct GroupChatView: View {
     private var header: some View {
         HStack(spacing: 10) {
             AvatarStack(members: room.members, size: 20)
-            Text(room.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
-            if let t = room.target {
-                HStack(spacing: 4) {
-                    Image(systemName: t.symbol).font(.system(size: 9.5, weight: .semibold))
-                    Text(t.label).font(.system(size: 11)).lineLimit(1)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Capsule().fill(Color.primary.opacity(0.06)))
-                .help(t.context)
-            }
+            Text(room.title).text(.bodyMedium).lineLimit(1)
+            if let t = room.target { Chip(text: t.label, symbol: t.symbol).help(t.context) }
+            if room.busy { Chip(text: "Working", dot: DS.accent, pulse: true) }
             Spacer()
             let cost = room.members.compactMap { room.liveSession($0.id)?.costUSD }.reduce(0, +)
-            if cost > 0 { Text(String(format: "$%.3f", cost)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary) }
+            if cost > 0 { Text(String(format: "$%.3f", cost)).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink3) }
             if room.busy {
-                Button { GroupChats.shared.stop(room) } label: { Label("Stop all", systemImage: "stop.fill").font(.system(size: 11.5)) }
-                    .buttonStyle(.bordered).controlSize(.small)
+                Button { GroupChats.shared.stop(room) } label: { Label("Stop all", systemImage: "stop.fill") }
+                    .buttonStyle(.pill(.secondary, small: true))
             }
             if !controller.canvasVisible { CanvasToggle(controller: controller, conversationIDs: Array(room.conversations.values)) }
         }
@@ -68,17 +60,16 @@ struct GroupChatView: View {
                     else { MemberChipIdle(agent: a, lead: a.id == room.leadID) }
                 }
             }
-            .padding(.horizontal, 24).padding(.vertical, 8)
+            .padding(.horizontal, 18).padding(.bottom, 10)
         }
-        .background(Color.primary.opacity(0.02))
     }
 
     private var emptyState: some View {
         VStack(spacing: 10) {
             AvatarStack(members: room.members, size: 36)
-            Text("Group chat with \(GroupChats.list(room.members.map(\.name)))").font(.system(size: 17, weight: .semibold))
+            Text("Group chat with \(GroupChats.list(room.members.map(\.name)))").text(.title)
             Text("Say what the group should do. Start with a name (\"\(room.members.first?.name ?? "Maya"), …\") or @mention someone to address only them; \(room.name(room.leadID)) leads.")
-                .font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+                .font(.system(size: 12.5)).foregroundStyle(DS.ink2).multilineTextAlignment(.center).frame(maxWidth: 460)
         }
         .frame(maxWidth: .infinity).padding(.top, 60)
     }
@@ -90,12 +81,12 @@ private struct MemberChipIdle: View {
     var body: some View {
         HStack(spacing: 6) {
             AgentAvatar(agent: agent, size: 18)
-            Text(agent.name).font(.system(size: 11.5, weight: .semibold))
-            if lead { Text("lead").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(agent.tint) }
-            Text("idle").font(.system(size: 11)).foregroundStyle(.tertiary)
+            Text(agent.name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink)
+            if lead { Text("lead").font(.system(size: 10, weight: .medium)).foregroundStyle(DS.ink3) }
+            Text("idle").font(.system(size: 11)).foregroundStyle(DS.ink3)
         }
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(Capsule().fill(Color.primary.opacity(0.05)))
+        .padding(.leading, 4).padding(.trailing, 10).frame(height: 26)
+        .background(Capsule(style: .continuous).fill(DS.board))
     }
 }
 
@@ -108,18 +99,18 @@ private struct MemberChip: View {
         let status = room.status(agent.id)
         HStack(spacing: 6) {
             AgentAvatar(agent: agent, phase: session.phase, size: 18)
-            Text(agent.name).font(.system(size: 11.5, weight: .semibold))
-            if agent.id == room.leadID { Text("lead").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(agent.tint) }
-            Text(status).font(.system(size: 11)).foregroundStyle(session.phase == .awaitingApproval ? Palette.amber : .secondary).lineLimit(1)
+            Text(agent.name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink)
+            if agent.id == room.leadID { Text("lead").font(.system(size: 10, weight: .medium)).foregroundStyle(DS.ink3) }
+            Text(status).font(.system(size: 11)).foregroundStyle(session.phase == .awaitingApproval ? DS.amber : DS.ink2).lineLimit(1)
                 .frame(maxWidth: 260, alignment: .leading)
             if session.isBusy {
                 Button { session.cancel() } label: { Image(systemName: "stop.fill").font(.system(size: 8)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Stop \(agent.name)")
+                    .buttonStyle(.plain).foregroundStyle(DS.ink2).help("Stop \(agent.name)")
             }
         }
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(Capsule().fill(session.isBusy ? agent.tint.opacity(0.12) : Color.primary.opacity(0.05)))
-        .overlay(Capsule().strokeBorder(session.phase == .awaitingApproval ? Palette.amber.opacity(0.7) : agent.tint.opacity(session.isBusy ? 0.4 : 0), lineWidth: 0.8))
+        .padding(.leading, 4).padding(.trailing, 10).frame(height: 26)
+        .background(Capsule(style: .continuous).fill(session.isBusy ? DS.tile : DS.board))
+        .overlay(Capsule(style: .continuous).strokeBorder(session.phase == .awaitingApproval ? DS.amber.opacity(0.6) : session.isBusy ? DS.lineStrong : .clear, lineWidth: 1))
     }
 }
 
@@ -130,7 +121,7 @@ private struct GroupLiveRow: View {
         HStack(alignment: .top, spacing: 10) {
             AgentAvatar(agent: session.agent, phase: session.phase, size: 22)
             VStack(alignment: .leading, spacing: 6) {
-                Text(session.agent.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(session.agent.tint)
+                Text(session.agent.name).text(.label, DS.ink)
                 LiveTurnView(session: session)
             }
         }
@@ -144,8 +135,11 @@ struct GroupMessageRow: View {
     var body: some View {
         switch message.kind {
         case .notice:
-            Text(message.text).font(.system(size: 11)).foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, alignment: .center)
+            HStack(spacing: 10) {
+                Hairline()
+                Text(message.text).text(.caption, DS.ink3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                Hairline()
+            }
         case .user:
             HStack {
                 Spacer(minLength: 80)
@@ -153,28 +147,28 @@ struct GroupMessageRow: View {
                     if !message.attachments.isEmpty { AttachmentChips(paths: message.attachments) }
                     MarkdownView(text: message.text, fontSize: 14, fill: false)
                         .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.09)))
+                        .background(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous).fill(DS.board))
                 }
             }
         case .post, .reply:
             let agent = Crew.shared.agents.first { $0.id == message.from }
             HStack(alignment: .top, spacing: 10) {
-                if let agent { AgentAvatar(agent: agent, size: 22) } else { Circle().fill(.gray).frame(width: 22, height: 22) }
+                if let agent { AgentAvatar(agent: agent, size: 22) } else { Circle().fill(DS.board).frame(width: 22, height: 22) }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(room.name(message.from)).font(.system(size: 12, weight: .semibold)).foregroundStyle(agent?.tint ?? .secondary)
+                        Text(room.name(message.from)).text(.label, DS.ink)
                         if message.kind == .post {
-                            Text("to the group").font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                            Text("to the group").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.ink3)
                         }
-                        Text(message.at.formatted(date: .omitted, time: .shortened)).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                        Text(message.at.formatted(date: .omitted, time: .shortened)).font(.system(size: 10.5)).foregroundStyle(DS.ink3)
                     }
                     MarkdownView(text: message.text, fontSize: message.kind == .post ? 13 : 14)
                     let files = PathFinder.paths(in: message.text)
                     if !files.isEmpty { AttachmentChips(paths: files) }
                 }
             }
-            .padding(message.kind == .post ? 10 : 0)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(message.kind == .post ? Color.primary.opacity(0.035) : .clear))
+            .padding(message.kind == .post ? 12 : 0)
+            .background(RoundedRectangle(cornerRadius: DS.rTile + 2, style: .continuous).fill(message.kind == .post ? DS.board : .clear))
         }
     }
 }
@@ -192,33 +186,36 @@ private struct GroupComposer: View {
                 .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...10)
                 .focused($focused)
                 .onSubmit { controller.send() }
-            HStack(spacing: 12) {
-                Button { pickFiles() } label: { Image(systemName: "paperclip") }.buttonStyle(.borderless).help("Attach files")
+            HStack(spacing: 6) {
+                Button { pickFiles() } label: { Image(systemName: "plus") }.buttonStyle(.icon(28)).help("Attach files")
                 ForEach(room.members) { a in
                     Button { controller.draft = "@\(a.name) " + controller.draft; focused = true } label: {
-                        Text("@\(a.name)").font(.system(size: 11)).foregroundStyle(a.tint)
+                        HStack(spacing: 4) { AgentAvatar(agent: a, size: 14); Text(a.name) }
                     }
-                    .buttonStyle(.borderless).help("Address \(a.name) only")
+                    .buttonStyle(.pill(.quiet, small: true)).help("Address \(a.name) only")
                 }
                 Spacer()
                 Button { voice.toggle() } label: { Image(systemName: voice.state == .listening ? "waveform" : "mic") }
-                    .buttonStyle(.borderless).foregroundStyle(voice.state == .listening ? Palette.accent : .secondary).help("Talk (or hold Right ⌥)")
+                    .buttonStyle(.icon(28, active: voice.state == .listening)).help("Talk (or hold Right ⌥)")
                 if room.busy {
-                    Button { GroupChats.shared.stop(room) } label: { Image(systemName: "stop.fill") }.buttonStyle(.bordered).controlSize(.small)
+                    Button { GroupChats.shared.stop(room) } label: { SendDisc(symbol: "stop.fill", enabled: true) }.buttonStyle(.plain)
                         .help("Stop everyone")
                 }
-                Button { controller.send() } label: { Image(systemName: "arrow.up") }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
+                let empty = controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty
+                Button { controller.send() } label: { SendDisc(symbol: "arrow.up", enabled: !empty) }
+                    .buttonStyle(.plain)
                     .disabled(controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty)
                     .keyboardShortcut(.return, modifiers: .command)
                     .help(room.busy ? "Send — working members get it after their current step" : "Send")
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.2 : 0.1), lineWidth: 0.8))
+        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 9)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(DS.tile)
+            .shadow(color: .black.opacity(focused ? 0.08 : 0.05), radius: focused ? 18 : 10, y: 4))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(focused ? DS.lineStrong : DS.line, lineWidth: 1))
+        .animation(Motion.snap, value: focused)
         .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
-        .frame(maxWidth: 860)
+        .frame(maxWidth: 840)
         .onAppear { focused = true }
     }
 
@@ -243,20 +240,25 @@ struct GroupRow: View {
         VStack(alignment: .leading, spacing: 2) {
             if renaming {
                 TextField("Title", text: $newTitle, onCommit: { GroupChats.shared.rename(room, to: newTitle); renaming = false })
-                    .textFieldStyle(.roundedBorder).font(.system(size: 12.5))
+                    .textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium))
             } else {
                 HStack(spacing: 6) {
-                    HStack(spacing: -3) { ForEach(room.members) { a in Circle().fill(a.tint).frame(width: 7, height: 7) } }
-                    Text(room.title).font(.system(size: 12.5)).lineLimit(1)
+                    HStack(spacing: -4) { ForEach(room.members) { a in AgentAvatar(agent: a, size: 14).overlay(Circle().strokeBorder(DS.rail, lineWidth: 1.5)) } }
+                    Text(room.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(active ? DS.ink : DS.ink.opacity(0.85)).lineLimit(1)
                     Spacer(minLength: 0)
-                    if room.busy { ProgressView().controlSize(.mini) }
+                    if room.busy { StatusDot(color: DS.accent, pulse: true, size: 6) }
                 }
             }
-            Text(preview).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+            Text(preview).font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(1)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.primary.opacity(0.1) : hover ? Color.primary.opacity(0.04) : .clear))
+        .background {
+            if active {
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+            } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
+        }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { controller.showGroup(room.id) }

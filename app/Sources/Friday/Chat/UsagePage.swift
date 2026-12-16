@@ -41,30 +41,41 @@ struct UsagePage: View {
 
     private var dailyChart: some View {
         let data = spend.lastDays(30)
+        let total = data.reduce(0) { $0 + $1.cost }
+        let shown = hovered.flatMap { h in data.first { Calendar.current.isDate($0.day, inSameDayAs: h) } }
         return SettingsSection(title: "Last 30 days") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    if let h = hovered, let p = data.first(where: { Calendar.current.isDate($0.day, inSameDayAs: h) }) {
-                        Text("\(p.day.formatted(.dateTime.month(.abbreviated).day())) · \(usd(p.cost))").font(.system(size: 12, weight: .medium)).monospacedDigit()
-                    } else {
-                        Text("Daily spend").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(usd(shown?.cost ?? total)).text(.number(26)).contentTransition(.numericText())
+                    Text(shown.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "daily spend, 30 days")
+                        .text(.caption, DS.ink3)
                     Spacer()
                 }
+                .animation(Motion.snap, value: shown?.day)
                 Chart {
                     ForEach(data, id: \.day) { p in
-                        BarMark(x: .value("Day", p.day, unit: .day), y: .value("USD", p.cost), width: .ratio(0.7))
-                            .foregroundStyle(hovered.map { Calendar.current.isDate($0, inSameDayAs: p.day) } == true ? Palette.accent : Palette.accent.opacity(0.65))
-                            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
+                        let on = hovered.map { Calendar.current.isDate($0, inSameDayAs: p.day) } ?? Calendar.current.isDateInToday(p.day)
+                        BarMark(x: .value("Day", p.day, unit: .day), y: .value("USD", p.cost), width: .ratio(0.55))
+                            .foregroundStyle(on ? DS.accent : DS.accent.opacity(0.28))
+                            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
                     }
                     if spend.dailyBudget > 0 {
                         RuleMark(y: .value("Daily budget", spend.dailyBudget))
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary)
-                            .annotation(position: .top, alignment: .leading) { Text("daily budget").font(.system(size: 10)).foregroundStyle(.secondary) }
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(DS.amber)
+                            .annotation(position: .top, alignment: .leading) { Text("daily budget").font(.system(size: 10, weight: .medium)).foregroundStyle(DS.amber) }
                     }
                 }
-                .chartYAxis { AxisMarks(position: .leading) { v in AxisGridLine().foregroundStyle(Color.primary.opacity(0.06)); AxisValueLabel { if let d = v.as(Double.self) { Text(usd(d)).font(.system(size: 10)) } } } }
-                .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day()).font(.system(size: 10)) } }
+                .chartYAxis {
+                    AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { v in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [3, 4])).foregroundStyle(DS.lineStrong)
+                        AxisValueLabel { if let d = v.as(Double.self) { Text(usd(d)).font(.system(size: 9.5, design: .monospaced)).foregroundStyle(DS.ink3) } }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .day, count: 7)) { _ in
+                        AxisValueLabel(format: .dateTime.month(.abbreviated).day()).font(.system(size: 9.5, design: .monospaced)).foregroundStyle(DS.ink3)
+                    }
+                }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
@@ -78,7 +89,7 @@ struct UsagePage: View {
                             }
                     }
                 }
-                .frame(height: 170)
+                .frame(height: 180)
             }
         }
     }
@@ -127,14 +138,12 @@ struct UsagePage: View {
 struct StatTile: View {
     let label: String, value: String, note: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased()).font(.system(size: 10.5, weight: .semibold)).kerning(0.8).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-            Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).text(.label, DS.ink2)
+            Text(value).text(.number(28)).contentTransition(.numericText())
+            Text(note).text(.caption, DS.ink3).lineLimit(1)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8))
+        .board(padding: 16)
     }
 }
 
@@ -144,8 +153,8 @@ struct BudgetField: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(label).font(.system(size: 12.5))
-            Text("$").foregroundStyle(.secondary)
-            TextField("0", value: $value, format: .number.precision(.fractionLength(0...2))).textFieldStyle(.roundedBorder).frame(width: 80)
+            Text("$").foregroundStyle(DS.ink2)
+            TextField("0", value: $value, format: .number.precision(.fractionLength(0...2))).textFieldStyle(.tile).frame(width: 80)
         }
     }
 }
@@ -165,7 +174,7 @@ struct AgentSpendRow: View {
         let cap = agent.budgetUSD ?? 0
         let frac = cap > 0 ? min(spent / cap, 1) : 0
         let state = cap <= 0 ? "" : spent >= cap ? "Over budget" : frac >= 0.8 ? "Near budget" : ""
-        let color: Color = spent >= cap && cap > 0 ? Palette.red : frac >= 0.8 ? Palette.amber : Color.primary.opacity(0.55)
+        let color: Color = spent >= cap && cap > 0 ? DS.red : frac >= 0.8 ? DS.amber : DS.accent
         HStack(spacing: 12) {
             AgentAvatar(agent: agent, size: 26)
             VStack(alignment: .leading, spacing: 5) {
@@ -173,21 +182,16 @@ struct AgentSpendRow: View {
                     Text(agent.name).font(.system(size: 13, weight: .medium))
                     if !state.isEmpty { Label(state, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10.5, weight: .medium)).foregroundStyle(color) }
                     Spacer()
-                    Text(String(format: "$%.2f", spent) + (cap > 0 ? String(format: " / $%.0f", cap) : "")).font(.system(size: 12.5)).monospacedDigit()
+                    Text(String(format: "$%.2f", spent) + (cap > 0 ? String(format: " / $%.0f", cap) : "")).font(.system(size: 12.5, weight: .medium)).monospacedDigit()
                 }
                 if cap > 0 {
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.primary.opacity(0.07))
-                            Capsule().fill(color).frame(width: max(4, g.size.width * frac))
-                        }
-                    }.frame(height: 5)
+                    SegmentMeter(fraction: frac, segments: 24, tint: color, height: 6)
                 }
             }
             HStack(spacing: 4) {
-                Text("$").foregroundStyle(.secondary)
+                Text("$").foregroundStyle(DS.ink2)
                 TextField("no cap", value: $budget, format: .number.precision(.fractionLength(0...2)))
-                    .textFieldStyle(.roundedBorder).frame(width: 70)
+                    .textFieldStyle(.tile).frame(width: 70)
                     .onSubmit { save() }
                     .onChange(of: budget) { _, _ in save() }
             }

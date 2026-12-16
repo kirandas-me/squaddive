@@ -69,7 +69,7 @@ struct DropBubbleView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let tint = controller.agent?.tint ?? Palette.cyan
+        let tint = controller.agent?.tint ?? DS.accent
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         VStack(alignment: .leading, spacing: 12) {
             if let a = controller.agent, let t = controller.target {
@@ -79,22 +79,22 @@ struct DropBubbleView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(controller.isGroup ? GroupChats.list(controller.team.map(\.name)) : a.name).foregroundStyle(.primary)
-                            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.primary.opacity(0.5))
-                            Image(systemName: t.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(Color.primary.opacity(0.8))
+                            Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink2)
+                            Image(systemName: t.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink)
                             Text(t.shortLabel).foregroundStyle(.primary).lineLimit(1)
                         }
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13, weight: .medium))
                         Text(t.kind == .web ? (t.url ?? "") : t.kind == .dropped ? t.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") : (t.path ?? t.appName))
-                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.4)).lineLimit(1).truncationMode(.middle)
+                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
-                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.primary.opacity(0.5)) }.help("Close")
+                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink2) }.help("Close")
                         .buttonStyle(.plain)
                 }
                 HStack {
                     TextField(controller.isGroup ? "What should the group do here?" : "What should \(a.name) do here?", text: $controller.text)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 16, weight: .light, design: .rounded))
+                        .font(.system(size: 16, weight: .light))
                         .foregroundStyle(.primary)
                         .focused($focused)
                         .onSubmit { controller.submit() }
@@ -102,11 +102,11 @@ struct DropBubbleView: View {
                     Keycap(text: "↩")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.well))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
                 FlowChips(items: t.suggestions(for: a), tint: tint) { controller.submit($0) }
                 Text(controller.isGroup ? "They'll work on it together in a group chat · or hold Right ⌥ and say it" : "or hold Right ⌥ and say it")
-                    .font(.system(size: 10.5, design: .rounded)).foregroundStyle(Color.primary.opacity(0.35))
+                    .font(.system(size: 10.5)).foregroundStyle(DS.ink3)
             }
         }
         .padding(16)
@@ -132,11 +132,11 @@ struct FlowChips: View {
             ForEach(items, id: \.self) { s in
                 Button { onTap(s) } label: {
                     Text(s)
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.primary.opacity(0.88))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.ink)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Capsule().fill(Color.primary.opacity(0.07)))
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.7))
+                        .overlay(Capsule().strokeBorder(DS.lineStrong, lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
             }

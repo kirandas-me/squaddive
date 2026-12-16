@@ -114,6 +114,9 @@ final class LiveMode: ObservableObject {
                 }
                 Self.log.info("live: on (\(self.speed.rawValue, privacy: .public))")
             } catch {
+                // Undo applyProfile()/watchSession(), or the chief keeps Live's fast model and short replies.
+                bag.removeAll()
+                Crew.shared.session(for: Crew.shared.chief).liveProfile = nil
                 fail(error.localizedDescription)
                 restoreWake()
             }

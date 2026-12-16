@@ -278,6 +278,9 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// Runs a command and returns the final reply (used for delegation and loops).
     func runAndWait(_ command: String, context: String? = nil, origin: String = "", keepThread: Bool = false) async -> String {
+        // If another run is in progress, wait for it first: run() would otherwise ignore this command and
+        // the caller would get that run's reply.
+        while isBusy { _ = await withCheckedContinuation { c in completions.append(c) } }
         run(command, context: context, origin: origin, keepThread: keepThread)
         return await withCheckedContinuation { c in
             if isBusy { completions.append(c) } else { c.resume(returning: finalText) }

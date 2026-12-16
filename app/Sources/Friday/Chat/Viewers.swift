@@ -12,10 +12,10 @@ struct ViewerBar<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         HStack(spacing: 10) { content }
-            .font(.system(size: 11.5))
-            .padding(.horizontal, 12).frame(height: 32)
-            .background(Color.primary.opacity(0.035))
-            .overlay(alignment: .bottom) { Divider().opacity(0.5) }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(DS.ink2)
+            .padding(.horizontal, 14).frame(height: 34)
+            .overlay(alignment: .bottom) { Hairline() }
     }
 }
 
@@ -29,8 +29,8 @@ enum FileInfo {
 struct BarIcon: View {
     let symbol: String; let help: String; let action: () -> Void
     var body: some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 18, height: 18) }
-            .buttonStyle(.borderless).help(help)
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(.icon(24)).help(help)
     }
 }
 
@@ -193,17 +193,17 @@ struct TableFileViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             ViewerBar {
-                Image(systemName: "tablecells").foregroundStyle(.secondary)
+                Image(systemName: "tablecells").foregroundStyle(DS.ink2)
                 if let s = current {
-                    Text("\(max(s.rows.count - (headerRow ? 1 : 0), 0).formatted()) rows × \(columnCount) columns").foregroundStyle(.secondary)
+                    Text("\(max(s.rows.count - (headerRow ? 1 : 0), 0).formatted()) rows × \(columnCount) columns").foregroundStyle(DS.ink2)
                 }
-                Text(FileInfo.size(url)).foregroundStyle(.tertiary)
+                Text(FileInfo.size(url)).foregroundStyle(DS.ink3)
                 Spacer()
                 Toggle("Header row", isOn: $headerRow).toggleStyle(.checkbox).controlSize(.small)
-                TextField("Filter rows", text: $query).textFieldStyle(.roundedBorder).controlSize(.small).frame(width: 170)
+                TextField("Filter rows", text: $query).textFieldStyle(.tile).controlSize(.small).frame(width: 170)
             }
             if loading { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else if let error, sheets.isEmpty { Text(error).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else if let error, sheets.isEmpty { Text(error).foregroundStyle(DS.ink2).frame(maxWidth: .infinity, maxHeight: .infinity) }
             else if let s = current {
                 GridTable(rows: s.rows, header: headerRow, query: query, selectedColumn: $selectedColumn).id("\(sheetIndex)-\(headerRow)")
                 footer(s)
@@ -230,7 +230,7 @@ struct TableFileViewer: View {
                 }
             }
             Spacer()
-            if let c = selectedColumn { Text(stats(s, column: c)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
+            if let c = selectedColumn { Text(stats(s, column: c)).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink2) }
         }
         .padding(.horizontal, 10).frame(height: 30)
         .background(Color.primary.opacity(0.035))
@@ -376,15 +376,15 @@ struct DocumentViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             ViewerBar {
-                Image(systemName: "doc.text").foregroundStyle(.secondary)
+                Image(systemName: "doc.text").foregroundStyle(DS.ink2)
                 if let t = text {
                     let words = t.string.split { $0.isWhitespace || $0.isNewline }.count
-                    Text("\(words.formatted()) words · ~\(max(1, words / 230)) min read").foregroundStyle(.secondary)
+                    Text("\(words.formatted()) words · ~\(max(1, words / 230)) min read").foregroundStyle(DS.ink2)
                 }
-                Text(FileInfo.size(url)).foregroundStyle(.tertiary)
+                Text(FileInfo.size(url)).foregroundStyle(DS.ink3)
                 Spacer()
                 BarIcon(symbol: "minus.magnifyingglass", help: "Smaller") { zoom = max(0.6, zoom - 0.1) }
-                Text("\(Int(zoom * 100))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 38)
+                Text("\(Int(zoom * 100))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink2).frame(width: 38)
                 BarIcon(symbol: "plus.magnifyingglass", help: "Larger") { zoom = min(2.5, zoom + 0.1) }
             }
             if let t = text { PageText(text: t, zoom: zoom) }
@@ -393,7 +393,9 @@ struct DocumentViewer: View {
         }
         .task(id: url) {
             let u = url
-            let r: NSAttributedString? = await Task.detached { () -> NSAttributedString? in
+            /// NSAttributedString isn't Sendable; it's built off the main thread and only read after it's handed back.
+            struct Loaded: @unchecked Sendable { let text: NSAttributedString? }
+            let r: NSAttributedString? = await Task.detached { () -> Loaded in
                 let ext = u.pathExtension.lowercased()
                 var opts: [NSAttributedString.DocumentReadingOptionKey: Any] = [:]
                 switch ext {
@@ -404,8 +406,8 @@ struct DocumentViewer: View {
                 case "rtfd": opts[.documentType] = NSAttributedString.DocumentType.rtfd
                 default: break
                 }
-                return try? NSAttributedString(url: u, options: opts, documentAttributes: nil)
-            }.value
+                return Loaded(text: try? NSAttributedString(url: u, options: opts, documentAttributes: nil))
+            }.value.text
             if let r, !r.string.isEmpty { text = r } else { failed = true }
         }
     }
@@ -453,15 +455,15 @@ struct PDFFileViewer: View {
                 BarIcon(symbol: "sidebar.left", help: "Thumbnails") { state.thumbs.toggle() }
                 BarIcon(symbol: "chevron.up", help: "Previous page") { state.view?.goToPreviousPage(nil) }
                 BarIcon(symbol: "chevron.down", help: "Next page") { state.view?.goToNextPage(nil) }
-                Text("Page \(state.page) of \(state.pages)").foregroundStyle(.secondary).monospacedDigit()
-                Text(FileInfo.size(url)).foregroundStyle(.tertiary)
+                Text("Page \(state.page) of \(state.pages)").foregroundStyle(DS.ink2).monospacedDigit()
+                Text(FileInfo.size(url)).foregroundStyle(DS.ink3)
                 Spacer()
                 BarIcon(symbol: "minus.magnifyingglass", help: "Zoom out") { state.view?.zoomOut(nil) }
                 BarIcon(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit") { state.view?.autoScales = true }
                 BarIcon(symbol: "plus.magnifyingglass", help: "Zoom in") { state.view?.zoomIn(nil) }
-                TextField("Find", text: $query).textFieldStyle(.roundedBorder).controlSize(.small).frame(width: 140)
+                TextField("Find", text: $query).textFieldStyle(.tile).controlSize(.small).frame(width: 140)
                     .onSubmit { find() }
-                if !state.matches.isEmpty { Text("\(state.matchIndex + 1)/\(state.matches.count)").foregroundStyle(.secondary).monospacedDigit() }
+                if !state.matches.isEmpty { Text("\(state.matchIndex + 1)/\(state.matches.count)").foregroundStyle(DS.ink2).monospacedDigit() }
             }
             HStack(spacing: 0) {
                 if state.thumbs { PDFThumbs(state: state).frame(width: 120) ; Divider() }
@@ -482,22 +484,28 @@ struct PDFFileViewer: View {
     }
 }
 
+/// Holds a NotificationCenter observer and removes it when the view goes away.
+final class ObserverBag { var tokens: [NSObjectProtocol] = []; deinit { tokens.forEach(NotificationCenter.default.removeObserver) } }
+
 struct PDFKitView: NSViewRepresentable {
     let url: URL
     @ObservedObject var state: PDFState
+    func makeCoordinator() -> ObserverBag { ObserverBag() }
     func makeNSView(context: Context) -> PDFView {
         let v = PDFView()
         v.autoScales = true; v.displayMode = .singlePageContinuous; v.backgroundColor = .clear
         v.document = PDFDocument(url: url)
-        state.view = v
-        state.pages = v.document?.pageCount ?? 0
-        NotificationCenter.default.addObserver(forName: .PDFViewPageChanged, object: v, queue: .main) { [weak state] _ in
-            guard let state, let p = v.currentPage, let d = v.document else { return }
-            state.page = d.index(for: p) + 1
-        }
+        let pages = v.document?.pageCount ?? 0
+        let state = state
+        DispatchQueue.main.async { state.view = v; state.pages = pages }   // not while SwiftUI is building views
+        context.coordinator.tokens.append(NotificationCenter.default.addObserver(forName: .PDFViewPageChanged, object: v, queue: .main) { [weak state, weak v] _ in
+            guard let state, let v, let p = v.currentPage, let d = v.document else { return }
+            MainActor.assumeIsolated { state.page = d.index(for: p) + 1 }
+        })
         return v
     }
     func updateNSView(_ v: PDFView, context: Context) {}
+    static func dismantleNSView(_ v: PDFView, coordinator: ObserverBag) { coordinator.tokens.forEach(NotificationCenter.default.removeObserver); coordinator.tokens = [] }
 }
 
 struct PDFThumbs: NSViewRepresentable {
@@ -525,15 +533,15 @@ struct ImageFileViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             ViewerBar {
-                Image(systemName: "photo").foregroundStyle(.secondary)
-                Text(info).foregroundStyle(.secondary)
+                Image(systemName: "photo").foregroundStyle(DS.ink2)
+                Text(info).foregroundStyle(DS.ink2)
                 Spacer()
                 BarIcon(symbol: "checkerboard.rectangle", help: "Transparency background") { checker.toggle() }
                 BarIcon(symbol: "minus.magnifyingglass", help: "Zoom out") { set(zoom.mag / 1.25) }
                 Button("Fit") { fit() }.buttonStyle(.borderless)
                 Button("100%") { set(1) }.buttonStyle(.borderless)
                 BarIcon(symbol: "plus.magnifyingglass", help: "Zoom in") { set(zoom.mag * 1.25) }
-                Text("\(Int(zoom.mag * 100))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 44)
+                Text("\(Int(zoom.mag * 100))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink2).frame(width: 44)
             }
             ImageScroll(url: url, zoom: zoom, checker: checker)
         }
@@ -556,6 +564,8 @@ struct ImageScroll: NSViewRepresentable {
     let url: URL
     @ObservedObject var zoom: ZoomState
     let checker: Bool
+    func makeCoordinator() -> ObserverBag { ObserverBag() }
+    static func dismantleNSView(_ v: NSScrollView, coordinator: ObserverBag) { coordinator.tokens.forEach(NotificationCenter.default.removeObserver); coordinator.tokens = [] }
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.allowsMagnification = true; scroll.minMagnification = 0.05; scroll.maxMagnification = 16
@@ -567,7 +577,10 @@ struct ImageScroll: NSViewRepresentable {
         iv.wantsLayer = true
         scroll.documentView = iv
         zoom.scroll = scroll
-        NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scroll, queue: .main) { [weak zoom] _ in zoom?.mag = scroll.magnification }
+        context.coordinator.tokens.append(NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scroll, queue: .main) { [weak zoom, weak scroll] _ in
+            guard let scroll else { return }
+            MainActor.assumeIsolated { zoom?.mag = scroll.magnification }
+        })
         DispatchQueue.main.async {
             let fit = min(scroll.bounds.width / max(size.width, 1), scroll.bounds.height / max(size.height, 1), 1)
             scroll.magnification = max(fit, 0.05); zoom.mag = scroll.magnification
@@ -596,15 +609,15 @@ struct MediaFileViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             ViewerBar {
-                Image(systemName: audio ? "waveform" : "play.rectangle").foregroundStyle(.secondary)
-                Text(info).foregroundStyle(.secondary)
+                Image(systemName: audio ? "waveform" : "play.rectangle").foregroundStyle(DS.ink2)
+                Text(info).foregroundStyle(DS.ink2)
                 Spacer()
             }
             ZStack {
                 if audio {
                     VStack(spacing: 10) {
-                        Image(systemName: "music.note").font(.system(size: 54, weight: .light)).foregroundStyle(.secondary)
-                        Text(url.deletingPathExtension().lastPathComponent).font(.system(size: 15, weight: .semibold))
+                        Image(systemName: "music.note").font(.system(size: 54, weight: .light)).foregroundStyle(DS.ink2)
+                        Text(url.deletingPathExtension().lastPathComponent).font(.system(size: 15, weight: .medium))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -640,8 +653,8 @@ struct CodeFileViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             ViewerBar {
-                Image(systemName: isJSON ? "curlybraces" : "chevron.left.forwardslash.chevron.right").foregroundStyle(.secondary)
-                Text("\(Highlighter.language(url)) · \(lines.formatted()) lines · \(FileInfo.size(url))").foregroundStyle(.secondary)
+                Image(systemName: isJSON ? "curlybraces" : "chevron.left.forwardslash.chevron.right").foregroundStyle(DS.ink2)
+                Text("\(Highlighter.language(url)) · \(lines.formatted()) lines · \(FileInfo.size(url))").foregroundStyle(DS.ink2)
                 Spacer()
                 if isJSON { Toggle("Pretty", isOn: $pretty).toggleStyle(.checkbox).controlSize(.small) }
                 Toggle("Wrap", isOn: $wrap).toggleStyle(.checkbox).controlSize(.small)

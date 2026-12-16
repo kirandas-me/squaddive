@@ -21,10 +21,11 @@ enum Shell {
                 p.standardError = pipe
                 p.standardInput = FileHandle.nullDevice
                 var data = Data()
+                var eof = false
                 let lock = NSLock()
                 pipe.fileHandleForReading.readabilityHandler = { h in
                     let chunk = h.availableData
-                    lock.lock(); if data.count < 2_000_000 { data.append(chunk) }; lock.unlock()
+                    lock.lock(); if chunk.isEmpty { eof = true } else if data.count < 2_000_000 { data.append(chunk) }; lock.unlock()
                 }
                 var timedOut = false
                 do { try p.run() } catch {
@@ -39,11 +40,12 @@ enum Shell {
                     p.terminate()
                     _ = group.wait(timeout: .now() + 2)
                 }
+                // Wait briefly for the last output. A background child (`cmd &`) can keep the pipe open forever,
+                // so don't read to end-of-file: take what has arrived and move on.
+                let drainUntil = Date().addingTimeInterval(0.15)
+                while !lock.withLock({ eof }), Date() < drainUntil { usleep(5_000) }
                 pipe.fileHandleForReading.readabilityHandler = nil
-                lock.lock()
-                data.append(pipe.fileHandleForReading.readDataToEndOfFile())
-                var out = String(decoding: data, as: UTF8.self)
-                lock.unlock()
+                var out = lock.withLock { String(decoding: data, as: UTF8.self) }
                 if out.count > 20_000 {
                     out = String(out.prefix(12_000)) + "\n…[\(out.count - 20_000) chars truncated]…\n" + String(out.suffix(8_000))
                 }

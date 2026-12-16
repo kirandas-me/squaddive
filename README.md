@@ -1,70 +1,175 @@
-# Friday
+<h1 align="center">Friday</h1>
 
-A native macOS agent that operates your Mac for you: faster than you can, without screenshots wherever possible.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
+  <img src="https://img.shields.io/badge/Swift-6-black?logo=swift&logoColor=white" alt="Swift 6">
+  <img src="https://img.shields.io/badge/no%20Xcode-SwiftPM-black" alt="Builds with SwiftPM, no Xcode project">
+</p>
 
-- **Hands:** in-process AppleScript/JXA, the Accessibility tree, menu-bar navigation, shell, and vision (screenshot + mouse/keyboard) as the fallback.
-- **Brain:** Claude, with Opus 5.5 by default.
-- **Autonomy with guard rails:** full autonomy by default (or ask-first per agent). A short hard-deny list, a Seatbelt sandbox on every shell command, and a Vault for passwords and keys hold in every mode.
-- **Vault:** passwords, API keys and cards in the Keychain. Agents fill them into fields or pass them to commands as `$VAULT_NAME`, and never see the values.
-- **Interface:** a Liquid Glass command bar (⌃⌥Space) and a HUD under the menu bar.
-- **The Crew:** named agents (Friday, Fred, Maya, Atlas, plus your own) on a draggable, dockable orb rail.
-  - Click an orb to talk to that agent.
-  - Drag an orb onto any folder, file, browser tab or window.
-  - Hand work to several agents at once.
-- **Voice:** hold Right ⌥ and talk, or say “Hey Friday” (optional wake word). Transcription runs on-device, and replies are spoken in each agent's own voice and tone.
-- **Channels:** reach the crew from Telegram, iMessage/SMS, Slack, WhatsApp or a phone call (Twilio), with pairing codes for anyone new. Agents can message or call you when work is done. Incoming webhooks wake agents from other apps.
-- **Dashboard:** empty until your agents fill it. Widgets keep themselves fresh from an agent prompt, a script, a URL, an MCP tool or a push. Built-ins cover weather, notes, activity, reminders and people; ready-made agent widgets cover meetings with prep, flights, fare tracking, hotels, food, social notifications, feeds, inbox, to-dos and water. Anything else can be a custom HTML widget. Other agents can program it through the local API or `Friday --mcp`.
-- **Proactive:** a heartbeat (hourly by default, on a cheap model) checks what's coming up, preps meetings, fixes stale widgets and nudges you with notifications. Reminders and alarms repeat and can run an agent when they fire.
-- **People:** friends and family, with how they relate to you and anything worth knowing. Faces are learned from photos you add (Vision, on-device) and recognised in photos, on screen or from the camera.
-- **Self-improving:** agents edit their own SOUL.md and write skills (`self_improve`, with backups and rollback). A nightly reflection reviews each agent's work and improves it.
-- **Works like Claude Code:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself.
-- **Chats and canvas (⌃⌥F):**
-  - Every agent's sessions with full history: continue any of them, search all chats, attach files.
-  - A canvas with dedicated viewers for spreadsheets (CSV/XLSX), Word documents, PDFs, images, video, code, web pages and artifacts.
-- **Memory:**
-  - Dated logs per agent.
-  - A shared knowledge graph.
-  - Nightly "dreaming" that consolidates what the agents learned.
-  - Optional private memory per agent.
-  - Learns from corrections: "always…/never…" become lasting rules.
-- **Undo:** one click or ⌃⌥Z reverses an agent run's file changes.
-- **Browser and web:**
-  - Control tabs and pages in your own browser.
-  - Friday's own background Chrome (separate profile, headless) for research and automation, with screenshots and PDF export.
-  - Web search and web fetch.
-- **Coding agents on your subscription:** hand big code tasks to Claude Code or Codex (the official CLIs, under your own login).
-- **Long sessions:** server-side context compaction, a cache-stable prompt, and a loop guard.
-- **Sub-agents:** any agent can spin up temporary helpers that work in parallel.
-- **Mission Control (⌃⌥T):** a task board to assign work to agents, schedule it, or set it to recur. Agents plan onto it too.
-- **Goals and automation:**
-  - `/goal`: work autonomously until an independent check agrees the goal is done.
-  - `/every 30m …` and `/daily 09:00 …`: recurring loops that stay quiet when nothing changed, with optional zero-cost pre-check scripts.
-  - Saved workflows that rerun with `/name`.
-- **Extensible:** MCP servers (stdio and HTTP, importable from Claude), skills (`SKILL.md`, including `~/.claude/skills`), and Claude Code-style plugins.
+<p align="center"><b>A crew of AI agents that works your Mac for you.</b></p>
 
-Checks: `Friday --selftest` (hands and sandbox), `--vault-probe`, `--gateway-probe` (run these with `FRIDAY_DATA_DIR` set to a scratch folder), and `--prompt-check`.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/dashboard-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/dashboard-light.png">
+    <img src="docs/ui-shots/readme/dashboard-light.png" alt="Friday's dashboard: a greeting, an ask bar, live tiles for the crew, background work and undo, and widgets drawn from your calendar, mail and the web." width="900">
+  </picture>
+</p>
 
-See [`docs/06_NATIVE_AGENT_ARCHITECTURE.md`](docs/06_NATIVE_AGENT_ARCHITECTURE.md) for the architecture, measured results and roadmap, and [`docs/07_FEATURE_PARITY.md`](docs/07_FEATURE_PARITY.md) for the status against Claude and OpenClaw.
+Friday is a native macOS app. You talk or type, and a crew of named agents (Friday, Atlas, Fred, Maya, plus any you hire)
+operate your apps, files, terminal and browser. They read apps through the accessibility tree, AppleScript and the shell,
+and use screenshots plus mouse and keyboard only as a last resort, so most work happens in the background while you keep
+using your Mac.
 
-**API key:** put `ANTHROPIC_API_KEY=…` in a `.env` file in the project root (git-ignored) or in `~/.friday/.env`. The Keychain is a fallback.
+> [!WARNING]
+> **Friday is early, experimental software with real autonomy.** It can click, type, run shell commands and send messages
+> for you. Read [Safety](#safety) first and keep backups. It calls the Anthropic API (and optionally OpenAI) with **your own
+> key, so using it costs money**. Spend and budgets are on the Usage page.
 
-## Build
+## Install
 
-Requires macOS 14+ on Apple Silicon and Swift 6 (Command Line Tools are enough; Xcode is not required).
+macOS 14 or later on Apple silicon. There is no signed download yet; build it from source. It needs only the Command Line
+Tools (`xcode-select --install`), not Xcode.
 
 ```bash
-cd app && ./scripts/build-app.sh   # → app/build/Friday.app
-open build/Friday.app
+git clone <repo-url> friday && cd friday
+cp .env.example .env          # put ANTHROPIC_API_KEY in .env (or paste it in Settings later)
+make app                      # builds app/build/Friday.app, about 3 minutes the first time
+make run                      # opens it
 ```
 
-On first launch, grant Accessibility and Screen Recording in System Settings, and add your Anthropic API key in Settings. The key is stored in the macOS Keychain.
+On first launch macOS asks for **Accessibility** and **Screen Recording**. Anything else (Microphone, Automation, Full Disk
+Access) is asked for the first time a feature needs it. Friday lives in the menu bar and in the crew dock at the edge of
+your screen:
 
-For stable permissions across rebuilds, sign with a consistent identity (`FRIDAY_SIGN_ID`). The build script uses a local "Friday Local Dev" identity when one exists.
-
-## Repository layout
-
-| Path | Contents |
+| | |
 |---|---|
-| `app/` | The app (SwiftPM package) |
-| `docs/` | Specs, build plan, concept review, architecture |
-| `spikes/` | De-risking experiments (local speech-to-text, Bun + sqlite-vec) |
+| **⌥Space** | Command bar: ask anything from any app |
+| **Hold Right ⌥** | Talk |
+| **⌃⌥F** | Main window: dashboard, chats, tasks, files, memory |
+| **⌃⌥L** | Live mode: keeps listening and acts while you talk |
+| **⌃⌥Z** | Undo the last agent run |
+
+A stable signing identity (so macOS remembers permissions across rebuilds), optional integrations and troubleshooting are in
+**[docs/SETUP.md](docs/SETUP.md)**.
+
+## How it works
+
+```mermaid
+flowchart LR
+    I[You<br/>command bar · voice · chat<br/>dock drop · Telegram · webhook] --> R
+    R[Router<br/>picks the agent] --> A
+    A[Agent loop<br/>streams the model,<br/>starts each tool as soon<br/>as its input is complete] --> G
+    G{Policy gate<br/>allow · ask · deny} --> H
+    H[Hands<br/>shell · AppleScript · AX tree<br/>browser · files · MCP<br/>mouse and keys last] --> M[Your Mac]
+    M -->|results| A
+    H --> L[Undo journal · audit log<br/>spend · run ledger]
+    U[You move the mouse<br/>or type] -.->|pauses| H
+```
+
+Everything runs in the one app process: no server, no daemon. The hands go from cheapest to most expensive: shell and files
+(milliseconds), AppleScript, the accessibility tree, menus and shortcuts, browser APIs, and only then screenshots with mouse
+and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Features
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/chat-live-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/chat-live-light.png">
+    <img src="docs/ui-shots/readme/chat-live-light.png" alt="A chat with Maya mid-turn: a finished turn folded into one line, then a live chain of steps (a thought, a file read, a mail draft running) joined by a thin rail." width="900">
+  </picture>
+</p>
+
+- **A crew, not a chatbot.** Each agent has its own soul, memory, model and permissions. They work in parallel, see what the
+  others are doing, hand work to each other, and can talk it out in a group chat.
+- **Hands that don't take your screen.** Agents act inside apps in the background, read native UI as text, and drive your
+  browser through its own APIs. Move the mouse or type and a driving agent pauses.
+- **You can watch it think.** Every turn shows its reasoning, tool calls with their inputs and outputs, and how long each
+  took. Finished turns fold into one line; open it to see the whole chain.
+- **Voice.** Hold Right ⌥ and talk, say "Hey Friday", or turn on Live mode and keep talking. Speech recognition and the
+  voices run on your Mac.
+- **Watch and learn.** Do a task once while Friday watches and it becomes a skill that replays in seconds, with no model calls.
+- **Tasks and schedules.** A board for work in flight, recurring jobs ("every weekday at 9"), and check-ins that come to you.
+- **Memory.** Per-agent memory, a shared knowledge graph you can browse, nightly consolidation, and lasting rules learned
+  from your corrections. People you tell it about, faces included, stay on your Mac.
+- **Undo.** One click or ⌃⌥Z reverses the file changes an agent run made, with folders snapshotted before bulk changes.
+- **Reach it from anywhere.** Telegram, iMessage and SMS, Slack, WhatsApp, a phone call, or a webhook.
+- **Extensible.** MCP servers, Claude Code-style skills and plugins, and the Claude Code and Codex CLIs as workers.
+
+Every feature with its shortcut: [docs/FEATURES.md](docs/FEATURES.md).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/ui-shots/readme/tasks-light.png" alt="The task board: columns for inbox, to do, scheduled, running, needs you and done, with agent cards."></td>
+    <td width="50%"><img src="docs/ui-shots/readme/usage-dark.png" alt="The usage page in dark mode: spend tiles, a 30-day bar chart and per-agent budgets."></td>
+  </tr>
+  <tr>
+    <td align="center">Tasks</td>
+    <td align="center">Usage and budgets</td>
+  </tr>
+  <tr>
+    <td><img src="docs/ui-shots/readme/hud-approval-light.png" alt="A floating card asking to approve sending an email, with Approve and Deny buttons."></td>
+    <td><img src="docs/ui-shots/readme/dock-light.png" alt="The crew dock: four agent monograms and buttons for talk, live mode, watch and learn, chats, tasks and background mode."></td>
+  </tr>
+  <tr>
+    <td align="center">Approvals float over any app</td>
+    <td align="center">The crew dock</td>
+  </tr>
+</table>
+
+## Safety
+
+Friday is built for autonomy, with a few guard rails that hold in every mode:
+
+- **Trust modes.** Each agent is *autonomous* or *ask first*. In ask-first mode anything that sends, deletes, pays, submits
+  or writes outside safe places waits for your OK (⌥↩ approves, ⌥Esc stops).
+- **A deterministic policy gate** ([Policy.swift](app/Sources/Friday/Agent/Policy.swift)) decides what needs approval; the
+  model never judges its own actions. A short hard-deny list (reading credential stores, `sudo`, turning off system
+  security) applies even to autonomous agents.
+- **A sandbox on every shell command.** A Seatbelt profile blocks reading the Keychain, browser cookies and Messages, and
+  writing LaunchAgents or `~/.ssh`. The strict level also confines writes to the working folder and blocks the network.
+- **A vault for secrets.** Passwords and keys live in the Keychain. Agents can fill them into fields or pass them to commands
+  as `$VAULT_NAME`, but never see the values.
+- **An audit log** of every action, approval and result, with undo and replay.
+
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## What leaves your Mac
+
+Everything Friday stores lives in `~/.friday`: agents, memory, chats, tasks and logs.
+
+| Goes to the model provider you chose | Stays on your Mac |
+|---|---|
+| The conversation and tool results | Speech recognition and voices |
+| Screenshots, only when an agent looks at the screen | Face recognition and the people you add |
+| | The personal index, memory files and audit log |
+| | Vault values (agents never see them) |
+
+Clipboard contents that look like secrets are redacted before they reach a model.
+
+## Documentation
+
+| | |
+|---|---|
+| [SETUP](docs/SETUP.md) | Install, keys, permissions, signing, integrations, troubleshooting, uninstall |
+| [FEATURES](docs/FEATURES.md) | What Friday does, with shortcuts and slash commands |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | How it works, the safety model, a map of the code |
+| [TESTING](docs/TESTING.md) | Unit tests, on-device probes and screenshot runs |
+| [CONTRIBUTING](CONTRIBUTING.md) | Building, testing and sending changes |
+
+## Development
+
+```bash
+make test          # unit tests: no permissions, network or API calls
+make app           # build the app bundle
+make selftest      # on-device checks of the hands and the sandbox (no API calls)
+make screenshots   # retake docs/ui-shots with sample data (no model calls)
+```
+
+One SwiftPM package in `app/`; no Xcode project. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE). Third-party code and models are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

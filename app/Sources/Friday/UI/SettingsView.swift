@@ -16,95 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-@MainActor
-final class SettingsWindowController {
-    private var window: NSWindow?
-    private let model = SettingsModel()
-
-    var frame: NSRect? { window?.frame }
-    func close() { window?.orderOut(nil) }
-
-    func show(tab: SettingsTab? = nil) {
-        if let tab { model.tab = tab }
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 680),
-                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.isMovableByWindowBackground = true
-            w.isReleasedWhenClosed = false
-            w.backgroundColor = .clear
-            let effect = NSVisualEffectView()
-            effect.material = .hudWindow
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            let host = NSHostingView(rootView: SettingsView(model: model))
-            host.translatesAutoresizingMaskIntoConstraints = false
-            effect.addSubview(host)
-            NSLayoutConstraint.activate([
-                host.leadingAnchor.constraint(equalTo: effect.leadingAnchor), host.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-                host.topAnchor.constraint(equalTo: effect.topAnchor), host.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-            ])
-            w.contentView = effect
-            w.center()
-            window = w
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-}
-
 final class SettingsModel: ObservableObject { @Published var tab: SettingsTab = .general }
-
-struct SettingsView: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 10) {
-                    FridayOrb(phase: .thinking, size: 30)
-                    Text(Brand.appName).font(.system(size: 20, weight: .semibold, design: .rounded))
-                }
-                .padding(.bottom, 18).padding(.top, 34)
-                ForEach(SettingsTab.allCases) { t in
-                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.tab = t } } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: t.symbol).frame(width: 18)
-                            Text(t.rawValue)
-                            Spacer()
-                        }
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(model.tab == t ? .white : Color.primary.opacity(0.6))
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(model.tab == t ? Color.primary.opacity(0.1) : .clear))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 14)
-            .frame(width: 180)
-            .background(Palette.well)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    switch model.tab {
-                    case .general: GeneralTab()
-                    case .crew: CrewTab()
-                    case .extensions: ExtensionsTab()
-                    case .automations: AutomationsTab()
-                    case .permissions: AccessMapView()
-                    }
-                }
-                .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 26)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .frame(width: 720, height: 680)
-    }
-}
 
 // MARK: Building blocks
 
@@ -113,12 +25,10 @@ struct SettingsSection<C: View>: View {
     @ViewBuilder var content: () -> C
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(.secondary).kerning(1.2)
+            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink).padding(.leading, 2)
             content()
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8))
+                .buttonStyle(.pill(.secondary, small: true))
+                .board(padding: 16)
         }
     }
 }
@@ -126,7 +36,7 @@ struct SettingsSection<C: View>: View {
 struct Hint: View {
     var text: String
     init(_ t: String) { text = t }
-    var body: some View { Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+    var body: some View { Text(text).font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
 }
 
 // MARK: General
@@ -158,39 +68,31 @@ struct GeneralTab: View {
             HStack {
                 Text("Theme").font(.system(size: 12.5))
                 Spacer()
-                Picker("", selection: $settings.appearance) {
-                    Label("System", systemImage: "circle.lefthalf.filled").tag("system")
-                    Label("Light", systemImage: "sun.max").tag("light")
-                    Label("Dark", systemImage: "moon").tag("dark")
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+                PillTabs(selection: $settings.appearance, options: [("system", "System"), ("light", "Light"), ("dark", "Dark")])
             }
         }
         SettingsSection(title: "Brain") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     SecureField(keySaved ? "Anthropic key stored in Keychain ✓  (paste to replace)" : "Paste Anthropic API key", text: $keyDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.tile)
                     Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }.disabled(keyDraft.isEmpty)
                 }
                 Text(settings.keySource.isEmpty ? "Tip: put ANTHROPIC_API_KEY=… in a .env file in your project folder or ~/.friday/.env to skip Keychain prompts."
                      : "Using the Anthropic key from \(settings.keySource == "Keychain" ? "the Keychain" : (settings.keySource as NSString).abbreviatingWithTildeInPath).")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(DS.ink2)
                 HStack {
                     SecureField(openAISaved ? "OpenAI key stored in Keychain ✓  (paste to replace)" : "Paste OpenAI API key (optional)", text: $openAIDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.tile)
                     Button("Save") { openAISaved = settings.saveOpenAIKey(openAIDraft); openAIDraft = "" }.disabled(openAIDraft.isEmpty)
                 }
                 Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in the same .env file. With both keys, every agent and chat can pick either provider's models."
                      : "Using the OpenAI key from \(settings.openAIKeySource == "Keychain" ? "the Keychain" : (settings.openAIKeySource as NSString).abbreviatingWithTildeInPath).")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(DS.ink2)
                 Picker("Default model", selection: $settings.model) { ModelOptions() }
                 HStack {
                     Text("Effort")
-                    Picker("", selection: $settings.effort) {
-                        Text("Low — fastest").tag("low"); Text("Medium").tag("medium"); Text("High — most careful").tag("high")
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
+                    PillTabs(selection: $settings.effort, options: [("low", "Low — fastest"), ("medium", "Medium"), ("high", "High — most careful")])
                 }
                 Hint("Each agent can override the model in the Crew tab, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider has no key runs on the same tier from the other provider.")
             }
@@ -265,7 +167,7 @@ struct GeneralTab: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Image(systemName: voice.modelsReady ? "checkmark.circle.fill" : "arrow.down.circle")
-                        .foregroundStyle(voice.modelsReady ? Palette.mint : Palette.amber)
+                        .foregroundStyle(voice.modelsReady ? DS.green : DS.amber)
                     Text(voice.modelsReady ? "On-device speech model ready (Parakeet v3)" : "Preparing on-device speech model (first launch downloads it)…")
                 }
                 .font(.system(size: 12.5))
@@ -309,7 +211,7 @@ struct GeneralTab: View {
                         Button("Preview") { speaker.say("Hi, I'm \(Brand.appName). Sorted 14 receipts and flagged a duplicate charge of $212.40.") }
                             .disabled(!speaker.neuralReady)
                     }
-                    Text(speaker.neuralStatus).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(speaker.neuralStatus).font(.system(size: 11)).foregroundStyle(DS.ink2)
                 }
                 Hint("Hold Right ⌥ anywhere, speak, release. Start with an agent's name (“Maya, …”) to address them. Audio never leaves your Mac.")
             }
@@ -349,12 +251,12 @@ struct CrewTab: View {
         SettingsSection(title: "Hire an agent") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    TextField("Name (e.g. Nova)", text: $name).textFieldStyle(.roundedBorder).frame(width: 180)
+                    TextField("Name (e.g. Nova)", text: $name).textFieldStyle(.tile).frame(width: 180)
                     ColorPicker("", selection: $color).labelsHidden()
                     Picker("", selection: $icon) { ForEach(icons, id: \.self) { Label($0, systemImage: $0).labelStyle(.iconOnly).tag($0) } }
                         .labelsHidden().frame(width: 70)
                 }
-                TextField("Role — what they're great at (e.g. inbox triage and email replies)", text: $role).textFieldStyle(.roundedBorder)
+                TextField("Role — what they're great at (e.g. inbox triage and email replies)", text: $role).textFieldStyle(.tile)
                 Picker("Model", selection: $hireModel) {
                     Text("Default model (\(SidebarFooter.modelName(Settings.shared.model)))").tag("")
                     ModelOptions()
@@ -369,6 +271,7 @@ struct CrewTab: View {
                         name = ""; role = ""; hireModel = ""
                         Crew.shared.openFolder(a.id)
                     }
+                    .buttonStyle(.pill(.primary, small: true))
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || role.isEmpty)
                     Hint("Opens their folder: edit SOUL.md to shape personality and rules. Changes apply on their next task.")
                 }
@@ -391,11 +294,11 @@ struct AgentRow: View {
             AvatarMenu(agent: agent, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(agent.name).font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                    if agent.isChief { Tag(text: "CHIEF", color: agent.tint) }
-                    if agent.id.hasPrefix("plugin-") { Tag(text: "PLUGIN", color: Color.primary.opacity(0.6)) }
+                    Text(agent.name).font(.system(size: 13.5, weight: .medium))
+                    if agent.isChief { Chip(text: "Chief") }
+                    if agent.id.hasPrefix("plugin-") { Tag(text: "PLUGIN", color: DS.ink2) }
                 }
-                Text(agent.role).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                Text(agent.role).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
             }
             Spacer()
             Picker("", selection: $model) {
@@ -406,17 +309,18 @@ struct AgentRow: View {
             .labelsHidden().frame(width: 170)
             .onChange(of: model) { _, v in var a = agent; a.model = v.isEmpty ? nil : v; Crew.shared.save(a); Crew.shared.load() }
             .disabled(agent.id.hasPrefix("plugin-"))
-            Toggle(isOn: Binding(get: { agent.privateMemory }, set: { Crew.shared.setPrivateMemory(agent.id, $0) })) {
-                Image(systemName: agent.privateMemory ? "lock.fill" : "lock.open").font(.system(size: 11))
+            Button { Crew.shared.setPrivateMemory(agent.id, !agent.privateMemory) } label: {
+                Image(systemName: agent.privateMemory ? "lock.fill" : "lock.open")
             }
-            .toggleStyle(.button).controlSize(.small)
+            .buttonStyle(.icon(28, active: agent.privateMemory))
             .help(agent.privateMemory ? "Private memory: other agents can't see this agent's logs or knowledge" : "Shared memory: the crew can recall this agent's work")
             .disabled(agent.id.hasPrefix("plugin-"))
             Button { showOptions = true } label: { Image(systemName: "slider.horizontal.3") }
+                .buttonStyle(.icon(28))
                 .help("Voice, tone, autonomy and sandbox for \(agent.name)")
                 .popover(isPresented: $showOptions, arrowEdge: .bottom) { AgentOptions(agent: agent) }
                 .disabled(agent.id.hasPrefix("plugin-"))
-            Button { Crew.shared.openFolder(agent.id) } label: { Image(systemName: "folder") }.help("Open SOUL.md / MEMORY.md / memory/")
+            Button { Crew.shared.openFolder(agent.id) } label: { Image(systemName: "folder") }.buttonStyle(.icon(28)).help("Open SOUL.md / MEMORY.md / memory/")
                 .disabled(agent.id.hasPrefix("plugin-"))
         }
     }
@@ -441,31 +345,31 @@ struct ExtensionsTab: View {
                 ForEach(ext.servers) { s in
                     let c = hub.clients[s.name]
                     HStack(spacing: 10) {
-                        Circle().fill(s.disabled ? Color.gray : c?.status == "ready" ? Palette.mint : c?.status == "error" ? Palette.red : Palette.amber)
-                            .frame(width: 8, height: 8)
+                        Circle().fill(s.disabled ? DS.ink3 : c?.status == "ready" ? DS.green : c?.status == "error" ? DS.red : DS.amber)
+                            .frame(width: 7, height: 7)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(s.name).font(.system(size: 13, weight: .semibold, design: .rounded))
+                            Text(s.name).font(.system(size: 13, weight: .medium))
                             Text(s.isRemote ? (s.url ?? "") : ([s.command ?? ""] + s.args).joined(separator: " "))
-                                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            if let err = c?.lastError, c?.status == "error" { Text(err).font(.system(size: 10.5)).foregroundStyle(Palette.red).lineLimit(2) }
+                                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                            if let err = c?.lastError, c?.status == "error" { Text(err).font(.system(size: 10.5)).foregroundStyle(DS.red).lineLimit(2) }
                         }
                         Spacer()
-                        if let c, c.status == "ready" { Text("\(c.tools.count) tools").font(.system(size: 11)).foregroundStyle(.secondary) }
+                        if let c, c.status == "ready" { Text("\(c.tools.count) tools").font(.system(size: 11)).foregroundStyle(DS.ink2) }
                         if s.source == "friday" {
                             Toggle("", isOn: Binding(get: { !s.disabled }, set: { ext.setServer(s.name, disabled: !$0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
                             Button { ext.removeServer(s.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this server")
                         } else {
-                            Tag(text: s.source.uppercased(), color: Color.primary.opacity(0.6))
+                            Tag(text: s.source, color: DS.ink2)
                         }
                     }
                 }
                 Divider().opacity(0.4)
                 HStack {
-                    TextField("name", text: $serverName).textFieldStyle(.roundedBorder).frame(width: 110)
-                    TextField("command + args (npx -y @scope/server …)  or  https://… URL", text: $serverCommand).textFieldStyle(.roundedBorder)
+                    TextField("name", text: $serverName).textFieldStyle(.tile).frame(width: 110)
+                    TextField("command + args (npx -y @scope/server …)  or  https://… URL", text: $serverCommand).textFieldStyle(.tile)
                 }
                 HStack {
-                    TextField("env / headers: KEY=value, KEY2=value (optional)", text: $serverEnv).textFieldStyle(.roundedBorder)
+                    TextField("env / headers: KEY=value, KEY2=value (optional)", text: $serverEnv).textFieldStyle(.tile)
                     Button("Add") { addServer() }.disabled(serverName.isEmpty || serverCommand.isEmpty)
                 }
                 HStack {
@@ -474,7 +378,7 @@ struct ExtensionsTab: View {
                         message = n == 0 ? "Nothing new to import." : "Imported \(n) server\(n == 1 ? "" : "s")."
                     }
                     Button("Open mcp.json") { NSWorkspace.shared.open(ext.mcpFile) }
-                    Text(message).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text(message).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                 }
                 Hint("Same format as Claude Code (mcpServers). Local servers run with your login shell's PATH. Remote servers accept static headers; OAuth isn't supported yet.")
             }
@@ -485,10 +389,10 @@ struct ExtensionsTab: View {
                 if ext.skills.isEmpty { Hint("No skills found. Agents can save workflows here with save_workflow, or add folders with a SKILL.md.") }
                 ForEach(ext.skills.prefix(60)) { s in
                     HStack(alignment: .top) {
-                        Text("/\(s.name)").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(.primary)
-                        Text(s.description).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                        Text("/\(s.name)").font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(.primary)
+                        Text(s.description).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
                         Spacer()
-                        Tag(text: s.source.uppercased(), color: Color.primary.opacity(0.5))
+                        Tag(text: s.source, color: DS.ink2)
                     }
                 }
                 if ext.skills.count > 60 { Hint("…and \(ext.skills.count - 60) more") }
@@ -500,8 +404,8 @@ struct ExtensionsTab: View {
                 ForEach(ext.plugins) { p in
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("\(p.name) \(p.version)").font(.system(size: 13, weight: .semibold, design: .rounded))
-                            Text(p.description).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                            Text("\(p.name) \(p.version)").font(.system(size: 13, weight: .medium))
+                            Text(p.description).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
                         }
                         Spacer()
                         Toggle("", isOn: Binding(get: { p.enabled }, set: { ext.setPlugin(p.name, enabled: $0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
@@ -509,7 +413,7 @@ struct ExtensionsTab: View {
                     }
                 }
                 HStack {
-                    TextField("git URL or local folder of a plugin", text: $pluginSource).textFieldStyle(.roundedBorder)
+                    TextField("git URL or local folder of a plugin", text: $pluginSource).textFieldStyle(.tile)
                     Button(installing ? "Installing…" : "Install") {
                         installing = true
                         Task { let err = await ext.installPlugin(from: pluginSource); message = err ?? "Installed."; installing = false; if err == nil { pluginSource = "" } }
@@ -554,8 +458,8 @@ struct AutomationsTab: View {
                         FridayOrb(phase: board.live[t.id] != nil ? .acting : .idle, size: 22, tint: t.agent?.tint)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
-                            Text("\(t.agentName ?? "unassigned") · \(t.statusLine)").font(.system(size: 11)).foregroundStyle(.secondary)
-                            if let r = t.lastResult { Text("Last: \(r)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+                            Text("\(t.agentName ?? "unassigned") · \(t.statusLine)").font(.system(size: 11)).foregroundStyle(DS.ink2)
+                            if let r = t.lastResult { Text("Last: \(r)").font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(2) }
                         }
                         Spacer()
                         Button("Run now") { board.run(t.id) }.controlSize(.small)
@@ -578,51 +482,7 @@ struct AutomationsTab: View {
     }
 }
 
-// MARK: Permissions
-
-struct PermissionsTab: View {
-    @State private var ax = AXIsProcessTrusted()
-    @State private var screen = CGPreflightScreenCaptureAccess()
-    @State private var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-    private let timer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
-
-    var body: some View {
-        SettingsSection(title: "Permissions") {
-            VStack(alignment: .leading, spacing: 12) {
-                row("Accessibility", "Read app UIs, press buttons, type, click", ax) {
-                    let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                    _ = AXIsProcessTrustedWithOptions(opts)
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                }
-                row("Screen Recording", "See the screen when a UI can't be read directly", screen) {
-                    _ = CGRequestScreenCaptureAccess()
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                }
-                row("Microphone", "Push-to-talk voice commands (on-device)", mic) {
-                    AVCaptureDevice.requestAccess(for: .audio) { _ in }
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-                }
-                Hint("Automation prompts (\"Friday wants to control Mail\") appear the first time an agent scripts each app.")
-            }
-        }
-        .onReceive(timer) { _ in
-            ax = AXIsProcessTrusted(); screen = CGPreflightScreenCaptureAccess()
-            mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        }
-    }
-
-    private func row(_ name: String, _ why: String, _ granted: Bool, grant: @escaping () -> Void) -> some View {
-        HStack {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(granted ? Palette.mint : Palette.amber)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.system(size: 13, weight: .medium))
-                Text(why).font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if !granted { Button("Grant…", action: grant) }
-        }
-    }
-}
+// MARK: Memory
 
 struct MemorySection: View {
     @ObservedObject var memory = MemoryStore.shared
@@ -635,16 +495,16 @@ struct MemorySection: View {
                     Label("\(memory.edges.count) links", systemImage: "link")
                     Label(memory.lastDream.map { "dreamt \($0.formatted(.relative(presentation: .named)))" } ?? "hasn't dreamt yet", systemImage: "moon")
                 }
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .font(.system(size: 12)).foregroundStyle(DS.ink2)
                 if !memory.coreMemory.isEmpty {
-                    Text(memory.coreMemory).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(6)
+                    Text(memory.coreMemory).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(6)
                         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(DS.board))
                 }
                 HStack {
                     Button(memory.dreaming ? "Dreaming…" : "Dream now") { Task { result = await memory.dream() } }.disabled(memory.dreaming)
                     Button("Open knowledge folder") { NSWorkspace.shared.open(memory.knowledgeDir) }
-                    Text(result).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(result).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(2)
                 }
                 Hint("Each agent keeps dated logs in its memory/ folder. Dreaming (nightly, or after lots of activity) consolidates them into the shared knowledge graph and a core memory every agent starts with. Lock an agent below to keep its memory private.")
             }
@@ -658,31 +518,43 @@ struct AvatarMenu: View {
     let agent: AgentProfile
     var size: CGFloat = 34
     @State private var generating = false
+    @State private var choosing = false
     @State private var prompt = ""
     @State private var error = ""
 
     var body: some View {
-        Menu {
-            Button("Choose image or GIF…") { choose() }
-            Button("Design one with AI…") { generating = true }
-            if agent.avatar != nil { Divider(); Button("Use the orb") { Crew.shared.setAvatar(agent.id, from: nil) } }
-        } label: {
-            AgentAvatar(agent: agent, size: size)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        // A Menu would flatten the avatar into a plain label image, so this is a button with a small popover of choices.
+        Button { choosing = true } label: { AgentAvatar(agent: agent, size: size) }
+        .buttonStyle(.plain)
         .disabled(agent.id.hasPrefix("plugin-"))
+        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                menuRow("Choose image or GIF…", "photo") { choosing = false; choose() }
+                menuRow("Design one with AI…", "sparkles") { choosing = false; generating = true }
+                if agent.avatar != nil { menuRow("Use the monogram", "circle") { choosing = false; Crew.shared.setAvatar(agent.id, from: nil) } }
+            }
+            .padding(6)
+        }
         .help("Change \(agent.name)'s avatar")
         .popover(isPresented: $generating) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Design an avatar for \(agent.name)").font(.system(size: 13, weight: .semibold))
+                Text("Design an avatar for \(agent.name)").font(.system(size: 13, weight: .medium))
                 TextField("e.g. a calm robot owl in neon cyan, animated blink", text: $prompt, axis: .vertical)
-                    .textFieldStyle(.roundedBorder).lineLimit(2...4).frame(width: 300)
+                    .textFieldStyle(.tile).lineLimit(2...4).frame(width: 300)
                 Hint("\(Crew.shared.chief.name) makes the image (with any image tool you've connected, or by drawing it in code) and sets it.")
-                HStack { Spacer(); Button("Design") { Crew.shared.generateAvatar(for: agent, description: prompt); prompt = ""; generating = false }.buttonStyle(.borderedProminent) }
+                HStack { Spacer(); Button("Design") { Crew.shared.generateAvatar(for: agent, description: prompt); prompt = ""; generating = false }.buttonStyle(.pill(.primary)) }
             }
             .padding(14)
         }
         .alert("Couldn't set avatar", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) { Button("OK") {} } message: { Text(error) }
+    }
+
+    private func menuRow(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.system(size: 12.5)).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func choose() {
@@ -702,7 +574,7 @@ struct AgentOptions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(agent.name).font(.system(size: 14, weight: .semibold, design: .rounded))
+            Text(agent.name).font(.system(size: 14, weight: .medium))
             Form {
                 Picker("Voice", selection: Binding(get: { agent.voice ?? "" }, set: { agent.voice = $0.isEmpty ? nil : $0; save() })) {
                     Text("Default (\(Settings.shared.ttsVoice))").tag("")

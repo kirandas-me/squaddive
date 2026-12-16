@@ -154,6 +154,7 @@ final class DockController: ObservableObject {
     }
 
     func snap(to e: Edge) {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)   // a trackpad tick as it docks
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
             edge = e; vertical = e == .left || e == .right || (e == .floating && vertical)
             anchor = e == .floating ? CGPoint(x: panel.frame.minX, y: panel.frame.maxY) : CGPoint(x: 0.5, y: 0.5)
@@ -338,19 +339,19 @@ final class DockLabelModel: ObservableObject {
 struct DockLabelView: View {
     @ObservedObject var model: DockLabelModel
     var body: some View {
-        let tint = model.agent?.tint ?? Palette.cyan
+        let tint = model.agent?.tint ?? DS.accent
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
                 Circle().fill(tint).frame(width: 6, height: 6)
-                Text(model.agent?.name ?? "").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                Text(model.agent?.name ?? "").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
             }
-            Text(model.agent?.role ?? "").font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.65))
+            Text(model.agent?.role ?? "").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65))
                 .lineLimit(4).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            Text("Click to talk · drag onto anything · ⇧-drag to group").font(.system(size: 9.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.45))
+            Text("Click to talk · drag onto anything · ⇧-drag to group").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.45))
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.78)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.lineStrong, lineWidth: 0.7))
         .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
         .padding(6)
         .fixedSize()
@@ -379,6 +380,13 @@ struct DockView: View {
     @ObservedObject var demo = Demonstration.shared
     @State private var hovering = false
 
+    /// What an agent's orb reflects: a run waiting for the user first, then any run in progress (delegated and board
+    /// tasks too), then its main chat.
+    private func shownSession(for agent: AgentProfile) -> AgentSession? {
+        let own = crew.sessions.filter { $0.agent.id == agent.id }
+        return own.first { $0.phase == .awaitingApproval } ?? own.first { $0.isBusy } ?? own.first { !$0.isSubtask }
+    }
+
     var body: some View {
         let shape = Capsule(style: .continuous)
         let layout = controller.vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
@@ -390,29 +398,32 @@ struct DockView: View {
                 .help("Drag to move · snaps to screen edges")
             ForEach(crew.agents) { agent in
                 DockOrb(agent: agent, controller: controller,
-                        session: crew.sessions.first { $0.agent.id == agent.id && !$0.isSubtask })
+                        session: shownSession(for: agent))
             }
             Divider().frame(width: controller.vertical ? 26 : nil, height: controller.vertical ? nil : 26).opacity(0.35)
             DockButton(symbol: voice.state == .listening ? "waveform" : "mic.fill", active: voice.state == .listening) { voice.toggle() }
-                .help("Talk (or hold Right ⌥)")
-            DockButton(symbol: "dot.radiowaves.left.and.right", active: live.isOn, tint: Palette.red, pulsing: live.state == .listening) { live.toggle() }
+                .help("Talk (or hold Right ⌥)").accessibilityLabel("Talk")
+            DockButton(symbol: "dot.radiowaves.left.and.right", active: live.isOn, tint: DS.red, pulsing: live.state == .listening) { live.toggle() }
+                .accessibilityLabel("Live mode")
                 .help(live.isOn ? "Live mode is ON — always listening, acting as you talk. Click to stop (⌃⌥L · Esc Esc)" : "Go Live — keeps listening and acts as you talk, until you stop it (⌃⌥L)")
-            DockButton(symbol: "hand.point.up.left.and.text", active: demo.recording, tint: AppleStyle.pink, pulsing: demo.recording) { AppDelegate.toggleTeach() }
+            DockButton(symbol: "hand.point.up.left.and.text", active: demo.recording, tint: DS.red, pulsing: demo.recording) { AppDelegate.toggleTeach() }
+                .accessibilityLabel("Watch and learn")
                 .help(demo.recording ? "Watching — click when you're done to turn it into a skill (⌃⌥W)" : "Watch and learn — do a task once and \(Brand.appName) learns it (⌃⌥W)")
             DockButton(symbol: "bubble.left.and.bubble.right.fill") { controller.onChat?(Crew.shared.chief) }
-                .help("Chats & canvas (⌃⌥F)")
+                .help("Chats & canvas (⌃⌥F)").accessibilityLabel("Chats")
             DockButton(symbol: "rectangle.3.group.fill") { controller.onBoard?() }
-                .help("Mission Control — task board (⌃⌥T)")
+                .help("Mission Control — task board (⌃⌥T)").accessibilityLabel("Mission Control")
             DockButton(symbol: bg.isOn ? "moon.fill" : "moon", active: bg.isOn) { bg.toggle() }
+                .accessibilityLabel("Background mode")
                 .help(bg.isOn ? "Background mode is ON — agents work silently, no pop-ups (⌃⌥B)" : "Background mode — agents work without pop-ups (⌃⌥B)")
             DockButton(symbol: "plus") { controller.onNewAgent?() }
-                .help("Hire a new agent")
+                .help("Hire a new agent").accessibilityLabel("New agent")
         }
         .padding(controller.vertical ? EdgeInsets(top: 12, leading: 9, bottom: 12, trailing: 9) : EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12))
-        .glass(shape, tint: Palette.cyan)
-        .overlay(BorderBeam(shape: shape, intensity: crew.busySessions.isEmpty ? (hovering ? 0.35 : 0.12) : 0.9, speed: 0.35))
-        .shadow(color: Palette.cyan.opacity(hovering ? 0.35 : 0.18), radius: 18)
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+        .glass(shape, tint: DS.accent)
+        // The beam and its halo appear only while an agent works, so an idle dock costs no animation frames.
+        .overlay(BorderBeam(shape: shape, intensity: crew.busySessions.isEmpty ? 0 : 0.9, speed: 0.35, glow: true))
+        .shadow(color: DS.accent.opacity(crew.busySessions.isEmpty ? 0 : 0.22), radius: 8)
         .padding(18)
         .onHover { h in hovering = h; controller.hoverChanged(h) }
         .contextMenu {
@@ -437,7 +448,7 @@ struct DockView: View {
 struct Grip: View {
     var vertical: Bool
     var body: some View {
-        let dots = (0..<3).map { _ in Circle().fill(Color.primary.opacity(0.35)).frame(width: 3, height: 3) }
+        let dots = (0..<3).map { _ in Circle().fill(DS.ink3).frame(width: 3, height: 3) }
         Group {
             if vertical { HStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in dots[i] } } }
             else { VStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in dots[i] } } }
@@ -452,7 +463,7 @@ struct DockButton: View {
     var symbol: String
     var active = false
     /// Colour when active (defaults to violet).
-    var tint: Color = Palette.violet
+    var tint: Color = DS.accent
     /// A soft ring that breathes while something is running (Live mode listening, a lesson being watched).
     var pulsing = false
     var action: () -> Void
@@ -461,16 +472,14 @@ struct DockButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(active ? (pulsing ? Color.white : tint) : Color.primary.opacity(hover ? 0.95 : 0.65))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(active ? (pulsing ? Color.white : tint) : (hover ? DS.ink : DS.ink2))
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(active && pulsing ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.primary.opacity(hover || active ? 0.12 : 0.05))))
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+                .background(Circle().fill(active && pulsing ? AnyShapeStyle(tint) : AnyShapeStyle(DS.ink.opacity(hover || active ? 0.09 : 0))))
                 .background(
                     Circle().stroke(tint.opacity(0.7), lineWidth: 2)
                         .scaleEffect(breathe ? 1.45 : 1).opacity(pulsing && breathe ? 0 : (pulsing ? 0.8 : 0))
                 )
-                .scaleEffect(hover ? 1.08 : 1)
         }
         .onAppear { if pulsing { startBreathing() } }
         .onChange(of: pulsing) { _, on in if on { startBreathing() } else { breathe = false } }
@@ -497,22 +506,23 @@ struct DockOrb: View {
         let phase = session?.phase ?? .idle
         let busy = session?.isBusy ?? false
         ZStack {
-            AgentAvatar(agent: agent, phase: busy ? phase : .idle, size: 40)
+            AgentAvatar(agent: agent, phase: busy ? phase : .idle, size: 40, orbMotion: true)
             Image(systemName: agent.icon)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(4)
-                .background(Circle().fill(agent.tint.opacity(0.85)))
-                .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 0.6))
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(DS.ink2)
+                .frame(width: 17, height: 17)
+                .background(Circle().fill(DS.tile))
+                .overlay(Circle().strokeBorder(DS.line, lineWidth: 1))
                 .offset(x: 15, y: 15)
             if phase == .awaitingApproval {
-                Circle().fill(Palette.amber).frame(width: 9, height: 9).offset(x: -16, y: -16)
-                    .shadow(color: Palette.amber, radius: 4)
+                Circle().fill(DS.amber).frame(width: 9, height: 9)
+                    .overlay(Circle().strokeBorder(DS.tile, lineWidth: 1.5))
+                    .offset(x: 15, y: -15)
             }
         }
         .frame(width: 48, height: 48)
-        .overlay(Circle().strokeBorder(agent.tint, lineWidth: 2).padding(-3).opacity(fileTargeted ? 1 : 0))
-        .scaleEffect(fileTargeted ? 1.22 : hover ? 1.14 : 1)
+        .overlay(Circle().strokeBorder(DS.accent, lineWidth: 2).padding(-3).opacity(fileTargeted ? 1 : 0))
+        .scaleEffect(fileTargeted ? 1.12 : hover ? 1.05 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: fileTargeted)
         // Files and folders dragged from Finder onto an agent: attach them and ask what to do.
         .dropDestination(for: URL.self) { urls, _ in
@@ -546,7 +556,9 @@ struct DockOrb: View {
                 Button("Remove \(agent.name)") { Crew.shared.remove(agent.id) }
             }
         }
-        .help("\(agent.name) — \(agent.role)\nClick to talk · drag onto a folder, file, tab or window · ⇧-drag to add to a group")
+        // The hover label already names the agent; a tooltip on top of it would show the same thing twice.
+        .accessibilityLabel("\(agent.name), \(agent.role)")
+        .accessibilityHint("Click to talk. Drag onto a folder, file, tab or window to hand it over.")
     }
 }
 
@@ -563,7 +575,7 @@ struct GhostOrb: View {
             AgentAvatar(agent: agent, phase: .acting, size: 56)
             Label(model.grouping ? "Add \(agent.name) to group" : agent.name, systemImage: model.grouping ? "plus.circle.fill" : "")
                 .labelStyle(GhostLabelStyle(icon: model.grouping))
-                .font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Capsule().fill(model.grouping ? Color.black.opacity(0.8) : agent.tint.opacity(0.7)))
                 .overlay(Capsule().strokeBorder(agent.tint.opacity(model.grouping ? 0.9 : 0), lineWidth: 1))
@@ -580,15 +592,15 @@ struct GhostOrb: View {
 struct TargetHighlight: View {
     @ObservedObject var model: HighlightModel
     var body: some View {
-        let tint = model.agent?.tint ?? Palette.cyan
+        let tint = model.agent?.tint ?? DS.accent
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         ZStack(alignment: .topLeading) {
             shape.fill(tint.opacity(0.06))
             shape.strokeBorder(tint.opacity(0.85), lineWidth: 2)
             if let t = model.target, let a = model.agent {
                 HStack(spacing: 6) {
-                    Image(systemName: t.symbol).font(.system(size: 11, weight: .bold))
-                    Text("\(model.label ?? a.name) → \(t.shortLabel)").font(.system(size: 12, weight: .semibold, design: .rounded)).lineLimit(1)
+                    Image(systemName: t.symbol).font(.system(size: 11, weight: .semibold))
+                    Text("\(model.label ?? a.name) → \(t.shortLabel)").font(.system(size: 12, weight: .medium)).lineLimit(1)
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10).padding(.vertical, 5)

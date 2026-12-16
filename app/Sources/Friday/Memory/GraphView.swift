@@ -28,7 +28,7 @@ struct KnowledgeGraphView: View {
                 .frame(minHeight: 380)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.line, lineWidth: 0.5))
             if let s = selected, let n = memory.nodes.first(where: { $0.key == s }) {
                 NodeDetail(node: n) { k in selected = k; MemoryGraphWeb.focus(k) }
                     .frame(width: 260)
@@ -131,9 +131,9 @@ struct MemoryGraphWeb: NSViewRepresentable {
         }
 
         nonisolated func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
-            let key = body["key"] as? String
             MainActor.assumeIsolated {
+                guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+                let key = body["key"] as? String
                 switch type {
                 case "ready": ready = true; sentSignature = ""; sentFilter = ""; push()
                 case "select": parent.selected = key
@@ -155,29 +155,29 @@ private struct NodeDetail: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Circle().fill(KnowledgeGraphView.color(node.type)).frame(width: 8, height: 8)
-                    Text(node.name).font(.system(size: 13.5, weight: .semibold))
+                    Text(node.name).font(.system(size: 13.5, weight: .medium))
                 }
                 Text([node.type, node.confidence.map { "confidence \(Int($0 * 100))%" }].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    .font(.system(size: 10.5)).foregroundStyle(DS.ink2)
                 if !node.summary.isEmpty { Text(node.summary).font(.system(size: 12)).textSelection(.enabled) }
-                if let a = node.aliases, !a.isEmpty { Text("aka " + a.joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(.secondary) }
+                if let a = node.aliases, !a.isEmpty { Text("aka " + a.joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(DS.ink2) }
                 ForEach(node.attrs.sorted { $0.key < $1.key }, id: \.key) { k, v in
-                    HStack(alignment: .top) { Text(k).foregroundStyle(.secondary); Spacer(); Text(v).multilineTextAlignment(.trailing) }.font(.system(size: 11))
+                    HStack(alignment: .top) { Text(k).foregroundStyle(DS.ink2); Spacer(); Text(v).multilineTextAlignment(.trailing) }.font(.system(size: 11))
                 }
                 if !cur.isEmpty {
-                    Text("Now").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 4)
+                    Text("Now").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(DS.ink2).padding(.top, 4)
                     ForEach(cur.indices, id: \.self) { i in relationRow(cur[i], past: false) }
                 }
                 if !past.isEmpty {
-                    Text("Used to be").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 4)
+                    Text("Used to be").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(DS.ink2).padding(.top, 4)
                     ForEach(past.indices, id: \.self) { i in relationRow(past[i], past: true) }
                 }
                 Text("Learned from \(node.sources.joined(separator: ", ")) · updated \(node.updated.formatted(.relative(presentation: .named)))")
-                    .font(.system(size: 10)).foregroundStyle(.tertiary).padding(.top, 4)
+                    .font(.system(size: 10)).foregroundStyle(DS.ink3).padding(.top, 4)
             }
             .padding(12)
         }
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(DS.board))
     }
 
     private func relationRow(_ e: KGEdge, past: Bool) -> some View {
@@ -186,8 +186,8 @@ private struct NodeDetail: View {
         return Button { select(other) } label: {
             VStack(alignment: .leading, spacing: 1) {
                 Text(text).font(.system(size: 11.5)).strikethrough(past).foregroundStyle(past ? .secondary : .primary)
-                if past, let u = e.until { Text("until \(u.formatted(date: .abbreviated, time: .omitted))").font(.system(size: 9.5)).foregroundStyle(.tertiary) }
-                else if let s = e.since { Text("since \(s.formatted(date: .abbreviated, time: .omitted))").font(.system(size: 9.5)).foregroundStyle(.tertiary) }
+                if past, let u = e.until { Text("until \(u.formatted(date: .abbreviated, time: .omitted))").font(.system(size: 9.5)).foregroundStyle(DS.ink3) }
+                else if let s = e.since { Text("since \(s.formatted(date: .abbreviated, time: .omitted))").font(.system(size: 9.5)).foregroundStyle(DS.ink3) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -201,7 +201,7 @@ struct GraphHistoryView: View {
     var body: some View {
         let items = Array(memory.history.suffix(60).reversed())
         if items.isEmpty {
-            Text("No changes yet.").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text("No changes yet.").font(.system(size: 12)).foregroundStyle(DS.ink2)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(items) { c in
@@ -211,10 +211,10 @@ struct GraphHistoryView: View {
                             .frame(width: 70, alignment: .leading)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(c.subject).font(.system(size: 12))
-                            if !c.detail.isEmpty { Text(c.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2) }
+                            if !c.detail.isEmpty { Text(c.detail).font(.system(size: 10.5)).foregroundStyle(DS.ink2).lineLimit(2) }
                         }
                         Spacer()
-                        Text("\(c.by) · \(c.date.formatted(.relative(presentation: .named)))").font(.system(size: 10)).foregroundStyle(.tertiary)
+                        Text("\(c.by) · \(c.date.formatted(.relative(presentation: .named)))").font(.system(size: 10)).foregroundStyle(DS.ink3)
                     }
                 }
             }

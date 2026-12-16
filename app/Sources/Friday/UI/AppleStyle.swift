@@ -6,18 +6,20 @@ import SwiftUI
 enum AppleStyle {
     static let cardFill = Palette.card
     static let cardHover = Palette.cardHover
-    static let radius: CGFloat = 18
+    static let radius: CGFloat = DS.rBoard
     static let pageWidth: CGFloat = 1160
 
-    static let blue = Color(nsColor: .systemBlue)
-    static let green = Color(nsColor: .systemGreen)
-    static let orange = Color(nsColor: .systemOrange)
-    static let indigo = Color(nsColor: .systemIndigo)
-    static let pink = Color(nsColor: .systemPink)
-    static let purple = Color(nsColor: .systemPurple)
-    static let teal = Color(nsColor: .systemTeal)
-    static let red = Color(nsColor: .systemRed)
-    static let yellow = Color(nsColor: .systemYellow)
+    // One accent; status colours only where they carry meaning. The old per-label tints collapse to quiet ink so
+    // headers stop reading as a rainbow.
+    static let blue = DS.accent
+    static let green = DS.green
+    static let orange = DS.amber
+    static let indigo = DS.ink2
+    static let pink = DS.ink2
+    static let purple = DS.ink2
+    static let teal = DS.ink2
+    static let red = DS.red
+    static let yellow = DS.amber
 }
 
 extension View {
@@ -27,17 +29,12 @@ extension View {
     }
 }
 
-/// Flat card. In light mode a white card on the grey page with a whisper of shadow; in dark mode a lighter grey, no shadow.
+/// A board: soft grey, continuous corners, no stroke and no shadow.
 struct AppleCard: ViewModifier {
     var radius: CGFloat
     var hover: Bool
-    @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        content.background(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(hover ? AppleStyle.cardHover : AppleStyle.cardFill)
-                .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.06), radius: 2, y: 1)
-        )
+        content.background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(hover ? DS.boardHover : DS.board))
     }
 }
 
@@ -49,10 +46,10 @@ struct PageTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let eyebrow { Text(eyebrow).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary) }
-            Text(title).font(.system(size: 38, weight: .bold)).kerning(-0.6).lineLimit(1).minimumScaleFactor(0.7)
+            if let eyebrow { Text(eyebrow).text(.label, DS.ink3) }
+            Text(title).text(.display).lineLimit(1).minimumScaleFactor(0.7)
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(2)
+                Text(subtitle).font(.system(size: 15)).foregroundStyle(DS.ink2).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -68,8 +65,8 @@ struct SectionTitle<Accessory: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 22, weight: .bold)).kerning(-0.3)
-                if let subtitle { Text(subtitle).font(.system(size: 13)).foregroundStyle(.secondary) }
+                Text(title).text(.heading)
+                if let subtitle { Text(subtitle).text(.caption, DS.ink3) }
             }
             Spacer()
             accessory()
@@ -92,12 +89,12 @@ struct LinkButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)) }
-                Text(title).font(.system(size: 13, weight: .medium))
-                if symbol == nil { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)) }
+                Text(title).font(.system(size: 12.5, weight: .medium))
+                if symbol == nil { Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).offset(x: hover ? 2 : 0) }
             }
-            .foregroundStyle(tint)
-            .underline(hover && symbol == nil, color: tint.opacity(0.6))
+            .foregroundStyle(hover ? tint : tint.opacity(0.9))
+            .animation(Motion.snap, value: hover)
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
@@ -112,14 +109,14 @@ struct KeyCombo: View {
         HStack(spacing: 3) {
             ForEach(Array(Self.split(keys).enumerated()), id: \.offset) { _, k in
                 if ["·", "or", "then", "hold"].contains(k) {
-                    Text(k).font(.system(size: 11)).foregroundStyle(.tertiary).padding(.horizontal, 2)
+                    Text(k).font(.system(size: 11)).foregroundStyle(DS.ink3).padding(.horizontal, 2)
                 } else {
                     Text(k)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.85))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.ink)
                         .padding(.horizontal, k.count > 1 ? 7 : 0)
                         .frame(minWidth: 22, minHeight: 22)
-                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
+                        .tile(radius: 6)
                 }
             }
         }

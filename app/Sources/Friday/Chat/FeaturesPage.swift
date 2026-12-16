@@ -93,16 +93,16 @@ private enum FeatureCatalog {
 
     static var highlights: [Feature] {
         [
-            Feature(symbol: "dot.radiowaves.left.and.right", tint: AppleStyle.red, title: "Live mode",
+            Feature(symbol: "dot.radiowaves.left.and.right", tint: DS.ink, title: "Live mode",
                     body: "Turn it on and just talk. \(Brand.appName) keeps listening and works on your Mac as you speak, and anything you add steers what it's doing. Move your mouse to take over; Esc twice stops it. Speech stays on your Mac.",
                     keys: "⌃⌥L", link: ("Go Live", { LiveMode.shared.start() })),
-            Feature(symbol: "hand.point.up.left.and.text", tint: AppleStyle.pink, title: "Watch and learn",
+            Feature(symbol: "hand.point.up.left.and.text", tint: DS.ink, title: "Watch and learn",
                     body: "Do a task once while \(Brand.appName) watches. It becomes a skill that replays in seconds, with no model calls. What you typed becomes an input you can change each run.",
                     keys: "⌃⌥W", link: ("Start teaching", { Teach.shared.start() })),
-            Feature(symbol: "macwindow.on.rectangle", tint: AppleStyle.green, title: "Background hands",
+            Feature(symbol: "macwindow.on.rectangle", tint: DS.ink, title: "Background hands",
                     body: "Agents click, type and read inside apps behind your windows, and can see a window you've covered. Your screen stays yours; only some shortcuts and menus need the app forward for a moment.",
                     link: ("See how often", go(.dashboard))),
-            Feature(symbol: "clock.arrow.circlepath", tint: AppleStyle.orange, title: "Rewind",
+            Feature(symbol: "clock.arrow.circlepath", tint: DS.ink, title: "Rewind",
                     body: "Undo what an agent did: file edits, whole folders snapshotted before bulk changes, text changed in other apps, and actions it can reverse, like an event it created.",
                     keys: "⌃⌥Z", link: ("Open Files", go(.files))),
         ]
@@ -111,52 +111,52 @@ private enum FeatureCatalog {
     static var sections: [FeatureSection] {
         [
             FeatureSection(title: "Ask and talk", features: [
-                Feature(symbol: "command", tint: AppleStyle.blue, title: "Command bar",
+                Feature(symbol: "command", tint: DS.ink, title: "Command bar",
                         body: "Ask anything from any app. Start with an agent's name to pick who does it; type / for commands.",
                         keys: "⌥Space", link: ("Open it", app("openBar"))),
-                Feature(symbol: "waveform", tint: AppleStyle.blue, title: "Voice",
+                Feature(symbol: "waveform", tint: DS.ink, title: "Voice",
                         body: "Hold Right ⌥ and speak, or say “Hey \(Brand.appName)”. Transcription runs on your Mac and each agent answers in its own voice.",
                         keys: "hold Right ⌥", link: ("Voice settings", go(.settings, .general))),
-                Feature(symbol: "bubble.left.and.bubble.right", tint: AppleStyle.blue, title: "Chats and canvas",
+                Feature(symbol: "bubble.left.and.bubble.right", tint: DS.ink, title: "Chats and canvas",
                         body: "Every agent's conversations with full history and search. The canvas opens sheets, Word files, PDFs, images, video, code and web pages.",
                         keys: "⌃⌥F", link: ("Open Chats", go(.chat))),
-                Feature(symbol: "antenna.radiowaves.left.and.right", tint: AppleStyle.blue, title: "Channels",
+                Feature(symbol: "antenna.radiowaves.left.and.right", tint: DS.ink, title: "Channels",
                         body: "Reach the crew from Telegram, iMessage, Slack, WhatsApp or a phone call. Agents can message or call you when work is done.",
                         link: ("Open Channels", go(.channels))),
             ]),
             FeatureSection(title: "Work on your Mac", features: [
-                Feature(symbol: "cursorarrow.click.2", tint: AppleStyle.green, title: "Hands",
+                Feature(symbol: "cursorarrow.click.2", tint: DS.ink, title: "Hands",
                         body: "Agents use the Accessibility tree, AppleScript, menus and the shell first, and fall back to screenshots and the mouse only when they must."),
-                Feature(symbol: "safari", tint: AppleStyle.green, title: "Browser and web",
+                Feature(symbol: "safari", tint: DS.ink, title: "Browser and web",
                         body: "Control tabs in your own browser, or a separate background Chrome for research. Web search and page fetching are built in."),
-                Feature(symbol: "terminal", tint: AppleStyle.green, title: "Code and scripts",
+                Feature(symbol: "terminal", tint: DS.ink, title: "Code and scripts",
                         body: "A persistent shell, background jobs and a file editor. Big code tasks can go to Claude Code or Codex under your own login."),
-                Feature(symbol: "record.circle", tint: AppleStyle.green, title: "Meeting notes and screen recording",
+                Feature(symbol: "record.circle", tint: DS.ink, title: "Meeting notes and screen recording",
                         body: "Transcribes both sides of a call on your Mac, then writes a summary, decisions and action items. Start it, or a screen recording, from the menu bar icon."),
             ]),
             FeatureSection(title: "Your crew", features: [
-                Feature(symbol: "person.3", tint: AppleStyle.purple, title: "Agents",
+                Feature(symbol: "person.3", tint: DS.ink, title: "Agents",
                         body: "Named agents with their own roles, voices and memory, plus any you create. Any of them can start helpers that work in parallel.",
                         link: ("Open Agents", go(.agents))),
-                Feature(symbol: "dock.rectangle", tint: AppleStyle.purple, title: "Crew dock",
+                Feature(symbol: "dock.rectangle", tint: DS.ink, title: "Crew dock",
                         body: "Click an agent to talk to it. Drag one onto a file, folder, browser tab or window to hand it that work.",
                         keys: "⌃⌥D", link: ("Show the dock", app("toggleDock"))),
-                Feature(symbol: "rectangle.3.group", tint: AppleStyle.purple, title: "Mission Control",
+                Feature(symbol: "rectangle.3.group", tint: DS.ink, title: "Mission Control",
                         body: "A task board to assign, schedule and repeat work. /goal keeps going until an independent check agrees it's done.",
                         keys: "⌃⌥T", link: ("Open Tasks", go(.tasks))),
-                Feature(symbol: "bell.badge", tint: AppleStyle.purple, title: "Check-ins and reminders",
+                Feature(symbol: "bell.badge", tint: DS.ink, title: "Check-ins and reminders",
                         body: "A regular check looks at what's coming up, preps meetings and nudges you. Reminders and alarms can run an agent when they fire."),
             ]),
             FeatureSection(title: "Memory", features: [
-                Feature(symbol: "brain.head.profile", tint: AppleStyle.teal, title: "Memory and knowledge graph",
+                Feature(symbol: "brain.head.profile", tint: DS.ink, title: "Memory and knowledge graph",
                         body: "Each agent keeps dated notes, and everything links into a shared graph you can explore. Corrections like “always…” become lasting rules.",
                         link: ("Open Memory", go(.memory))),
-                Feature(symbol: "person.crop.circle.badge.checkmark", tint: AppleStyle.teal, title: "People",
+                Feature(symbol: "person.crop.circle.badge.checkmark", tint: DS.ink, title: "People",
                         body: "The people in your life and how they relate to you. Faces are learned from photos you add, on your Mac.",
                         link: ("Open People", go(.people))),
-                Feature(symbol: "sparkles", tint: AppleStyle.teal, title: "Gets better on its own",
+                Feature(symbol: "sparkles", tint: DS.ink, title: "Gets better on its own",
                         body: "Agents write their own skills and refine their instructions. A nightly review looks at their work and improves it, with rollback."),
-                Feature(symbol: "square.grid.2x2", tint: AppleStyle.teal, title: "Dashboard",
+                Feature(symbol: "square.grid.2x2", tint: DS.ink, title: "Dashboard",
                         body: "Widgets your agents build and keep fresh from a prompt, a script, a URL or another app.",
                         link: ("Open Dashboard", go(.dashboard))),
             ]),
@@ -228,7 +228,7 @@ struct FeaturesPage: View {
                 }
 
                 if sections.isEmpty && shortcutGroups.isEmpty {
-                    Text("Nothing matches “\(query)”.").font(.system(size: 15)).foregroundStyle(.secondary)
+                    Text("Nothing matches “\(query)”.").font(.system(size: 15)).foregroundStyle(DS.ink2)
                         .frame(maxWidth: .infinity).padding(.top, 80)
                 }
             }
@@ -242,10 +242,10 @@ struct FeaturesPage: View {
 
     private var search: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(DS.ink2)
             TextField("Search", text: $query).textFieldStyle(.plain).font(.system(size: 14))
             if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain)
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }.buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 12).frame(height: 34)
@@ -294,8 +294,8 @@ private struct HighlightCard: View {
                 if let k = feature.keys { KeyCombo(keys: k) }
             }
             .frame(height: 36, alignment: .top)
-            Text(feature.title).font(.system(size: 21, weight: .bold)).kerning(-0.3).padding(.top, 18)
-            Text(feature.body).font(.system(size: 14)).foregroundStyle(.secondary).lineSpacing(2)
+            Text(feature.title).font(.system(size: 21, weight: .semibold)).kerning(-0.3).padding(.top, 18)
+            Text(feature.body).font(.system(size: 14)).foregroundStyle(DS.ink2).lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             Spacer(minLength: 16)
             if let l = feature.link { LinkButton(title: l.0, action: l.1) }
@@ -314,11 +314,11 @@ private struct FeatureCard: View {
                 .frame(width: 28, alignment: .center).padding(.top, 1)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(feature.title).font(.system(size: 15, weight: .semibold))
+                    Text(feature.title).font(.system(size: 15, weight: .medium))
                     Spacer(minLength: 8)
                     if let k = feature.keys { KeyCombo(keys: k) }
                 }
-                Text(feature.body).font(.system(size: 13)).foregroundStyle(.secondary).lineSpacing(1.5)
+                Text(feature.body).font(.system(size: 13)).foregroundStyle(DS.ink2).lineSpacing(1.5)
                     .fixedSize(horizontal: false, vertical: true)
                 if let l = feature.link { LinkButton(title: l.0, action: l.1).padding(.top, 4) }
             }
@@ -337,8 +337,8 @@ struct ShortcutGroupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(group.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                if let n = group.note, !compact { Text(n).font(.system(size: 12)).foregroundStyle(.tertiary) }
+                Text(group.title).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2)
+                if let n = group.note, !compact { Text(n).font(.system(size: 12)).foregroundStyle(DS.ink3) }
             }
             .padding(.horizontal, 4)
             VStack(spacing: 0) {
@@ -349,7 +349,7 @@ struct ShortcutGroupView: View {
                         switch item.kind {
                         case .keys: KeyCombo(keys: item.keys)
                         case .command: Text(item.keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.primary.opacity(0.85))
-                        case .phrase: Text(item.keys).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                        case .phrase: Text(item.keys).font(.system(size: 13)).foregroundStyle(DS.ink2).lineLimit(1)
                         }
                     }
                     .padding(.horizontal, 14).frame(minHeight: compact ? 34 : 40)

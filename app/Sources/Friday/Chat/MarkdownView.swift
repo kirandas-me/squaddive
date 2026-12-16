@@ -42,6 +42,11 @@ enum MD {
         case rule
     }
 
+    private static let memo = Memo<[Block]>()
+    private static let listRE = try! NSRegularExpression(pattern: #"^(\s*)([-*+]|\d{1,3}[.)])\s+(\[[ xX]\]\s+)?(.*)$"#)
+    /// Parsed blocks for a message, memoized so redraws (hover, scrolling) don't re-parse.
+    static func blocks(_ text: String) -> [Block] { memo.value(for: text) { parse(jsonAsCode(text)) } }
+
     static func parse(_ src: String) -> [Block] {
         var blocks: [Block] = []
         let lines = src.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
@@ -57,7 +62,7 @@ enum MD {
             if s.hasSuffix("|") { s.removeLast() }
             return s.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
         }
-        let listRE = try! NSRegularExpression(pattern: #"^(\s*)([-*+]|\d{1,3}[.)])\s+(\[[ xX]\]\s+)?(.*)$"#)
+        let listRE = Self.listRE
 
         while i < lines.count {
             let line = lines[i]
@@ -148,9 +153,9 @@ enum MD {
         // Give inline `code` a visible chip colour.
         for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
             a[run.range].foregroundColor = Color(nsColor: .systemTeal)
-            a[run.range].backgroundColor = Color.primary.opacity(0.08)
+            a[run.range].backgroundColor = DS.ink.opacity(0.07)
         }
-        for run in a.runs where run.link != nil { a[run.range].foregroundColor = Palette.cyan }
+        for run in a.runs where run.link != nil { a[run.range].foregroundColor = DS.accent }
         return a
     }
 
@@ -190,7 +195,7 @@ struct MarkdownView: View {
     var fill = true
 
     var body: some View {
-        let blocks = MD.parse(MD.jsonAsCode(text))
+        let blocks = MD.blocks(text)
         let v = VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in block(b) }
         }
@@ -215,11 +220,11 @@ struct MarkdownView: View {
                         Group {
                             if let done = it.task {
                                 Image(systemName: done ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(done ? Palette.mint : .secondary).font(.system(size: fontSize - 1))
+                                    .foregroundStyle(done ? DS.green : .secondary).font(.system(size: fontSize - 1))
                             } else if let m = it.marker {
-                                Text(m).monospacedDigit().foregroundStyle(.secondary)
+                                Text(m).monospacedDigit().foregroundStyle(DS.ink2)
                             } else {
-                                Text(it.indent % 2 == 0 ? "•" : "◦").foregroundStyle(.secondary)
+                                Text(it.indent % 2 == 0 ? "•" : "◦").foregroundStyle(DS.ink2)
                             }
                         }
                         .font(.system(size: fontSize))
@@ -234,8 +239,8 @@ struct MarkdownView: View {
             }
         case .quote(let t):
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 1.5).fill(Color.primary.opacity(0.25)).frame(width: 3)
-                Text(MD.inline(t)).font(.system(size: fontSize)).foregroundStyle(.secondary)
+                Capsule().fill(DS.lineStrong).frame(width: 2)
+                Text(MD.inline(t)).font(.system(size: fontSize)).foregroundStyle(DS.ink2)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         case .code(let lang, let code, _):
@@ -243,7 +248,7 @@ struct MarkdownView: View {
         case .table(let header, let rows, let align):
             MDTable(header: header, rows: rows, align: align, fontSize: fontSize - 1)
         case .rule:
-            Divider().opacity(0.6).padding(.vertical, 4)
+            Hairline().padding(.vertical, 6)
         }
     }
 }
@@ -258,7 +263,7 @@ struct CodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(language.isEmpty ? "code" : MD.languageName(language).lowercased())
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink2)
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
@@ -268,10 +273,10 @@ struct CodeBlockView: View {
                 } label: {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10.5))
                 }
-                .buttonStyle(.plain).foregroundStyle(copied ? Palette.mint : .secondary)
+                .buttonStyle(.plain).foregroundStyle(copied ? DS.green : DS.ink2)
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color.primary.opacity(0.04))
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .overlay(alignment: .bottom) { Hairline() }
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(MD.highlighted(code, fence: language, size: fontSize))
                     .lineSpacing(2)
@@ -280,9 +285,9 @@ struct CodeBlockView: View {
                     .padding(.horizontal, 12).padding(.vertical, 10)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.well))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: DS.rTile, style: .continuous).fill(DS.board))
+        .overlay(RoundedRectangle(cornerRadius: DS.rTile, style: .continuous).strokeBorder(DS.line))
+        .clipShape(RoundedRectangle(cornerRadius: DS.rTile, style: .continuous))
     }
 }
 
@@ -301,10 +306,10 @@ struct MDTable: View {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(header.indices, id: \.self) { c in
-                        Text(MD.inline(header[c])).font(.system(size: fontSize, weight: .semibold))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
+                        Text(MD.inline(header[c])).font(.system(size: fontSize - 1, weight: .medium)).foregroundStyle(DS.ink2)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
                             .frame(maxWidth: .infinity, alignment: a(c))
-                            .background(Color.primary.opacity(0.07))
+                            .background(DS.board)
                     }
                 }
                 ForEach(rows.indices, id: \.self) { r in
@@ -312,16 +317,16 @@ struct MDTable: View {
                         ForEach(header.indices, id: \.self) { c in
                             Text(MD.inline(c < rows[r].count ? rows[r][c] : "")).font(.system(size: fontSize))
                                 .textSelection(.enabled)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
                                 .frame(maxWidth: .infinity, alignment: a(c))
-                                .background(r % 2 == 1 ? Color.primary.opacity(0.025) : .clear)
+                                .background(DS.tile)
                         }
                     }
-                    if r < rows.count - 1 { Divider().opacity(0.4).gridCellUnsizedAxes(.horizontal) }
+                    if r < rows.count - 1 { Hairline().gridCellUnsizedAxes(.horizontal) }
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.1)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .clipShape(RoundedRectangle(cornerRadius: DS.rTile, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.rTile, style: .continuous).strokeBorder(DS.line))
         }
     }
 }
@@ -334,10 +339,10 @@ struct MarkdownDocView: View {
     var body: some View {
         VStack(spacing: 0) {
             ViewerBar {
-                Image(systemName: "doc.richtext").foregroundStyle(.secondary)
-                Text("Markdown · \(FileInfo.size(url))").foregroundStyle(.secondary)
+                Image(systemName: "doc.richtext").foregroundStyle(DS.ink2)
+                Text("Markdown · \(FileInfo.size(url))").foregroundStyle(DS.ink2)
                 Spacer()
-                Toggle("Source", isOn: $raw).toggleStyle(.checkbox).controlSize(.small)
+                PillTabs(selection: $raw, options: [(false, "Preview"), (true, "Source")], small: true)
             }
             if raw { CodeText(url: url, wrap: true, pretty: false, lines: .constant(0)) }
             else {

@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = WorldState.shared
         Settings.applyAppearance(Settings.shared.appearance)
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
+        Task.detached(priority: .utility) { _ = Workers.available }   // may start a login shell: not on the main thread
 
         Extensions.shared.reload()
         Crew.shared.load()
@@ -61,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Ripple.play(at: m, tint: agent.nsTint)
             self?.bubble.open(agent: agent, target: .dropped(urls), at: m)
         }
-        dock.onNewAgent = { [weak self] in ChatWindowController.shared.go(.agents) }
+        dock.onNewAgent = { ChatWindowController.shared.go(.agents) }
         dock.onBoard = { ChatWindowController.shared.go(.tasks) }
         dock.onChat = { agent in ChatWindowController.shared.show(agent: agent) }
         TaskBoard.shared.onOpenBoard = { ChatWindowController.shared.go(.tasks) }

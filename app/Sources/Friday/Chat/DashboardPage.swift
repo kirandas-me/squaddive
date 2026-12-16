@@ -13,19 +13,20 @@ struct DashboardPage: View {
     @State private var recipeDraft: Dashboard.Recipe?
     @State private var showConnect = false
     @State private var note = ""
+    @FocusState private var askFocused: Bool
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                askBar.padding(.top, 24)
-                DashboardTiles().padding(.top, 28)
-                RoutinesStrip().padding(.top, 44)
-                VStack(alignment: .leading, spacing: 14) {
-                    SectionTitle(title: "Widgets", subtitle: dash.widgets.isEmpty ? "Agents add widgets as they learn what you need. Start with one of these." : nil) { addMenu }
+                askBar.padding(.top, 22)
+                DashboardTiles().padding(.top, 16)
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionHeader(title: "Widgets", detail: dash.widgets.isEmpty ? "Agents add them as they learn what you need." : "Live from their sources. Drag to reorder.") { addMenu }
                     if dash.widgets.isEmpty { suggestions } else { DashGrid(widgets: dash.widgets, onEdit: { editing = $0 }) }
                 }
-                .padding(.top, 44)
+                .padding(.top, 36)
+                RoutinesStrip().padding(.top, 36)
             }
             .padding(.horizontal, 40).padding(.bottom, 48)
             .frame(maxWidth: AppleStyle.pageWidth, alignment: .leading)
@@ -44,16 +45,17 @@ struct DashboardPage: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
                 if beat.running {
-                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking in…") }.font(.system(size: 13)).foregroundStyle(.secondary)
+                    Chip(text: "Checking in", dot: DS.accent, pulse: true)
                 } else if let why = beat.dueReason {
-                    LinkButton(title: "Check In Now", symbol: "arrow.clockwise") { Task { flash(await beat.beat()) } }
+                    Button { Task { flash(await beat.beat()) } } label: { Label("Check in now", systemImage: "arrow.clockwise") }
+                        .buttonStyle(.pill(.secondary, small: true))
                         .help("\(why) — run the proactive check: the chief looks at what's coming up and acts")
                 }
-                if !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 280, alignment: .trailing) }
+                if !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(1).frame(maxWidth: 280, alignment: .trailing) }
             }
             .padding(.bottom, 6)
         }
-        .padding(.top, 56)
+        .padding(.top, 48)
         .popover(isPresented: $showConnect, arrowEdge: .bottom) { ConnectPopover() }
     }
 
@@ -89,11 +91,12 @@ struct DashboardPage: View {
             Button { showConnect = true } label: { Label("Connect another agent (API / MCP)…", systemImage: "point.3.connected.trianglepath.dotted") }
             Button { connectAccounts() } label: { Label("Connect accounts (email, Slack, Notion…)…", systemImage: "link.badge.plus") }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
-                Text("Add Widget").font(.system(size: 13, weight: .medium))
-            }
-            .foregroundStyle(AppleStyle.blue)
+            Label("Add widget", systemImage: "plus")
+                .labelStyle(PillLabelStyle())
+                .font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink)
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(Capsule(style: .continuous).fill(DS.tile))
+                .overlay(Capsule(style: .continuous).strokeBorder(DS.lineStrong, lineWidth: 1))
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize()
@@ -106,17 +109,25 @@ struct DashboardPage: View {
 
     private var askBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "sparkle").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: "sparkle").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.accent)
             TextField("Ask \(Brand.appName) to add anything to this page", text: $ask)
-                .textFieldStyle(.plain).font(.system(size: 15))
+                .textFieldStyle(.plain).font(.system(size: 14))
+                .focused($askFocused)
                 .onSubmit(send)
-            if !ask.isEmpty {
-                Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(AppleStyle.blue) }
-                    .buttonStyle(.plain).help("Send (↩)")
+            if ask.isEmpty {
+                Keycap(text: "↩").opacity(askFocused ? 1 : 0)
+            } else {
+                Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).frame(width: 26, height: 26).background(Circle().fill(DS.accent)) }
+                    .buttonStyle(.plain).help("Send (↩)").transition(.scale.combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 16).frame(height: 48)
-        .appleCard(radius: 14)
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
+        .frame(minHeight: 46)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DS.tile)
+            .shadow(color: .black.opacity(askFocused ? 0.07 : 0.03), radius: askFocused ? 12 : 4, y: 2))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(askFocused ? DS.accent.opacity(0.7) : DS.line, lineWidth: askFocused ? 1.2 : 1))
+        .animation(Motion.snap, value: askFocused)
+        .animation(Motion.snap, value: ask.isEmpty)
     }
 
     private func connectAccounts() {
@@ -155,13 +166,13 @@ private struct SuggestionCell: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 10) {
-                Image(systemName: recipe.icon).font(.system(size: 14, weight: .medium)).foregroundStyle(AppleStyle.blue).frame(width: 20)
-                Text(recipe.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                IconTile(symbol: recipe.icon, size: 26)
+                Text(recipe.title).text(.bodyMedium).lineLimit(1)
                 Spacer(minLength: 0)
-                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).opacity(hover ? 1 : 0)
+                Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2).opacity(hover ? 1 : 0)
             }
-            .padding(.horizontal, 14).frame(height: 46)
-            .appleCard(radius: 12, hover: hover)
+            .padding(.horizontal, 10).frame(height: 46)
+            .board(padding: 0, radius: 14, hover: hover)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -179,7 +190,7 @@ private struct DashGrid: View {
     let onEdit: (DashWidget) -> Void
     @State private var dragging: String?
 
-    static let gap: CGFloat = 16
+    static let gap: CGFloat = 12
     static let rowUnit: CGFloat = 173
     static func span(_ size: String) -> Int { ["s": 1, "m": 2, "l": 2, "wide": 4, "full": 4][size] ?? 2 }
     static func tall(_ size: String) -> Bool { size == "l" || size == "full" }
@@ -258,10 +269,10 @@ private struct ResizeGrip: View {
 
     var body: some View {
         Image(systemName: "arrow.up.left.and.arrow.down.right")
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(Color.primary.opacity(hover ? 0.9 : 0.4))
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(hover ? DS.ink : DS.ink3)
             .frame(width: 22, height: 22)
-            .background(Circle().fill(Color.primary.opacity(hover ? 0.16 : 0.06)))
+            .background(Circle().fill(hover ? DS.tile : .clear))
             .contentShape(Rectangle())
             .onHover { h in hover = h; if h { NSCursor.crosshair.push() } else { NSCursor.pop() } }
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
@@ -288,26 +299,28 @@ private struct WidgetCard: View {
     @ObservedObject var dash = Dashboard.shared
     @State private var hover = false
 
-    var accent: Color { widget.accent.flatMap { Color(hex: $0) } ?? Palette.accent }
+    /// Widgets keep one ink: the system accent, unless an agent chose a colour for its data.
+    var accent: Color { widget.accent.flatMap { Color(hex: $0) } ?? DS.accent }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: AppleStyle.radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                Image(systemName: widget.icon ?? "square.dashed").font(.system(size: 12, weight: .medium)).foregroundStyle(accent)
-                Text(widget.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Image(systemName: widget.icon ?? "square.dashed").font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink3)
+                Text(widget.title).text(.label).lineLimit(1)
                 Spacer(minLength: 4)
-                if dash.refreshing.contains(widget.id) { ProgressView().controlSize(.mini) }
-                else if let e = widget.error { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Palette.amber).help(e) }
-                menu.opacity(hover ? 1 : 0.35)
+                if dash.refreshing.contains(widget.id) { StatusDot(color: DS.accent, pulse: true, size: 6).help("Refreshing") }
+                else if let e = widget.error { StatusDot(color: DS.amber, size: 6).help(e) }
+                menu.opacity(hover ? 1 : 0)
             }
+            .frame(height: 20)
             WidgetBody(widget: widget, accent: accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let e = widget.error ?? widget.setupNeeded, !dash.refreshing.contains(widget.id) { WidgetFix(widget: widget, error: e) }
             if let acts = widget.actions, !acts.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(acts, id: \.self) { a in
-                        Button(a.label) { run(a) }.buttonStyle(.borderless).font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
+                        Button(a.label) { run(a) }.buttonStyle(.pill(.secondary, small: true))
                     }
                     Spacer()
                 }
@@ -315,9 +328,10 @@ private struct WidgetCard: View {
             footer
         }
         .padding(16)
-        .background(shape.fill(AppleStyle.cardFill))
+        .background(shape.fill(DS.board))
         .overlay(alignment: .bottomTrailing) { ResizeGrip(widget: widget, unit: unit).padding(5).opacity(hover ? 1 : 0) }
         .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.15), value: hover)
         .contextMenu { menuItems }
     }
 
@@ -328,11 +342,11 @@ private struct WidgetCard: View {
             if let o = widget.owner, let a = Crew.shared.agents.first(where: { $0.id == o }) { Text("· \(a.name)") }
             if let s = widget.source, s.type != "push" { Text("· \(s.type)") }
         }
-        .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
+        .font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink3).lineLimit(1)
     }
 
     private var menu: some View {
-        Menu { menuItems } label: { Image(systemName: "ellipsis").font(.system(size: 11)) }
+        Menu { menuItems } label: { Image(systemName: "ellipsis").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Widget options")
     }
 
@@ -403,14 +417,14 @@ private struct WidgetBody: View {
         case "activity": ActivityBody()
         case "reminders": RemindersBody(accent: accent)
         case "people": PeopleBody()
-        default: Text(widget.data).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+        default: Text(widget.data).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink2)
         }
     }
 }
 
 private struct EmptyHint: View {
     let text: String
-    var body: some View { Text(text).font(.system(size: 12)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity) }
+    var body: some View { Text(text).font(.system(size: 12)).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, maxHeight: .infinity) }
 }
 
 private struct NotesBody: View {
@@ -448,10 +462,10 @@ private struct ListBody: View {
                                         Text(str(it, "title") ?? "—").font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                                         if let b = str(it, "badge") { DashBadge(text: b, accent: accent) }
                                         Spacer(minLength: 0)
-                                        if let t = when(str(it, "time")) { Text(t.formatted(.relative(presentation: .named))).font(.system(size: 10)).foregroundStyle(.tertiary) }
+                                        if let t = when(str(it, "time")) { Text(t.formatted(.relative(presentation: .named))).font(.system(size: 10)).foregroundStyle(DS.ink3) }
                                     }
-                                    if let s = str(it, "subtitle") { Text(s).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
-                                    if let s = str(it, "detail") { Text(s).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(2) }
+                                    if let s = str(it, "subtitle") { Text(s).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(1) }
+                                    if let s = str(it, "detail") { Text(s).font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(2) }
                                 }
                             }
                             .contentShape(Rectangle())
@@ -468,9 +482,9 @@ private struct DashBadge: View {
     let text: String
     let accent: Color
     var body: some View {
-        Text(text).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent)
-            .padding(.horizontal, 5).padding(.vertical, 1.5)
-            .background(Capsule().fill(accent.opacity(0.14)))
+        Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(accent)
+            .padding(.horizontal, 6).frame(height: 17)
+            .background(Capsule(style: .continuous).fill(accent.opacity(0.11)))
     }
 }
 
@@ -487,18 +501,18 @@ private struct EventsBody: View {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .trailing, spacing: 1) {
                                 Text(start.map { Calendar.current.isDateInToday($0) ? $0.formatted(date: .omitted, time: .shortened) : $0.formatted(.dateTime.month(.abbreviated).day()) } ?? "—")
-                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                                if let s = start { Text(s.formatted(.relative(presentation: .numeric))).font(.system(size: 9.5)).foregroundStyle(.tertiary) }
+                                    .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+                                if let s = start { Text(s.formatted(.relative(presentation: .numeric))).font(.system(size: 9.5)).foregroundStyle(DS.ink3) }
                             }
                             .frame(width: 62, alignment: .trailing)
-                            Rectangle().fill(accent.opacity(0.6)).frame(width: 2).clipShape(Capsule())
+                            Capsule().fill(i == 0 ? accent : DS.lineStrong).frame(width: 2)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(str(it, "title") ?? "—").font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                                     if let b = str(it, "badge") { DashBadge(text: b, accent: accent) }
                                 }
-                                if let l = str(it, "location") { Label(l, systemImage: "mappin.and.ellipse").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
-                                if let n = str(it, "note") { Text(n).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3) }
+                                if let l = str(it, "location") { Label(l, systemImage: "mappin.and.ellipse").font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1) }
+                                if let n = str(it, "note") { Text(n).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(3) }
                             }
                             Spacer(minLength: 0)
                             if let u = str(it, "url") { Button { open(u) } label: { Image(systemName: "arrow.up.right.square") }.buttonStyle(.borderless).help("Open link") }
@@ -532,7 +546,7 @@ private struct ChecklistBody: View {
                 }
             }
             HStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Image(systemName: "plus").font(.system(size: 10)).foregroundStyle(DS.ink3)
                 TextField("Add", text: $newItem).textFieldStyle(.plain).font(.system(size: 12)).onSubmit {
                     let t = newItem.trimmingCharacters(in: .whitespaces); guard !t.isEmpty else { return }
                     Dashboard.shared.patchData(widget.id, ["items": items + [["text": t, "done": false]]]); newItem = ""
@@ -552,18 +566,19 @@ private struct MetricBody: View {
     let accent: Color
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let l = str(d, "label") { Text(l).font(.system(size: 11)).foregroundStyle(.secondary) }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(str(d, "value") ?? "—").font(.system(size: 30, weight: .semibold, design: .rounded)).minimumScaleFactor(0.5).lineLimit(1)
-                if let u = str(d, "unit") { Text(u).font(.system(size: 13)).foregroundStyle(.secondary) }
+            if let l = str(d, "label") { Text(l).text(.caption) }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(str(d, "value") ?? "—").text(.number(30)).minimumScaleFactor(0.5).lineLimit(1)
+                if let u = str(d, "unit") { Text(u).text(.caption) }
+                Spacer(minLength: 4)
                 if let delta = str(d, "delta") {
-                    Text(delta).font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(delta.hasPrefix("-") ? Palette.mint : delta.hasPrefix("+") ? Palette.amber : .secondary)
+                    Chip(text: delta, tint: delta.hasPrefix("-") ? DS.green : delta.hasPrefix("+") ? DS.amber : nil,
+                         symbol: delta.hasPrefix("-") ? "arrow.down.right" : delta.hasPrefix("+") ? "arrow.up.right" : nil)
                 }
             }
             let trend = (d["trend"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }
-            if trend.count > 1 { Sparkline(values: trend, accent: accent).frame(height: 34) }
-            if let n = str(d, "note") { Text(n).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+            if trend.count > 1 { GlowLine(values: trend, tint: accent, area: true).frame(maxHeight: 60) }
+            if let n = str(d, "note") { Text(n).text(.caption, DS.ink3).lineLimit(2) }
             Spacer(minLength: 0)
         }
     }
@@ -591,15 +606,23 @@ private struct ChartBody: View {
         if series.isEmpty { EmptyHint(text: "No data yet") } else {
             Chart(series.indices, id: \.self) { i in
                 let x = i < labels.count ? labels[i] : "\(i + 1)"
+                let y = PlottableValue.value(str(d, "unit") ?? "value", series[i])
                 if bar {
-                    BarMark(x: .value("x", x), y: .value(str(d, "unit") ?? "value", series[i])).foregroundStyle(accent.gradient).cornerRadius(4)
+                    BarMark(x: .value("x", x), y: y, width: .ratio(0.55))
+                        .foregroundStyle(i == series.count - 1 ? AnyShapeStyle(accent) : AnyShapeStyle(accent.opacity(0.28)))
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
                 } else {
-                    LineMark(x: .value("x", x), y: .value(str(d, "unit") ?? "value", series[i])).foregroundStyle(accent).lineStyle(StrokeStyle(lineWidth: 2))
-                    PointMark(x: .value("x", x), y: .value(str(d, "unit") ?? "value", series[i])).foregroundStyle(accent).symbolSize(16)
+                    AreaMark(x: .value("x", x), y: y).interpolationMethod(.catmullRom)
+                        .foregroundStyle(LinearGradient(colors: [accent.opacity(0.22), accent.opacity(0)], startPoint: .top, endPoint: .bottom))
+                    LineMark(x: .value("x", x), y: y).interpolationMethod(.catmullRom)
+                        .foregroundStyle(accent).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .shadow(color: accent.opacity(0.45), radius: 5, y: 2)
                 }
             }
-            .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(Color.primary.opacity(0.06)); AxisValueLabel().foregroundStyle(.secondary) } }
-            .chartXAxis { AxisMarks { _ in AxisValueLabel().foregroundStyle(.secondary) } }
+            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [2, 3])).foregroundStyle(DS.line)
+                AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(DS.ink3) } }
+            .chartXAxis { AxisMarks { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(DS.ink3) } }
         }
     }
 }
@@ -611,7 +634,7 @@ private struct KVBody: View {
             VStack(spacing: 6) {
                 ForEach(0..<rows.count, id: \.self) { i in
                     HStack {
-                        Text(str(rows[i], "key") ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(str(rows[i], "key") ?? "").font(.system(size: 12)).foregroundStyle(DS.ink2)
                         Spacer()
                         Text(str(rows[i], "value") ?? "").font(.system(size: 12, weight: .medium)).textSelection(.enabled)
                     }
@@ -630,18 +653,18 @@ private struct CounterBody: View {
         let v = num(d, "value") ?? 0, goal = num(d, "goal")
         HStack(spacing: 14) {
             ZStack {
-                Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
+                Circle().stroke(DS.well, lineWidth: 7)
                 Circle().trim(from: 0, to: goal.map { min(1, v / max($0, 1)) } ?? 0)
                     .stroke(accent.gradient, style: StrokeStyle(lineWidth: 7, lineCap: .round)).rotationEffect(.degrees(-90))
                     .animation(.spring(response: 0.5, dampingFraction: 0.8), value: v)
                 VStack(spacing: 0) {
-                    Text("\(Int(v))").font(.system(size: 22, weight: .semibold, design: .rounded))
-                    if let g = goal { Text("of \(Int(g))").font(.system(size: 9.5)).foregroundStyle(.secondary) }
+                    Text("\(Int(v))").font(.system(size: 22, weight: .medium))
+                    if let g = goal { Text("of \(Int(g))").font(.system(size: 9.5)).foregroundStyle(DS.ink2) }
                 }
             }
             .frame(width: 78, height: 78)
             VStack(alignment: .leading, spacing: 8) {
-                Text([str(d, "unit"), str(d, "label")].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text([str(d, "unit"), str(d, "label")].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(DS.ink2)
                 HStack(spacing: 8) {
                     Button { Dashboard.shared.patchData(widget.id, ["value": max(0, v - 1)]) } label: { Image(systemName: "minus") }.help("Decrease")
                     Button { Dashboard.shared.patchData(widget.id, ["value": v + 1]) } label: { Image(systemName: "plus") }.keyboardShortcut(.defaultAction).help("Increase")
@@ -660,9 +683,9 @@ private struct ProgressBody: View {
     let accent: Color
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(Int(min(1, max(0, value)) * 100))%").font(.system(size: 28, weight: .semibold, design: .rounded))
-            ProgressView(value: min(1, max(0, value))).tint(accent)
-            if let l = label { Text(l).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+            Text("\(Int(min(1, max(0, value)) * 100))%").font(.system(size: 28, weight: .medium))
+            SegmentMeter(fraction: min(1, max(0, value)), segments: 24, tint: accent, height: 8)
+            if let l = label { Text(l).font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
             Spacer(minLength: 0)
         }
     }
@@ -678,9 +701,9 @@ private struct CountdownBody: View {
                 if let t = target {
                     let s = max(0, Int(t.timeIntervalSince(ctx.date)))
                     Text(s >= 86_400 ? "\(s / 86_400)d \(s % 86_400 / 3600)h" : String(format: "%02d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60))
-                        .font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
-                    Text(t.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
-                } else { Text("No target").foregroundStyle(.tertiary) }
+                        .font(.system(size: 28, weight: .medium)).monospacedDigit()
+                    Text(t.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(DS.ink2)
+                } else { Text("No target").foregroundStyle(DS.ink3) }
                 if let l = label { Text(l).font(.system(size: 12)).foregroundStyle(accent) }
                 Spacer(minLength: 0)
             }
@@ -697,7 +720,7 @@ private struct ImageBody: View {
             } else if let s = str(d, "url"), let u = URL(string: s) {
                 AsyncImage(url: u) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
             }
-            if let c = str(d, "caption") { Text(c).font(.system(size: 11)).foregroundStyle(.secondary) }
+            if let c = str(d, "caption") { Text(c).font(.system(size: 11)).foregroundStyle(DS.ink2) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -739,13 +762,13 @@ private struct WeatherBody: View {
                 HStack(spacing: 12) {
                     Image(systemName: sym).symbolRenderingMode(.multicolor).font(.system(size: 34))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(Int((num(cur, "temperature_2m") ?? 0).rounded()))°").font(.system(size: 30, weight: .semibold, design: .rounded))
-                        Text("\(desc) · feels \(Int((num(cur, "apparent_temperature") ?? 0).rounded()))°").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("\(Int((num(cur, "temperature_2m") ?? 0).rounded()))°").font(.system(size: 30, weight: .medium))
+                        Text("\(desc) · feels \(Int((num(cur, "apparent_temperature") ?? 0).rounded()))°").font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(str(d, "place") ?? str(d, "location") ?? "").font(.system(size: 11.5, weight: .medium))
-                        Text("wind \(Int(num(cur, "wind_speed_10m") ?? 0)) km/h · \(Int(num(cur, "relative_humidity_2m") ?? 0))%").font(.system(size: 10)).foregroundStyle(.tertiary)
+                        Text("wind \(Int(num(cur, "wind_speed_10m") ?? 0)) km/h · \(Int(num(cur, "relative_humidity_2m") ?? 0))%").font(.system(size: 10)).foregroundStyle(DS.ink3)
                     }
                 }
                 let days = (daily["time"] as? [String] ?? []).prefix(5)
@@ -754,10 +777,10 @@ private struct WeatherBody: View {
                 HStack(spacing: 0) {
                     ForEach(Array(days.enumerated()), id: \.offset) { i, day in
                         VStack(spacing: 3) {
-                            Text(i == 0 ? "Today" : (Alarms.parseWhen(day)?.formatted(.dateTime.weekday(.abbreviated)) ?? day)).font(.system(size: 10)).foregroundStyle(.secondary)
-                            Image(systemName: Dashboard.weatherSymbol((codes[safe: i] as? NSNumber)?.intValue ?? 0).0).symbolRenderingMode(.multicolor).font(.system(size: 13))
+                            Text(i == 0 ? "Today" : (Alarms.parseWhen(day)?.formatted(.dateTime.weekday(.abbreviated)) ?? day)).font(.system(size: 10)).foregroundStyle(DS.ink2)
+                            Image(systemName: Dashboard.weatherSymbol((codes[safe: i] as? NSNumber)?.intValue ?? 0).0).symbolRenderingMode(.hierarchical).foregroundStyle(DS.ink2).font(.system(size: 14)).frame(height: 18)
                             Text("\(Int(((maxs[safe: i] as? NSNumber)?.doubleValue ?? 0).rounded()))° \(Int(((mins[safe: i] as? NSNumber)?.doubleValue ?? 0).rounded()))°")
-                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                                .font(.system(size: 10)).foregroundStyle(DS.ink2)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -800,10 +823,10 @@ private struct RemindersBody: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(a.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                                 Text("\(a.due.formatted(date: Calendar.current.isDateInToday(a.due) ? .omitted : .abbreviated, time: .shortened))\(a.repeatRule.map { " · \($0.replacingOccurrences(of: "every:", with: "every ") + ($0.hasPrefix("every:") ? "m" : ""))" } ?? "")")
-                                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                    .font(.system(size: 10.5)).foregroundStyle(DS.ink2)
                             }
                             Spacer()
-                            Button { alarms.remove(a.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.borderless).help("Delete this alarm").foregroundStyle(.tertiary)
+                            Button { alarms.remove(a.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.borderless).help("Delete this alarm").foregroundStyle(DS.ink3)
                         }
                     }
                 }
@@ -823,10 +846,10 @@ private struct PeopleBody: View {
                             PersonAvatar(person: p, size: 28)
                             VStack(alignment: .leading, spacing: 0) {
                                 Text(p.name).font(.system(size: 12.5, weight: .medium))
-                                if !p.relation.isEmpty { Text(p.relation).font(.system(size: 10.5)).foregroundStyle(.secondary) }
+                                if !p.relation.isEmpty { Text(p.relation).font(.system(size: 10.5)).foregroundStyle(DS.ink2) }
                             }
                             Spacer()
-                            if let b = p.birthday { Text("🎂 \(b)").font(.system(size: 10)).foregroundStyle(.tertiary) }
+                            if let b = p.birthday { Text("🎂 \(b)").font(.system(size: 10)).foregroundStyle(DS.ink3) }
                         }
                     }
                 }
@@ -858,14 +881,14 @@ private struct WidgetEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(original == nil ? "New widget" : "Edit \(original!.title)").font(.system(size: 15, weight: .semibold))
+            Text(original == nil ? "New widget" : "Edit \(original!.title)").font(.system(size: 15, weight: .medium))
             Form {
                 TextField("Title", text: $title)
                 Picker("Kind", selection: $kind) { ForEach(Dashboard.kinds.keys.sorted(), id: \.self) { Text($0) } }
                 Picker("Size", selection: $size) { Text("Small").tag("s"); Text("Medium").tag("m"); Text("Large").tag("l"); Text("Wide").tag("wide"); Text("Full").tag("full") }
                 TextField("Icon (SF Symbol)", text: $icon)
                 if kind == "weather" {
-                    TextField("Location", text: $location, prompt: Text("e.g. Bengaluru"))
+                    TextField("Location", text: $location, prompt: Text("e.g. London"))
                 } else if !["activity", "reminders", "people", "notes", "checklist", "counter"].contains(kind) {
                     Picker("Data comes from", selection: $sourceType) {
                         Text("An agent").tag("agent"); Text("A script").tag("script"); Text("A URL (JSON)").tag("url"); Text("An MCP tool").tag("mcp"); Text("Push (API / webhook)").tag("push")
@@ -881,17 +904,17 @@ private struct WidgetEditor: View {
                         }
                         TextField("Arguments (JSON)", text: $args).font(.system(size: 12, design: .monospaced))
                         TextField("JSON path (optional)", text: $path)
-                    default: Text("Send data to POST /api/widgets/<id>/data (see Connect).").font(.system(size: 11)).foregroundStyle(.secondary)
+                    default: Text("Send data to POST /api/widgets/<id>/data (see Connect).").font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
                     if sourceType != "push" { Stepper("Refresh every \(every) min", value: $every, in: 1...1440, step: every < 15 ? 1 : 15) }
                 }
                 if original != nil, kind != "weather" {
                     TextField("Data (JSON)", text: $dataJSON, axis: .vertical).lineLimit(3...10).font(.system(size: 11, design: .monospaced))
-                    Text(Dashboard.kinds[kind] ?? "").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Text(Dashboard.kinds[kind] ?? "").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
                 }
             }
             .formStyle(.grouped)
-            if !error.isEmpty { Text(error).font(.system(size: 11)).foregroundStyle(Palette.red) }
+            if !error.isEmpty { Text(error).font(.system(size: 11)).foregroundStyle(DS.red) }
             HStack {
                 Spacer()
                 Button("Cancel", action: done).keyboardShortcut(.cancelAction)
@@ -961,14 +984,14 @@ private struct RecipeSheet: View {
     @State private var location = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(recipe.title, systemImage: recipe.icon).font(.system(size: 15, weight: .semibold))
+            Label(recipe.title, systemImage: recipe.icon).font(.system(size: 15, weight: .medium))
             if recipe.kind == "weather" {
-                TextField("City", text: $location, prompt: Text("e.g. Bengaluru")).textFieldStyle(.roundedBorder)
+                TextField("City", text: $location, prompt: Text("e.g. London")).textFieldStyle(.tile)
             } else {
-                Text("An agent runs this every \(recipe.every / 60) minutes and fills the widget. Edit it to fit you:").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("An agent runs this every \(recipe.every / 60) minutes and fills the widget. Edit it to fit you:").font(.system(size: 12)).foregroundStyle(DS.ink2)
                 TextEditor(text: $prompt).font(.system(size: 12.5)).frame(height: 150).scrollContentBackground(.hidden)
-                    .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
-                if !recipe.extra.isEmpty { Text(recipe.extra).font(.system(size: 11)).foregroundStyle(Palette.amber) }
+                    .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(DS.board))
+                if !recipe.extra.isEmpty { Text(recipe.extra).font(.system(size: 11)).foregroundStyle(DS.amber) }
             }
             HStack {
                 Spacer()
@@ -997,7 +1020,7 @@ private struct ConnectPopover: View {
         let base = "http://127.0.0.1:\(gw.port)/api"
         let exe = Bundle.main.executablePath ?? "/Applications/Friday.app/Contents/MacOS/Friday"
         VStack(alignment: .leading, spacing: 12) {
-            Text("Let other agents program this dashboard").font(.system(size: 13, weight: .semibold))
+            Text("Let other agents program this dashboard").font(.system(size: 13, weight: .medium))
             row("MCP (Claude Code, Codex, Claude Desktop…)", "claude mcp add friday -- \"\(exe)\" --mcp")
             row("HTTP API", "curl -H 'Authorization: Bearer \(reveal ? dash.apiToken : "<token>")' \(base)/widgets")
             row("Push data to a widget (webhooks, scripts, Zapier…)", "curl -X POST -H 'Authorization: Bearer \(reveal ? dash.apiToken : "<token>")' -d '{\"data\":{\"value\":42}}' \(base)/widgets/<id>/data")
@@ -1009,20 +1032,20 @@ private struct ConnectPopover: View {
             }
             .controlSize(.small)
             Text("Listens on this Mac only. A tunnel (Channels page) makes it reachable from outside — the token is still required.")
-                .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                .font(.system(size: 10.5)).foregroundStyle(DS.ink2)
         }
         .padding(16).frame(width: 520)
     }
     private func row(_ title: String, _ cmd: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 11)).foregroundStyle(DS.ink2)
             HStack(alignment: .top) {
                 Text(cmd).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).lineLimit(3)
                 Spacer()
                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(cmd.replacingOccurrences(of: "<token>", with: dash.apiToken), forType: .string) } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.borderless).help("Copy")
             }
-            .padding(8).background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.05)))
+            .padding(8).background(RoundedRectangle(cornerRadius: 7).fill(DS.board))
         }
     }
 }
@@ -1041,7 +1064,7 @@ struct WidgetFix: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if widget.error != nil { Text(error).font(.system(size: 10.5)).foregroundStyle(Palette.amber).lineLimit(2) }
+            if widget.error != nil { Text(error).font(.system(size: 10.5)).foregroundStyle(DS.amber).lineLimit(2) }
             HStack(spacing: 6) {
                 if let fix = widget.fix, let a = fix.actions.first {
                     pill(a.label, primary: true) {
@@ -1068,7 +1091,7 @@ struct WidgetFix: View {
                         offer: Offer(title: "", actions: []), session: nil)
                 }
             }
-            if !note.isEmpty { Text(note).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2) }
+            if !note.isEmpty { Text(note).font(.system(size: 10)).foregroundStyle(DS.ink2).lineLimit(2) }
         }
     }
 
@@ -1080,7 +1103,7 @@ struct WidgetFix: View {
         } label: {
             Text(label).font(.system(size: 10.5, weight: .medium))
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Capsule().fill(primary ? Palette.accent.opacity(0.8) : Color.primary.opacity(0.1)))
+                .background(Capsule().fill(primary ? DS.accent.opacity(0.8) : Color.primary.opacity(0.1)))
                 .foregroundStyle(primary ? Color.white : Color.primary)
         }
         .buttonStyle(.plain).disabled(busy)

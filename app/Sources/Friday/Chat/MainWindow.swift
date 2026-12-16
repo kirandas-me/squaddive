@@ -50,30 +50,48 @@ struct SidebarNavItem: View {
     let route: MainRoute
     var badge: Int = 0
     @ObservedObject var controller: ChatWindowController
+    @State private var hover = false
 
     var body: some View {
+        let on = controller.route == route
         Button { controller.go(route) } label: {
             HStack(spacing: 9) {
-                Image(systemName: route.symbol).font(.system(size: 12.5)).frame(width: 18)
-                Text(route == .chat ? "Chats" : route.rawValue).font(.system(size: 13))
-                Spacer()
+                Image(systemName: route.symbol)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(on ? DS.accent : DS.ink2)
+                    .frame(width: 18)
+                Text(route == .chat ? "Chats" : route.rawValue)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(on ? DS.ink : DS.ink2)
+                Spacer(minLength: 4)
                 if badge > 0 {
-                    Text("\(badge)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    Text("\(badge)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(on ? .white : DS.ink2)
+                        .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 17)
+                        .background(Capsule().fill(on ? DS.accent : DS.ink.opacity(0.07)))
+                        .contentTransition(.numericText())
                 }
             }
-            .foregroundStyle(controller.route == route ? .primary : .secondary)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(controller.route == route ? Color.primary.opacity(0.09) : .clear))
+            .padding(.horizontal, 9).frame(height: 30)
+            .background {
+                if on {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                } else if hover {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
         .help(route.shortcut.isEmpty ? route.rawValue : "\(route.rawValue) (⌘\(route.shortcut))")
     }
 }
 
-/// Bottom of the sidebar: who is working, the model, and settings.
+/// Bottom of the sidebar: who is working, the model, today's spend and settings.
 struct SidebarFooter: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var settings = Settings.shared
@@ -81,24 +99,31 @@ struct SidebarFooter: View {
     @ObservedObject var spend = Spend.shared
 
     var body: some View {
-        HStack(spacing: 8) {
-            FridayOrb(phase: crew.busySessions.isEmpty ? .idle : .acting, size: 18)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(Self.modelName(settings.model)).font(.system(size: 12, weight: .medium))
-                Text(crew.busySessions.isEmpty ? "Ready" : "\(crew.busySessions.count) working")
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+        let busy = crew.busySessions.count
+        HStack(spacing: 9) {
+            FridayOrb(phase: busy == 0 ? .idle : .acting, size: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Self.modelName(settings.model)).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink)
+                HStack(spacing: 4) {
+                    StatusDot(color: busy == 0 ? DS.green : DS.accent, pulse: busy > 0, size: 5)
+                    Text(busy == 0 ? "Ready" : "\(busy) working").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.ink2)
+                        .contentTransition(.numericText())
+                }
             }
-            Spacer()
+            Spacer(minLength: 4)
             Button { controller.go(.usage) } label: {
                 Text(String(format: "$%.2f", spend.today)).font(.system(size: 11, weight: .medium)).monospacedDigit()
-                    .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? Palette.red : .secondary)
+                    .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? DS.red : DS.ink2)
+                    .padding(.horizontal, 7).frame(height: 22)
+                    .background(Capsule().fill(DS.ink.opacity(0.05)))
             }
-            .buttonStyle(.borderless).help("Spent today — open Usage")
+            .buttonStyle(.plain).help("Spent today — open Usage")
             Button { controller.go(.settings) } label: { Image(systemName: "gearshape") }
-                .buttonStyle(.borderless).help("Settings (⌘,)")
+                .buttonStyle(.icon(26, active: controller.route == .settings)).help("Settings (⌘,)")
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .overlay(alignment: .top) { Divider().opacity(0.5) }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .tile(radius: 12)
+        .padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 6)
     }
 
     static func modelName(_ id: String) -> String {
@@ -112,32 +137,40 @@ struct SidebarFooter: View {
 
 // MARK: Pages
 
-/// Common page chrome for non-chat sections.
+/// The standard page: a title row and a scrolling column. Header and content share one centered column, so
+/// actions line up with the content's right edge instead of drifting to the window's edge on wide windows.
 struct PageScaffold<Content: View, Actions: View>: View {
     let title: String
     var subtitle: String = ""
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var content: () -> Content
+    static var columnWidth: CGFloat { DS.column }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 20, weight: .semibold))
-                    if !subtitle.isEmpty { Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(title).text(.title)
+                        if !subtitle.isEmpty {
+                            Text(subtitle).text(.body, DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                .contentTransition(.numericText())
+                        }
+                    }
+                    Spacer(minLength: 12)
+                    actions()
+                        .buttonStyle(.pill)
+                        .controlSize(.small)
                 }
-                Spacer()
-                actions()
+                .padding(.top, 44).padding(.bottom, 22)
+                VStack(alignment: .leading, spacing: 16) { content() }
+                    .padding(.bottom, 36)
             }
-            .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 14)
-            Divider().opacity(0.5)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) { content() }
-                    .padding(.horizontal, 28).padding(.vertical, 22)
-                    .frame(maxWidth: 860, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            .padding(.horizontal, 32)
+            .frame(maxWidth: Self.columnWidth + 64, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.automatic)
     }
 }
 
@@ -147,10 +180,7 @@ struct SettingsPage: View {
 
     var body: some View {
         PageScaffold(title: "Settings", actions: {
-            Picker("", selection: $model.tab) {
-                ForEach(Self.tabs) { t in Text(t.rawValue).tag(t) }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 380)
+            PillTabs(selection: $model.tab, options: Self.tabs.map { ($0, $0.rawValue) })
         }) {
             switch model.tab {
             case .general, .crew: GeneralTab()
@@ -185,7 +215,7 @@ struct MemoryPage: View {
                         (memory.lastDream.map { "dreamt \($0.formatted(.relative(presentation: .named)))" } ?? "hasn't dreamt yet"),
                      actions: {
                          HStack(spacing: 8) {
-                             if !result.isEmpty { Text(result).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 260) }
+                             if !result.isEmpty { Text(result).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1).frame(maxWidth: 260) }
                              Button { NSWorkspace.shared.open(memory.knowledgeDir) } label: { Label("Open folder", systemImage: "folder") }
                              Menu {
                                  let list = memory.backups
@@ -205,32 +235,31 @@ struct MemoryPage: View {
             card("Knowledge graph", subtitle: "People, places, projects and facts — learned automatically from conversations, kept with their history") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(DS.ink2)
                         TextField("Filter facts", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
-                        Picker("", selection: $graphMode) { Text("Map").tag(0); Text("List").tag(1); Text("History").tag(2) }
-                            .pickerStyle(.segmented).frame(width: 190).labelsHidden()
+                        PillTabs(selection: $graphMode, options: [(0, "Map"), (1, "List"), (2, "History")], small: true)
                         if memory.extracting { ProgressView().controlSize(.mini).help("Learning from recent conversations") }
                     }
                     .padding(.horizontal, 9).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.05)))
+                    .background(RoundedRectangle(cornerRadius: 7).fill(DS.board))
                     if graphMode == 0 { KnowledgeGraphView(filter: query).frame(height: 580) }
                     if graphMode == 2 { GraphHistoryView() }
                     let list = graphMode == 1 ? nodes : []
                     if graphMode == 1 && list.isEmpty {
-                        Text(query.isEmpty ? "No knowledge yet." : "No matches.").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(query.isEmpty ? "No knowledge yet." : "No matches.").font(.system(size: 12)).foregroundStyle(DS.ink2)
                     }
                     ForEach(list.prefix(150)) { n in
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(n.name).font(.system(size: 12.5, weight: .medium))
-                                Text(n.type).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                Text(n.type).font(.system(size: 10.5)).foregroundStyle(DS.ink2)
                                     .padding(.horizontal, 5).padding(.vertical, 1)
                                     .background(Capsule().fill(Color.primary.opacity(0.06)))
-                                if n.owner != nil { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary) }
+                                if n.owner != nil { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(DS.ink3) }
                                 Spacer()
-                                Text(n.updated.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                                Text(n.updated.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(DS.ink3)
                             }
-                            if !n.summary.isEmpty { Text(n.summary).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3) }
+                            if !n.summary.isEmpty { Text(n.summary).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(3) }
                         }
                         .padding(.vertical, 4)
                     }
@@ -250,13 +279,13 @@ struct MemoryPage: View {
                             AgentMark(agent: a, size: 13).frame(width: 100, alignment: .leading)
                                             Text(a.memory.isEmpty ? "No notes yet" : a.memory.trimmingCharacters(in: .whitespacesAndNewlines)
                                 .split(separator: "\n").last.map(String.init) ?? "")
-                                .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(1)
                             Spacer()
                             let rules = crew.learnedRules(a.id).count
-                            if rules > 0 { Text("\(rules) rule\(rules == 1 ? "" : "s")").font(.system(size: 10.5)).foregroundStyle(.secondary).help(crew.learnedRules(a.id).joined(separator: "\n")) }
+                            if rules > 0 { Text("\(rules) rule\(rules == 1 ? "" : "s")").font(.system(size: 10.5)).foregroundStyle(DS.ink2).help(crew.learnedRules(a.id).joined(separator: "\n")) }
                             Text("\(a.memory.count * 100 / Crew.memoryLimit)%").font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(a.memory.count > Crew.memoryLimit * 9 / 10 ? Color.orange : Color.secondary).help("MEMORY.md: \(a.memory.count)/\(Crew.memoryLimit) characters")
-                            if a.privateMemory { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(.secondary).help("Private memory") }
+                                .foregroundStyle(a.memory.count > Crew.memoryLimit * 9 / 10 ? DS.amber : Color.secondary).help("MEMORY.md: \(a.memory.count)/\(Crew.memoryLimit) characters")
+                            if a.privateMemory { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(DS.ink2).help("Private memory") }
                             Button { NSWorkspace.shared.open(memory.memoryDir(a.id)) } label: { Image(systemName: "folder") }
                                 .buttonStyle(.borderless).help("Open \(a.name)'s memory folder")
                         }
@@ -269,7 +298,7 @@ struct MemoryPage: View {
 
             if !memory.lastDreamSummary.isEmpty {
                 card("Last dream", subtitle: "") {
-                    Text(memory.lastDreamSummary).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(memory.lastDreamSummary).font(.system(size: 12)).foregroundStyle(DS.ink2).textSelection(.enabled)
                 }
             }
         }
@@ -282,17 +311,14 @@ struct MemoryPage: View {
     }
 
     private func card<C: View>(_ title: String, subtitle: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold))
-                if !subtitle.isEmpty { Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).text(.headline)
+                if !subtitle.isEmpty { Text(subtitle).text(.caption, DS.ink3) }
             }
             content()
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.06)))
+        .board(padding: 16)
     }
 }
 
@@ -365,6 +391,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
             item("Agents", #selector(openAgents), "4"),
             item("Extensions", #selector(openExtensions), "5"),
             item("Usage", #selector(openUsage), "6"),
+            item("Files", #selector(openFiles), ""),
+            item("Audit Log", #selector(openAudit), ""),
             item("Channels", #selector(openChannels), "7"),
             item("Vault", #selector(openVault), "8"),
             item("People", #selector(openPeople), "9"),
@@ -388,6 +416,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
     @objc func openAgents() { controller?.go(.agents) }
     @objc func openExtensions() { controller?.go(.extensions) }
     @objc func openUsage() { controller?.go(.usage) }
+    @objc func openFiles() { controller?.go(.files) }
+    @objc func openAudit() { controller?.go(.audit) }
     @objc func openChannels() { controller?.go(.channels) }
     @objc func openVault() { controller?.go(.vault) }
     @objc func openPeople() { controller?.go(.people) }

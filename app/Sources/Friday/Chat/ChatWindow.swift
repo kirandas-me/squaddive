@@ -23,7 +23,7 @@ final class ChatWindowController: ObservableObject {
     /// Switches the main window to a section (opening the window if needed).
     func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) {
         if let t = settingsTab { settingsModel.tab = t == .crew ? .general : t }
-        withAnimation(.easeOut(duration: 0.15)) { route = settingsTab == .crew ? .agents : settingsTab == .extensions ? .extensions : r }
+        withAnimation(Motion.soft) { route = settingsTab == .crew ? .agents : settingsTab == .extensions ? .extensions : r }
         show()
     }
 
@@ -69,9 +69,8 @@ final class ChatWindowController: ObservableObject {
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 760, height: 480)
             w.title = Brand.appName
-            // Clear so the sidebar's glass shows the desktop; the content area paints its own page colour.
-            w.isOpaque = false
-            w.backgroundColor = .clear
+            w.isOpaque = true
+            w.backgroundColor = DS.pageNS
             let host = NSHostingView(rootView: ChatRootView(controller: self))
             host.sizingOptions = []
             w.contentView = host
@@ -147,9 +146,8 @@ struct ChatRootView: View {
         HStack(spacing: 0) {
             if controller.sidebarVisible {
                 ChatSidebar(controller: controller)
-                    .frame(width: 250)
+                    .frame(width: 244)
                     .transition(.move(edge: .leading))
-                Divider()
             }
             Group {
                 switch controller.route {
@@ -163,10 +161,15 @@ struct ChatRootView: View {
                                 .frame(minWidth: 420, maxWidth: .infinity)
                         }
                         if controller.canvasVisible {
-                            Divider()
+                            // The canvas floats as an inset sheet beside the chat (Kobra's sheet), not a split pane.
                             CanvasView(conversationIDs: controller.group.map { Array($0.conversations.values) } ?? [controller.session.conversationID],
-                                       controller: controller) { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = false } }
-                                .frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity)
+                                       controller: controller) { withAnimation(Motion.soft) { controller.canvasVisible = false } }
+                                .background(DS.tile)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+                                .shadow(color: .black.opacity(0.07), radius: 24, x: -4, y: 8)
+                                .padding(.vertical, 10).padding(.trailing, 10)
+                                .frame(minWidth: 380, idealWidth: 540, maxWidth: .infinity)
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                     }
@@ -186,15 +189,15 @@ struct ChatRootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.page.ignoresSafeArea())
+            .background(DS.page.ignoresSafeArea())
             .overlay(alignment: .topLeading) {
                 // With the sidebar hidden, keep a way back next to the window buttons.
                 if !controller.sidebarVisible {
-                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller.sidebarVisible = true } } label: {
+                    Button { withAnimation(Motion.soft) { controller.sidebarVisible = true } } label: {
                         Image(systemName: "sidebar.left")
                     }
-                    .buttonStyle(.borderless).help("Show sidebar (⌃⌘S)")
-                    .padding(.leading, 84).padding(.top, 14)
+                    .buttonStyle(.icon(26)).help("Show sidebar (⌃⌘S)")
+                    .padding(.leading, 80).padding(.top, 9)
                 }
             }
         }
@@ -209,70 +212,73 @@ struct ChatSidebar: View {
     @ObservedObject var store = ConversationStore.shared
     @ObservedObject var rooms = GroupChats.shared
     @State private var query = ""
+    @State private var results: [ConversationStore.Meta] = []
+    @ObservedObject private var board = TaskBoard.shared
+    @ObservedObject private var gateway = Gateway.shared
+    @AppStorage("sidebarMoreOpen") private var moreOpen = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 2) {
                 Spacer()
-                Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller.sidebarVisible = false } } label: {
-                    Image(systemName: "sidebar.left")
-                }
-                .buttonStyle(.borderless).help("Hide sidebar (⌃⌘S)")
+                Button { withAnimation(Motion.soft) { controller.sidebarVisible = false } } label: { Image(systemName: "sidebar.left") }
+                    .buttonStyle(.icon(26)).help("Hide sidebar (⌃⌘S)")
                 Button { controller.go(.chat); controller.newChat() } label: { Image(systemName: "square.and.pencil") }
-                    .buttonStyle(.borderless).help("New chat (⌘N)")
+                    .buttonStyle(.icon(26)).help("New chat (⌘N)")
             }
-            .padding(.horizontal, 14).padding(.top, 12).frame(height: 40)
-
-            VStack(spacing: 1) {
-                SidebarNavItem(route: .dashboard, controller: controller)
-                SidebarNavItem(route: .chat, controller: controller)
-                SidebarNavItem(route: .files, controller: controller)
-                SidebarNavItem(route: .tasks, badge: TaskBoard.shared.openCount, controller: controller)
-                SidebarNavItem(route: .memory, controller: controller)
-                SidebarNavItem(route: .people, controller: controller)
-                SidebarNavItem(route: .agents, controller: controller)
-                SidebarNavItem(route: .extensions, controller: controller)
-                SidebarNavItem(route: .usage, controller: controller)
-                SidebarNavItem(route: .audit, controller: controller)
-                SidebarNavItem(route: .channels, badge: Gateway.shared.pending.count, controller: controller)
-                SidebarNavItem(route: .vault, controller: controller)
-                SidebarNavItem(route: .features, controller: controller)
-            }
-            .padding(.horizontal, 8).padding(.bottom, 10)
-
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-                TextField("Search all chats", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
-            }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
-            .padding(.horizontal, 12).padding(.bottom, 10)
+            .padding(.horizontal, 10).padding(.top, 9).frame(height: 40)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
+                    SearchField(prompt: "Search chats", text: $query)
+                        .padding(.bottom, 10)
+                        .task(id: query) {
+                            // Searching reads chats from disk: wait for a pause in typing.
+                            guard !query.isEmpty else { results = []; return }
+                            try? await Task.sleep(nanoseconds: 180_000_000)
+                            guard !Task.isCancelled else { return }
+                            results = store.search(query)
+                        }
+
                     if !query.isEmpty {
                         SectionLabel("Results")
-                        ForEach(store.search(query)) { m in ConversationRow(meta: m, controller: controller, showAgent: true) }
+                        if results.isEmpty { Text("No chats match.").text(.caption, DS.ink3).padding(.horizontal, 10).padding(.vertical, 6) }
+                        ForEach(results) { m in ConversationRow(meta: m, controller: controller, showAgent: true) }
                     } else {
-                        SectionLabel("Crew")
-                        ForEach(crew.agents) { a in
-                            let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
-                            Button { controller.agentID = a.id; controller.groupID = nil; controller.go(.chat) } label: {
-                                HStack(spacing: 8) {
-                                    if a.avatar != nil { AgentAvatar(agent: a, size: 18) } else { Circle().fill(a.tint).frame(width: 8, height: 8) }
-                                    Text(a.name).font(.system(size: 13, weight: .medium))
-                                    Spacer()
-                                    let chats = store.list(a.id).count
-                                    if busy { ProgressView().controlSize(.mini).help("\(a.name) is working") }
-                                    if chats > 0 { Text("\(chats)").font(.system(size: 11)).foregroundStyle(.tertiary).help("\(chats) chat\(chats == 1 ? "" : "s")") }
-                                }
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(controller.agentID == a.id && controller.groupID == nil ? Color.primary.opacity(0.09) : .clear))
-                                .contentShape(Rectangle())
+                        SidebarNavItem(route: .dashboard, controller: controller)
+                        SidebarNavItem(route: .chat, controller: controller)
+                        SidebarNavItem(route: .tasks, badge: board.openCount, controller: controller)
+                        SidebarNavItem(route: .files, controller: controller)
+                        SidebarNavItem(route: .memory, controller: controller)
+                        SidebarNavItem(route: .people, controller: controller)
+
+                        Button { withAnimation(Motion.soft) { moreOpen.toggle() } } label: {
+                            HStack(spacing: 4) {
+                                Text("Workspace").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+                                Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(DS.ink3)
+                                    .rotationEffect(.degrees(moreOpen ? 90 : 0))
+                                Spacer()
+                                if !moreOpen && gateway.pending.count > 0 { StatusDot(color: DS.accent, size: 6) }
                             }
-                            .buttonStyle(.plain)
-                            .help("Chat with \(a.name) — \(a.role)")
+                            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 5)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        if moreOpen {
+                            Group {
+                                SidebarNavItem(route: .agents, controller: controller)
+                                SidebarNavItem(route: .extensions, controller: controller)
+                                SidebarNavItem(route: .channels, badge: gateway.pending.count, controller: controller)
+                                SidebarNavItem(route: .vault, controller: controller)
+                                SidebarNavItem(route: .usage, controller: controller)
+                                SidebarNavItem(route: .audit, controller: controller)
+                                SidebarNavItem(route: .features, controller: controller)
+                            }
+                            .transition(.opacity.combined(with: .offset(y: -4)))
+                        }
+
+                        SectionLabel("Crew")
+                        ForEach(crew.agents) { a in CrewRow(agent: a, controller: controller) }
                         if !rooms.rooms.isEmpty {
                             SectionLabel("Groups")
                             ForEach(rooms.rooms.prefix(12)) { g in GroupRow(room: g, controller: controller) }
@@ -283,11 +289,14 @@ struct ChatSidebar: View {
                         }
                     }
                 }
-                .padding(.horizontal, 8).padding(.bottom, 12)
+                .padding(.horizontal, 10).padding(.bottom, 12)
             }
+            .scrollIndicators(.never)
             SidebarFooter(controller: controller)
         }
-        .background(WindowGlass(material: .sidebar).ignoresSafeArea())
+        // A real macOS sidebar: behind-window vibrancy, tinted toward the rail colour so it stays calm over busy wallpapers.
+        .background { ZStack { WindowGlass(material: .sidebar); DS.rail.opacity(0.62) }.ignoresSafeArea() }
+        .overlay(alignment: .trailing) { Hairline(vertical: true).ignoresSafeArea() }
     }
 
     private var groups: [(String, [ConversationStore.Meta])] {
@@ -304,12 +313,55 @@ struct ChatSidebar: View {
     }
 }
 
+/// One agent in the sidebar: avatar, name, a live dot while it works, and how many chats it has.
+struct CrewRow: View {
+    let agent: AgentProfile
+    @ObservedObject var controller: ChatWindowController
+    @ObservedObject var crew = Crew.shared
+    @ObservedObject var store = ConversationStore.shared
+    @State private var hover = false
+
+    var body: some View {
+        let a = agent
+        let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
+        let on = controller.route == .chat && controller.agentID == a.id && controller.groupID == nil
+        Button { controller.agentID = a.id; controller.groupID = nil; controller.go(.chat) } label: {
+            HStack(spacing: 9) {
+                ZStack(alignment: .bottomTrailing) {
+                    AgentAvatar(agent: a, size: 20)
+                    if busy {
+                        StatusDot(color: DS.accent, pulse: true, size: 6)
+                            .padding(1.5).background(Circle().fill(DS.rail)).offset(x: 3, y: 3)
+                    }
+                }
+                Text(a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? DS.ink : DS.ink2)
+                Spacer(minLength: 4)
+                let chats = store.list(a.id).count
+                if busy { ShimmerText(text: "working", font: .system(size: 10.5, weight: .medium), base: DS.ink3) .fixedSize() }
+                else if chats > 0 { Text("\(chats)").font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3).help("\(chats) chat\(chats == 1 ? "" : "s")") }
+            }
+            .padding(.horizontal, 9).frame(height: 30)
+            .background {
+                if on {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("Chat with \(a.name) — \(a.role)")
+    }
+}
+
 struct SectionLabel: View {
     let text: String
     init(_ t: String) { text = t }
     var body: some View {
-        Text(text).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.tertiary)
-            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 4)
+        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+            .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 5)
     }
 }
 
@@ -329,19 +381,24 @@ struct ConversationRow: View {
                     ConversationStore.shared.rename(meta.id, agentID: meta.agentID, to: newTitle)
                     if active { controller.session.title = newTitle }
                     renaming = false
-                }).textFieldStyle(.roundedBorder).font(.system(size: 12.5))
+                }).textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium))
             } else {
                 HStack(spacing: 5) {
                     if showAgent, let a = Crew.shared.agents.first(where: { $0.id == meta.agentID }) { Circle().fill(a.tint).frame(width: 6, height: 6) }
-                    if !meta.origin.isEmpty { Image(systemName: meta.origin.hasPrefix("Task") ? "rectangle.3.group" : "arrow.triangle.branch").font(.system(size: 9)).foregroundStyle(.tertiary) }
-                    Text(meta.title).font(.system(size: 12.5)).lineLimit(1)
+                    if !meta.origin.isEmpty { Image(systemName: meta.origin.hasPrefix("Task") ? "rectangle.3.group" : "arrow.triangle.branch").font(.system(size: 9)).foregroundStyle(DS.ink3) }
+                    Text(meta.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(active ? DS.ink : DS.ink.opacity(0.85)).lineLimit(1)
                 }
             }
-            Text(meta.preview).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+            Text(meta.preview).font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(1)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.primary.opacity(0.1) : hover ? Color.primary.opacity(0.04) : .clear))
+        .background {
+            if active {
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+            } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
+        }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture {
@@ -367,17 +424,27 @@ struct ConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().opacity(0.5)
+            Hairline()
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 22) {
                         if session.transcript.isEmpty && !session.isBusy { emptyState }
                         ForEach(session.transcript) { item in ChatItemView(item: item, agent: session.agent, session: session).id(item.id) }
-                        if session.isBusy { LiveTurnView(session: session).id("live") }
+                        if session.isBusy {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 7) {
+                                    AgentAvatar(agent: session.agent, phase: session.phase, size: 20)
+                                    Text(session.agent.name).text(.label, DS.ink)
+                                }
+                                LiveTurnView(session: session)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id("live")
+                        }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                    .padding(.horizontal, 28).padding(.vertical, 20)
-                    .frame(maxWidth: 820)
+                    .padding(.horizontal, 32).padding(.vertical, 24)
+                    .frame(maxWidth: 800)
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: session.transcript.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
@@ -390,30 +457,38 @@ struct ConversationView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            AgentMark(agent: session.agent, size: 13)
-            Text(session.title.isEmpty ? "New chat" : session.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+        HStack(spacing: 9) {
+            AgentAvatar(agent: session.agent, phase: session.phase, size: 22)
+            Text(session.agent.name).text(.bodyMedium)
+            Text(session.title.isEmpty ? "New chat" : session.title).text(.body, DS.ink2).lineLimit(1)
+            if session.isBusy { Chip(text: session.phase == .awaitingApproval ? "Needs you" : "Working", dot: session.phase == .awaitingApproval ? DS.amber : DS.accent, pulse: true) }
             Spacer()
-            if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary) }
+            if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink3) }
             if !controller.canvasVisible { CanvasToggle(controller: controller, conversationIDs: [session.conversationID]) }
         }
         .padding(.horizontal, 18).frame(height: 44).padding(.top, 8)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            AgentAvatar(agent: session.agent, size: 40)
-            Text("Chat with \(session.agent.name)").font(.system(size: 17, weight: .semibold))
-            Text(session.agent.role).font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440)
+        VStack(spacing: 12) {
+            AgentAvatar(agent: session.agent, size: 48)
+            Text("Chat with \(session.agent.name)").text(.title)
+            Text(session.agent.role).text(.body, DS.ink2).multilineTextAlignment(.center).frame(maxWidth: 440)
         }
-        .frame(maxWidth: .infinity).padding(.top, 90)
+        .frame(maxWidth: .infinity).padding(.top, 110)
+        .transition(.blurFade)
     }
 }
 
 /// Finds local file paths in text so they can be opened in the canvas.
 enum PathFinder {
-    static func paths(in text: String) -> [String] {
-        guard let re = try? NSRegularExpression(pattern: #"(~|/Users|/private/tmp|/tmp|/Volumes|/Applications)/[^\s"'`),;]+\.[A-Za-z0-9]{1,6}"#) else { return [] }
+    private static let re = try! NSRegularExpression(pattern: #"(~|/Users|/private/tmp|/tmp|/Volumes|/Applications)/[^\s"'`),;]+\.[A-Za-z0-9]{1,6}"#)
+    private static let memo = Memo<[String]>()
+
+    /// Existing files mentioned in a reply (shown as "Open" chips). Memoized: it checks the disk.
+    static func paths(in text: String) -> [String] { memo.value(for: text) { find(in: text) } }
+
+    private static func find(in text: String) -> [String] {
         var out: [String] = []
         for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let r = Range(m.range, in: text) else { continue }
@@ -440,17 +515,21 @@ struct ChatItemView: View {
                     if !item.attachments.isEmpty { AttachmentChips(paths: item.attachments) }
                     MarkdownView(text: item.text, fontSize: 14, fill: false)
                         .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.09)))
+                        .background(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous).fill(DS.board))
                 }
             }
         case .assistant:
             VStack(alignment: .leading, spacing: 8) {
-                TurnView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) }, text: item.text, failed: item.failed)
+                HStack(spacing: 7) {
+                    AgentAvatar(agent: agent, size: 20)
+                    Text(agent.name).text(.label, DS.ink)
+                }
+                TurnView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) }, text: item.text, failed: item.failed, seconds: item.seconds)
                 let paths = PathFinder.paths(in: item.text)
                 if !paths.isEmpty { AttachmentChips(paths: paths, label: "Open") }
                 if let g = item.undoGroup, UndoJournal.shared.canUndo(g) {
                     Button { _ = UndoJournal.shared.undo(g) } label: { Label("Undo these changes", systemImage: "arrow.uturn.backward").font(.system(size: 11.5)) }
-                        .buttonStyle(.bordered).controlSize(.small)
+                        .buttonStyle(.pill).controlSize(.small)
                 }
                 ForEach(item.offers ?? []) { OfferCard(offer: $0, session: session) }
                 if !item.text.isEmpty {
@@ -461,7 +540,11 @@ struct ChatItemView: View {
             .contentShape(Rectangle())
             .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovering = h } }
         case .notice:
-            Text(item.text).font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            HStack(spacing: 10) {
+                Hairline()
+                Text(item.text).text(.caption, DS.ink3).fixedSize()
+                Hairline()
+            }
         }
     }
 }
@@ -478,14 +561,13 @@ struct AttachmentChips: View {
         FlowLayout(spacing: 6) {
             ForEach(paths, id: \.self) { p in
                 Button { CanvasModel.shared.open(p) } label: {
-                    HStack(spacing: 5) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 14, height: 14)
-                        Text((p as NSString).lastPathComponent).font(.system(size: 11.5)).lineLimit(1)
-                        if let label { Text(label).font(.system(size: 10.5)).foregroundStyle(Palette.accent) }
+                    HStack(spacing: 6) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 15, height: 15)
+                        Text((p as NSString).lastPathComponent).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1)
+                        if let label { Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.accent) }
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.6))
+                    .padding(.horizontal, 8).frame(height: 26)
+                    .tile(radius: DS.rControl)
                 }
                 .buttonStyle(.plain)
                 .help("Open in canvas: \(p)")
@@ -506,27 +588,27 @@ struct LiveTurnView: View {
             TurnView(steps: session.steps.suffix(60).map(TraceStep.init), text: "", live: true)
             // Nothing visibly running yet (waiting on the model): a shimmering status line, like the Claude app.
             if session.approval == nil, session.liveText.isEmpty, !session.steps.contains(where: { $0.state == .running }) {
-                HStack(spacing: 6) {
-                    AgentAvatar(agent: session.agent, phase: session.phase, size: 16, colored: false).frame(width: 16)
-                    ShimmerText(text: activity, font: .system(size: 12.5))
-                    Text(MessageActions.duration(session.elapsed)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
-                }
+                AgentThinking(label: activity, since: Date().addingTimeInterval(-session.elapsed))
             }
             if let a = session.approval {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(a.title).font(.system(size: 13, weight: .semibold))
-                    Text(a.detail).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(14)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Chip(text: "Needs your OK", dot: DS.amber, tint: DS.amber, pulse: true)
+                        Text(a.title).text(.headline)
+                    }
+                    Text(a.detail).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(DS.ink2).lineLimit(14)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Palette.well))
+                        .tile(radius: DS.rControl)
                     ApprovalPreview(a: a)
                     HStack {
-                        Button("Approve") { session.resolveApproval(true) }.buttonStyle(.borderedProminent).tint(Palette.amber)
-                        Button("Deny") { session.resolveApproval(false) }.buttonStyle(.bordered)
+                        Button("Approve") { session.resolveApproval(true) }.buttonStyle(.pill(.primary))
+                        Button("Deny") { session.resolveApproval(false) }.buttonStyle(.pill)
                     }
                     .controlSize(.small)
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.amber.opacity(0.5), lineWidth: 1))
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).fill(DS.amber.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).strokeBorder(DS.amber.opacity(0.35), lineWidth: 1))
             }
             if !session.liveText.isEmpty { MarkdownText(text: session.liveText) }
             if session.isBusy { ForEach(session.offers) { OfferCard(offer: $0, session: session) } }
@@ -549,11 +631,11 @@ struct Composer: View {
                         HStack(spacing: 4) {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 13, height: 13)
                             Text((p as NSString).lastPathComponent).font(.system(size: 11)).lineLimit(1)
-                            Button { controller.pendingAttachments.removeAll { $0 == p } } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                                .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove attachment")
+                            Button { controller.pendingAttachments.removeAll { $0 == p } } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .semibold)) }
+                                .buttonStyle(.plain).foregroundStyle(DS.ink2).help("Remove attachment")
                         }
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                        .padding(.horizontal, 8).frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: DS.rChip, style: .continuous).fill(DS.board))
                     }
                 }
             }
@@ -562,35 +644,41 @@ struct Composer: View {
                 .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...10)
                 .focused($focused)
                 .onSubmit { controller.send(asGoal: goal); goal = false }
-            HStack(spacing: 12) {
-                Button { pickFiles() } label: { Image(systemName: "paperclip") }.buttonStyle(.borderless).help("Attach files")
-                Button { goal.toggle() } label: { Label("Goal", systemImage: "target").labelStyle(.titleAndIcon).font(.system(size: 11.5)) }
-                    .buttonStyle(.borderless).foregroundStyle(goal ? Palette.accent : .secondary)
-                ModelEffortMenu(session: session)
+            HStack(spacing: 6) {
+                Button { pickFiles() } label: { Image(systemName: "plus") }.buttonStyle(.icon(28)).help("Attach files").accessibilityLabel("Attach files")
+                Button { withAnimation(Motion.snap) { goal.toggle() } } label: { Label("Goal", systemImage: "scope") }
+                    .buttonStyle(.pill(goal ? .secondary : .quiet, small: true))
+                    .foregroundStyle(goal ? DS.accent : DS.ink2)
                     .help("Goal mode: keep working until it's verifiably done")
+                ModelEffortMenu(session: session)
                 Spacer()
-                Button { voice.toggle() } label: { Image(systemName: voice.state == .listening ? "waveform" : "mic") }
-                    .buttonStyle(.borderless).foregroundStyle(voice.state == .listening ? Palette.accent : .secondary).help("Talk (or hold Right ⌥)")
+                Button { voice.toggle() } label: { Image(systemName: voice.state == .listening ? "waveform" : "mic").accessibilityLabel("Talk") }
+                    .buttonStyle(.icon(28, active: voice.state == .listening)).help("Talk (or hold Right ⌥)")
                 if session.isBusy {
                     if !controller.draft.trimmingCharacters(in: .whitespaces).isEmpty {
                         Button { controller.send() } label: { Image(systemName: "arrow.turn.down.right") }
-                            .buttonStyle(.bordered).controlSize(.small).help("Steer the current run (⌘↩)")
+                            .buttonStyle(.pill(.secondary, small: true)).help("Steer the current run (⌘↩)")
                             .keyboardShortcut(.return, modifiers: .command)
                     }
-                    Button { session.cancel() } label: { Image(systemName: "stop.fill") }.buttonStyle(.borderedProminent).controlSize(.small).help("Stop")
+                    Button { session.cancel() } label: { SendDisc(symbol: "stop.fill", enabled: true) }.buttonStyle(.plain)
+                        .help("Stop (⌘.)").accessibilityLabel("Stop").keyboardShortcut(".", modifiers: .command)
                 } else {
-                    Button { controller.send(asGoal: goal); goal = false } label: { Image(systemName: "arrow.up") }
-                        .buttonStyle(.borderedProminent).controlSize(.small).help(goal ? "Send as a goal (↩)" : "Send (↩)")
+                    let empty = controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty
+                    Button { controller.send(asGoal: goal); goal = false } label: { SendDisc(symbol: "arrow.up", enabled: !empty).accessibilityLabel("Send") }
+                        .buttonStyle(.plain).help(goal ? "Send as a goal (↩)" : "Send (↩)")
                         .disabled(controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty)
                         .keyboardShortcut(.return, modifiers: .command)
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.2 : 0.1), lineWidth: 0.8))
+        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 9)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(DS.tile)
+            .shadow(color: .black.opacity(focused ? 0.08 : 0.05), radius: focused ? 18 : 10, y: 4))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(goal ? DS.accent.opacity(0.6) : focused ? DS.lineStrong : DS.line, lineWidth: 1))
+        .overlay(IridescentRim(shape: RoundedRectangle(cornerRadius: 20, style: .continuous), active: session.isBusy))
+        .animation(Motion.snap, value: focused)
         .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
-        .frame(maxWidth: 860)
+        .frame(maxWidth: 840)
         .onAppear { focused = true }
     }
 
@@ -602,6 +690,21 @@ struct Composer: View {
     }
 }
 
+
+/// The round send / stop button at the end of the composer.
+struct SendDisc: View {
+    var symbol: String
+    var enabled: Bool
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(enabled ? DS.page : DS.ink3)
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(enabled ? DS.ink : DS.ink.opacity(0.08)))
+            .contentShape(Circle())
+            .animation(Motion.snap, value: enabled)
+    }
+}
 
 /// Per-chat model and effort, like the model picker in Claude and Codex. Applies to this conversation only.
 struct ModelEffortMenu: View {
@@ -628,15 +731,15 @@ struct ModelEffortMenu: View {
         } label: {
             HStack(spacing: 3) {
                 Text(SidebarFooter.modelName(session.effectiveModel))
-                if let e = session.effortOverride { Text("· \(e)").foregroundStyle(.tertiary) }
+                if let e = session.effortOverride { Text("· \(e)").foregroundStyle(DS.ink3) }
                 if !session.lastModel.isEmpty, session.lastModel != session.effectiveModel {
                     Image(systemName: "arrow.triangle.branch").help("The last turn fell back to \(SidebarFooter.modelName(session.lastModel))")
                 }
             }
-            .font(.system(size: 11.5))
+            .font(.system(size: 11.5, weight: .medium))
         }
         .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-        .foregroundStyle(session.modelOverride != nil || session.effortOverride != nil ? Palette.accent : .secondary)
+        .foregroundStyle(session.modelOverride != nil || session.effortOverride != nil ? DS.accent : DS.ink2)
         .help("Model and effort for this chat")
     }
 
@@ -657,11 +760,13 @@ struct CanvasToggle: View {
         Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = true } } label: {
             HStack(spacing: 4) {
                 Image(systemName: "sidebar.right")
-                if count > 0 { Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Palette.mint) }
+                if count > 0 { Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(DS.ink2) }
             }
-            .padding(.horizontal, 5).frame(height: 24).contentShape(Rectangle())
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
+            .padding(.horizontal, 7).frame(height: 26).contentShape(Rectangle())
+            .background(Capsule(style: .continuous).fill(count > 0 ? DS.board : .clear))
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .hint(count > 0 ? "Show canvas · \(count) file\(count == 1 ? "" : "s") from this chat" : "Show canvas", edge: .leading)
     }
 }

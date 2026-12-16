@@ -82,6 +82,8 @@ final class AwayMode: ObservableObject {
                 if sentWhileAway > 0 { Activity.shared.post(title: "Welcome back", body: "Sent \(sentWhileAway) update(s) to your phone while you were away.") }
             }
         }
+        let live = Set(Crew.shared.sessions.map(\.id))
+        lastPhase = lastPhase.filter { live.contains($0.key) }
         for s in Crew.shared.sessions {
             let prev = lastPhase[s.id]
             lastPhase[s.id] = s.phase
@@ -123,7 +125,7 @@ final class AwayMode: ObservableObject {
         }
         guard !approvals.isEmpty, let first = words.first else { return nil }
         let yes = ["YES", "Y", "OK", "OKAY", "APPROVE", "APPROVED", "GO", "SURE", "YEP", "YEAH"].contains(first)
-        let no = ["NO", "N", "DENY", "DENIED", "STOP", "CANCEL", "NOPE", "DON'T", "DONT"].contains(first)
+        let no = ["NO", "N", "DENY", "DENIED", "STOP", "CANCEL", "NOPE", "DONT"].contains(first)
         guard yes || no, words.count <= 3 else { return nil }
         let code = words.dropFirst().first { w in approvals.contains { $0.code == w } }
         guard let p = code.flatMap({ c in approvals.first { $0.code == c } }) ?? (approvals.count == 1 ? approvals.first : nil) else {

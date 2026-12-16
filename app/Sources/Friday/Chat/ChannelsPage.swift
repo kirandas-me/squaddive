@@ -29,10 +29,10 @@ struct ChannelsPage: View {
             VStack(spacing: 0) {
                 ForEach(g.pending) { r in
                     HStack(spacing: 10) {
-                        Image(systemName: icon(r.channel)).foregroundStyle(Palette.amber).frame(width: 20)
+                        Image(systemName: icon(r.channel)).foregroundStyle(DS.amber).frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(r.name) · \(Gateway.label(r.channel))").font(.system(size: 13, weight: .semibold))
-                            Text("Code \(r.code) · “\(r.text.prefix(80))”").font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                            Text("\(r.name) · \(Gateway.label(r.channel))").font(.system(size: 13, weight: .medium))
+                            Text("Code \(r.code) · “\(r.text.prefix(80))”").font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(1)
                         }
                         Spacer()
                         Button("It's me") { g.approve(r, owner: true) }.help("Pair as the owner: full access, like typing in Friday")
@@ -48,11 +48,11 @@ struct ChannelsPage: View {
     private var pairOwner: some View {
         SettingsSection(title: "Pair your phone") {
             HStack(spacing: 16) {
-                Text(g.ownerCode).font(.system(size: 30, weight: .semibold, design: .monospaced)).kerning(4).foregroundStyle(Palette.accent)
+                Text(g.ownerCode).font(.system(size: 30, weight: .medium, design: .monospaced)).kerning(3).monospacedDigit().foregroundStyle(DS.ink)
                     .textSelection(.enabled)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Send this code to Friday from any channel below to pair yourself as the owner.").font(.system(size: 12.5))
-                    Text("Anyone else who messages gets their own code, and waits here until you approve them.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text("Anyone else who messages gets their own code, and waits here until you approve them.").font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                 }
                 Spacer()
                 Button { g.rotateOwnerCode() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("New code")
@@ -79,10 +79,10 @@ struct ChannelsPage: View {
                 ForEach(Gateway.channels, id: \.id) { ch in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {
-                            Image(systemName: ch.icon).foregroundStyle(Palette.accent).frame(width: 20)
-                            Text(ch.name).font(.system(size: 13.5, weight: .semibold))
+                            Image(systemName: ch.icon).foregroundStyle(DS.accent).frame(width: 20)
+                            Text(ch.name).font(.system(size: 13.5, weight: .medium))
                             if let s = g.status[ch.id] {
-                                Text(s).font(.system(size: 11.5)).foregroundStyle(s.hasPrefix("Connected") || s.hasPrefix("Watching") || s.hasPrefix("Webhooks") ? Palette.mint : Palette.amber).lineLimit(1)
+                                Text(s).font(.system(size: 11.5)).foregroundStyle(s.hasPrefix("Connected") || s.hasPrefix("Watching") || s.hasPrefix("Webhooks") ? DS.green : DS.amber).lineLimit(1)
                             }
                             Spacer()
                             Toggle("", isOn: Binding(get: { g.enabled.contains(ch.id) }, set: { on in
@@ -112,8 +112,8 @@ struct ChannelsPage: View {
             SecretRow(name: "TWILIO_ACCOUNT_SID", label: "Account SID", note: "Twilio account SID")
             SecretRow(name: "TWILIO_AUTH_TOKEN", label: "Auth token", note: "Twilio auth token")
             HStack {
-                TextField("Twilio number (+15551234567)", text: $g.twilioNumber).textFieldStyle(.roundedBorder).frame(width: 220)
-                TextField("WhatsApp sender (optional)", text: $g.whatsappNumber).textFieldStyle(.roundedBorder).frame(width: 220)
+                TextField("Twilio number (+15551234567)", text: $g.twilioNumber).textFieldStyle(.tile).frame(width: 220)
+                TextField("WhatsApp sender (optional)", text: $g.whatsappNumber).textFieldStyle(.tile).frame(width: 220)
             }
             Hint("Point the number's Messaging webhook to \(g.publicURL.isEmpty ? "<public URL>" : g.publicURL)/twilio/message and Voice webhook to …/twilio/voice (POST).")
             PhoneLineSettings()
@@ -126,18 +126,18 @@ struct ChannelsPage: View {
     private var contacts: some View {
         SettingsSection(title: "Paired contacts") {
             if g.contacts.isEmpty {
-                Text("No one yet. Message Friday on a channel to get a pairing code.").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                Text("No one yet. Message Friday on a channel to get a pairing code.").font(.system(size: 12.5)).foregroundStyle(DS.ink2)
             } else {
                 VStack(spacing: 0) {
                     ForEach(g.contacts) { c in
                         HStack(spacing: 10) {
-                            Image(systemName: icon(c.channel)).foregroundStyle(c.owner ? Palette.accent : .secondary).frame(width: 20)
+                            Image(systemName: icon(c.channel)).foregroundStyle(c.owner ? DS.accent : .secondary).frame(width: 20)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
-                                    Text(c.name).font(.system(size: 13, weight: .semibold))
-                                    Tag(text: c.owner ? "OWNER" : "GUEST", color: c.owner ? Palette.accent : Color.primary.opacity(0.6))
+                                    Text(c.name).font(.system(size: 13, weight: .medium))
+                                    Tag(text: c.owner ? "OWNER" : "GUEST", color: c.owner ? DS.accent : Color.primary.opacity(0.6))
                                 }
-                                Text("\(Gateway.label(c.channel)) · \(c.handle)").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                                Text("\(Gateway.label(c.channel)) · \(c.handle)").font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                             }
                             Spacer()
                             Picker("", selection: Binding(get: { c.agentID ?? "" }, set: { var x = c; x.agentID = $0.isEmpty ? nil : $0; g.update(x) })) {
@@ -160,13 +160,13 @@ struct ChannelsPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(g.webhooks) { w in
                     HStack(spacing: 10) {
-                        Image(systemName: "arrow.down.right.circle").foregroundStyle(Palette.accent).frame(width: 20)
+                        Image(systemName: "arrow.down.right.circle").foregroundStyle(DS.accent).frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(w.name).font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            Text(w.name).font(.system(size: 13, weight: .medium, design: .monospaced))
                             Text(w.runAgent ? "Wakes \(crew.agents.first { $0.id == w.agentID }?.name ?? "the chief")\(w.instructions.isEmpty ? "" : " · \(w.instructions)")" : "Records events for wait_for")
-                                .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(1)
                             Text(w.hits == 0 ? "Never called" : "\(w.hits) calls · last \(w.lastHit?.formatted(.relative(presentation: .named)) ?? "")")
-                                .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                                .font(.system(size: 10.5)).foregroundStyle(DS.ink3)
                         }
                         Spacer()
                         Button(copied == w.name ? "Copied" : "Copy URL") {
@@ -177,12 +177,12 @@ struct ChannelsPage: View {
                     }
                 }
                 HStack {
-                    TextField("name, e.g. github", text: $hookName).textFieldStyle(.roundedBorder).frame(width: 150)
+                    TextField("name, e.g. github", text: $hookName).textFieldStyle(.tile).frame(width: 150)
                     Picker("", selection: $hookAgent) {
                         Text("Chief").tag("")
                         ForEach(crew.agents.filter { !$0.isChief }) { Text($0.name).tag($0.id) }
                     }.labelsHidden().frame(width: 120)
-                    TextField("what to do with it (optional)", text: $hookInstructions).textFieldStyle(.roundedBorder)
+                    TextField("what to do with it (optional)", text: $hookInstructions).textFieldStyle(.tile)
                     Toggle("Wake agent", isOn: $hookRuns).toggleStyle(.checkbox)
                     Button("Add") {
                         g.addWebhook(name: hookName, agentID: hookAgent.isEmpty ? nil : hookAgent, instructions: hookInstructions, runAgent: hookRuns)
@@ -200,13 +200,13 @@ struct ChannelsPage: View {
         SettingsSection(title: "Local server") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(g.serverStatus).font(.system(size: 12.5)).foregroundStyle(g.serverStatus.hasPrefix("Listening") ? Palette.mint : Palette.amber)
+                    Text(g.serverStatus).font(.system(size: 12.5)).foregroundStyle(g.serverStatus.hasPrefix("Listening") ? DS.green : DS.amber)
                     Spacer()
-                    Text("Port").font(.system(size: 12)).foregroundStyle(.secondary)
-                    TextField("", value: $g.port, format: .number.grouping(.never)).textFieldStyle(.roundedBorder).frame(width: 70)
+                    Text("Port").font(.system(size: 12)).foregroundStyle(DS.ink2)
+                    TextField("", value: $g.port, format: .number.grouping(.never)).textFieldStyle(.tile).frame(width: 70)
                 }
                 HStack {
-                    TextField("Public URL (from a tunnel), e.g. https://friday.example.com", text: $g.publicURL).textFieldStyle(.roundedBorder)
+                    TextField("Public URL (from a tunnel), e.g. https://friday.example.com", text: $g.publicURL).textFieldStyle(.tile)
                     if Gateway.cloudflared != nil {
                         Button(g.tunnelRunning ? "Stop tunnel" : "Start tunnel") { g.tunnelRunning ? g.stopTunnel() : g.startTunnel() }
                     }
@@ -230,7 +230,7 @@ struct SecretRow: View {
     var body: some View {
         HStack {
             SecureField(vault.entry(name) != nil ? "\(label) saved in the Vault ✓ (paste to replace)" : label, text: $draft)
-                .textFieldStyle(.roundedBorder).frame(maxWidth: 380)
+                .textFieldStyle(.tile).frame(maxWidth: 380)
                 .onSubmit(save)
             Button("Save", action: save).disabled(draft.isEmpty)
         }
@@ -262,16 +262,16 @@ struct PhoneLineSettings: View {
                     Text("Google").tag("Google")
                     Text("Amazon").tag("Amazon")
                 }.frame(width: 210)
-                TextField("Voice ID (optional)", text: $line.voice).textFieldStyle(.roundedBorder).frame(width: 200)
-                TextField("Language (en-US)", text: $line.language).textFieldStyle(.roundedBorder).frame(width: 130)
+                TextField("Voice ID (optional)", text: $line.voice).textFieldStyle(.tile).frame(width: 200)
+                TextField("Language (en-US)", text: $line.language).textFieldStyle(.tile).frame(width: 130)
             }
             Hint("Call your Twilio number and talk to \(Brand.appName) live: replies start while it's still thinking, you can talk over it, steer what it's doing, and say yes or no when it asks before acting. Hang up mid-task and the result comes as a text. It can also ring you and talk it through. Needs an https public URL and, once in Twilio's Console, Voice › Settings › Privacy & Security › accept the AI/ML features addendum. Unknown callers can type the owner code on the keypad to pair.")
             if !line.calls.isEmpty {
                 Label("\(line.calls.count) call\(line.calls.count == 1 ? "" : "s") live now", systemImage: "phone.connection.fill")
-                    .font(.system(size: 11)).foregroundStyle(.green)
+                    .font(.system(size: 11)).foregroundStyle(DS.green)
             }
             if let e = line.lastError {
-                Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
+                Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(DS.amber)
             }
         }
         .padding(.top, 4)

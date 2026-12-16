@@ -103,30 +103,31 @@ struct CanvasView: View {
                 if !conversationIDs.isEmpty {
                     Button { filesOpen = !showFiles } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "doc.on.doc").font(.system(size: 11))
+                            Image(systemName: "doc.on.doc").font(.system(size: 10.5, weight: .medium))
                             Text("Files").font(.system(size: 11.5, weight: .medium))
-                            if !files.isEmpty { Text("\(files.count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Palette.mint) }
+                            if !files.isEmpty { Text("\(files.count)").font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3) }
                         }
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(showFiles ? Color.primary.opacity(0.12) : .clear))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(showFiles ? 0 : 0.1)))
+                        .foregroundStyle(showFiles ? DS.ink : DS.ink2)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Capsule(style: .continuous).fill(showFiles ? DS.board : .clear))
+                        .overlay(Capsule(style: .continuous).strokeBorder(showFiles ? .clear : DS.line, lineWidth: 1))
                     }
                     .buttonStyle(.plain).hint(showFiles ? "Back to what's open" : "Files from this chat", edge: .trailing)
                     .zIndex(1)
-                    if !model.items.isEmpty { Divider().frame(height: 16).opacity(0.5) }
+                    if !model.items.isEmpty { Hairline(vertical: true).frame(height: 14) }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         ForEach(model.items) { item in
                             let on = item.id == model.current?.id && !showFiles
-                            HStack(spacing: 5) {
-                                Image(systemName: symbol(item.kind)).font(.system(size: 10))
-                                Text(item.title).font(.system(size: 11.5)).lineLimit(1)
-                                Button { model.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 14, height: 14).contentShape(Rectangle()) }
-                                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Close \(item.title)")
+                            HStack(spacing: 6) {
+                                Image(systemName: symbol(item.kind)).font(.system(size: 10, weight: .medium)).foregroundStyle(DS.ink3)
+                                Text(item.title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(on ? DS.ink : DS.ink2).lineLimit(1)
+                                Button { model.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .semibold)).frame(width: 14, height: 14).contentShape(Rectangle()) }
+                                    .buttonStyle(.plain).foregroundStyle(DS.ink3).help("Close \(item.title)")
                             }
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.12) : .clear))
+                            .padding(.leading, 10).padding(.trailing, 6).frame(height: 26)
+                            .background(Capsule(style: .continuous).fill(on ? DS.board : .clear))
                             .contentShape(Rectangle())
                             .onTapGesture { model.selected = item.id; filesOpen = false }
                         }
@@ -137,27 +138,27 @@ struct CanvasView: View {
                 HStack(spacing: 2) {
                     if let c = model.current, !showFiles {
                         Button { if c.url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([c.url]) } else { NSWorkspace.shared.open(c.url) } } label: {
-                            Image(systemName: c.url.isFileURL ? "folder" : "safari").iconHitArea()
-                        }.buttonStyle(.borderless).hint(c.url.isFileURL ? "Show in Finder" : "Open in browser", edge: .leading)
-                        Button { NSWorkspace.shared.open(c.url) } label: { Image(systemName: "arrow.up.forward.app").iconHitArea() }
-                            .buttonStyle(.borderless).hint("Open in default app", edge: .leading)
+                            Image(systemName: c.url.isFileURL ? "folder" : "safari")
+                        }.buttonStyle(.icon(26)).hint(c.url.isFileURL ? "Show in Finder" : "Open in browser", edge: .leading)
+                        Button { NSWorkspace.shared.open(c.url) } label: { Image(systemName: "arrow.up.forward.app") }
+                            .buttonStyle(.icon(26)).hint("Open in default app", edge: .leading)
                     }
-                    Button(action: onClose) { Image(systemName: "sidebar.right").iconHitArea() }.buttonStyle(.borderless).hint("Hide canvas", edge: .leading)
+                    Button(action: onClose) { Image(systemName: "xmark") }.buttonStyle(.icon(26)).hint("Hide canvas", edge: .leading)
                 }
                 .fixedSize()
             }
-            .padding(.horizontal, 10).frame(height: 38)
-            Divider().opacity(0.5)
+            .padding(.horizontal, 10).frame(height: 44)
+            Hairline()
             Group {
                 if showFiles, let controller {
                     ChatFilesList(controller: controller, conversationIDs: conversationIDs, embedded: true) { filesOpen = false }
                 } else if let item = model.current { CanvasContent(item: item).id(item.id) }
                 else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "rectangle.on.rectangle").font(.system(size: 26)).foregroundStyle(.tertiary)
-                        Text("Canvas").font(.system(size: 13, weight: .semibold))
+                    VStack(spacing: 10) {
+                        IconTile(symbol: "rectangle.on.rectangle", size: 40)
+                        Text("Canvas").text(.headline)
                         Text("Files, pages and artifacts agents open or create show up here.\nDrop a file here to view it.\(conversationIDs.isEmpty ? "" : "\nFiles this chat makes are listed under Files.")")
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            .font(.system(size: 11.5)).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -204,45 +205,6 @@ struct CanvasContent: View {
 }
 
 // MARK: Viewers
-
-struct PDFViewer: NSViewRepresentable {
-    let url: URL
-    func makeNSView(context: Context) -> PDFView {
-        let v = PDFView()
-        v.autoScales = true
-        v.displayMode = .singlePageContinuous
-        v.backgroundColor = .clear
-        v.document = PDFDocument(url: url)
-        return v
-    }
-    func updateNSView(_ v: PDFView, context: Context) {}
-}
-
-struct ImageViewer: NSViewRepresentable {
-    let url: URL
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.allowsMagnification = true
-        scroll.minMagnification = 0.1
-        scroll.maxMagnification = 8
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.drawsBackground = false
-        let iv = NSImageView()
-        iv.image = NSImage(contentsOf: url)
-        iv.imageScaling = .scaleProportionallyUpOrDown
-        iv.animates = true
-        let size = iv.image?.size ?? NSSize(width: 400, height: 300)
-        iv.frame = NSRect(origin: .zero, size: size)
-        scroll.documentView = iv
-        DispatchQueue.main.async {
-            let fit = min(scroll.bounds.width / max(size.width, 1), scroll.bounds.height / max(size.height, 1), 1)
-            scroll.magnification = max(fit, 0.1)
-        }
-        return scroll
-    }
-    func updateNSView(_ v: NSScrollView, context: Context) {}
-}
 
 struct MediaViewer: NSViewRepresentable {
     let url: URL

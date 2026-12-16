@@ -4,7 +4,7 @@
 > - Where this doc and docs 02–04 disagree, this doc wins.
 > - The named-orb crew and living folders become *features built on this engine*, not the engine itself.
 >
-> Code: [`app/`](../app). Screenshots: [`docs/ui-shots/`](ui-shots).
+> Code: [`app/`](../../app). Screenshots: [`docs/ui-shots/`](../ui-shots).
 
 ---
 

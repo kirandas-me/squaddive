@@ -166,14 +166,16 @@ enum Policy {
     }
 
     private static func shellIsReadOnly(_ cmd: String) -> Bool {
-        let friday = NSHomeDirectory() + "/.friday/"
+        let friday = (Brand.dataDir.path as NSString).standardizingPath + "/"
+        /// Inside Friday's own folder after resolving `~`, `..` and `.` (so `~/.friday/../.zshrc` doesn't count).
+        func inFriday(_ path: String) -> Bool { ((path as NSString).expandingTildeInPath as NSString).standardizingPath.hasPrefix(friday) }
         // Output redirection is a write — allowed only into Friday's own folder (scratch scripts, notes).
         let redirect = try! NSRegularExpression(pattern: #"(?<![0-9&])>{1,2}\s*([^\s;&|]+)"#)
         for m in redirect.matches(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) {
             guard let r = Range(m.range(at: 1), in: cmd) else { return false }
-            let target = (String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) as NSString).expandingTildeInPath
+            let target = String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
             if target == "/dev/null" || target.hasPrefix("&") { continue }
-            if !target.hasPrefix(friday) { return false }
+            if !inFriday(target) { return false }
         }
         if cmd.contains("-delete") || cmd.contains("-exec") || cmd.contains("--force") { return false }
         // Heredoc bodies are data, not commands.
@@ -182,14 +184,21 @@ enum Policy {
             let tag = body[h.upperBound..<nl].trimmingCharacters(in: CharacterSet(charactersIn: " '\"-"))
             if let end = body.range(of: "\n\(tag)", range: nl..<body.endIndex) { body.removeSubrange(nl..<end.upperBound) }
         }
+        // Command substitutions ($(…) and backticks) are commands too: check each one as its own segment.
+        body = body.replacingOccurrences(of: "$(", with: ";").replacingOccurrences(of: "`", with: ";").replacingOccurrences(of: ")", with: ";")
         let segments = body.components(separatedBy: CharacterSet(charactersIn: "|;&\n")).map { $0.trimmingCharacters(in: .whitespaces) }
         for seg in segments where !seg.isEmpty {
             var words = seg.split(separator: " ").map(String.init)
             while let w = words.first, w.contains("="), !w.hasPrefix("-") { words.removeFirst() }       // VAR=value prefixes
             while let w = words.first, ["do", "then", "else", "!", "{", "("].contains(w) { words.removeFirst() }
+            // Wrappers run another command: judge that one instead.
+            while let w = words.first, ["xargs", "env", "command", "time", "nice", "nohup"].contains((w as NSString).lastPathComponent) {
+                words.removeFirst()
+                while let a = words.first, a.hasPrefix("-") || a.contains("=") { words.removeFirst() }
+            }
             guard let first = words.first else { continue }
-            let name = ((first.hasPrefix("$(") ? String(first.dropFirst(2)) : first) as NSString).lastPathComponent
-            if name == "mkdir", words.dropFirst().filter({ !$0.hasPrefix("-") }).allSatisfy({ ($0 as NSString).expandingTildeInPath.hasPrefix(friday) }) { continue }
+            let name = (first as NSString).lastPathComponent
+            if name == "mkdir", words.dropFirst().filter({ !$0.hasPrefix("-") }).allSatisfy({ inFriday($0) }) { continue }
             guard readOnlyCommands.contains(name) else { return false }
             if name == "git", seg.range(of: #"git\s+(push|reset|clean|checkout|rebase|commit|rm|merge|pull|stash)"#, options: .regularExpression) != nil { return false }
             if name == "curl", seg.range(of: #"(-X\s*(POST|PUT|DELETE|PATCH)|--data|-d\s|-F\s|--upload|-o\s|--output)"#, options: .regularExpression) != nil { return false }

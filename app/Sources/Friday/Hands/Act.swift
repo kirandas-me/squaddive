@@ -67,7 +67,6 @@ enum Act {
         var notes: [String] = []
         var failed: String?
         var stopped = false
-        var startedForeground = false
         init(app: NSRunningApplication?, appName: String?) { self.app = app; self.appName = appName }
         var pid: pid_t? { app?.processIdentifier }
         var background: Bool { app != nil }
