@@ -1,6 +1,6 @@
 # Testing
 
-Friday has three layers of checks. The first two cost nothing; only the end-to-end probes call a model.
+SquadDive has three layers of checks. The first two cost nothing; only the end-to-end probes call a model.
 
 | Layer | Command | Needs | Cost |
 |---|---|---|---|
@@ -15,7 +15,7 @@ make test                       # all suites
 cd app && ./scripts/test.sh --filter Safety     # one suite
 ```
 
-The tests use [Swift Testing](https://developer.apple.com/documentation/testing) and live in `app/Tests/FridayTests/`:
+The tests use [Swift Testing](https://developer.apple.com/documentation/testing) and live in `app/Tests/SquadDiveTests/`:
 
 | File | What it covers |
 |---|---|
@@ -26,8 +26,9 @@ The tests use [Swift Testing](https://developer.apple.com/documentation/testing)
 | `WindowTests.swift` | Each agent keeps to its own window, page and tab |
 | `SetupTests.swift` | First-run setup: telling an Anthropic key from an OpenAI one, and never sending text that can't be a key |
 | `UndoTests.swift` | Undoing what a shell command changed, however it names the file, and recording nothing when nothing changed |
+| `BrandTests.swift` | The name as speech recognition writes it, and that older `~/.friday` workspaces and agents keep working |
 
-Agent tests run against a temporary data folder (`FRIDAY_DATA_DIR`), never `~/.friday`.
+Agent tests run against a temporary data folder (`SQUADDIVE_DATA_DIR`), never `~/.squaddive`.
 
 `scripts/test.sh` is a thin wrapper around `swift test`. With only the Command Line Tools installed, it adds the framework
 paths Swift Testing needs; with Xcode, it is the same as `swift test`.
@@ -38,7 +39,7 @@ permissions or other apps belongs in a probe instead. Use `@MainActor` on suites
 
 ## On-device checks
 
-These run the real app (launched with `open`, so it has Friday's own permissions) and print a report. They make no model
+These run the real app (launched with `open`, so it has SquadDive's own permissions) and print a report. They make no model
 calls.
 
 | Command | What it checks |
@@ -51,7 +52,7 @@ calls.
 | `make drops-probe` | Drags agents from the dock onto a real Finder folder, file and window, gathers a group in the basket and drops it, then checks what an agent is told about the screen ("this"). Opens and closes its own sample windows |
 | `app/scripts/probe.sh --key-probe` | The key check in setup: both providers refuse a made-up key and accept the stored one. Free, but uses the network |
 
-With `FRIDAY_DROP_LIVE=1` and a scratch data folder, `--drops-probe` also lets the agents answer: three short requests on
+With `SQUADDIVE_DROP_LIVE=1` and a scratch data folder, `--drops-probe` also lets the agents answer: three short requests on
 Sonnet, about 60 cents.
 
 `app/scripts/probe.sh` runs any flag the app understands. Pass `--scratch` to use a fresh, empty data folder:
@@ -63,7 +64,7 @@ app/scripts/probe.sh --scratch --gateway-probe
 
 ## End-to-end probes
 
-The other `--*-probe` flags in `app/Sources/Friday/App/main.swift` exercise real features end to end: real agents doing real
+The other `--*-probe` flags in `app/Sources/SquadDive/App/main.swift` exercise real features end to end: real agents doing real
 work in real apps. They **call the model and cost money**, so run only the one you need, with `--scratch`:
 
 ```bash
@@ -76,7 +77,7 @@ Each probe's comment at the top of its `App/Probes*.swift` file says what it doe
 ## Screenshots
 
 `make screenshots` puts every surface on screen in each state with sample data, saves crisp PNGs to `docs/ui-shots/`, and
-uses a scratch data folder. Only Friday's own windows are captured, over a plain backdrop, so nothing else on your screen
+uses a scratch data folder. Only SquadDive's own windows are captured, over a plain backdrop, so nothing else on your screen
 ends up in the images. Look at the results before committing them.
 
 ## Before sending a change

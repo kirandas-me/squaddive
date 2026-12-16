@@ -1,6 +1,6 @@
 # Security policy
 
-Friday runs autonomous agents with real access to your Mac, so security reports matter a lot to us.
+SquadDive runs autonomous agents with real access to your Mac, so security reports matter a lot to us.
 
 ## Reporting a vulnerability
 
@@ -13,15 +13,15 @@ few days, keep you updated, and credit you when the fix ships unless you'd rathe
 
 ## What's in scope
 
-Anything that gets past Friday's guard rails, for example:
+Anything that gets past SquadDive's guard rails, for example:
 
-- An action that should be denied or should ask first, but runs (`app/Sources/Friday/Agent/Policy.swift`).
-- A shell command escaping the Seatbelt sandbox (`app/Sources/Friday/Hands/Sandbox.swift`).
+- An action that should be denied or should ask first, but runs (`app/Sources/SquadDive/Agent/Policy.swift`).
+- A shell command escaping the Seatbelt sandbox (`app/Sources/SquadDive/Hands/Sandbox.swift`).
 - A way for an agent, a model or a web page to read Vault values, API keys or Keychain items.
 - Prompt injection through content an agent reads (a web page, an email, a file, a message on a channel) that makes it
   act against the user without the gate catching it.
 - An unpaired sender getting an answer from a channel, or a forged webhook being accepted
-  (`app/Sources/Friday/Agent/Gateway.swift`).
+  (`app/Sources/SquadDive/Agent/Gateway.swift`).
 - Secrets written to logs, the audit trail, chats or screenshots.
 
 ## What's out of scope
@@ -33,4 +33,4 @@ Anything that gets past Friday's guard rails, for example:
 
 ## Supported versions
 
-Friday is pre-1.0. Fixes go into the latest version on the main branch.
+SquadDive is pre-1.0. Fixes go into the latest version on the main branch.

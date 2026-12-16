@@ -1,6 +1,6 @@
 # 06 — Native Mac Agent: Architecture, Results & Roadmap
 
-> **Direction change (2026-12-06).** Friday is now a **general-purpose agent that operates the whole Mac natively, faster than the user can**. It is no longer scoped to the folder/scraper demo of docs 01–05.
+> **Direction change (2026-12-06).** SquadDive is now a **general-purpose agent that operates the whole Mac natively, faster than the user can**. It is no longer scoped to the folder/scraper demo of docs 01–05.
 > - Where this doc and docs 02–04 disagree, this doc wins.
 > - The named-orb crew and living folders become *features built on this engine*, not the engine itself.
 >
@@ -14,14 +14,14 @@
 |---|---|---|
 | **Voice** | Hold Right ⌥ to talk; on-device Parakeet v3 (FluidAudio) transcription; voice-reactive ring + waveform HUD; name routing ("Maya, …"); spoken replies with the best installed system voice; auto-picks the built-in mic over Bluetooth to avoid headset mode | Synthetic speech transcribed word-perfect in **172 ms** after first load; routed to the named agent |
 | **Streaming** | SSE client that rebuilds content blocks verbatim (thinking signatures included); each tool starts the moment its input finishes streaming; `eager_input_streaming` on custom tools; live text + progress notes in the HUD | Multi-turn runs with cache reads of ~10k tokens; 1–3 s model turns |
-| **Crew** | Named agents in `~/.friday/agents/<id>/` (`agent.json` + `SOUL.md` + `MEMORY.md`): Friday (chief), Fred (web), Maya (files/research), Atlas (engineer). Per-agent model/effort/trust/tool allowlist. Route by name, voice or click. `delegate` runs crew members **in parallel**, each in its own HUD pill. `remember` writes durable memory | Maya + Atlas launched concurrently from one delegation turn |
+| **Crew** | Named agents in `~/.squaddive/agents/<id>/` (`agent.json` + `SOUL.md` + `MEMORY.md`): SquadDive (chief), Fred (web), Maya (files/research), Atlas (engineer). Per-agent model/effort/trust/tool allowlist. Route by name, voice or click. `delegate` runs crew members **in parallel**, each in its own HUD pill. `remember` writes durable memory | Maya + Atlas launched concurrently from one delegation turn |
 | **Crew Dock** | Glass rail of orbs; drag anywhere; snaps to any edge (vertical/horizontal); auto-hide to a glowing sliver; hide with ⌃⌥D; right-click menu. Drag an orb out → ghost orb follows the cursor, the target under it (Finder item/folder, Desktop, browser tab, any window) glows in the agent's color with a caption; drop → ripple + glass bubble with target-specific suggestions; type, click a chip, or hold ⌥ and speak | Screenshots: `docs/ui-shots/01–09` |
-| **CLI like Claude Code** | Claude's built-in `bash` tool with a persistent working directory (10-min timeout); `start_job` / `job_output` / `stop_job` for long-running processes; built-in `str_replace_based_edit_tool` with automatic backups to `~/.friday/backups/` | `cd` persisted across calls; a Python script was written and run in a single step |
-| **Goals** | `/goal <objective>` or "Goal: …": criteria → plan → execute → verify; `update_goal` / `complete_goal(done|blocked, evidence)`; nudged to continue if it stops early; up to 300 steps / 60 min; log in `~/.friday/goals/` | Completed a write-and-verify goal in 10 s; reported "blocked" honestly when a write was declined |
+| **CLI like Claude Code** | Claude's built-in `bash` tool with a persistent working directory (10-min timeout); `start_job` / `job_output` / `stop_job` for long-running processes; built-in `str_replace_based_edit_tool` with automatic backups to `~/.squaddive/backups/` | `cd` persisted across calls; a Python script was written and run in a single step |
+| **Goals** | `/goal <objective>` or "Goal: …": criteria → plan → execute → verify; `update_goal` / `complete_goal(done|blocked, evidence)`; nudged to continue if it stops early; up to 300 steps / 60 min; log in `~/.squaddive/goals/` | Completed a write-and-verify goal in 10 s; reported "blocked" honestly when a write was declined |
 | **Loops** | `schedule_loop` tool, `/every 30m …`, `/daily 09:00 …`, Automations tab; runs in its own pill; results logged | Natural-language request became a 2-hour loop for Atlas |
 | **Workflows** | `save_workflow` turns a working procedure (+ optional script) into a skill, runnable as `/name` | — |
 | **Extensions** | MCP client (stdio + Streamable HTTP, tools exposed as `mcp__server__tool`, annotations respected by the gate), one-click import from Claude Desktop / Claude Code; skills (`SKILL.md`, incl. `~/.claude/skills`) via `load_skill`; Claude Code–style plugins (skills, agents, `.mcp.json`) from a git URL or folder | Picked up the user's 14 Claude Code skills; shown in `/` menu and Settings |
-| **Policy** | Extended to bash/jobs, file edits (home-folder OK, credentials folders blocked), MCP tools (read-only/destructive hints + risky words); shell parser understands loops/conditionals, heredocs and `--version` checks; writes into `~/.friday/` allowed | — |
+| **Policy** | Extended to bash/jobs, file edits (home-folder OK, credentials folders blocked), MCP tools (read-only/destructive hints + risky words); shell parser understands loops/conditionals, heredocs and `--version` checks; writes into `~/.squaddive/` allowed | — |
 
 ### v0.3 — Mission Control (Task Board)
 - **Board:** a kanban window (⌃⌥T, dock button, `/tasks`) with Inbox → To Do → Scheduled → Running → Needs You → Done.
@@ -32,9 +32,9 @@
   - The scheduler runs due tasks with their agent, up to 3 at once.
   - Recurring tasks reschedule themselves.
   - Your own to-dos come due as reminders: a HUD pill, a sound, then a move to the Inbox.
-- **Agent tools:** `create_task`, `list_tasks`, `update_task`, `run_task`, `delete_task`, `show_task_board`. Friday turns a one-sentence plan into assigned, scheduled tasks (verified: 4 tasks, correct owners and times, one run immediately).
+- **Agent tools:** `create_task`, `list_tasks`, `update_task`, `run_task`, `delete_task`, `show_task_board`. SquadDive turns a one-sentence plan into assigned, scheduled tasks (verified: 4 tasks, correct owners and times, one run immediately).
 - **Migration:** loops became recurring tasks (`loops.json` migrates automatically). `/every` and `/daily` create board tasks; `/task <title>` adds a to-do.
-- **Isolated test data:** `FRIDAY_DATA_DIR` points tests at a separate folder.
+- **Isolated test data:** `SQUADDIVE_DATA_DIR` points tests at a separate folder.
 
 ### Known gaps after v0.2
 - **Keychain prompts on dev builds:** a dev build signed with the self-signed identity still prompts for Keychain access once per rebuild ("Always Allow" sticks until the next build). Developer ID signing removes this.
@@ -44,12 +44,12 @@
 
 ## 1. What exists today (v0.1, working)
 
-A single native Swift app (`Friday.app`) that lives in the menu bar.
+A single native Swift app (`SquadDive.app`) that lives in the menu bar.
 
 | Layer | What it does |
 |---|---|
-| **Command bar** | Summoned with ⌥Space or ⌃⌥Space. A Liquid Glass input that takes focus without activating Friday, so your app stays frontmost. Follow-ups within 5 minutes continue the same conversation. |
-| **HUD pill** | Sits under the menu bar and never steals focus. Shows live steps with timings, the Thinking Orb in rotating HUD rings, and a light beam orbiting the edge while Friday works. Approval cards show the **exact payload**. Results auto-dismiss. |
+| **Command bar** | Summoned with ⌥Space or ⌃⌥Space. A Liquid Glass input that takes focus without activating SquadDive, so your app stays frontmost. Follow-ups within 5 minutes continue the same conversation. |
+| **HUD pill** | Sits under the menu bar and never steals focus. Shows live steps with timings, the Thinking Orb in rotating HUD rings, and a light beam orbiting the edge while SquadDive works. Approval cards show the **exact payload**. Results auto-dismiss. |
 | **Brain** | Claude over raw HTTPS (there is no Swift SDK): Opus 5.5 by default, Sonnet or Haiku 5.5 selectable. Adaptive thinking with progress updates, server-side refusal fallbacks, and a prompt cache on the system prompt and tools. |
 | **Hands** | In-process AppleScript/JXA, the Accessibility tree (read, press, set value, focus, select), menu-bar paths, `open`, shell, clipboard. The computer toolset (screenshot, click, type, key, scroll, zoom) is the fallback. |
 | **Policy gate** | Deterministic code runs before every tool call. No model judgment is involved. |
@@ -60,7 +60,7 @@ A single native Swift app (`Friday.app`) that lives in the menu bar.
 
 1. **Programmatic:** `run_shell`, `run_applescript`, `open`, `menu`. Nearly instant, and immune to UI layout.
 2. **Accessibility tree:** `ax_snapshot` then `ax_act`. Reads and operates any native app, plus web content in Chrome/Safari/Electron, with no pixels involved.
-3. **Vision:** `computer_toolset_20260801` (screenshot + mouse/keyboard), only for canvas apps and custom-drawn UIs. Friday's own HUD is excluded from screenshots.
+3. **Vision:** `computer_toolset_20260801` (screenshot + mouse/keyboard), only for canvas apps and custom-drawn UIs. SquadDive's own HUD is excluded from screenshots.
 
 ### Safety model (kept deliberately small)
 
@@ -116,8 +116,8 @@ A single native Swift app (`Friday.app`) that lives in the menu bar.
 | **One Swift process, no Bun daemon** (reverses doc 02/04) | Every capability is one function call away. One signed binary owns all permissions, so the TCC attribution risk is gone. AppleScript in-process is 10–100× faster than spawning. The Bun + sqlite-vec spike (S6) still works if a sidecar is ever needed. |
 | **AX before vision** | Pressing 10 Calculator buttons via AX took ~70 ms. The same through screenshots would be 10+ model turns. AX also works on background windows and doesn't move the cursor. |
 | **Approval payloads shown verbatim** | An injected document can make the model *describe* an action dishonestly. It can't change the bytes on the card. |
-| **Local self-signed signing identity** ("Friday Local Dev") | Ad-hoc signatures change every build, so macOS revoked Accessibility, Screen Recording and Keychain access each time. The stable identity's designated requirement survives rebuilds. |
-| **Key stored in Keychain, re-saved by Friday** | An item created by `security` made macOS prompt on every read (11–23 s). After Friday takes ownership, reads take 0.01 s. |
+| **Local self-signed signing identity** ("SquadDive Local Dev") | Ad-hoc signatures change every build, so macOS revoked Accessibility, Screen Recording and Keychain access each time. The stable identity's designated requirement survives rebuilds. |
+| **Key stored in Keychain, re-saved by SquadDive** | An item created by `security` made macOS prompt on every read (11–23 s). After SquadDive takes ownership, reads take 0.01 s. |
 | **Opus 5.5 at effort `low`** | Fast enough for interactive work; Sonnet and Haiku are one click away in Settings. |
 
 ---
@@ -135,7 +135,7 @@ A single native Swift app (`Friday.app`) that lives in the menu bar.
 - Expected: a 30–50% cut in perceived latency on multi-tool turns.
 
 ### 4.3 Skills: learn once, replay in milliseconds
-- After a successful task, distil the action trace into a parameterised **skill** stored in `~/.friday/skills/` (for example, "add event to Calendar", "export Keynote to PDF").
+- After a successful task, distil the action trace into a parameterised **skill** stored in `~/.squaddive/skills/` (for example, "add event to Calendar", "export Keynote to PDF").
 - Next time, the model calls `run_skill(name, args)` in **one turn** instead of rediscovering the UI.
 - Per-app "quirks" memory (AX ids, menu paths, which hand works) goes into a compact `MEMORY.md` included in the cached prompt.
 - This is where "faster than the user" becomes true for routine work.
@@ -185,11 +185,11 @@ A single native Swift app (`Friday.app`) that lives in the menu bar.
 ## 6. Developer workflow
 
 ```bash
-cd app && ./scripts/build-app.sh            # builds + signs build/Friday.app ("Friday Local Dev")
-open build/Friday.app                        # run it (menu bar ◉, ⌥Space / ⌃⌥Space)
-open -n -W --stdout /tmp/t.txt build/Friday.app --args --selftest
-open -n -W --stdout /tmp/t.txt --env FRIDAY_TRACE=1 build/Friday.app --args --run "your command"
-open -n -W --stdout /tmp/t.txt build/Friday.app --args --demo-ui   # saves ~/.friday/ui-shots/*.png
+cd app && ./scripts/build-app.sh            # builds + signs build/SquadDive.app ("SquadDive Local Dev")
+open build/SquadDive.app                        # run it (menu bar ◉, ⌥Space / ⌃⌥Space)
+open -n -W --stdout /tmp/t.txt build/SquadDive.app --args --selftest
+open -n -W --stdout /tmp/t.txt --env SQUADDIVE_TRACE=1 build/SquadDive.app --args --run "your command"
+open -n -W --stdout /tmp/t.txt build/SquadDive.app --args --demo-ui   # saves ~/.squaddive/ui-shots/*.png
 ```
 
-Launch via `open`, not by running the binary directly, so macOS attributes permissions to Friday.app rather than your terminal.
+Launch via `open`, not by running the binary directly, so macOS attributes permissions to SquadDive.app rather than your terminal.

@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/Friday-Logo-on-Dark.svg">
-    <img src="docs/brand/Friday-Logo-on-Light.svg" alt="Friday" width="300">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/SquadDive-Logo-on-Dark.svg">
+    <img src="docs/brand/SquadDive-Logo-on-Light.svg" alt="SquadDive" width="300">
   </picture>
 </h1>
 
@@ -13,32 +13,28 @@
   <img src="https://img.shields.io/badge/models-Claude%20%2B%20OpenAI-black" alt="Works with Claude and OpenAI models">
 </p>
 
-<p align="center"><b>The open-source alternative to OpenAI Skydive, with a whole crew.<br>Drop an agent on anything. It gets to work, and you keep your mouse.</b></p>
+<p align="center"><b>You talk. Your agents work in parallel.</b><br>
+The open-source alternative to OpenAI Skydive, for macOS.</p>
 
 <p align="center">
+  <a href="https://squaddive.com/">squaddive.com</a> ·
   <a href="#install">Install</a> ·
   <a href="#drop-an-agent-on-it">What it does</a> ·
   <a href="#things-to-try">Things to try</a> ·
-  <a href="#friday-compared">Compared</a> ·
+  <a href="#squaddive-compared">Compared</a> ·
   <a href="#safety">Safety</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="docs/">Docs</a>
 </p>
 
-<p align="center">
-  <img src="docs/media/two-agents-chess.gif" alt="A chess board in Chrome. Two cursors labelled Atlas and Maya take turns clicking a piece and its square, playing the opening of a Queen's Gambit." width="520"><br>
-  <sub>Atlas and Maya playing each other in a real Chrome window, each with their own mouse. A real run; only the thinking pauses are shortened.</sub>
-</p>
-
-Friday puts a crew of AI agents on your Mac. Say what you want, type it, or drag an agent onto the thing you mean, and it does
-the work in your real apps, files, terminal and browser. The agents work in windows behind yours while you carry on. Each has
-its own coloured cursor with its name on it, so you always see who is doing what.
+Create your own agents on your Mac. Hold Right Option and tell them what you need, or turn on Live mode so they can act as you speak.
+Each agent uses its own labelled cursor, so you can see who is working where.
 
 It's a native Swift app, it's free, and it runs on **Claude or OpenAI models with your own key**: either one is enough, and
 with both you can pick a model for each agent.
 
 > [!WARNING]
-> **Friday is early, experimental software with real autonomy.** It can click, type, run shell commands and send messages
+> **SquadDive is early, experimental software with real autonomy.** It can click, type, run shell commands and send messages
 > for you. Read [Safety](#safety) first and keep backups. It calls your model provider with **your own key, so using it costs
 > money**. Spend and budgets are in Settings › Usage.
 
@@ -47,7 +43,7 @@ with both you can pick a model for each agent.
 macOS 14 or later on Apple silicon.
 
 <p>
-  <a href="https://github.com/kiran-firedrill/friday/releases/latest/download/Friday.dmg"><img src="https://img.shields.io/badge/Download-Friday%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Friday for macOS (DMG)"></a>
+  <a href="https://github.com/kiran-firedrill/friday/releases/latest/download/SquadDive.dmg"><img src="https://img.shields.io/badge/Download-SquadDive%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download SquadDive for macOS (DMG)"></a>
 </p>
 
 Or one line in Terminal. It checks the download's SHA-256 before it installs anything, and needs no sudo:
@@ -56,14 +52,14 @@ Or one line in Terminal. It checks the download's SHA-256 before it installs any
 curl -fsSL https://raw.githubusercontent.com/kiran-firedrill/friday/main/install.sh | sh
 ```
 
-**First open of the DMG.** Friday isn't signed with an Apple Developer ID yet, so macOS blocks the first open:
+**First open of the DMG.** SquadDive isn't signed with an Apple Developer ID yet, so macOS blocks the first open:
 
-1. Drag Friday to Applications and open it once. macOS says it can't check it.
+1. Drag SquadDive to Applications and open it once. macOS says it can't check it.
 2. Open **System Settings › Privacy & Security** and click **Open Anyway**.
 
 Once is enough, and the one-line installer skips it.
 
-**Setup takes a minute.** Friday asks for an [Anthropic](https://console.anthropic.com/settings/keys) or
+**Setup takes a minute.** SquadDive asks for an [Anthropic](https://console.anthropic.com/settings/keys) or
 [OpenAI](https://platform.openai.com/api-keys) key (saved in your Keychain), shows the two Mac permissions it needs
 (Accessibility and Screen Recording), introduces the crew, and asks how much it may do without checking with you. The first
 time you use your voice it downloads its speech model, about 0.5 GB, once.
@@ -74,8 +70,8 @@ time you use your voice it downloads its speech model, about 0.5 GB, once.
 You need the Command Line Tools (`xcode-select --install`), not Xcode.
 
 ```bash
-git clone https://github.com/kiran-firedrill/friday.git && cd friday
-make app                      # builds app/build/Friday.app, about 3 minutes the first time
+git clone https://github.com/kiran-firedrill/friday.git squaddive && cd squaddive
+make app                      # builds app/build/SquadDive.app, about 3 minutes the first time
 make run                      # opens it
 ```
 
@@ -84,7 +80,7 @@ troubleshooting are in **[docs/SETUP.md](docs/SETUP.md)**.
 
 </details>
 
-Friday lives in the Mac's Dock, the menu bar and the crew dock at the edge of your screen:
+SquadDive lives in the Mac's Dock, the menu bar and the crew dock at the edge of your screen:
 
 | | |
 |---|---|
@@ -100,8 +96,8 @@ Grab an agent from the dock and let go over a file, a folder, a window or a brow
 nothing to upload, no explaining which one you mean.
 
 <p align="center">
-  <img src="docs/media/drop-on-a-file.gif" alt="Maya is dragged from the crew dock onto a contract in a Finder window. The file lights up, a small box opens reading Maya to Contract v2.txt, and the question What are the payment terms here? is typed." width="760"><br>
-  <sub>Maya, dropped on a contract. She answered in 3 seconds: net 60, with the line it came from.</sub>
+  <img src="docs/media/drop-on-a-file.gif" alt="An agent is dragged from the dock onto a contract in Finder and asked about payment terms." width="760"><br>
+  <sub>Drop an agent onto a contract and ask, “What are the payment terms here?”</sub>
 </p>
 
 ### Or drop the whole crew
@@ -110,12 +106,12 @@ Hold **⇧** while you drag and agents gather in a basket. Drop the basket on a 
 and come back with one answer.
 
 <p align="center">
-  <img src="docs/media/group-on-a-folder.gif" alt="Maya, Atlas and Fred are dragged one by one into a basket, then the basket is dropped on a Finder window showing a folder called Deal Room, and the request Compare these and flag what conflicts is typed." width="760">
+  <img src="docs/media/group-on-a-folder.gif" alt="Three agents are grouped and dropped onto a Finder folder to compare the files." width="760">
 </p>
 
 <p align="center">
-  <img src="docs/media/group-result.png" alt="The group chat that follows: Atlas confirms Fred's findings, and Maya sums up two conflicts between the contract and the order form in a table: net 60 against net 30, and 60 days' notice against 30." width="820"><br>
-  <sub>The group chat from that drop: two conflicts found and cross-checked in 13 seconds. Real runs on Claude Sonnet 5.5, with sample files.</sub>
+  <img src="docs/media/group-result.png" alt="The group chat after the drop: the agents agree on two conflicts between the contract and the order form, shown in a table: net 60 against net 30, and 60 days' notice against 30." width="820"><br>
+  <sub>What the group answered: two conflicts, cross-checked in 14 seconds. A real run on Claude Sonnet 5.5, with sample files.</sub>
 </p>
 
 ### Or just say "this"
@@ -136,7 +132,7 @@ right one. If it changed since they last saw it, they look again before they cli
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/dashboard-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/dashboard-light.png">
-    <img src="docs/ui-shots/readme/dashboard-light.png" alt="Friday's dashboard: three agents working at once, each shown live in the app it is using with its own named cursor." width="900">
+    <img src="docs/ui-shots/readme/dashboard-light.png" alt="The SquadDive dashboard with three agents working at once, each shown live in the app it is using with its own named cursor." width="900">
   </picture><br>
   <sub>Three agents, three apps, three cursors, and yours is free.</sub>
 </p>
@@ -148,8 +144,8 @@ Press **⌥Space** and type one, or hold **Right ⌥** and say it:
 - *"Sort my Downloads folder by type, and tell me what you moved."* Then press **⌃⌥Z** and watch it all go back.
 - *"Every weekday at 9, tell me what's on my calendar and which emails need a reply."*
 - *"Find every deadline in these PDFs and flag the ones that conflict."* Select the files and drop them on an agent in the dock.
-- *"Watch me do this once."* Do the task yourself, and it becomes a skill Friday can repeat.
-- *"Atlas, play Maya at chess in the browser window I have open."* Two agents, two cursors, one board.
+- *"Watch me do this once."* Do the task yourself, and it becomes a skill SquadDive can repeat.
+- *"Play a game of chess against each other in the browser window I have open."* Two agents, two cursors, one board.
 
 ## How it works
 
@@ -175,7 +171,7 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/chat-live-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/chat-live-light.png">
-    <img src="docs/ui-shots/readme/chat-live-light.png" alt="A chat with Maya mid-turn: a finished turn folded into one line, then a live chain of steps (a thought, a file read, a mail draft running) joined by a thin rail." width="900">
+    <img src="docs/ui-shots/readme/chat-live-light.png" alt="An agent at work in chat: a finished turn folded into one line, then a live chain of steps (a thought, a file read, a mail draft running) joined by a thin rail." width="900">
   </picture>
 </p>
 
@@ -185,13 +181,13 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
   browser through its own APIs. Move the mouse or type and a driving agent pauses.
 - **You can watch it think.** Every turn shows its reasoning, tool calls with their inputs and outputs, and how long each
   took. Finished turns fold into one line; open it to see the whole chain.
-- **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey Friday", or turn on Live mode and keep talking. Speech
+- **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey SquadDive", or turn on Live mode and keep talking. Speech
   recognition (Parakeet) and the agents' voices (Phonon) run on your Mac, so your audio never leaves it and costs nothing.
-- **Watch and learn.** Do a task once while Friday watches and it becomes a skill that replays in seconds, with no model calls.
+- **Watch and learn.** Do a task once while SquadDive watches and it becomes a skill that replays in seconds, with no model calls.
 - **Tasks and schedules.** One list of what needs you, what's running, what's scheduled ("every weekday at 9") and what's done.
 - **Memory.** Per-agent memory, a shared knowledge graph you can browse, nightly consolidation, and lasting rules learned
   from your corrections. People you tell it about stay on your Mac.
-- **Undo.** One click or ⌃⌥Z puts back the files an agent run changed. Friday copies them before it touches them.
+- **Undo.** One click or ⌃⌥Z puts back the files an agent run changed. SquadDive copies them before it touches them.
 - **Reach it from anywhere.** Telegram, iMessage and SMS, or a webhook.
 - **Claude and OpenAI.** Opus, Sonnet and Haiku, or GPT-6. Give each agent its own model, and switch in the middle of a chat.
 - **Extensible.** MCP servers, Claude Code-style skills and plugins, and the Claude Code and Codex CLIs as workers.
@@ -217,11 +213,11 @@ Every feature with its shortcut: [docs/FEATURES.md](docs/FEATURES.md).
   </tr>
 </table>
 
-## Friday compared
+## SquadDive compared
 
 Where each one stood in December 2026, from its own public pages. "Not stated" means we couldn't find it there.
 
-| | **Friday** | [OpenAI Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) | [Grok Bot](https://grok.com/product/bot) | [Freefall](https://github.com/walidboulanouar/freefall) |
+| | **SquadDive** | [OpenAI Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) | [Grok Bot](https://grok.com/product/bot) | [Freefall](https://github.com/walidboulanouar/freefall) |
 |---|---|---|---|---|
 | Open source | Yes, MIT | No | No | Yes, MIT |
 | Works on | Your Mac, in your own apps | Your Mac | Its own cloud computer | Your Mac |
@@ -234,18 +230,18 @@ Where each one stood in December 2026, from its own public pages. "Not stated" m
 | Runs on | macOS 14+, Apple silicon | macOS 26+ | macOS, iOS, Slack, Teams | macOS 14+, Apple silicon; Windows and Linux in preview |
 
 Want local models or Windows? Freefall is a good pick. Want agents that run while your Mac is off? That's Grok Bot. Want a crew
-that works in your own apps next to you, in the open? That's Friday. If you came from HeyClicky or Clicky: same idea of an AI by
-your cursor, but Friday is open source and there are several of them.
+that works in your own apps next to you, in the open? That's SquadDive. If you came from HeyClicky or Clicky: same idea of an AI by
+your cursor, but SquadDive is open source and there are several of them.
 
-Friday isn't affiliated with any of these. Spotted something out of date? Open an issue or a pull request.
+SquadDive isn't affiliated with any of these. Spotted something out of date? Open an issue or a pull request.
 
 ## Safety
 
-Friday is built for autonomy, with a few guard rails that hold in every mode:
+SquadDive is built for autonomy, with a few guard rails that hold in every mode:
 
 - **Trust modes.** Each agent is *autonomous* or *ask first*. In ask-first mode anything that sends, deletes, pays, submits
   or writes outside safe places waits for your OK (⌥↩ approves, ⌥Esc stops).
-- **A deterministic policy gate** ([Policy.swift](app/Sources/Friday/Agent/Policy.swift)) decides what needs approval; the
+- **A deterministic policy gate** ([Policy.swift](app/Sources/SquadDive/Agent/Policy.swift)) decides what needs approval; the
   model never judges its own actions. A short hard-deny list (reading credential stores, `sudo`, turning off system
   security) applies even to autonomous agents.
 - **A sandbox on every shell command.** A Seatbelt profile blocks reading the Keychain, browser cookies and Messages, and
@@ -261,16 +257,16 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety). To report a vulnera
 
 ## What leaves your Mac
 
-Everything Friday stores lives in `~/.friday`: agents, memory, chats, tasks and logs.
+SquadDive stores agents, memory, chats, tasks and logs locally. Fresh installs use `~/.squaddive`. [Upgrades reuse your existing workspace.](docs/SETUP.md#where-things-live)
 
 | Goes to the model provider you chose | Stays on your Mac |
 |---|---|
 | What you ask, the conversation and tool results | Your voice: speech recognition and the agents' voices run here |
 | With each request: the app and window in front, the open page or document, its selected and visible text, and the start of your clipboard | The audit log and the index of your files |
 | Pictures of a window, only when an agent looks at it | Vault values (agents never see them) |
-| What an agent looks up in its memory or the people you've added | Everything else in `~/.friday` |
+| What an agent looks up in its memory or the people you've added | Everything else in `~/.squaddive` |
 
-Selections and clipboard contents that look like passwords or keys are left out. Friday has no server and no account, and sends
+Selections and clipboard contents that look like passwords or keys are left out. SquadDive has no server and no account, and sends
 us nothing.
 
 ## FAQ
@@ -280,7 +276,7 @@ us nothing.
 **Will it fight me for the mouse?** Not when it works in the background: clicks and keys go to the app's window, not your
 pointer. When an agent does need the screen, it waits while you're using the mouse or keyboard. Press Esc twice to stop every agent.
 
-**What does it cost?** Friday is free. You pay your model provider for what the agents use, and Settings › Usage shows the
+**What does it cost?** SquadDive is free. You pay your model provider for what the agents use, and Settings › Usage shows the
 spend and lets you set a budget. For a sense of it, on Claude Sonnet 5.5 our small file tasks cost 2 to 10 cents each, and three
 agents comparing a folder cost 34 cents. Bigger models cost more.
 
@@ -292,14 +288,14 @@ mode exists.
 
 **How do I update?** Run the one-line installer again, or download the new DMG. Your agents, memory and settings stay.
 
-**Windows, Linux or Intel Macs?** Not supported. Friday is built on macOS accessibility, AppleScript and on-device speech.
+**Windows, Linux or Intel Macs?** Not supported. SquadDive is built on macOS accessibility, AppleScript and on-device speech.
 
 ## Documentation
 
 | | |
 |---|---|
 | [SETUP](docs/SETUP.md) | Install, keys, permissions, signing, integrations, troubleshooting, uninstall |
-| [FEATURES](docs/FEATURES.md) | What Friday does, with shortcuts and slash commands |
+| [FEATURES](docs/FEATURES.md) | What SquadDive does, with shortcuts and slash commands |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | How it works, the safety model, a map of the code |
 | [TESTING](docs/TESTING.md) | Unit tests, on-device probes and screenshot runs |
 | [CONTRIBUTING](CONTRIBUTING.md) | Building, testing and sending changes |

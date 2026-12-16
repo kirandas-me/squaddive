@@ -1,4 +1,4 @@
-# Contributing to Friday
+# Contributing to SquadDive
 
 Thanks for helping. This guide covers how to get set up, the conventions the code follows, and how to send a change.
 
@@ -12,13 +12,13 @@ make app && make run
 make test
 ```
 
-Create the `Friday Local Dev` signing identity (setup step 3) before you start; otherwise macOS asks for permissions again
+Create the `SquadDive Local Dev` signing identity (setup step 3) before you start; otherwise macOS asks for permissions again
 after every rebuild.
 
 Use a scratch data folder when you experiment, so your real agents and memory stay untouched:
 
 ```bash
-open -n --env FRIDAY_DATA_DIR=/tmp/friday-dev app/build/Friday.app
+open -n --env SQUADDIVE_DATA_DIR=/tmp/squaddive-dev app/build/SquadDive.app
 ```
 
 ## Finding your way around
@@ -35,11 +35,11 @@ comment saying what it is for.
 - **Prompts and tool descriptions are capability-first.** Describe what a tool can do and its constraints, not a list of
   example uses. Run `make prompt-check` after changing them.
 - **Safety rules are code.** New actions that send, delete, pay or write outside safe places must be classified in
-  `Agent/Policy.swift`, with a test in `Tests/FridayTests/SafetyTests.swift`.
+  `Agent/Policy.swift`, with a test in `Tests/SquadDiveTests/SafetyTests.swift`.
 - **UI follows the theme.** Use `Palette` in `UI/Theme.swift`: one accent for interaction and live work, amber only for
   "needs you", red only for failure, agent colours only as small marks, glow only for live states. Give icon-only buttons
   an accessibility label.
-- **Names live in `App/Brand.swift`.** Don't hard-code the app name, bundle id or `~/.friday`.
+- **Names live in `App/Brand.swift`.** Don't hard-code the app name, bundle id or `~/.squaddive`.
 - **Never log secrets.** Pass anything that might contain one through `Vault.shared.redact`.
 
 ## Sending a change
@@ -59,7 +59,7 @@ Never commit `.env`, keys, tokens, personal data, or screenshots that show your 
 ## Reporting bugs
 
 Use the bug report template. Include your macOS version, how you built the app, the steps, and what you expected. Logs are in
-`~/.friday/audit` and Console.app (search for "Friday"); check them for personal information before attaching.
+`~/.squaddive/audit` and Console.app (search for "SquadDive"); check them for personal information before attaching.
 
 Security issues go through [SECURITY.md](SECURITY.md), not public issues.
 

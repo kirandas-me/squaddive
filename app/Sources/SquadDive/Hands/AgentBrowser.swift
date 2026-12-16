@@ -1,0 +1,344 @@
+import AppKit
+import Foundation
+
+/// SquadDive's own browser: a separate Chrome (or other Chromium) instance with its own profile in ~/.squaddive/browser-profile,
+/// driven over the Chrome DevTools Protocol. It works in the background without touching the user's tabs, keeps its own
+/// logins between runs, and supports things AppleScript can't: real mouse/keyboard input, screenshots and PDF export.
+@MainActor
+final class AgentBrowser {
+    static let shared = AgentBrowser()
+
+    let port = 9333
+    private(set) var headless = true
+    /// The tab each agent is in, when it last used it, and what its last tab list's numbers stand for.
+    private var targets: [String: (id: String, used: Date)] = [:]
+    private var listed: [String: [String]] = [:]
+    private var conns: [String: CDPConnection] = [:]
+    private var currentTarget: String? {
+        get { targets[HeldWindows.hand]?.id }
+        set { targets[HeldWindows.hand] = newValue.map { ($0, Date()) } }
+    }
+    private var process: Process?
+
+    static var profileDir: URL { Brand.dataDir.appendingPathComponent("browser-profile", isDirectory: true) }
+
+    static let candidates = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+    ]
+
+    /// Apps the agent browser can be a second copy of.
+    nonisolated static let bundleIDs: Set<String> = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac", "com.google.Chrome.canary"]
+
+    // MARK: Lifecycle
+
+    private func http(_ path: String, method: String = "GET") async -> Any? {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
+        req.httpMethod = method
+        req.timeoutInterval = 3
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) ?? String(decoding: data, as: UTF8.self)
+    }
+
+    var isRunning: Bool { get async { await http("/json/version") != nil } }
+
+    /// Starts the agent browser if needed. `visible` relaunches it with a window (e.g. so the user can sign in).
+    func ensureRunning(visible: Bool? = nil) async throws {
+        if let v = visible, v == headless, await isRunning { await shutdown() }  // mode change → restart on the same profile
+        if await isRunning { return }
+        if let v = visible { headless = !v }
+        guard let bin = Self.candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            throw NSError(domain: "AgentBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "No Chromium browser found (install Google Chrome)."])
+        }
+        try? FileManager.default.createDirectory(at: Self.profileDir, withIntermediateDirectories: true)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: bin)
+        var args = ["--remote-debugging-port=\(port)", "--remote-allow-origins=http://127.0.0.1:\(port)",
+                    "--user-data-dir=\(Self.profileDir.path)", "--no-first-run", "--no-default-browser-check",
+                    "--disable-background-timer-throttling", "--window-size=1280,900", "about:blank"]
+        if headless { args.insert("--headless=new", at: 0) }
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        process = p
+        for _ in 0..<60 {
+            try await Task.sleep(nanoseconds: 150_000_000)
+            if await isRunning { return }
+        }
+        throw NSError(domain: "AgentBrowser", code: 2, userInfo: [NSLocalizedDescriptionKey: "The agent browser didn't start (port \(port) busy?)."])
+    }
+
+    func shutdown() async {
+        if let c = conns.values.first(where: \.isOpen) { _ = try? await c.send("Browser.close") }
+        conns.values.forEach { $0.close() }
+        conns = [:]; targets = [:]; listed = [:]
+        process?.terminate(); process = nil
+        for _ in 0..<20 where await isRunning { try? await Task.sleep(nanoseconds: 150_000_000) }
+    }
+
+    // MARK: Targets (tabs)
+
+    struct Page { let id: String; let title: String; let url: String; let ws: String }
+
+    func pages() async -> [Page] {
+        guard let list = await http("/json/list") as? [[String: Any]] else { return [] }
+        return list.filter { $0["type"] as? String == "page" }.compactMap {
+            guard let id = $0["id"] as? String, let ws = $0["webSocketDebuggerUrl"] as? String else { return nil }
+            return Page(id: id, title: $0["title"] as? String ?? "", url: $0["url"] as? String ?? "", ws: ws)
+        }
+    }
+
+    private func current() async throws -> CDPConnection {
+        try await ensureRunning()
+        var ps = await pages()
+        var target = ps.first(where: { $0.id == currentTarget })
+        if target == nil, let gone = currentTarget {
+            currentTarget = nil; conns.removeValue(forKey: gone)?.close()
+            throw NSError(domain: "AgentBrowser", code: 4, userInfo: [NSLocalizedDescriptionKey: "Your tab was closed, so nothing was done. Open the page again with browser_navigate."])
+        }
+        if target == nil {
+            // A tab no other agent is using, or a new one.
+            let hand = HeldWindows.hand
+            let busy = Set(targets.filter { $0.key != hand && Date().timeIntervalSince($0.value.used) < 1800 }.map(\.value.id))
+            target = ps.first { !busy.contains($0.id) }
+            if target == nil, let made = await http("/json/new?about:blank", method: "PUT") as? [String: Any], let id = made["id"] as? String {
+                ps = await pages(); target = ps.first { $0.id == id }
+            }
+        }
+        guard let target else { throw NSError(domain: "AgentBrowser", code: 3, userInfo: [NSLocalizedDescriptionKey: "No page open in the agent browser."]) }
+        currentTarget = target.id
+        if let c = conns[target.id], c.isOpen { return c }
+        for (id, c) in conns where !ps.contains(where: { $0.id == id }) { c.close(); conns[id] = nil }
+        let c = CDPConnection(url: URL(string: target.ws)!)
+        c.open()
+        conns[target.id] = c
+        _ = try? await c.send("Page.enable")
+        return c
+    }
+
+    func tabs(action: String, index: Int?, url: String?) async -> (String, Bool) {
+        do { try await ensureRunning() } catch { return (error.localizedDescription, false) }
+        let ps = await pages()
+        switch action {
+        case "open":
+            let u = url ?? "about:blank"
+            guard let obj = await http("/json/new?\(u)", method: "PUT") as? [String: Any], let id = obj["id"] as? String else { return ("Couldn't open a tab.", false) }
+            currentTarget = id
+            await waitForLoad()
+            return ("Opened \(u) in a new agent-browser tab.", true)
+        case "activate", "close":
+            // Numbers are from this agent's last list: the browser's own order changes whenever a tab is used.
+            let ids = listed[HeldWindows.hand] ?? ps.map(\.id)
+            guard let i = index, ids.indices.contains(i - 1), let p = ps.first(where: { $0.id == ids[i - 1] }) else { return ("Error: no tab \(index ?? 0). List the tabs again.", false) }
+            if action == "close" {
+                _ = await http("/json/close/\(p.id)")
+                if currentTarget == p.id { currentTarget = nil }
+                return ("Closed tab \(i).", true)
+            }
+            currentTarget = p.id
+            _ = await http("/json/activate/\(p.id)")
+            return ("Switched to tab \(i): \(p.title)", true)
+        case "show":
+            do { try await ensureRunning(visible: true) } catch { return (error.localizedDescription, false) }
+            return ("The agent browser is now visible (same profile). The user can sign in there; logins persist.", true)
+        case "hide":
+            do { try await ensureRunning(visible: false) } catch { return (error.localizedDescription, false) }
+            return ("The agent browser runs headless again.", true)
+        default:
+            if ps.isEmpty { return ("No tabs.", true) }
+            listed[HeldWindows.hand] = ps.map(\.id)
+            let active = currentTarget
+            return (ps.enumerated().map { "\($0.element.id == active ? "▶ " : "  ")tab \($0.offset + 1): \($0.element.title) — \($0.element.url)" }
+                .joined(separator: "\n") + "\n(agent browser, \(headless ? "headless" : "visible"))", true)
+        }
+    }
+
+    // MARK: Page operations
+
+    func js(_ code: String, wrap: Bool = true) async -> (String, Bool) {
+        let expr = wrap
+            ? "(async function(){try{var __r=await (async function(){\(code)})();return typeof __r==='string'?__r:JSON.stringify(__r);}catch(e){return 'JS error: '+e.message;}})()"
+            : code
+        do {
+            let c = try await current()
+            let r = try await c.send("Runtime.evaluate", ["expression": expr, "returnByValue": true, "awaitPromise": true], timeout: 30)
+            if let ex = r["exceptionDetails"] as? [String: Any] {
+                return ("JS error: \((ex["exception"] as? [String: Any])?["description"] as? String ?? ex["text"] as? String ?? "exception")", false)
+            }
+            let v = (r["result"] as? [String: Any])?["value"]
+            let s = v as? String ?? (v.map { "\($0)" } ?? "undefined")
+            return (s, !s.hasPrefix("JS error"))
+        } catch { return (error.localizedDescription, false) }
+    }
+
+    func navigate(_ url: String) async -> (String, Bool) {
+        do {
+            let c = try await current()
+            AgentCursors.shared.ownBrowser(Hand.current, .point, at: nil, viewport: .zero, label: url)
+            let r = try await c.send("Page.navigate", ["url": url], timeout: 30)
+            if let err = r["errorText"] as? String, !err.isEmpty { return ("Navigation failed: \(err)", false) }
+            await waitForLoad()
+            return ("Loaded \(url) in the agent browser.", true)
+        } catch { return (error.localizedDescription, false) }
+    }
+
+    func waitForLoad(timeout: Double = 15) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        while Date() < deadline {
+            let (state, ok) = await js("return document.readyState")
+            if !ok || state == "complete" { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+
+    func read(maxChars: Int) async -> (String, Bool) {
+        let r = await js(Browser.readScript(maxChars: maxChars))
+        if r.1 { Browser.recordLabels(r.0) }
+        return r
+    }
+
+    /// Acts on an element from the last read. Clicks and typing use real input events (trusted by pages).
+    func act(id: Int, action: String, value: String?) async -> (String, Bool) {
+        if action == "click" || action == "type" {
+            let (rect, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; e.scrollIntoView({block:'center'}); var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
+            guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 4 else { return (rect, false) }
+            AgentCursors.shared.ownBrowser(Hand.current, action == "type" ? .type : .click, at: CGPoint(x: pt[0], y: pt[1]),
+                                           viewport: CGSize(width: pt[2], height: pt[3]), label: Browser.cursorLabel(id))
+            do {
+                let c = try await current()
+                if action == "click" {
+                    for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                        var p: [String: Any] = ["type": type, "x": pt[0], "y": pt[1], "button": "left"]
+                        if type != "mouseMoved" { p["clickCount"] = 1 }
+                        _ = try await c.send("Input.dispatchMouseEvent", p)
+                    }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    return ("clicked", true)
+                }
+                _ = try await c.send("Input.dispatchMouseEvent", ["type": "mousePressed", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
+                _ = try await c.send("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
+                _ = try await c.send("Input.insertText", ["text": value ?? ""])
+                return ("typed", true)
+            } catch { return (error.localizedDescription, false) }
+        }
+        if action == "press_enter" {
+            _ = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(e) e.focus(); return 'ok';")
+            do {
+                let c = try await current()
+                for type in ["keyDown", "keyUp"] {
+                    _ = try await c.send("Input.dispatchKeyEvent", ["type": type, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": type == "keyDown" ? "\r" : ""])
+                }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                return ("pressed enter", true)
+            } catch { return (error.localizedDescription, false) }
+        }
+        guard let code = Browser.actScript(id: id, action: action, value: value) else { return ("Error: unknown action \(action)", false) }
+        return await js(code)
+    }
+
+    /// PNG screenshot of the viewport (or the full page), base64.
+    func screenshot(fullPage: Bool) async -> (String?, String) {
+        do {
+            let c = try await current()
+            var p: [String: Any] = ["format": "jpeg", "quality": 80]
+            if fullPage { p["captureBeyondViewport"] = true
+                if let m = try? await c.send("Page.getLayoutMetrics"), let size = m["cssContentSize"] as? [String: Any] {
+                    p["clip"] = ["x": 0, "y": 0, "width": size["width"] ?? 1280, "height": min(size["height"] as? Double ?? 900, 8000), "scale": 1]
+                }
+            }
+            let r = try await c.send("Page.captureScreenshot", p, timeout: 30)
+            return (r["data"] as? String, "ok")
+        } catch { return (nil, error.localizedDescription) }
+    }
+
+    /// Saves the page as a PDF and returns its path.
+    func pdf(to path: String?) async -> (String, Bool) {
+        do {
+            let c = try await current()
+            let r = try await c.send("Page.printToPDF", ["printBackground": true, "preferCSSPageSize": true], timeout: 60)
+            guard let b64 = r["data"] as? String, let data = Data(base64Encoded: b64) else { return ("No PDF data returned.", false) }
+            let (title, _) = await js("return document.title")
+            let safe = String(title.map { "/:\\".contains($0) ? "-" : $0 }.prefix(60)).trimmingCharacters(in: .whitespaces)
+            let url = path.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/\(safe.isEmpty ? "page" : safe).pdf")
+            try data.write(to: url)
+            return (url.path, true)
+        } catch { return ("PDF export failed: \(error.localizedDescription)", false) }
+    }
+}
+
+/// Minimal Chrome DevTools Protocol client over a WebSocket: request/response by id; events are ignored.
+final class CDPConnection: @unchecked Sendable {
+    private let task: URLSessionWebSocketTask
+    private var nextID = 0
+    private var pending: [Int: CheckedContinuation<[String: Any], Error>] = [:]
+    private let lock = NSLock()
+    private(set) var isOpen = false
+
+    init(url: URL) { task = URLSession.shared.webSocketTask(with: url) }
+
+    func open() {
+        task.maximumMessageSize = 64 * 1024 * 1024
+        task.resume(); isOpen = true
+        receive()
+    }
+
+    func close() {
+        isOpen = false
+        task.cancel(with: .goingAway, reason: nil)
+        failAll(NSError(domain: "CDP", code: 0, userInfo: [NSLocalizedDescriptionKey: "Connection closed"]))
+    }
+
+    private func failAll(_ e: Error) {
+        lock.lock(); let p = pending; pending = [:]; lock.unlock()
+        for c in p.values { c.resume(throwing: e) }
+    }
+
+    private func receive() {
+        task.receive { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let e):
+                self.isOpen = false
+                self.failAll(e)
+            case .success(let msg):
+                var data: Data?
+                switch msg { case .string(let s): data = Data(s.utf8); case .data(let d): data = d; @unknown default: break }
+                if let data, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let id = obj["id"] as? Int {
+                    self.lock.lock(); let c = self.pending.removeValue(forKey: id); self.lock.unlock()
+                    if let err = obj["error"] as? [String: Any] {
+                        c?.resume(throwing: NSError(domain: "CDP", code: err["code"] as? Int ?? -1, userInfo: [NSLocalizedDescriptionKey: err["message"] as? String ?? "CDP error"]))
+                    } else {
+                        c?.resume(returning: obj["result"] as? [String: Any] ?? [:])
+                    }
+                }
+                self.receive()
+            }
+        }
+    }
+
+    private func allocateID() -> Int { lock.lock(); defer { lock.unlock() }; nextID += 1; return nextID }
+
+    func send(_ method: String, _ params: [String: Any] = [:], timeout: Double = 15) async throws -> [String: Any] {
+        let id = allocateID()
+        let payload = try JSONSerialization.data(withJSONObject: ["id": id, "method": method, "params": params])
+        return try await withCheckedThrowingContinuation { cont in
+            lock.lock(); pending[id] = cont; lock.unlock()
+            task.send(.string(String(decoding: payload, as: UTF8.self))) { [weak self] err in
+                guard let err, let self else { return }
+                self.lock.lock(); let c = self.pending.removeValue(forKey: id); self.lock.unlock()
+                c?.resume(throwing: err)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+                guard let self else { return }
+                self.lock.lock(); let c = self.pending.removeValue(forKey: id); self.lock.unlock()
+                c?.resume(throwing: NSError(domain: "CDP", code: -2, userInfo: [NSLocalizedDescriptionKey: "\(method) timed out"]))
+            }
+        }
+    }
+}

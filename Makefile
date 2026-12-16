@@ -1,12 +1,12 @@
-# Friday: common tasks. Run `make help` for the list.
-APP := app/build/Friday.app
+# SquadDive: common tasks. Run `make help` for the list.
+APP := app/build/SquadDive.app
 
 .PHONY: help app debug run test selftest prompt-check hands-probe cursors-probe windows-probe drops-probe screenshots dmg release-draft clean
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
 
-app: ## Build and sign app/build/Friday.app (release)
+app: ## Build and sign app/build/SquadDive.app (release)
 	cd app && ./scripts/build-app.sh
 
 debug: ## Build a debug app bundle
@@ -39,7 +39,7 @@ drops-probe: ## Drag agents onto a folder, a file and a window, alone and as a g
 screenshots: ## Retake docs/ui-shots with sample data in a scratch folder (no model calls)
 	app/scripts/probe.sh --scratch --demo-ui | tee /dev/stderr | awk '/^dir /{print $$2}' | xargs -I{} sh -c 'cp {}/*.png docs/ui-shots/'
 
-dmg: ## Build the download: app/build/dist/Friday.dmg and its checksum
+dmg: ## Build the download: app/build/dist/SquadDive.dmg and its checksum
 	app/scripts/dmg.sh
 
 release-draft: ## Build the download and put it on a draft GitHub release (not public until you publish it)

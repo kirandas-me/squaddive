@@ -1,4 +1,4 @@
-# What Friday does
+# What SquadDive does
 
 The shortcuts are also in the app, under Settings › General.
 
@@ -8,16 +8,16 @@ The shortcuts are also in the app, under Settings › General.
 
 | | |
 |---|---|
-| Ask Friday | ⌥Space or ⌃⌥Space |
+| Ask SquadDive | ⌥Space or ⌃⌥Space |
 | Talk | hold Right ⌥ |
 | Live mode: always listening, acts as you talk | ⌃⌥L |
 | Stop everything (agents and Live mode) | Esc Esc |
-| Open the Friday window | ⌃⌥F |
+| Open the SquadDive window | ⌃⌥F |
 | Watch and learn / done watching | ⌃⌥W |
 | Undo the last agent action | ⌃⌥Z |
 | Tasks | ⌃⌥T |
 | Show or hide the crew dock | ⌃⌥D |
-| Hide Friday from screen sharing | ⌃⌥H |
+| Hide SquadDive from screen sharing | ⌃⌥H |
 | Background mode (no pop-ups) | ⌃⌥B |
 
 ### While agents work
@@ -32,7 +32,7 @@ the agent really points, drags, scrolls or types, fades when another window cove
 the work is done. Your own pointer stays yours. What an agent types is never shown in the label. Turn cursors off in
 Settings.
 
-### In the Friday window
+### In the SquadDive window
 
 | | |
 |---|---|
@@ -65,7 +65,7 @@ Hold Right ⌥, or turn on the wake word in Settings.
 
 | | |
 |---|---|
-| "Hey Friday, …" | Wake word |
+| "Hey SquadDive, …" | Wake word |
 | "Maya, …" | Talk to one agent |
 | "Watch this and learn" | Start teaching |
 | "Done, call it Weekly report" | Finish and name it |
@@ -78,7 +78,7 @@ Hold Right ⌥, or turn on the wake word in Settings.
 - **Command bar** (⌥Space): type a request, a slash command, or an agent's name to address that agent.
 - **Voice:** push-to-talk, an optional wake word, and spoken replies in each agent's own voice. Transcription and voices run
   on-device.
-- **Live mode** (⌃⌥L): Friday keeps listening and acts on each thing you say, without a key press. Simple commands
+- **Live mode** (⌃⌥L): SquadDive keeps listening and acts on each thing you say, without a key press. Simple commands
   (scrolling, shortcuts, switching tabs) run instantly without a model call.
 - **Chats and canvas** (⌃⌥F): every agent's conversations with full history and search, file attachments, and a canvas with
   viewers for spreadsheets (CSV, XLSX), Word documents, PDFs, images, video, code, web pages and artifacts.
@@ -98,7 +98,7 @@ Hold Right ⌥, or turn on the wake word in Settings.
   and keyboard as the fallback.
 - **Background hands:** agents act in an app's window without bringing it forward or moving your pointer, so you can keep
   working.
-- **Browser and web:** control tabs and pages in your own browser; Friday's own headless Chrome (separate profile) for
+- **Browser and web:** control tabs and pages in your own browser; SquadDive's own headless Chrome (separate profile) for
   research and automation, with screenshots and PDF export; web search and fetch.
 - **Their own window:** each agent keeps to the window and browser tab it's working in, even when you bring another one to
   the front, cover it, or another agent works in the same app. If that window closes, changes size or shows a different page
@@ -106,12 +106,12 @@ Hold Right ⌥, or turn on the wake word in Settings.
 - **Code and scripts:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself. Big
   coding tasks can go to the official Claude Code or Codex CLIs, under your own login.
 - **Screen recording:** records the screen, a window or an app, for you or to show you something.
-- **Watch and learn** (⌃⌥W): do a task once while Friday watches; it saves a routine that replays in seconds without model
+- **Watch and learn** (⌃⌥W): do a task once while SquadDive watches; it saves a routine that replays in seconds without model
   calls.
 
 ### Your crew
 
-- **Agents:** Friday runs the crew. Setup offers three ready-made specialists (Fred, Maya, Atlas), and you can create your
+- **Agents:** SquadDive runs the crew. Setup offers three ready-made specialists (Fred, Maya, Atlas), and you can create your
   own. Each has its own soul, memory, model (Claude or OpenAI), voice and permissions. Agents can edit their own `SOUL.md` and write skills, with backups and rollback.
 - **Crew dock:** a draggable rail with everyone on it. Click an agent to talk to them.
 - **Drop an agent on something:** drag one onto a file, folder, window or browser tab. What's under the pointer lights up,
@@ -138,13 +138,13 @@ Hold Right ⌥, or turn on the wake word in Settings.
   Pictures are taken only while the dashboard is visible, stay in memory, and are dropped when the work ends. Widgets below
   are empty until your agents fill them. Widgets fed by a script, a URL or an MCP tool keep themselves
   fresh for free. Widgets an agent fills refresh when you ask, or on a schedule you set. Other tools can program it through
-  the local API or `Friday --mcp`.
+  the local API or `SquadDive --mcp`.
 
 ### Privacy and control
 
-- **Access:** see everything Friday can reach on this Mac, read live from the system.
+- **Access:** see everything SquadDive can reach on this Mac, read live from the system.
 - **Vault:** passwords, keys and cards in the Keychain; agents use them without seeing them.
-- **Rewind and undo:** put back the files an agent run changed (⌃⌥Z, `/undo`, or Activity › Files). Friday copies the files a
+- **Rewind and undo:** put back the files an agent run changed (⌃⌥Z, `/undo`, or Activity › Files). SquadDive copies the files a
   command names before it runs, and the whole folder before a known bulk command. A script that changes files without naming
   them can slip past it.
 - **Activity:** every action agents took, who approved it, and the files they made.
@@ -160,5 +160,5 @@ Hold Right ⌥, or turn on the wake word in Settings.
 
 - **MCP servers** (stdio and HTTP, with OAuth sign-in), importable from Claude Desktop and Claude Code.
 - **Skills** (`SKILL.md`, including `~/.claude/skills`) and Claude Code-style **plugins**.
-- **`Friday --mcp`:** a stdio MCP server so other agents can program the dashboard, tasks and crew.
-- **Local API:** `POST /api/ask` runs a request and returns the reply; `friday://` links open one for you to confirm.
+- **`SquadDive --mcp`:** a stdio MCP server so other agents can program the dashboard, tasks and crew.
+- **Local API:** `POST /api/ask` runs a request and returns the reply; `squaddive://` links open one for you to confirm.

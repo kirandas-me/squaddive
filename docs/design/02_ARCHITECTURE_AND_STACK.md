@@ -1,5 +1,5 @@
 # 02 — System Architecture, Stack & Model Adapters
-> **Rename-Ready Convention:** Keep the working codename (`Friday`) isolated to a single display/config constant (`APP_NAME`, `DATA_DIR`). All internal Swift classes, daemon modules, and protocols must use generic names (`AgentDaemon`, `OrbRail`, `HandsEngine`, `STTEngine`, `ModelAdapter`) and a neutral Xcode Bundle ID (`com.yourname.agentos`) so rebranding takes under 5 minutes.
+> **Rename-Ready Convention:** Keep the working codename (`SquadDive`) isolated to a single display/config constant (`APP_NAME`, `DATA_DIR`). All internal Swift classes, daemon modules, and protocols must use generic names (`AgentDaemon`, `OrbRail`, `HandsEngine`, `STTEngine`, `ModelAdapter`) and a neutral Xcode Bundle ID (`com.yourname.agentos`) so rebranding takes under 5 minutes.
 
 ---
 
@@ -35,7 +35,7 @@ Updated every 2 seconds and on app-switch notifications (`NSWorkspace`):
 
 ### Subsystem C: Drop-Target Detector (Orb → Browser or Folder)
 - **Drop on Browser:** Releasing a floating orb `NSWindow` at screen coordinates `(x, y)` calls `AXUIElementCopyElementAtPosition(x, y)` to identify the target window/app (Chrome, Arc, Safari), extracts the active tab URL, and dispatches the dropped agent.
-- **Drop on Finder Folder:** Uses `NSFilePromiseProvider` inside an `NSDraggingSession` carrying a lightweight `.friday` manifest. When dropped onto any Finder folder, macOS invokes the callback with the exact destination URL on disk. The daemon registers the folder in SQLite, writes `.friday.json`, applies a custom folder badge, and attaches an `FSEvents` watcher.
+- **Drop on Finder Folder:** Uses `NSFilePromiseProvider` inside an `NSDraggingSession` carrying a lightweight `.squaddive` manifest. When dropped onto any Finder folder, macOS invokes the callback with the exact destination URL on disk. The daemon registers the folder in SQLite, writes `.squaddive.json`, applies a custom folder badge, and attaches an `FSEvents` watcher.
 
 ### Subsystem D: Tiered Brain & Multi-Agent Router
 1. **Local Name Pre-Router (<10 ms):** Scans utterances for registered agent names (e.g., `"Fred, ..."`, `"Maya, ..."`) with phonetic fuzzy matching. Routes directly to that sub-agent's `SOUL.md` + World State.
@@ -43,7 +43,7 @@ Updated every 2 seconds and on app-switch notifications (`NSWorkspace`):
 3. **Tier 2 — Deep Brain:** Flagship reasoning model wakes only for `STAGE` or `EXECUTE_NOW`, executes via the 4-Speed Hands Engine, and emits a **Staged Action Card** to the Swift HUD over the Unix socket.
 
 ### Subsystem E: Notes & Heartbeat Engine
-- Streams call/session transcripts into `~/.friday/notes/YYYY-MM-DD_title.md`.
+- Streams call/session transcripts into `~/.squaddive/notes/YYYY-MM-DD_title.md`.
 - Merges user scratchpad bullets from the Command Card with transcript context upon session end.
 - Indexes Markdown notes into `sqlite-vec` for semantic recall.
 - Runs a lightweight Heartbeat loop (every 15 min + calendar triggers) for morning briefs and 2-minute pre-call summaries.
@@ -55,7 +55,7 @@ Agents always pick the fastest, least-intrusive hand available—only falling ba
 
 | Tier | Hand | Latency | macOS Mechanism | Typical Use |
 |---|---|---|---|---|
-| **0** | **Direct OS & Code** | **5–20 ms** | Native FS, `ripgrep`, Bash/Python, `~/.friday/skills/` | File ops, PDF/CSV parsing, git, local scripts |
+| **0** | **Direct OS & Code** | **5–20 ms** | Native FS, `ripgrep`, Bash/Python, `~/.squaddive/skills/` | File ops, PDF/CSV parsing, git, local scripts |
 | **1** | **App & Browser Internals** | **50–150 ms** | Chrome DevTools Protocol (CDP), AppleScript/JXA, MCP | Scraping live tabs, form fills, Mail/Calendar/Notes |
 | **2** | **Accessibility Tree** | **100–300 ms** | `AXUIElement` tree inspection + `AXPress` / `AXSetValue` | Clicking buttons/menus in native apps without screenshots |
 | **3** | **Raw Mouse & Keyboard** | **500 ms–1.5 s** | Hardware `CGEvent` clicks/drags/keys + cropped vision | Canvas apps (Figma, Blender), legacy/custom UIs |
@@ -65,7 +65,7 @@ Agents always pick the fastest, least-intrusive hand available—only falling ba
 ---
 
 ## 4. Swappable Model Adapter Layer
-Never hardcode vendor SDKs inside agent logic. Route every request through **capability slots** configured in `~/.friday/models.json`.
+Never hardcode vendor SDKs inside agent logic. Route every request through **capability slots** configured in `~/.squaddive/models.json`.
 
 ```json
 {
@@ -85,10 +85,10 @@ Never hardcode vendor SDKs inside agent logic. Route every request through **cap
 
 ---
 
-## 5. Local Filesystem Layout (`~/.friday/`)
+## 5. Local Filesystem Layout (`~/.squaddive/`)
 
 ```text
-~/.friday/
+~/.squaddive/
 ├── config.json                # Central app/codename settings, hotkeys, daily token caps
 ├── models.json                # Capability slot -> provider/model + fallback mapping
 ├── SOUL.md                    # Root Chief of Staff personality & immutable safety rules
