@@ -6,14 +6,15 @@ import ApplicationServices
 @MainActor
 enum AX {
     /// Element refs from the most recent snapshot, addressed by the ids printed in it.
-    private static var registry: [Int: AXUIElement] = [:]
+    /// Ids are never given out twice, so one from an old snapshot, or from another agent's, can't name a different element.
+    private static var registry: [Int: (el: AXUIElement, hand: String)] = [:]
     private static var nextID = 1
 
     // MARK: Lookup
 
     static func app(named query: String?) -> NSRunningApplication? {
         guard let q = query?.trimmingCharacters(in: .whitespaces), !q.isEmpty else { return WorldState.shared.lastUserApp }
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }
+        let apps = UserApps.running.filter { $0.activationPolicy != .prohibited }
         return apps.first { $0.bundleIdentifier?.caseInsensitiveCompare(q) == .orderedSame }
             ?? apps.first { $0.localizedName?.caseInsensitiveCompare(q) == .orderedSame }
             ?? apps.first { ($0.localizedName ?? "").localizedCaseInsensitiveContains(q) }
@@ -26,6 +27,45 @@ enum AX {
         return attr(win, kAXTitleAttribute)
     }
 
+    /// What the user is looking at in an app: selected text, the open document, and the window's visible text.
+    struct Focus { var selection: String?; var document: String?; var visibleText: String? }
+
+    static func focus(pid: pid_t, maxText: Int = 1500) -> Focus {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var f = Focus()
+        if let el: AXUIElement = attr(app, kAXFocusedUIElementAttribute) {
+            let role: String? = attr(el, kAXRoleAttribute)
+            let subrole: String? = attr(el, kAXSubroleAttribute)
+            if role != "AXSecureTextField", subrole != "AXSecureTextField",
+               let sel: String = attr(el, kAXSelectedTextAttribute), !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                f.selection = String(sel.prefix(4000))
+            }
+        }
+        guard let win: AXUIElement = attr(app, kAXFocusedWindowAttribute) else { return f }
+        if let doc: String = attr(win, kAXDocumentAttribute), let u = URL(string: doc) {
+            f.document = u.isFileURL ? u.path : doc
+        }
+        // Visible text: static text and text-area values in reading order, skipping secure fields.
+        var out: [String] = [], total = 0, seen = 0
+        func walk(_ el: AXUIElement, depth: Int) {
+            guard total < maxText, seen < 400, depth < 40 else { return }
+            seen += 1
+            let role: String? = attr(el, kAXRoleAttribute)
+            if role == "AXSecureTextField" { return }
+            if role == "AXStaticText" || role == "AXTextArea" || role == "AXHeading" || role == "AXLink" {
+                let v: String? = attr(el, kAXValueAttribute) ?? attr(el, kAXTitleAttribute) ?? attr(el, kAXDescriptionAttribute)
+                if let v, case let t = v.trimmingCharacters(in: .whitespacesAndNewlines), t.count > 1, out.last != t {
+                    let piece = String(t.prefix(400)); out.append(piece); total += piece.count
+                }
+            }
+            if let kids: [AXUIElement] = attr(el, kAXChildrenAttribute) { for k in kids { walk(k, depth: depth + 1) } }
+        }
+        walk(win, depth: 0)
+        if !out.isEmpty { f.visibleText = String(out.joined(separator: " · ").prefix(maxText)) }
+        return f
+    }
+
     // MARK: Snapshot
 
     struct SnapshotOptions {
@@ -33,6 +73,7 @@ enum AX {
         var maxNodes: Int = 350
         var maxDepth: Int = 28
         var query: String? = nil          // keep only branches whose text matches
+        var window: String? = nil         // part of a window's title; else the agent's own window, else the focused one
     }
 
     static func snapshot(appQuery: String?, options o: SnapshotOptions) -> String {
@@ -45,7 +86,9 @@ enum AX {
             // First contact with a Chromium/Electron app: give it a beat to build its accessibility tree.
             Thread.sleep(forTimeInterval: 0.35)
         }
-        registry.removeAll(); nextID = 1
+        let hand = HeldWindows.hand, pid = running.processIdentifier
+        registry = registry.filter { $0.value.hand != hand }
+        var others = ""
 
         var roots: [AXUIElement] = []
         switch o.scope {
@@ -54,7 +97,23 @@ enum AX {
         case "app":
             roots = attr(appEl, kAXWindowsAttribute) ?? []
         default:
-            if let w: AXUIElement = attr(appEl, kAXFocusedWindowAttribute) ?? attr(appEl, kAXMainWindowAttribute) { roots = [w] }
+            let all = AppWindows.open(pid: pid), held = HeldWindows.get(pid)
+            var chosen: AXUIElement?
+            if let want = o.window {
+                guard let m = AppWindows.match(want, in: all, prefer: held?.id) else {
+                    return "Error: \(running.localizedName ?? "the app") has no window “\(want)”. Its windows: \(AppWindows.names(all))."
+                }
+                chosen = AppWindows.element(m.id, pid: pid)
+                if chosen == nil { return "Error: “\(m.title)” is on another Space, so its controls can't be read from here." }
+            } else if let held { chosen = AppWindows.element(held.id, pid: pid) }
+            if let w: AXUIElement = chosen ?? attr(appEl, kAXFocusedWindowAttribute) ?? attr(appEl, kAXMainWindowAttribute) {
+                roots = [w]
+                if let id = AppWindows.id(of: w), let m = all.first(where: { $0.id == id }) {
+                    if held?.id != id { HeldWindows.set(pid, .init(id: id, title: m.title, page: AppWindows.page(id, pid: pid))) }
+                    let names = AppWindows.names(all, except: id)
+                    if !names.isEmpty { others = "\nOther windows of it: \(names)." }
+                }
+            }
             else { roots = attr(appEl, kAXWindowsAttribute) ?? [] }
         }
         if roots.isEmpty { return "\(running.localizedName ?? "App") has no accessible windows (it may be minimized or have none open)." }
@@ -87,7 +146,7 @@ enum AX {
             var myID = 0
             if !skipSelf {
                 myID = nextID; nextID += 1
-                registry[myID] = el
+                registry[myID] = (el, hand)
                 var parts = ["[\(myID)] \(role.replacingOccurrences(of: "AX", with: ""))"]
                 if let sub, sub != role { parts.append("(\(sub.replacingOccurrences(of: "AX", with: "")))") }
                 if let title, !title.isEmpty { parts.append("\"\(clip(title))\"") }
@@ -114,12 +173,12 @@ enum AX {
         let ms = Int(Date().timeIntervalSince(t0) * 1000)
         var header = "\(running.localizedName ?? "App") — \(o.scope) — \(count) elements in \(ms) ms"
         if truncated { header += " (truncated at \(o.maxNodes); pass query= to narrow)" }
-        return header + "\n" + lines.joined(separator: "\n")
+        return header + others + "\n" + lines.joined(separator: "\n")
     }
 
     /// Human label of a registered element (for approval prompts and the activity feed).
     static func label(id: Int) -> String {
-        guard let el = registry[id] else { return "" }
+        guard let el = registry[id]?.el else { return "" }
         let parts: [String?] = [attr(el, kAXTitleAttribute), attr(el, kAXDescriptionAttribute), attr(el, kAXHelpAttribute)]
         return parts.compactMap { $0 }.first { !$0.isEmpty } ?? (attr(el, kAXRoleAttribute) ?? "")
     }
@@ -139,9 +198,21 @@ enum AX {
 
     // MARK: Actions
 
+    static func element(id: Int) -> AXUIElement? { registry[id]?.el }
+    /// The id the latest snapshot gave an element, if it listed it.
+    static func registryID(of el: AXUIElement) -> Int? { registry.first { CFEqual($0.value.el, el) }?.key }
+
     static func act(id: Int, action: String, value: String?) -> String {
-        guard let el = registry[id] else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
+        guard let el = registry[id]?.el else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
         let role: String = attr(el, kAXRoleAttribute) ?? ""
+        let shown: HandAction = switch action {
+        case "set_value", "insert_text": .type
+        case "show_menu": .rightClick
+        case "keys": .key(value ?? "")
+        case "raise", "focus": .point
+        default: .click
+        }
+        AgentCursor.show(shown, at: center(of: el), pid: pid(of: el), label: AXCursorLabel.of(el))
         let err: AXError
         switch action {
         case "press": err = AXUIElementPerformAction(el, kAXPressAction as CFString)
@@ -156,24 +227,124 @@ enum AX {
             err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, (value ?? "") as CFString)
         case "select":
             err = AXUIElementSetAttributeValue(el, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+        case "insert_text":
+            // Types at the cursor (or over the selection) without replacing the rest — and without the app in front.
+            if role == "AXSecureTextField" { return "Denied: Friday never types into password fields. Ask the user to enter it." }
+            _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            err = AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, (value ?? "") as CFString)
+            if err != .success, let pid = pid(of: el) {
+                // Typed keys go to the app's window with the keyboard, which has to be this element's.
+                makeMain(el)
+                guard hasKeyboard(el, pid: pid) else { return "Error: another window of the app has the keyboard, so nothing was typed. Try set_value, or act with into." }
+                Input.type(value ?? "", toPid: pid)
+                return "OK (typed into the app directly)"
+            }
+        case "keys":
+            // A key combo delivered to the element's app even when it's behind other windows: its menu item when the
+            // combo has one, otherwise the keystroke posted to that app's process.
+            guard let combo = value, !combo.isEmpty, let pid = pid(of: el) else { return "Error: keys needs value, e.g. \"cmd+s\" or \"return\"." }
+            // Menu commands and keystrokes go to the app's main window: make it the element's window first.
+            makeMain(el)
+            _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+            let key = parts.last ?? "", mods = Set(parts.dropLast().map { $0 == "command" ? "cmd" : $0 == "option" || $0 == "opt" ? "alt" : $0 == "control" ? "ctrl" : $0 })
+            // Select all in a text element, directly.
+            if mods == ["cmd"], key == "a", let text: String = attr(el, kAXValueAttribute),
+               let range = AXValueCreate(.cfRange, [CFRange(location: 0, length: (text as NSString).length)]),
+               AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, range) == .success {
+                return "OK — selected all text"
+            }
+            if mods.isEmpty, key == "return" || key == "enter", AXUIElementPerformAction(el, kAXConfirmAction as CFString) == .success { return "OK" }
+            // Anything else: an app in the background ignores keystrokes and most menu commands, so bring it forward
+            // for the keystroke and hand the screen straight back.
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return "Error: the app quit." }
+            if app.isActive {
+                guard hasKeyboard(el, pid: pid) else { return "Error: another window of the app has the keyboard, so the keys weren't pressed." }
+                return Input.press(combo: combo) ? "OK" : "Error: unknown key combo '\(combo)'."
+            }
+            let user = NSWorkspace.shared.frontmostApplication
+            app.activate()
+            for _ in 0..<20 where !app.isActive { usleep(25_000) }
+            makeMain(el)
+            _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            usleep(80_000)
+            guard app.isActive, hasKeyboard(el, pid: pid) else {
+                if let user, user.processIdentifier != pid { user.activate() }
+                return "Error: couldn't give this window the keyboard, so the keys weren't pressed."
+            }
+            let ok = Input.press(combo: combo)
+            usleep(120_000)
+            if let user, user.processIdentifier != pid { user.activate() }
+            return ok ? "OK (brought \(app.localizedName ?? "the app") forward for a moment)" : "Error: unknown key combo '\(combo)'."
         default:
             return "Error: unknown action '\(action)'."
         }
         if err == .success { return "OK" }
         // Some controls ignore AXPress but respond to a real click at their center.
         if action == "press", let center = center(of: el) {
+            // A real click lands on whatever is on top, so the app has to be in front for it.
+            if let pid = pid(of: el), let app = NSRunningApplication(processIdentifier: pid), !app.isActive {
+                app.activate()
+                usleep(250_000)
+            }
+            // …and its window in front of the app's others.
+            if let win: AXUIElement = attr(el, kAXWindowAttribute) { AXUIElementPerformAction(win, kAXRaiseAction as CFString); usleep(80_000) }
             Input.click(at: center)
             return "AXPress unsupported (\(err.rawValue)); clicked element center instead."
         }
         return "Error: AX action failed (\(err.rawValue))."
     }
 
+    /// Makes the element's window its app's main window (the one menu commands act on) without activating the app.
+    static func makeMain(_ el: AXUIElement) {
+        guard let win: AXUIElement = attr(el, kAXWindowAttribute) else { return }
+        if (attr(win, kAXMainAttribute) as Bool?) != true {
+            _ = AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+            usleep(60_000)
+        }
+    }
+
+    /// Whether the element's window is the one its app sends keys to.
+    static func hasKeyboard(_ el: AXUIElement, pid: pid_t) -> Bool {
+        guard let win: AXUIElement = attr(el, kAXWindowAttribute), let id = AppWindows.id(of: win), let f = AppWindows.focused(pid: pid) else { return true }
+        return id == f
+    }
+
+    static func pid(of el: AXUIElement) -> pid_t? {
+        var p: pid_t = 0
+        return AXUIElementGetPid(el, &p) == .success ? p : nil
+    }
+
     /// Picks a menu bar item by its title path, e.g. ["File", "Export…"]. Fast and exact.
     static func pickMenu(appQuery: String?, path: [String]) -> String {
         guard AXIsProcessTrusted() else { return "Error: Accessibility permission not granted to Friday." }
         guard let running = app(named: appQuery) else { return "Error: no running app matches '\(appQuery ?? "")'." }
+        AgentCursor.show(.menu(path.joined(separator: " › ")), pid: running.processIdentifier)
         let appEl = AXUIElementCreateApplication(running.processIdentifier)
         AXUIElementSetMessagingTimeout(appEl, 1.0)
+        // A menu command acts on the app's main window: the one this agent is working in, if it has one.
+        if let held = HeldWindows.get(running.processIdentifier), AppWindows.focused(pid: running.processIdentifier) != held.id,
+           let w = AppWindows.element(held.id, pid: running.processIdentifier) {
+            AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+            for _ in 0..<15 where AppWindows.focused(pid: running.processIdentifier) != held.id { usleep(20_000) }
+            guard AppWindows.focused(pid: running.processIdentifier) == held.id else { return "Error: couldn't bring your window “\(held.title)” to the front of \(running.localizedName ?? "the app"), so the menu wasn't used." }
+        }
+        // Menu commands act on the app's key window, and an app in the background has none: bring it forward for the
+        // pick and hand the screen back afterwards.
+        let user = NSWorkspace.shared.frontmostApplication
+        var borrowed = false
+        if !running.isActive, running.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            running.activate()
+            for _ in 0..<20 where !running.isActive { usleep(25_000) }
+            usleep(60_000)
+            borrowed = true
+        }
+        defer {
+            if borrowed, let user, user.processIdentifier != running.processIdentifier {
+                usleep(150_000); user.activate()
+            }
+        }
         guard var current: AXUIElement = attr(appEl, kAXMenuBarAttribute) else { return "Error: app has no menu bar." }
         for (i, wanted) in path.enumerated() {
             var kids: [AXUIElement] = attr(current, kAXChildrenAttribute) ?? []
@@ -189,7 +360,7 @@ enum AX {
                 let enabled: Bool = attr(match, kAXEnabledAttribute) ?? true
                 if !enabled { return "Error: menu item '\(wanted)' is disabled right now." }
                 let e = AXUIElementPerformAction(match, kAXPressAction as CFString)
-                return e == .success ? "OK" : "Error: could not press menu item (\(e.rawValue))."
+                return e == .success ? (borrowed ? "OK (brought \(running.localizedName ?? "the app") forward for a moment)" : "OK") : "Error: could not press menu item (\(e.rawValue))."
             }
             current = match
         }
@@ -229,5 +400,16 @@ enum AX {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success, let v else { return nil }
         return v as? T
+    }
+}
+
+/// A short visible name for an element: its title or description, never what's typed in it.
+enum AXCursorLabel {
+    @MainActor
+    static func of(_ el: AXUIElement) -> String {
+        for a in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
+            if let s: String = AX.attr(el, a), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return s }
+        }
+        return ""
     }
 }

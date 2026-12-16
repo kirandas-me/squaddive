@@ -1,0 +1,49 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go through private reporting instead (see SECURITY.md).
+        Please check logs and screenshots for personal information before attaching them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the command bar (⌥Space)
+        2. Ask …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "macOS 26.2 (Apple M3)"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Friday commit
+      description: Output of `git rev-parse --short HEAD`.
+  - type: dropdown
+    id: toolchain
+    attributes:
+      label: Toolchain
+      options: [Command Line Tools, Xcode]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      description: Output of `make selftest`, or relevant lines from Console.app (search "Friday").
+      render: text

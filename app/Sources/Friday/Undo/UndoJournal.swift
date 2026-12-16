@@ -1,13 +1,44 @@
 import AppKit
+import ApplicationServices
 import Foundation
 
-/// One reversible file-system change.
+/// One reversible change: to a file, a whole folder (checkpoint), a field in some app, or anything else with a known
+/// reversing action.
 struct UndoOp: Codable, Equatable {
-    enum Kind: String, Codable { case created, modified, moved, trashed, mkdir }
+    enum Kind: String, Codable { case created, modified, moved, trashed, mkdir, checkpoint, field, inverse }
     var kind: Kind
-    var path: String            // where the item is now
+    var path: String            // file/folder now; field: app name; inverse: what it reverses (description)
     var from: String? = nil     // moved/trashed: where it was
-    var backup: String? = nil   // modified: copy of the previous contents
+    var backup: String? = nil   // modified: copy of the previous contents; checkpoint: the folder's clone
+    var value: String? = nil    // field: the text before Friday changed it
+    var ref: String? = nil      // field: live element id this session; inverse: tool name
+    var input: String? = nil    // inverse: JSON input for the reversing tool call
+    var note: String? = nil     // human description
+
+    var label: String {
+        switch kind {
+        case .created: return "Created \((path as NSString).lastPathComponent)"
+        case .modified: return "Edited \((path as NSString).lastPathComponent)"
+        case .moved: return "Moved \((path as NSString).lastPathComponent)"
+        case .trashed: return "Deleted \((path as NSString).lastPathComponent)"
+        case .mkdir: return "Made folder \((path as NSString).lastPathComponent)"
+        case .checkpoint: return "Snapshot of \((path as NSString).lastPathComponent)"
+        case .field: return note ?? "Changed a field in \(path)"
+        case .inverse: return note ?? path
+        }
+    }
+    var icon: String {
+        switch kind {
+        case .created: return "doc.badge.plus"
+        case .modified: return "pencil"
+        case .moved: return "arrow.right.doc.on.clipboard"
+        case .trashed: return "trash"
+        case .mkdir: return "folder.badge.plus"
+        case .checkpoint: return "camera.aperture"
+        case .field: return "character.cursor.ibeam"
+        case .inverse: return "arrow.uturn.backward.circle"
+        }
+    }
 }
 
 /// Everything one agent run changed, undoable as a unit.
@@ -74,7 +105,11 @@ final class UndoJournal: ObservableObject {
     /// Appends whatever the wrappers logged since last time, keeping ops in the order they happened.
     func drain(_ id: String?) {
         guard let id, let i = groups.firstIndex(where: { $0.id == id }) else { return }
-        let log = URL(fileURLWithPath: shellLog(id))
+        let live = URL(fileURLWithPath: shellLog(id))
+        // Move the log aside first, so lines the wrappers write while we read go to a fresh file, not lost.
+        let log = live.appendingPathExtension("draining")
+        try? FileManager.default.removeItem(at: log)
+        guard (try? FileManager.default.moveItem(at: live, to: log)) != nil else { return }
         if let text = try? String(contentsOf: log, encoding: .utf8) {
             for line in text.split(separator: "\n") {
                 let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -90,7 +125,6 @@ final class UndoJournal: ObservableObject {
 
     func group(_ id: String?) -> UndoGroup? { id.flatMap { id in groups.first { $0.id == id } } }
     func canUndo(_ id: String?) -> Bool { group(id).map { !$0.undone && !$0.ops.isEmpty } ?? false }
-    var lastUndoable: UndoGroup? { groups.last { !$0.undone && !$0.ops.isEmpty } }
 
     // MARK: Undoing
 
@@ -123,6 +157,16 @@ final class UndoJournal: ObservableObject {
                     if let items = try? fm.contentsOfDirectory(atPath: op.path), items.filter({ $0 != ".DS_Store" }).isEmpty {
                         try? fm.removeItem(atPath: op.path)
                     }
+                case .checkpoint:
+                    // Put the whole folder back as it was: the current one goes to the Trash, the clone comes back.
+                    guard let clone = op.backup, fm.fileExists(atPath: clone) else { failed.append(name); continue }
+                    if fm.fileExists(atPath: op.path) { try fm.trashItem(at: URL(fileURLWithPath: op.path), resultingItemURL: nil) }
+                    guard Self.clone(clone, to: op.path) else { failed.append(name); continue }
+                case .field:
+                    guard let ref = op.ref, let el = liveFields[ref], let old = op.value,
+                          AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, old as CFString) == .success else { failed.append(op.label); continue }
+                case .inverse:
+                    pendingInverses.append(op)
                 }
                 restored += 1
             } catch {
@@ -131,7 +175,16 @@ final class UndoJournal: ObservableObject {
         }
         groups[i].undone = true
         save()
-        let what = "\(restored) change\(restored == 1 ? "" : "s")"
+        let inverses = pendingInverses; pendingInverses = []
+        if !inverses.isEmpty {
+            restored -= inverses.count
+            let agentName = groups[i].agentName
+            Task { @MainActor in
+                let msgs = await self.runInverses(inverses, agentName: agentName)
+                Tools.notify(title: "Rewind", body: msgs.joined(separator: "\n"), speak: false)
+            }
+        }
+        let what = "\(restored) change\(restored == 1 ? "" : "s")\(inverses.isEmpty ? "" : " and reversing \(inverses.count) app action\(inverses.count == 1 ? "" : "s")")"
         return failed.isEmpty ? "Undid \(groups[i].agentName)'s \(what) from “\(groups[i].title.prefix(50))”."
             : "Undid \(what); couldn't restore \(failed.prefix(4).joined(separator: ", "))\(failed.count > 4 ? "…" : "") (changed since, or the original path is taken)."
     }
@@ -139,6 +192,84 @@ final class UndoJournal: ObservableObject {
     func undoLast(excluding id: String? = nil) -> String {
         guard let g = groups.last(where: { !$0.undone && !$0.ops.isEmpty && $0.id != id }) else { return "Nothing to undo." }
         return undo(g.id)
+    }
+
+    // MARK: Beyond files
+
+    /// Elements whose text Friday replaced this session, so the old text can be put back.
+    private var liveFields: [String: AXUIElement] = [:]
+    private var pendingInverses: [UndoOp] = []
+    var checkpointsDir: URL { Brand.dataDir.appendingPathComponent("checkpoints", isDirectory: true) }
+
+    /// Remembers a field's text before Friday changes it.
+    func recordField(_ group: String?, element: AXUIElement, old: String, app: String, label: String) {
+        guard group != nil else { return }
+        let ref = UUID().uuidString
+        liveFields[ref] = element
+        record(group, UndoOp(kind: .field, path: app, value: old, ref: ref, note: "Changed “\(label.prefix(40))” in \(app)"))
+    }
+
+    /// Records the tool call that reverses something Friday did outside files (deleting an event it created, etc.).
+    func recordInverse(_ group: String?, description: String, tool: String, input: [String: Any]) -> Bool {
+        guard group != nil, let d = try? JSONSerialization.data(withJSONObject: input), let json = String(data: d, encoding: .utf8) else { return false }
+        record(group, UndoOp(kind: .inverse, path: description, ref: tool, input: json, note: description))
+        return true
+    }
+
+    /// An instant copy-on-write snapshot of a folder (APFS clone), restorable in one step. Returns an error message
+    /// or nil.
+    func checkpoint(_ group: String?, folder: String) -> String? {
+        let path = (folder as NSString).expandingTildeInPath
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return "Not a folder: \(folder)" }
+        let home = NSHomeDirectory()
+        guard path != home, path != "/", !path.hasPrefix("/System"), path.hasPrefix("/") else { return "Won't snapshot \(path) — pick a specific folder." }
+        // Keep it quick: very large trees (dependency folders, whole drives) are better left to backups.
+        var count = 0
+        if let e = FileManager.default.enumerator(atPath: path) { while e.nextObject() != nil { count += 1; if count > 60_000 { return "Too big to snapshot (more than 60,000 items)." } } }
+        let dest = checkpointsDir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        let clone = dest.appendingPathComponent((path as NSString).lastPathComponent).path
+        guard Self.clone(path, to: clone) else { return "Snapshot failed: couldn't copy \(path)" }
+        record(group, UndoOp(kind: .checkpoint, path: path, backup: clone, note: "Snapshot of \((path as NSString).lastPathComponent) (\(count) items)"))
+        return nil
+    }
+
+    /// Copy-on-write copy of a file tree (instant and free on APFS; a real copy elsewhere).
+    static func clone(_ src: String, to dst: String) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/cp")
+        p.arguments = ["-c", "-R", "-p", src, dst]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit()
+        if p.terminationStatus == 0 { return true }
+        // Not APFS: fall back to an ordinary copy.
+        try? FileManager.default.removeItem(atPath: dst)
+        return (try? FileManager.default.copyItem(atPath: src, toPath: dst)) != nil
+    }
+
+    /// Commands that rewrite many files at once in ways the rm/mv/cp wrappers can't see.
+    static func isBulkRewrite(_ cmd: String) -> Bool {
+        let patterns = [#"\bsed\s+(-[a-zA-Z]*i|--in-place)"#, #"\bperl\s+-[a-zA-Z]*i"#, #"\bfind\b[^|;]*\s-(delete|exec)\b"#, #"\brsync\b[^|;]*--delete"#,
+                        #"\bgit\s+(reset\s+--hard|clean\s+-[a-zA-Z]*f|checkout\s+--\s|restore\b)"#, #"\bxargs\b[^|;]*\b(rm|sed|mv)\b"#,
+                        #"\b(rename|prettier\s+--write|black|ruff\s+format|gofmt\s+-w|swift-format\s+-i)\b"#]
+        return patterns.contains { cmd.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    /// Runs recorded reversing tool calls, newest first.
+    func runInverses(_ ops: [UndoOp], agentName: String) async -> [String] {
+        let agent = Crew.shared.agent(named: agentName) ?? Crew.shared.chief
+        let ctx = ToolContext(agent: agent, isSubtask: true)
+        var out: [String] = []
+        for op in ops.reversed() {
+            guard let tool = op.ref, let json = op.input, let d = json.data(using: .utf8),
+                  var input = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+            input["_approved"] = true
+            let r = await Tools.run(tool, input, ctx: ctx)
+            out.append("\(r.isError ? "✗" : "✓") \(op.label)\(r.isError ? " — \((r.content as? String ?? "").prefix(120))" : "")")
+        }
+        return out
     }
 
     // MARK: Shell wrappers

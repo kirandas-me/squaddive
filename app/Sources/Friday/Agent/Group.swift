@@ -1,0 +1,523 @@
+import Combine
+import Foundation
+
+/// One line in a group chat.
+struct GroupMessage: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable { case user, post, reply, notice }
+    var id = UUID().uuidString
+    var from: String                 // an agent id, or "you"
+    var kind: Kind
+    var text: String
+    var at = Date()
+    var attachments: [String] = []
+}
+
+/// What a group was pointed at (a folder, file, tab, window, or nothing).
+struct GroupTarget: Codable, Equatable {
+    var label: String
+    var symbol: String
+    var context: String
+    var paths: [String] = []
+
+    init(label: String, symbol: String, context: String, paths: [String] = []) {
+        self.label = label; self.symbol = symbol; self.context = context; self.paths = paths
+    }
+
+    init(_ t: DropTarget) {
+        label = t.shortLabel; symbol = t.symbol; paths = t.paths
+        context = t.contextLine.replacingOccurrences(of: "dropped you on", with: "dropped the group on")
+            .replacingOccurrences(of: "dragged these onto you", with: "gave the group these")
+    }
+
+    /// A target named in words (a path or a URL), e.g. by the chief.
+    init?(named s: String) {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        if t.hasPrefix("http://") || t.hasPrefix("https://") {
+            label = URL(string: t)?.host ?? t; symbol = "globe"; context = "The group's work is about the web page \(t)."
+            return
+        }
+        let path = (t as NSString).expandingTildeInPath
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
+        label = (path as NSString).lastPathComponent
+        symbol = exists && isDir.boolValue ? "folder.fill" : "doc.fill"
+        context = exists ? "The group's work is about the \(isDir.boolValue ? "folder" : "file") \(path)." : "The group's work is about \(t)."
+    }
+}
+
+/// A group chat: the user and several agents working on one request together. Each agent works in its own session;
+/// what anyone says here reaches the others, and agents coordinate through the `team` tool.
+@MainActor
+final class GroupChat: ObservableObject, Identifiable {
+    let id: String
+    let created: Date
+    @Published var title: String
+    @Published var memberIDs: [String]
+    @Published var target: GroupTarget?
+    @Published var messages: [GroupMessage] = []
+    /// Files and folders an agent is changing right now (path → agent id). Released when that agent's run ends.
+    @Published var claims: [String: String] = [:]
+    @Published var updated: Date
+    /// Started by voice: the lead's final answer is spoken when the whole group is done.
+    var announce = false
+    var conversations: [String: String] = [:]          // agent id → its conversation for this group
+
+    fileprivate var sessions: [String: AgentSession] = [:]
+    fileprivate var watchers: [String: AnyCancellable] = [:]
+    fileprivate var waiting: Set<String> = []
+    fileprivate var wakesSinceUser: [String: Int] = [:]
+    fileprivate var leadNotifiedAt = 0                  // message count when the lead was last woken for a round-up
+    fileprivate var round: Set<String> = []             // members the user's latest message went to
+
+    init(id: String, title: String, memberIDs: [String], target: GroupTarget?, created: Date = Date()) {
+        self.id = id; self.title = title; self.memberIDs = memberIDs; self.target = target
+        self.created = created; self.updated = created
+    }
+
+    var members: [AgentProfile] { memberIDs.compactMap { id in Crew.shared.agents.first { $0.id == id } } }
+
+    /// The chief leads when it is in the group; otherwise the first agent added.
+    var leadID: String {
+        memberIDs.first { id in Crew.shared.agents.first { $0.id == id }?.isChief == true } ?? memberIDs.first ?? ""
+    }
+
+    func name(_ id: String) -> String {
+        id == "you" ? "You" : Crew.shared.agents.first { $0.id == id }?.name ?? id
+    }
+
+    /// The live session of a member, if it has been created.
+    func liveSession(_ agentID: String) -> AgentSession? { sessions[agentID] }
+    var busy: Bool { sessions.values.contains { $0.isBusy } }
+
+    func status(_ agentID: String) -> String {
+        guard let s = sessions[agentID] else { return "idle" }
+        if waiting.contains(agentID) { return "waiting for teammates" }
+        switch s.phase {
+        case .awaitingApproval: return "waiting for the user's approval: \(s.approval?.title ?? "")"
+        case .thinking, .acting:
+            let doing = s.steps.last(where: { $0.state == .running })?.title ?? s.steps.last?.title ?? ""
+            return doing.isEmpty ? "working" : "working · \(doing.prefix(80))"
+        default: return "idle"
+        }
+    }
+}
+
+@MainActor
+final class GroupChats: ObservableObject {
+    static let shared = GroupChats()
+    typealias Outcome = Tools.Outcome
+
+    @Published private(set) var rooms: [GroupChat] = []
+    /// Shows a group in the main window (set by the app).
+    var onShow: ((GroupChat) -> Void)?
+    /// Most wakes one agent message can cause per member between two user messages (stops ping-pong loops).
+    static let wakeLimit = 8
+
+    private var loaded = false
+    var dir: URL { Brand.dataDir.appendingPathComponent("groups", isDirectory: true) }
+
+    // MARK: Store
+
+    private struct Saved: Codable {
+        var id: String, title: String, memberIDs: [String], target: GroupTarget?, created: Date, updated: Date
+        var messages: [GroupMessage], conversations: [String: String]
+    }
+
+    func load() {
+        loaded = true
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        var out: [GroupChat] = []
+        for f in files where f.pathExtension == "json" {
+            guard let d = try? Data(contentsOf: f), let s = try? dec.decode(Saved.self, from: d) else { continue }
+            if let live = rooms.first(where: { $0.id == s.id }) { out.append(live); continue }
+            let g = GroupChat(id: s.id, title: s.title, memberIDs: s.memberIDs, target: s.target, created: s.created)
+            g.messages = s.messages; g.updated = s.updated; g.conversations = s.conversations
+            out.append(g)
+        }
+        rooms = out.sorted { $0.updated > $1.updated }
+    }
+
+    func save(_ g: GroupChat) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
+        let s = Saved(id: g.id, title: g.title, memberIDs: g.memberIDs, target: g.target, created: g.created, updated: g.updated,
+                      messages: g.messages, conversations: g.conversations)
+        if let d = try? enc.encode(s) { try? d.write(to: dir.appendingPathComponent("\(g.id).json"), options: .atomic) }
+    }
+
+    func room(_ id: String) -> GroupChat? {
+        if !loaded { load() }
+        return rooms.first { $0.id == id }
+    }
+
+    func room(for s: AgentSession?) -> GroupChat? { s?.groupID.flatMap { room($0) } }
+
+    func delete(_ g: GroupChat) {
+        stop(g)
+        try? FileManager.default.trashItem(at: dir.appendingPathComponent("\(g.id).json"), resultingItemURL: nil)
+        rooms.removeAll { $0 === g }
+    }
+
+    func rename(_ g: GroupChat, to t: String) { g.title = t; save(g) }
+
+    func stop(_ g: GroupChat) {
+        for s in g.sessions.values where s.isBusy { s.cancel() }
+        g.waiting.removeAll()
+    }
+
+    // MARK: Starting
+
+    /// Opens a group with these agents. With a request, everyone starts on it at once; without, the group waits
+    /// for the user's first message.
+    @discardableResult
+    func start(members: [AgentProfile], target: GroupTarget?, request: String?, attachments: [String] = [], show: Bool = false) -> GroupChat {
+        if !loaded { load() }
+        var ids: [String] = []
+        for m in members where !ids.contains(m.id) { ids.append(m.id) }
+        let req = request?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = req.isEmpty ? ids.map { id in Crew.shared.agents.first { $0.id == id }?.name ?? id }.joined(separator: ", ")
+                                : ConversationStore.title(from: req)
+        let g = GroupChat(id: "g-" + UUID().uuidString.prefix(8).lowercased(), title: title, memberIDs: ids, target: target)
+        rooms.insert(g, at: 0)
+        let names = g.members.map(\.name)
+        let lead = g.name(g.leadID)
+        var notice = "\(Self.list(names)) joined. \(lead) leads."
+        if let t = target { notice += " Working on \(t.label)." }
+        g.messages.append(GroupMessage(from: "you", kind: .notice, text: notice))
+        save(g)
+        if show { onShow?(g) }
+        if !req.isEmpty { post(req, to: g, attachments: attachments + (target?.paths ?? [])) }
+        return g
+    }
+
+    /// The first few sentences of a reply, as plain speech.
+    static func spokenSummary(_ reply: String) -> String {
+        let plain = Speaker.speakable(reply)
+        var out = ""
+        for s in plain.components(separatedBy: ". ") {
+            if !out.isEmpty, out.count + s.count > 320 { break }
+            out += (out.isEmpty ? "" : ". ") + s
+        }
+        return "The group's done. " + out
+    }
+
+    static func list(_ names: [String]) -> String {
+        names.count <= 1 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!
+    }
+
+    // MARK: Sessions
+
+    func session(_ g: GroupChat, _ agentID: String) -> AgentSession? {
+        if let s = g.sessions[agentID] { return s }
+        guard let agent = Crew.shared.agents.first(where: { $0.id == agentID }) else { return nil }
+        let s = Crew.shared.groupSession(for: agent, groupID: g.id)
+        if let cid = g.conversations[agentID] { s.open(cid) }
+        if s.title.isEmpty { s.title = "Group · \(g.title)" }
+        g.conversations[agentID] = s.conversationID
+        g.sessions[agentID] = s
+        var was = s.phase
+        g.watchers[agentID] = s.$phase.receive(on: DispatchQueue.main).sink { [weak self, weak g, weak s] p in
+            guard let self, let g, let s else { return }
+            let wasBusy = was == .thinking || was == .acting || was == .awaitingApproval
+            was = p
+            if wasBusy, p == .done || p == .failed { self.finished(s, agentID: agentID, in: g, failed: p == .failed) }
+            g.objectWillChange.send()
+        }
+        return s
+    }
+
+    // MARK: Messages
+
+    /// The user says something in the group. It reaches the members it @mentions, or everyone.
+    func post(_ text: String, to g: GroupChat, attachments: [String] = []) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty || !attachments.isEmpty else { return }
+        let body = t.isEmpty ? "See the attached files." : t
+        g.messages.append(GroupMessage(from: "you", kind: .user, text: body, attachments: attachments))
+        g.wakesSinceUser = [:]
+        g.leadNotifiedAt = g.messages.count
+        touch(g)
+        let addressed = mentions(in: body, g: g, excluding: nil)
+        let recipients = addressed.isEmpty ? g.memberIDs : g.memberIDs.filter { addressed.contains($0) }
+        g.round = Set(recipients)
+        for id in recipients {
+            guard let s = session(g, id) else { continue }
+            if s.isBusy { s.steer(body, attachments: attachments) }
+            else { s.run(body, origin: "Group", attachments: attachments, keepThread: true) }
+        }
+    }
+
+    /// An agent says something in the group (a `team` post or its final reply).
+    func agentSays(_ text: String, from agentID: String, in g: GroupChat, kind: GroupMessage.Kind, to explicit: [String] = []) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        g.messages.append(GroupMessage(from: agentID, kind: kind, text: t))
+        touch(g)
+        let named = Set(explicit.compactMap { n in g.members.first { Self.matches($0, n) }?.id }).union(mentions(in: t, g: g, excluding: agentID))
+        let allIdle = g.memberIDs.filter { $0 != g.leadID }.allSatisfy { !(g.sessions[$0]?.isBusy ?? false) }
+        let wrapped = "<team_message from=\"\(g.name(agentID))\"\(kind == .reply ? " kind=\"final reply\"" : "")>\n\(t)\n</team_message>"
+        for id in g.memberIDs where id != agentID {
+            if g.waiting.contains(id) { continue }                       // their `team wait` returns it
+            guard let s = session(g, id) else { continue }
+            if s.isBusy { s.deliver(wrapped, display: "\(g.name(agentID)): \(t.prefix(60))", conversationID: s.conversationID); continue }
+            // Idle members are woken only when someone asks for them, or (the lead) when everyone else has finished.
+            let roundUp = id == g.leadID && kind == .reply && allIdle && g.round.count > 1 && g.round.contains(id)
+                && g.messages.count > g.leadNotifiedAt
+            guard named.contains(id) || roundUp else { continue }
+            guard g.wakesSinceUser[id, default: 0] < Self.wakeLimit else { continue }
+            g.wakesSinceUser[id, default: 0] += 1
+            var text = wrapped
+            if roundUp {
+                g.leadNotifiedAt = g.messages.count
+                let finals = g.messages.suffix(30).filter { $0.kind == .reply && $0.from != id }.suffix(g.memberIDs.count)
+                text = "Everyone else in the group has finished. Their latest replies:\n" +
+                    finals.map { "<team_message from=\"\(g.name($0.from))\" kind=\"final reply\">\n\($0.text)\n</team_message>" }.joined(separator: "\n") +
+                    "\nCheck the combined result against the request, fix or ask for anything missing, then give the user the team's answer."
+            }
+            s.deliver(text, display: "\(g.name(agentID)) in \(g.title.prefix(30))", conversationID: s.conversationID)
+        }
+    }
+
+    private func finished(_ s: AgentSession, agentID: String, in g: GroupChat, failed: Bool) {
+        g.conversations[agentID] = s.conversationID
+        g.claims = g.claims.filter { $0.value != agentID }
+        g.waiting.remove(agentID)
+        let reply = s.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        agentSays(failed && reply.isEmpty ? "Stopped." : reply, from: agentID, in: g, kind: .reply)
+        save(g)
+        if g.announce, agentID == g.leadID, !g.busy, !reply.isEmpty {
+            g.announce = false
+            Speaker.shared.say(Self.spokenSummary(reply), voice: s.agent.voice)
+        }
+    }
+
+    private func touch(_ g: GroupChat) {
+        g.updated = Date()
+        if let i = rooms.firstIndex(where: { $0 === g }), i != 0 { rooms.remove(at: i); rooms.insert(g, at: 0) }
+        save(g)
+    }
+
+    static func matches(_ a: AgentProfile, _ name: String) -> Bool {
+        let n = name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@ ,.:;!?"))
+        return n == a.id || n == a.name.lowercased() || a.aliases.map { $0.lowercased() }.contains(n)
+    }
+
+    /// Members named with @Name anywhere, or by name at the very start ("Maya, take the PDFs").
+    func mentions(in text: String, g: GroupChat, excluding: String?) -> Set<String> {
+        var out = Set<String>()
+        let words = text.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == ":" || $0 == ";" }).map(String.init)
+        for w in words where w.hasPrefix("@") {
+            if let m = g.members.first(where: { Self.matches($0, w) }) { out.insert(m.id) }
+        }
+        if let first = words.first, !first.hasPrefix("@"), let m = g.members.first(where: { Self.matches($0, first) }),
+           text.dropFirst(first.count).first.map({ ",:".contains($0) }) == true {
+            out.insert(m.id)
+        }
+        if let e = excluding { out.remove(e) }
+        return out
+    }
+
+    // MARK: What an agent sees
+
+    /// Added to every run of a group member's session.
+    func contextBlock(for s: AgentSession) -> String? {
+        guard let g = room(for: s) else { return nil }
+        let me = s.agent.id
+        var lines = ["<group_chat title=\"\(g.title)\">",
+                     "You are \(s.agent.name), in a group chat with the user and teammates, all working on the user's requests together. Members:"]
+        for a in g.members {
+            var l = "- \(a.name)"
+            var tags: [String] = []
+            if a.id == me { tags.append("you") }
+            if a.id == g.leadID { tags.append("lead") }
+            if !tags.isEmpty { l += " (\(tags.joined(separator: ", ")))" }
+            if !a.role.isEmpty { l += " — \(a.role)" }
+            if a.id != me { l += " · \(g.status(a.id))" }
+            lines.append(l)
+        }
+        if let t = g.target { lines.append(t.context) }
+        let others = g.claims.filter { $0.value != me }
+        if !others.isEmpty { lines.append("Being changed by teammates right now: " + others.map { "\($0.key) (\(g.name($0.value)))" }.sorted().joined(separator: "; ")) }
+        lines += [
+            "How the group works:",
+            "- The user's messages reach everyone, or only the members they address by name. Teammates' messages reach you as <team_message from=\"…\">.",
+            "- Use the `team` tool to post to the group, read it, claim files before changing them, and wait for teammates. Naming @Someone in a post or reply wakes that teammate if they are idle; do it only when you need them to act.",
+            "- \(g.name(g.leadID)) leads. When a request doesn't already say who does what, the lead posts the split first and the others wait for it (`team` wait) before starting; anyone whose part is already clear starts right away. Split by what each member is best at, and so that no two members change the same thing.",
+            "- Don't redo what a teammate has claimed or reported done. If you need something another member is changing, ask them.",
+            "- Your final reply is posted to the group for the user and teammates: keep it about your part. When everyone else has finished, the lead is woken to check the combined result and give the user the team's answer.",
+            "</group_chat>",
+        ]
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Claims
+
+    static func normalize(_ path: String, cwd: String) -> String {
+        var p = (path as NSString).expandingTildeInPath
+        if !p.hasPrefix("/") { p = (cwd as NSString).appendingPathComponent(p) }
+        p = (p as NSString).standardizingPath
+        // One spelling per file whether or not it exists yet (/tmp vs /private/tmp, symlinked folders):
+        // resolve the deepest existing folder for real and keep the rest as written.
+        var head = p, tail: [String] = []
+        while head.count > 1, !FileManager.default.fileExists(atPath: head) {
+            tail.insert((head as NSString).lastPathComponent, at: 0)
+            head = (head as NSString).deletingLastPathComponent
+        }
+        if let r = realpath(head, nil) { head = String(cString: r); free(r) }
+        return tail.reduce(head) { ($0 as NSString).appendingPathComponent($1) }
+    }
+
+    static func overlaps(_ a: String, _ b: String) -> Bool { a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/") }
+
+    /// The member holding a claim that covers `path`, other than `me`.
+    func holder(of path: String, in g: GroupChat, except me: String) -> String? {
+        g.claims.first { $0.value != me && Self.overlaps($0.key, path) }?.value
+    }
+
+    /// Before a file edit by a group member: refuses it when a teammate is changing that file, otherwise claims it.
+    func editGuard(_ input: [String: Any], ctx: ToolContext) -> Outcome? {
+        guard let s = ctx.session, let g = room(for: s) else { return nil }
+        let cmd = input["command"] as? String ?? "view"
+        guard cmd != "view", let raw = input["path"] as? String, !raw.isEmpty else { return nil }
+        let path = Self.normalize(raw, cwd: ctx.cwd)
+        if let other = holder(of: path, in: g, except: s.agent.id) {
+            return Outcome(content: "\(g.name(other)) is changing \(path) right now. Ask them in the group (team post) or wait for them (team wait) before editing it.",
+                           isError: true, summary: "\(g.name(other)) has \((path as NSString).lastPathComponent)")
+        }
+        if g.claims[path] == nil, !g.claims.contains(where: { $0.value == s.agent.id && Self.overlaps($0.key, path) && path.hasPrefix($0.key) }) {
+            g.claims[path] = s.agent.id
+        }
+        return nil
+    }
+
+    // MARK: Tools
+
+    static func definitions(for ctx: ToolContext) -> [[String: Any]] {
+        var defs: [[String: Any]] = []
+        if ctx.session?.groupID != nil {
+            defs.append(Tools.tool("team",
+                "Work with your group. post: say something to the group (message; `to` names teammates to wake). read: recent messages, what each member is doing, and current claims. claim: mark files or folders you are about to change (paths) so teammates leave them alone — edits through the file editor claim automatically, and claims last until your run ends. release: drop your claims (paths, or all). wait: pause until a teammate posts or finishes; with `for`, until those teammates are all idle (timeout_seconds, default 300, max 900).",
+                ["action": ["type": "string", "enum": ["post", "read", "claim", "release", "wait"]],
+                 "message": ["type": "string"],
+                 "to": ["type": "array", "items": ["type": "string"], "description": "teammate names"],
+                 "paths": ["type": "array", "items": ["type": "string"]],
+                 "for": ["type": "array", "items": ["type": "string"], "description": "teammate names, or [\"all\"]"],
+                 "limit": ["type": "integer", "description": "messages to read, default 30"],
+                 "timeout_seconds": ["type": "integer"]],
+                required: ["action"]))
+        }
+        if !ctx.isSubtask, ctx.session?.groupID == nil, Crew.shared.agents.count > 1 {
+            defs.append(Tools.tool("team_up",
+                "Start a group chat in which several crew members (you can include yourself) work on a task together: they coordinate with each other, and the user can read along and join in. Returns at once; the group works in the background and its result appears in the group chat. Use it when the user asks for agents to work as a group or team.",
+                ["agents": ["type": "array", "items": ["type": "string", "enum": Crew.shared.agents.map(\.name)], "description": "two or more"],
+                 "task": ["type": "string", "description": "the request, as the group should receive it"],
+                 "target": ["type": "string", "description": "optional file or folder path, or URL, the work is about"],
+                 "show": ["type": "boolean", "description": "open the group chat in the main window (default false)"]],
+                required: ["agents", "task"]))
+        }
+        return defs
+    }
+
+    func run(_ name: String, _ input: [String: Any], ctx: ToolContext) async -> Outcome? {
+        switch name {
+        case "team_up":
+            let names = input["agents"] as? [String] ?? []
+            var members: [AgentProfile] = []
+            for n in names {
+                guard let a = Crew.shared.agents.first(where: { Self.matches($0, n) }) else {
+                    return Outcome(content: "No crew member called \(n). Crew: \(Crew.shared.agents.map(\.name).joined(separator: ", ")).", isError: true, summary: "Unknown agent \(n)")
+                }
+                if !members.contains(a) { members.append(a) }
+            }
+            guard members.count >= 2 else { return Outcome(content: "A group needs at least two agents.", isError: true, summary: "Group needs two agents") }
+            let task = (input["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !task.isEmpty else { return Outcome(content: "Give the group a task.", isError: true, summary: "No task") }
+            let target = (input["target"] as? String).flatMap { GroupTarget(named: $0) }
+            let g = start(members: members, target: target, request: task, show: input["show"] as? Bool == true)
+            g.announce = ctx.session?.viaVoice == true
+            return Outcome(content: "Started the group chat \"\(g.title)\" (\(g.id)) with \(Self.list(members.map(\.name))); \(g.name(g.leadID)) leads. They're working on it now; the user can follow and join in from Chats › Groups.",
+                           summary: "Group: \(members.map(\.name).joined(separator: ", "))")
+
+        case "team":
+            guard let s = ctx.session, let g = room(for: s) else { return Outcome(content: "You're not in a group chat.", isError: true, summary: "Not in a group") }
+            let me = s.agent.id
+            switch input["action"] as? String ?? "read" {
+            case "post":
+                let m = (input["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !m.isEmpty else { return Outcome(content: "Nothing to post.", isError: true, summary: "Empty post") }
+                agentSays(m, from: me, in: g, kind: .post, to: input["to"] as? [String] ?? [])
+                return Outcome(content: "Posted.", summary: "Team · \(m.prefix(60))")
+            case "claim":
+                let paths = (input["paths"] as? [String] ?? []).map { Self.normalize($0, cwd: ctx.cwd) }
+                guard !paths.isEmpty else { return Outcome(content: "No paths given.", isError: true, summary: "Claim failed") }
+                var taken: [String] = [], got: [String] = []
+                for p in paths {
+                    if let other = holder(of: p, in: g, except: me) { taken.append("\(p) — \(g.name(other))") }
+                    else { g.claims[p] = me; got.append(p) }
+                }
+                var out = got.isEmpty ? "" : "Claimed:\n" + got.map { "- \($0)" }.joined(separator: "\n")
+                if !taken.isEmpty { out += (out.isEmpty ? "" : "\n") + "Already being changed by a teammate:\n" + taken.map { "- \($0)" }.joined(separator: "\n") }
+                return Outcome(content: out, isError: got.isEmpty, summary: "Claimed \(got.count)\(taken.isEmpty ? "" : ", \(taken.count) taken")")
+            case "release":
+                let paths = (input["paths"] as? [String] ?? []).map { Self.normalize($0, cwd: ctx.cwd) }
+                let before = g.claims.count
+                g.claims = g.claims.filter { $0.value != me || (!paths.isEmpty && !paths.contains($0.key)) }
+                return Outcome(content: "Released \(before - g.claims.count).", summary: "Released claims")
+            case "wait":
+                let timeout = min(max(Double(input["timeout_seconds"] as? Int ?? 300), 5), 900)
+                var forIDs = (input["for"] as? [String] ?? []).compactMap { n in n.lowercased() == "all" ? nil : g.members.first { Self.matches($0, n) }?.id }
+                if (input["for"] as? [String] ?? []).contains(where: { $0.lowercased() == "all" }) { forIDs = g.memberIDs.filter { $0 != me } }
+                return await wait(g, me: me, for: forIDs, timeout: timeout)
+            default:
+                let limit = max(1, min(input["limit"] as? Int ?? 30, 200))
+                return Outcome(content: transcript(g, limit: limit) + "\n\n" + statusReport(g, me: me), summary: "Read the group")
+            }
+        default:
+            return nil
+        }
+    }
+
+    private func wait(_ g: GroupChat, me: String, for ids: [String], timeout: TimeInterval) async -> Outcome {
+        let start = g.messages.count, deadline = Date().addingTimeInterval(timeout)
+        g.waiting.insert(me)
+        defer { g.waiting.remove(me) }
+        var reason = "Timed out after \(Int(timeout))s."
+        while !Task.isCancelled, Date() < deadline {
+            let fresh = g.messages[start...].filter { $0.from != me }
+            if ids.isEmpty {
+                if !fresh.isEmpty { reason = ""; break }
+            } else {
+                if ids.allSatisfy({ !(g.sessions[$0]?.isBusy ?? false) }) { reason = "\(Self.list(ids.map { g.name($0) })) \(ids.count == 1 ? "is" : "are") done."; break }
+                if fresh.contains(where: { $0.kind == .user }) { reason = "The user posted."; break }
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        let fresh = Array(g.messages[start...].filter { $0.from != me })
+        var out = fresh.isEmpty ? "No new messages." : fresh.map(render).joined(separator: "\n\n")
+        if !reason.isEmpty { out = reason + "\n\n" + out }
+        if fresh.contains(where: { $0.kind == .user }) { out += "\n\n(The user's messages also reach you directly.)" }
+        return Outcome(content: out + "\n\n" + statusReport(g, me: me), summary: fresh.isEmpty ? "Waited · \(reason)" : "Waited · \(fresh.count) new")
+    }
+
+    private func render(_ m: GroupMessage) -> String {
+        let who = m.from == "you" ? "user" : (Crew.shared.agents.first { $0.id == m.from }?.name ?? m.from)
+        switch m.kind {
+        case .notice: return "· \(m.text)"
+        case .reply: return "[\(who) · final reply] \(m.text)"
+        default: return "[\(who)] \(m.text)" + (m.attachments.isEmpty ? "" : "\nAttached: " + m.attachments.joined(separator: ", "))
+        }
+    }
+
+    func transcript(_ g: GroupChat, limit: Int) -> String {
+        let msgs = g.messages.suffix(limit)
+        return msgs.isEmpty ? "No messages yet." : msgs.map(render).joined(separator: "\n\n")
+    }
+
+    private func statusReport(_ g: GroupChat, me: String) -> String {
+        var lines = ["Members:"] + g.members.map { "- \($0.name)\($0.id == me ? " (you)" : ""): \($0.id == me ? "this run" : g.status($0.id))" }
+        if !g.claims.isEmpty { lines.append("Claims: " + g.claims.map { "\($0.key) → \(g.name($0.value))" }.sorted().joined(separator: "; ")) }
+        return lines.joined(separator: "\n")
+    }
+}

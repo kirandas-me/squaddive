@@ -3,21 +3,31 @@ import Carbon.HIToolbox
 
 /// Synthetic keyboard + mouse via CGEvent (needs Accessibility). Coordinates are global points, origin top-left.
 enum Input {
-    private static let src = CGEventSource(stateID: .hidSystemState)
+    /// Every event Friday posts carries this tag, so the user's own mouse and keys can be told apart (see `Takeover`).
+    static let marker: Int64 = 0x4652_4459
+    private static let src: CGEventSource? = {
+        let s = CGEventSource(stateID: .hidSystemState)
+        s?.userData = marker
+        return s
+    }()
+    /// When Friday last posted an event (a second way to recognise its own input).
+    nonisolated(unsafe) static var lastPost = Date.distantPast
 
     // MARK: Mouse
 
     static func move(to p: CGPoint) {
+        lastPost = Date()
         CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
     }
 
-    static func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1, flags: CGEventFlags = []) {
+    static func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1, flags: CGEventFlags = [], label: String = "") {
         let (down, up): (CGEventType, CGEventType) = switch button {
         case .right: (.rightMouseDown, .rightMouseUp)
         case .center: (.otherMouseDown, .otherMouseUp)
         default: (.leftMouseDown, .leftMouseUp)
         }
         move(to: p)
+        AgentCursor.show(button == .right ? .rightClick : count > 1 ? .doubleClick : .click, at: p, label: label)
         for i in 1...max(1, count) {
             for type in [down, up] {
                 let e = CGEvent(mouseEventSource: src, mouseType: type, mouseCursorPosition: p, mouseButton: button)
@@ -35,6 +45,7 @@ enum Input {
 
     static func drag(from a: CGPoint, to b: CGPoint, flags: CGEventFlags = []) {
         move(to: a)
+        AgentCursor.show(.drag(from: a), at: b)
         let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left)
         d?.flags = flags; d?.post(tap: .cghidEventTap)
         let steps = 12
@@ -50,7 +61,9 @@ enum Input {
     }
 
     static func scroll(at p: CGPoint?, direction: String, amount: Int) {
+        lastPost = Date()
         if let p { move(to: p) }
+        AgentCursor.show(.scroll(direction), at: p)
         let n = Int32(max(1, min(amount, 50)))
         let (dy, dx): (Int32, Int32) = switch direction {
         case "up": (n, 0)
@@ -66,29 +79,38 @@ enum Input {
     // MARK: Keyboard
 
     /// Types arbitrary Unicode text into whatever has keyboard focus.
-    static func type(_ text: String) {
+    /// With `pid`, the keystrokes go straight to that app's process, so it needn't be in front.
+    static func type(_ text: String, toPid pid: pid_t? = nil) {
+        lastPost = Date()
         var chunk: [UniChar] = []
         func flush() {
             guard !chunk.isEmpty else { return }
             for down in [true, false] {
                 let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
                 e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                e?.post(tap: .cghidEventTap)
+                if let pid { e?.postToPid(pid) } else { e?.post(tap: .cghidEventTap) }
             }
             chunk.removeAll(); usleep(2_000)
         }
         for scalar in text.unicodeScalars {
-            if scalar == "\n" { flush(); press(combo: "Return"); continue }
-            if scalar == "\t" { flush(); press(combo: "Tab"); continue }
+            if scalar == "\n" { flush(); press(combo: "Return", toPid: pid); continue }
+            if scalar == "\t" { flush(); press(combo: "Tab", toPid: pid); continue }
             chunk.append(contentsOf: Array(String(scalar).utf16))
             if chunk.count >= 18 { flush() }
         }
         flush()
     }
 
+    /// When the last `key` tool call ended, and the minimum spacing between two of them.
+    nonisolated(unsafe) static var lastKey = Date.distantPast
+    /// Minimum spacing between key presses: about two screen frames, so a page redraws between moves.
+    /// FRIDAY_KEY_GAP_MS overrides it for measurements.
+    static let keyGap: TimeInterval = ProcessInfo.processInfo.environment["FRIDAY_KEY_GAP_MS"].flatMap(Double.init).map { $0 / 1000 } ?? 0.03
+
     /// Presses a `+`-joined combo, e.g. "cmd+shift+4", "super+space", "Return", "alt+Tab".
     @discardableResult
-    static func press(combo: String, repeatCount: Int = 1) -> Bool {
+    static func press(combo: String, repeatCount: Int = 1, toPid pid: pid_t? = nil) -> Bool {
+        lastPost = Date()
         let parts = combo.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let keyName = parts.last, let code = keyCode(keyName) else { return false }
         var flags: CGEventFlags = []
@@ -106,7 +128,7 @@ enum Input {
             for down in [true, false] {
                 let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
                 e?.flags = flags
-                e?.post(tap: .cghidEventTap)
+                if let pid { e?.postToPid(pid) } else { e?.post(tap: .cghidEventTap) }
             }
             usleep(4_000)
         }
@@ -128,7 +150,7 @@ enum Input {
         return f
     }
 
-    private static func keyCode(_ raw: String) -> CGKeyCode? {
+    static func keyCode(_ raw: String) -> CGKeyCode? {
         let k = raw.lowercased()
         let named: [String: Int] = [
             "return": kVK_Return, "enter": kVK_Return, "kp_enter": kVK_ANSI_KeypadEnter, "tab": kVK_Tab, "space": kVK_Space,

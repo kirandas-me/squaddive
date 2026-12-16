@@ -22,6 +22,11 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var loadTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
     private var pending = 0                                  // buffers scheduled but not yet played
+    private var queue: [(text: String, voice: String)] = [] // sentences waiting to be synthesized
+    /// What was said recently, so the wake listener can tell Friday's own voice (echo) from the user's.
+    private(set) var recent: [(at: Date, text: String)] = []
+    private(set) var lastSpoke = Date.distantPast
+    var recentlySpoken: String { recent.filter { $0.at > Date().addingTimeInterval(-45) }.map(\.text).joined(separator: " ") }
 
     override init() {
         super.init()
@@ -55,18 +60,29 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Speaking
 
-    func say(_ text: String) {
+    /// `voice`: an agent's own neural voice name (falls back to the default voice).
+    func say(_ text: String, voice: String? = nil) {
+        stop()
+        enqueue(text, voice: voice)
+    }
+
+    /// Adds a sentence to what's being said; starts speaking right away if idle. Used to speak a reply while it streams.
+    func enqueue(_ text: String, voice: String? = nil) {
         let t = Self.speakable(text)
         guard !t.isEmpty else { return }
-        stop()
+        recent.append((Date(), t))
+        recent.removeAll { $0.at < Date().addingTimeInterval(-90) }
         if #available(macOS 15.0, *), Settings.shared.neuralVoice, neuralReady, let m = tts as? PocketTtsSmallManager {
-            speakNeural(t, manager: m)
+            let v = voice.flatMap { voices.contains($0) ? $0 : nil } ?? voiceName
+            queue.append((t, v))
+            if speakTask == nil { pumpNeural(m) }
         } else {
             speakSystem(t)
         }
     }
 
     func stop() {
+        queue.removeAll()
         speakTask?.cancel(); speakTask = nil
         if player.isPlaying { player.stop() }
         pending = 0
@@ -74,22 +90,29 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         setSpeaking(false)
     }
 
+    /// Synthesizes queued sentences one after another into the same player, so speech flows without gaps.
     @available(macOS 15.0, *)
-    private func speakNeural(_ text: String, manager: PocketTtsSmallManager) {
-        let voice = voiceName
+    private func pumpNeural(_ manager: PocketTtsSmallManager) {
         speakTask = Task { [weak self] in
             guard let self else { return }
-            do {
-                if !self.engine.isRunning { try self.engine.start() }
-                let stream = try await manager.synthesizeStreaming(text: text, voice: voice)
-                var started = false
-                for try await frame in stream {
-                    if Task.isCancelled { break }
-                    self.schedule(frame.samples)
-                    if !started { started = true; self.player.play(); self.setSpeaking(true) }
+            while !Task.isCancelled, !self.queue.isEmpty {
+                let (text, voice) = self.queue.removeFirst()
+                do {
+                    if !self.engine.isRunning { try self.engine.start() }
+                    let stream = try await manager.synthesizeStreaming(text: text, voice: voice)
+                    for try await frame in stream {
+                        if Task.isCancelled { break }
+                        self.schedule(frame.samples)
+                        if !self.player.isPlaying { self.player.play() }
+                        if !self.speaking { self.setSpeaking(true) }
+                    }
+                } catch {
+                    if !Task.isCancelled { self.speakSystem(text) }
                 }
-            } catch {
-                if !Task.isCancelled { self.speakSystem(text) }
+            }
+            if !Task.isCancelled {
+                self.speakTask = nil
+                if self.pending <= 0 { self.setSpeaking(false) }
             }
         }
     }
@@ -107,9 +130,11 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 guard let self else { return }
                 self.push(level: min(1, rms * 9))
                 self.pending -= 1
-                if self.pending <= 0, self.speakTask == nil || self.speakTask?.isCancelled == true || self.pending == 0 {
-                    // Done once the last scheduled buffer has played and synthesis finished.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if self.pending <= 0 { self.setSpeaking(false) } }
+                if self.pending <= 0, self.speakTask == nil, self.queue.isEmpty {
+                    // Done once the last scheduled buffer has played and nothing is left to synthesize.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if self.pending <= 0, self.speakTask == nil, self.queue.isEmpty { self.setSpeaking(false) }
+                    }
                 }
             }
         }
@@ -128,13 +153,23 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func setSpeaking(_ on: Bool) {
+        if speaking || on { lastSpoke = Date() }
         speaking = on
         if !on { level = 0; levels = Array(repeating: 0, count: levels.count) }
     }
 
     /// Replies are written for the eye; trim markdown and paths so they sound natural.
     static func speakable(_ text: String) -> String {
-        var t = text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+        var t = text
+        // Code blocks and tables don't read aloud: drop them (the chat still shows them).
+        t = t.replacingOccurrences(of: #"(?s)```.*?(```|$)"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"(?m)^\s*\|.*\|\s*$\n?"#, with: "", options: .regularExpression)
+        for (p, r) in [(#"\[([^\]]+)\]\([^)]+\)"#, "$1"), (#"(?m)^#{1,6}\s*"#, ""), (#"(?m)^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?"#, ""),
+                       (#"(?m)^>\s?"#, ""), (#"\*\*|__|~~"#, ""), (#"(?<![\w*])\*(?!\s)([^*\n]+)\*"#, "$1")] {
+            t = t.replacingOccurrences(of: p, with: r, options: .regularExpression)
+        }
+        t = t.replacingOccurrences(of: "`", with: "")
+        t = t.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"(/Users/[^/\s]+)"#, with: "~", options: .regularExpression)
         t = t.replacingOccurrences(of: "~/", with: "your ")
         return String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
@@ -153,7 +188,9 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }()
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(true) } }
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(false) } }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
+        Task { @MainActor in if !self.system.isSpeaking { self.setSpeaking(false) } }   // queued sentences keep it "speaking"
+    }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(false) } }
 
     /// Test/benchmark helper: synthesize to a WAV file and report timing.

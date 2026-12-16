@@ -7,7 +7,7 @@ import WebKit
 
 /// Something open in the canvas: a file, a web page, or an artifact an agent made.
 struct CanvasItem: Identifiable, Equatable {
-    enum Kind: String { case pdf, image, video, audio, web, markdown, text, document }
+    enum Kind: String { case pdf, image, video, audio, web, markdown, text, code, table, doc, document }
     let id = UUID()
     var title: String
     var url: URL
@@ -22,8 +22,11 @@ struct CanvasItem: Identifiable, Equatable {
         case "mp3", "wav", "m4a", "aac", "aiff", "aif", "flac": return .audio
         case "html", "htm": return .web
         case "md", "markdown": return .markdown
-        case "txt", "json", "csv", "tsv", "log", "yaml", "yml", "xml", "swift", "py", "js", "ts", "tsx", "jsx", "sh", "zsh", "rb", "go",
-             "rs", "c", "h", "cpp", "m", "java", "kt", "css", "scss", "sql", "toml", "ini", "env", "gitignore", "plist": return .text
+        case "csv", "tsv", "xlsx", "xlsm": return .table
+        case "docx", "doc", "rtf", "rtfd", "odt": return .doc
+        case "json", "yaml", "yml", "xml", "swift", "py", "js", "ts", "tsx", "jsx", "sh", "zsh", "rb", "go",
+             "rs", "c", "h", "cpp", "m", "java", "kt", "css", "scss", "sql", "toml", "ini", "plist": return .code
+        case "txt", "log", "env", "gitignore", "text": return .text
         default: return .document
         }
     }
@@ -34,13 +37,14 @@ final class CanvasModel: ObservableObject {
     static let shared = CanvasModel()
     @Published var items: [CanvasItem] = []
     @Published var selected: UUID?
-    var onShow: (() -> Void)?
+    /// Called when something is shown; `reveal` = bring the window forward (false in background mode).
+    var onShow: ((Bool) -> Void)?
 
     var current: CanvasItem? { items.first { $0.id == selected } ?? items.last }
 
     /// Opens a path or URL; re-selects it if already open.
     @discardableResult
-    func open(_ raw: String, title: String? = nil) -> String {
+    func open(_ raw: String, title: String? = nil, reveal: Bool = true) -> String {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let url: URL
         if s.hasPrefix("http://") || s.hasPrefix("https://") || s.hasPrefix("file://") {
@@ -56,7 +60,7 @@ final class CanvasModel: ObservableObject {
             let item = CanvasItem(title: title ?? (url.isFileURL ? url.lastPathComponent : (url.host ?? s)), url: url, kind: CanvasItem.kind(for: url))
             items.append(item); selected = item.id
         }
-        onShow?()
+        onShow?(reveal && !BackgroundMode.shared.isOn)
         return "Showing \(url.isFileURL ? url.lastPathComponent : s) in the canvas."
     }
 
@@ -66,7 +70,7 @@ final class CanvasModel: ObservableObject {
     }
 
     /// Writes an artifact (HTML, Markdown or SVG) under ~/.friday/artifacts and opens it.
-    func createArtifact(title: String, kind: String, content: String) -> String {
+    func createArtifact(title: String, kind: String, content: String, reveal: Bool = true) -> String {
         let dir = Brand.dataDir.appendingPathComponent("artifacts", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let slug = title.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }.reduce("") { $0 + String($1) }
@@ -74,7 +78,7 @@ final class CanvasModel: ObservableObject {
         let ext = ["markdown": "md", "md": "md", "svg": "svg"][kind.lowercased()] ?? "html"
         let url = dir.appendingPathComponent("\(slug.isEmpty ? "artifact" : slug)-\(UUID().uuidString.prefix(4).lowercased()).\(ext)")
         do { try content.write(to: url, atomically: true, encoding: .utf8) } catch { return "Error: \(error.localizedDescription)" }
-        open(url.path, title: title)
+        open(url.path, title: title, reveal: reveal)
         return "Created artifact at \(url.path) and opened it in the canvas."
     }
 }
@@ -83,48 +87,78 @@ final class CanvasModel: ObservableObject {
 
 struct CanvasView: View {
     @ObservedObject var model = CanvasModel.shared
+    @ObservedObject var history = FileHistory.shared
+    /// The chat beside the canvas (one, or each member's in a group): its files are a click away here.
+    var conversationIDs: [String] = []
+    var controller: ChatWindowController? = nil
     var onClose: () -> Void
+    @State private var filesOpen = false
 
     var body: some View {
+        let files = conversationIDs.isEmpty ? [] : history.records(conversations: conversationIDs)
+        // The chat's files show when asked for, and in place of an empty canvas.
+        let showFiles = !conversationIDs.isEmpty && (filesOpen || (model.current == nil && !files.isEmpty))
         VStack(spacing: 0) {
             HStack(spacing: 6) {
+                if !conversationIDs.isEmpty {
+                    Button { filesOpen = !showFiles } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "doc.on.doc").font(.system(size: 10.5, weight: .medium))
+                            Text("Files").font(.system(size: 11.5, weight: .medium))
+                            if !files.isEmpty { Text("\(files.count)").font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3) }
+                        }
+                        .foregroundStyle(showFiles ? DS.ink : DS.ink2)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Capsule(style: .continuous).fill(showFiles ? DS.board : .clear))
+                        .overlay(Capsule(style: .continuous).strokeBorder(showFiles ? .clear : DS.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain).hint(showFiles ? "Back to what's open" : "Files from this chat", edge: .trailing)
+                    .zIndex(1)
+                    if !model.items.isEmpty { Hairline(vertical: true).frame(height: 14) }
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         ForEach(model.items) { item in
-                            let on = item.id == model.current?.id
-                            HStack(spacing: 5) {
-                                Image(systemName: symbol(item.kind)).font(.system(size: 10))
-                                Text(item.title).font(.system(size: 11.5)).lineLimit(1)
-                                Button { model.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                            let on = item.id == model.current?.id && !showFiles
+                            HStack(spacing: 6) {
+                                Image(systemName: symbol(item.kind)).font(.system(size: 10, weight: .medium)).foregroundStyle(DS.ink3)
+                                Text(item.title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(on ? DS.ink : DS.ink2).lineLimit(1)
+                                Button { model.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .semibold)).frame(width: 14, height: 14).contentShape(Rectangle()) }
+                                    .buttonStyle(.plain).foregroundStyle(DS.ink3).help("Close \(item.title)")
                             }
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.white.opacity(0.12) : .clear))
+                            .padding(.leading, 10).padding(.trailing, 6).frame(height: 26)
+                            .background(Capsule(style: .continuous).fill(on ? DS.board : .clear))
                             .contentShape(Rectangle())
-                            .onTapGesture { model.selected = item.id }
+                            .onTapGesture { model.selected = item.id; filesOpen = false }
                         }
                     }
                 }
-                Spacer(minLength: 4)
-                if let c = model.current {
-                    Button { if c.url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([c.url]) } else { NSWorkspace.shared.open(c.url) } } label: {
-                        Image(systemName: c.url.isFileURL ? "folder" : "safari")
-                    }.buttonStyle(.borderless).help(c.url.isFileURL ? "Show in Finder" : "Open in browser")
-                    Button { NSWorkspace.shared.open(c.url) } label: { Image(systemName: "arrow.up.forward.app") }
-                        .buttonStyle(.borderless).help("Open in default app")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Kept out of the tabs' scroll row and at a fixed size, so their hover hints land on them.
+                HStack(spacing: 2) {
+                    if let c = model.current, !showFiles {
+                        Button { if c.url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([c.url]) } else { NSWorkspace.shared.open(c.url) } } label: {
+                            Image(systemName: c.url.isFileURL ? "folder" : "safari")
+                        }.buttonStyle(.icon(26)).hint(c.url.isFileURL ? "Show in Finder" : "Open in browser", edge: .leading)
+                        Button { NSWorkspace.shared.open(c.url) } label: { Image(systemName: "arrow.up.forward.app") }
+                            .buttonStyle(.icon(26)).hint("Open in default app", edge: .leading)
+                    }
+                    Button(action: onClose) { Image(systemName: "xmark") }.buttonStyle(.icon(26)).hint("Hide canvas", edge: .leading)
                 }
-                Button(action: onClose) { Image(systemName: "sidebar.right") }.buttonStyle(.borderless).help("Hide canvas")
+                .fixedSize()
             }
-            .padding(.horizontal, 10).frame(height: 38)
-            Divider().opacity(0.5)
+            .padding(.horizontal, 10).frame(height: 44)
+            Hairline()
             Group {
-                if let item = model.current { CanvasContent(item: item).id(item.id) }
+                if showFiles, let controller {
+                    ChatFilesList(controller: controller, conversationIDs: conversationIDs, embedded: true) { filesOpen = false }
+                } else if let item = model.current { CanvasContent(item: item).id(item.id) }
                 else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "rectangle.on.rectangle").font(.system(size: 26)).foregroundStyle(.tertiary)
-                        Text("Canvas").font(.system(size: 13, weight: .semibold))
-                        Text("Files, pages and artifacts agents open or create show up here.\nDrop a file here to view it.")
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    VStack(spacing: 10) {
+                        IconTile(symbol: "rectangle.on.rectangle", size: 40)
+                        Text("Canvas").text(.headline)
+                        Text("Files, pages and artifacts agents open or create show up here.\nDrop a file here to view it.\(conversationIDs.isEmpty ? "" : "\nFiles this chat makes are listed under Files.")")
+                            .font(.system(size: 11.5)).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -142,7 +176,10 @@ struct CanvasView: View {
         case .audio: return "waveform"
         case .web: return "globe"
         case .markdown: return "doc.text"
-        case .text: return "chevron.left.forwardslash.chevron.right"
+        case .text: return "text.alignleft"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .table: return "tablecells"
+        case .doc: return "doc.text"
         case .document: return "doc"
         }
     }
@@ -152,11 +189,15 @@ struct CanvasContent: View {
     let item: CanvasItem
     var body: some View {
         switch item.kind {
-        case .pdf: PDFViewer(url: item.url)
-        case .image: ImageViewer(url: item.url)
-        case .video, .audio: MediaViewer(url: item.url)
+        case .pdf: PDFFileViewer(url: item.url)
+        case .image: ImageFileViewer(url: item.url)
+        case .video: MediaFileViewer(url: item.url, audio: false)
+        case .audio: MediaFileViewer(url: item.url, audio: true)
+        case .table: TableFileViewer(url: item.url)
+        case .doc: DocumentViewer(url: item.url)
+        case .code: CodeFileViewer(url: item.url)
         case .web: WebViewer(url: item.url, html: nil)
-        case .markdown: WebViewer(url: item.url, html: Markdown.html((try? String(contentsOf: item.url, encoding: .utf8)) ?? "", title: item.title))
+        case .markdown: MarkdownDocView(url: item.url)
         case .text: TextViewer(url: item.url)
         case .document: QuickLookViewer(url: item.url)
         }
@@ -164,45 +205,6 @@ struct CanvasContent: View {
 }
 
 // MARK: Viewers
-
-struct PDFViewer: NSViewRepresentable {
-    let url: URL
-    func makeNSView(context: Context) -> PDFView {
-        let v = PDFView()
-        v.autoScales = true
-        v.displayMode = .singlePageContinuous
-        v.backgroundColor = .clear
-        v.document = PDFDocument(url: url)
-        return v
-    }
-    func updateNSView(_ v: PDFView, context: Context) {}
-}
-
-struct ImageViewer: NSViewRepresentable {
-    let url: URL
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.allowsMagnification = true
-        scroll.minMagnification = 0.1
-        scroll.maxMagnification = 8
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.drawsBackground = false
-        let iv = NSImageView()
-        iv.image = NSImage(contentsOf: url)
-        iv.imageScaling = .scaleProportionallyUpOrDown
-        iv.animates = true
-        let size = iv.image?.size ?? NSSize(width: 400, height: 300)
-        iv.frame = NSRect(origin: .zero, size: size)
-        scroll.documentView = iv
-        DispatchQueue.main.async {
-            let fit = min(scroll.bounds.width / max(size.width, 1), scroll.bounds.height / max(size.height, 1), 1)
-            scroll.magnification = max(fit, 0.1)
-        }
-        return scroll
-    }
-    func updateNSView(_ v: NSScrollView, context: Context) {}
-}
 
 struct MediaViewer: NSViewRepresentable {
     let url: URL

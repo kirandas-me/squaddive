@@ -10,9 +10,14 @@ final class AgentBrowser {
 
     let port = 9333
     private(set) var headless = true
-    private var currentTarget: String?
-    private var conn: CDPConnection?
-    private var connTarget: String?
+    /// The tab each agent is in, when it last used it, and what its last tab list's numbers stand for.
+    private var targets: [String: (id: String, used: Date)] = [:]
+    private var listed: [String: [String]] = [:]
+    private var conns: [String: CDPConnection] = [:]
+    private var currentTarget: String? {
+        get { targets[HeldWindows.hand]?.id }
+        set { targets[HeldWindows.hand] = newValue.map { ($0, Date()) } }
+    }
     private var process: Process?
 
     static var profileDir: URL { Brand.dataDir.appendingPathComponent("browser-profile", isDirectory: true) }
@@ -24,6 +29,9 @@ final class AgentBrowser {
         "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
     ]
+
+    /// Apps the agent browser can be a second copy of.
+    nonisolated static let bundleIDs: Set<String> = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac", "com.google.Chrome.canary"]
 
     // MARK: Lifecycle
 
@@ -65,8 +73,9 @@ final class AgentBrowser {
     }
 
     func shutdown() async {
-        if let c = conn { _ = try? await c.send("Browser.close"); c.close() }
-        conn = nil; connTarget = nil; currentTarget = nil
+        if let c = conns.values.first(where: \.isOpen) { _ = try? await c.send("Browser.close") }
+        conns.values.forEach { $0.close() }
+        conns = [:]; targets = [:]; listed = [:]
         process?.terminate(); process = nil
         for _ in 0..<20 where await isRunning { try? await Task.sleep(nanoseconds: 150_000_000) }
     }
@@ -86,15 +95,27 @@ final class AgentBrowser {
     private func current() async throws -> CDPConnection {
         try await ensureRunning()
         var ps = await pages()
-        if ps.isEmpty { _ = await http("/json/new?about:blank", method: "PUT"); ps = await pages() }
-        let target = ps.first(where: { $0.id == currentTarget }) ?? ps.first
+        var target = ps.first(where: { $0.id == currentTarget })
+        if target == nil, let gone = currentTarget {
+            currentTarget = nil; conns.removeValue(forKey: gone)?.close()
+            throw NSError(domain: "AgentBrowser", code: 4, userInfo: [NSLocalizedDescriptionKey: "Your tab was closed, so nothing was done. Open the page again with browser_navigate."])
+        }
+        if target == nil {
+            // A tab no other agent is using, or a new one.
+            let hand = HeldWindows.hand
+            let busy = Set(targets.filter { $0.key != hand && Date().timeIntervalSince($0.value.used) < 1800 }.map(\.value.id))
+            target = ps.first { !busy.contains($0.id) }
+            if target == nil, let made = await http("/json/new?about:blank", method: "PUT") as? [String: Any], let id = made["id"] as? String {
+                ps = await pages(); target = ps.first { $0.id == id }
+            }
+        }
         guard let target else { throw NSError(domain: "AgentBrowser", code: 3, userInfo: [NSLocalizedDescriptionKey: "No page open in the agent browser."]) }
         currentTarget = target.id
-        if let c = conn, connTarget == target.id, c.isOpen { return c }
-        conn?.close()
+        if let c = conns[target.id], c.isOpen { return c }
+        for (id, c) in conns where !ps.contains(where: { $0.id == id }) { c.close(); conns[id] = nil }
         let c = CDPConnection(url: URL(string: target.ws)!)
         c.open()
-        conn = c; connTarget = target.id
+        conns[target.id] = c
         _ = try? await c.send("Page.enable")
         return c
     }
@@ -110,8 +131,9 @@ final class AgentBrowser {
             await waitForLoad()
             return ("Opened \(u) in a new agent-browser tab.", true)
         case "activate", "close":
-            guard let i = index, ps.indices.contains(i - 1) else { return ("Error: no tab \(index ?? 0)", false) }
-            let p = ps[i - 1]
+            // Numbers are from this agent's last list: the browser's own order changes whenever a tab is used.
+            let ids = listed[HeldWindows.hand] ?? ps.map(\.id)
+            guard let i = index, ids.indices.contains(i - 1), let p = ps.first(where: { $0.id == ids[i - 1] }) else { return ("Error: no tab \(index ?? 0). List the tabs again.", false) }
             if action == "close" {
                 _ = await http("/json/close/\(p.id)")
                 if currentTarget == p.id { currentTarget = nil }
@@ -128,7 +150,8 @@ final class AgentBrowser {
             return ("The agent browser runs headless again.", true)
         default:
             if ps.isEmpty { return ("No tabs.", true) }
-            let active = currentTarget ?? ps.first?.id
+            listed[HeldWindows.hand] = ps.map(\.id)
+            let active = currentTarget
             return (ps.enumerated().map { "\($0.element.id == active ? "▶ " : "  ")tab \($0.offset + 1): \($0.element.title) — \($0.element.url)" }
                 .joined(separator: "\n") + "\n(agent browser, \(headless ? "headless" : "visible"))", true)
         }
@@ -155,6 +178,7 @@ final class AgentBrowser {
     func navigate(_ url: String) async -> (String, Bool) {
         do {
             let c = try await current()
+            AgentCursors.shared.ownBrowser(Hand.current, .point, at: nil, viewport: .zero, label: url)
             let r = try await c.send("Page.navigate", ["url": url], timeout: 30)
             if let err = r["errorText"] as? String, !err.isEmpty { return ("Navigation failed: \(err)", false) }
             await waitForLoad()
@@ -181,8 +205,10 @@ final class AgentBrowser {
     /// Acts on an element from the last read. Clicks and typing use real input events (trusted by pages).
     func act(id: Int, action: String, value: String?) async -> (String, Bool) {
         if action == "click" || action == "type" {
-            let (rect, ok) = await js("var e=document.querySelector('[data-friday-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; e.scrollIntoView({block:'center'}); var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2]);")
-            guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 2 else { return (rect, false) }
+            let (rect, ok) = await js("var e=document.querySelector('[data-friday-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; e.scrollIntoView({block:'center'}); var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
+            guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 4 else { return (rect, false) }
+            AgentCursors.shared.ownBrowser(Hand.current, action == "type" ? .type : .click, at: CGPoint(x: pt[0], y: pt[1]),
+                                           viewport: CGSize(width: pt[2], height: pt[3]), label: Browser.cursorLabel(id))
             do {
                 let c = try await current()
                 if action == "click" {

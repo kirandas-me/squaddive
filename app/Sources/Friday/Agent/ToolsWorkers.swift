@@ -55,6 +55,13 @@ enum Workers {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<(String, Bool), Never>) in
                 DispatchQueue.global().async {
+                    // Drain stderr as it comes: a CLI that writes more than the pipe buffer would otherwise block forever.
+                    let errLock = NSLock()
+                    var errData = Data()
+                    err.fileHandleForReading.readabilityHandler = { h in
+                        let d = h.availableData
+                        errLock.withLock { if errData.count < 200_000 { errData.append(d) } }
+                    }
                     do { try p.run() } catch { cont.resume(returning: ("Couldn't start \(engine.name): \(error.localizedDescription)", false)); return }
                     var final = "", buffer = Data(), transcript: [String] = []
                     let handle = out.fileHandleForReading
@@ -75,12 +82,13 @@ enum Workers {
                         }
                     }
                     p.waitUntilExit()
+                    err.fileHandleForReading.readabilityHandler = nil
                     if engine.name == "codex", let s = try? String(contentsOfFile: lastMessage, encoding: .utf8), !s.isEmpty {
                         final = s; try? FileManager.default.removeItem(atPath: lastMessage)
                     }
                     let ok = p.terminationStatus == 0
                     if final.isEmpty {
-                        let e = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                        let e = errLock.withLock { String(decoding: errData, as: UTF8.self) }
                         final = ok ? transcript.suffix(10).joined(separator: "\n") : "\(engine.name) exited \(p.terminationStatus): \(e.suffix(2000))"
                     }
                     cont.resume(returning: (final, ok))

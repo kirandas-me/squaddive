@@ -8,7 +8,11 @@ final class DropBubbleController: ObservableObject {
     @Published var target: DropTarget?
     @Published var text = ""
     @Published var visible = false
+    /// Two or more agents dropped together (from the group basket).
+    @Published var team: [AgentProfile] = []
     var onRun: ((AgentProfile, DropTarget, String) -> Void)?
+    var onRunGroup: (([AgentProfile], DropTarget, String) -> Void)?
+    var isGroup: Bool { team.count > 1 }
     private var panel: KeyPanel!
 
     init() {
@@ -20,8 +24,14 @@ final class DropBubbleController: ObservableObject {
     var isOpen: Bool { visible }
     var frame: NSRect { panel.frame }
 
+    func open(team members: [AgentProfile], target: DropTarget, at p: NSPoint) {
+        guard let first = members.first else { return }
+        open(agent: first, target: target, at: p)
+        team = members.count > 1 ? members : []
+    }
+
     func open(agent: AgentProfile, target: DropTarget, at p: NSPoint) {
-        self.agent = agent; self.target = target; text = ""
+        self.agent = agent; self.target = target; text = ""; team = []
         let size = panel.frame.size
         let screen = NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main!
         let vf = screen.visibleFrame
@@ -41,7 +51,7 @@ final class DropBubbleController: ObservableObject {
         let p = (prompt ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty, let a = agent, let t = target else { return }
         close()
-        onRun?(a, t, p)
+        if isGroup { onRunGroup?(team, t, p) } else { onRun?(a, t, p) }
     }
 
     func resize(_ s: CGSize) {
@@ -59,43 +69,44 @@ struct DropBubbleView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let tint = controller.agent?.tint ?? Palette.cyan
+        let tint = controller.agent?.tint ?? DS.accent
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         VStack(alignment: .leading, spacing: 12) {
             if let a = controller.agent, let t = controller.target {
                 HStack(spacing: 10) {
-                    FridayOrb(phase: .idle, size: 26, tint: tint, colored: true)
+                    if controller.isGroup { AvatarStack(members: controller.team, size: 24) }
+                    else { FridayOrb(phase: .idle, size: 26, tint: tint, colored: true) }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
-                            Text(a.name).foregroundStyle(.white)
-                            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
-                            Image(systemName: t.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.8))
-                            Text(t.shortLabel).foregroundStyle(.white).lineLimit(1)
+                            Text(controller.isGroup ? GroupChats.list(controller.team.map(\.name)) : a.name).foregroundStyle(.primary)
+                            Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink2)
+                            Image(systemName: t.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink)
+                            Text(t.shortLabel).foregroundStyle(.primary).lineLimit(1)
                         }
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13, weight: .medium))
                         Text(t.kind == .web ? (t.url ?? "") : t.kind == .dropped ? t.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") : (t.path ?? t.appName))
-                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.4)).lineLimit(1).truncationMode(.middle)
+                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
-                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)) }
+                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink2) }.help("Close")
                         .buttonStyle(.plain)
                 }
                 HStack {
-                    TextField("What should \(a.name) do here?", text: $controller.text)
+                    TextField(controller.isGroup ? "What should the group do here?" : "What should \(a.name) do here?", text: $controller.text)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 16, weight: .light, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundStyle(.primary)
                         .focused($focused)
                         .onSubmit { controller.submit() }
                         .onExitCommand { controller.close() }
                     Keycap(text: "↩")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.25)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.well))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
                 FlowChips(items: t.suggestions(for: a), tint: tint) { controller.submit($0) }
-                Text("or hold Right ⌥ and say it")
-                    .font(.system(size: 10.5, design: .rounded)).foregroundStyle(.white.opacity(0.35))
+                Text(controller.isGroup ? "They'll work on it together in a group chat · or hold Right ⌥ and say it" : "or hold Right ⌥ and say it")
+                    .font(.system(size: 10.5)).foregroundStyle(DS.ink3)
             }
         }
         .padding(16)
@@ -108,7 +119,6 @@ struct DropBubbleView: View {
         .fixedSize()
         .reportSize { controller.resize($0) }
         .onChange(of: controller.visible) { _, v in if v { DispatchQueue.main.async { focused = true } } }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -122,11 +132,11 @@ struct FlowChips: View {
             ForEach(items, id: \.self) { s in
                 Button { onTap(s) } label: {
                     Text(s)
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.ink)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(.white.opacity(0.07)))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        .overlay(Capsule().strokeBorder(DS.lineStrong, lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
             }

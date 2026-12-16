@@ -26,7 +26,7 @@ extension Tools {
             return Outcome(content: "Activated \(running.localizedName ?? target)", summary: "Switch to \(running.localizedName ?? target)")
         }
         if let url = ws.urlForApplication(withBundleIdentifier: target) ?? findApp(named: target) {
-            ws.openApplication(at: url, configuration: cfg)
+            ws.openApplication(at: url, configuration: UserApps.opening(url, activates: true))
             launchedAppURL = url
             return Outcome(content: "Launched \(url.deletingPathExtension().lastPathComponent)", summary: "Launch \(url.deletingPathExtension().lastPathComponent)")
         }

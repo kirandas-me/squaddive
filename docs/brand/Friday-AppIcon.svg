@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Friday app icon">
+<title>Friday app icon</title>
+<defs>
+<linearGradient id="blueF" x1="0" y1="0" x2="0" y2="1">
+  <stop stop-color="#B8F3FF"/>
+  <stop offset=".18" stop-color="#85DFFF"/>
+  <stop offset=".44" stop-color="#54CBFE"/>
+  <stop offset=".65" stop-color="#41BFFF"/>
+  <stop offset="1" stop-color="#008AF9"/>
+</linearGradient>
+<linearGradient id="blueO" x1="0" y1="0" x2="0" y2="1">
+  <stop stop-color="#87E1FF"/>
+  <stop offset=".48" stop-color="#37BFFF"/>
+  <stop offset="1" stop-color="#008BF8"/>
+</linearGradient><linearGradient id="tile" x1=".45" y1="0" x2=".53" y2="1">
+<stop stop-color="#233044"/><stop offset=".34" stop-color="#101B2D"/><stop offset=".8" stop-color="#070F1E"/><stop offset="1" stop-color="#0A1526"/></linearGradient>
+<linearGradient id="edge" x2="0" y2="1"><stop stop-color="#9EB7D1" stop-opacity=".8"/><stop offset=".26" stop-color="#344460"/><stop offset=".82" stop-color="#111B2B"/><stop offset="1" stop-color="#3F546A"/></linearGradient>
+</defs>
+<path d="M402 100 H622 C726 100 778 100 834 132 C859 146 878 165 892 190 C924 246 924 298 924 402 V622 C924 726 924 778 892 834 C878 859 859 878 834 892 C778 924 726 924 622 924 H402 C298 924 246 924 190 892 C165 878 146 859 132 834 C100 778 100 726 100 622 V402 C100 298 100 246 132 190 C146 165 165 146 190 132 C246 100 298 100 402 100 Z" stroke="url(#edge)" stroke-width="3" fill="url(#tile)"/><g transform="translate(128 126) scale(0.65)"><path fill="url(#blueF)" d="M191 1014 C191 976 255 729 316 488 C355 333 452 252 606 252 H942 C983 252 1024 248 1063 237 C1035 335 978 403 863 403 H603 C534 403 498 440 482 507 L473 542 C492 537 511 535 538 535 H817 Q846 535 840 564 C826 633 780 670 713 670 H540 C476 670 443 693 428 748 L396 870 C371 965 318 1009 205 1024 Q191 1026 191 1014 Z"/>
+<circle fill="url(#blueO)" cx="756" cy="803" r="99"/></g>
+</svg>

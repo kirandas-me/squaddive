@@ -34,6 +34,7 @@ enum Policy {
         "nl", "fold", "rev", "seq", "bc", "expr", "basename", "comm", "join", "paste", "split", "strings", "otool", "codesign", "spctl", "mdimport", "textutil", "pdftotext", "sips", "afinfo", "ls", "tail",
     ]
 
+    @MainActor
     static func check(tool: String, input: [String: Any], trust: TrustMode) -> Decision {
         // A task's pre-check script later runs unattended, so it is gated now like a shell command (and always shown).
         if tool == "create_task" || tool == "update_task", let script = input["check_script"] as? String, !script.isEmpty {
@@ -43,6 +44,17 @@ enum Policy {
             }
         }
         switch tool {
+        case "send_message":
+            guard (input["action"] as? String) == "send" else { return .allow }
+            let ch = input["channel"] as? String ?? ""
+            let to = (input["to"] as? String ?? "owner").lowercased()
+            let paired = to == "owner" || to == "me" || Gateway.shared.contacts.contains { $0.channel == ch && ($0.name.lowercased() == to || $0.handle.lowercased() == to) }
+            if trust == .autonomous && paired { return .allow }
+            return .ask("Send a \(Gateway.label(ch)) message to \(input["to"] as? String ?? "you")")
+        case "vault":
+            guard (input["action"] as? String) == "fill" else { return .allow }
+            if trust == .autonomous { return .allow }
+            return .ask("Fill \(Vault.normalize(input["name"] as? String ?? "")) from the vault")
         case "coding_agent":
             if trust == .autonomous || (input["mode"] as? String) == "read_only" { return .allow }
             let engine = (input["engine"] as? String) == "codex" ? "Codex" : "Claude Code"
@@ -53,6 +65,7 @@ enum Policy {
                 return .deny("Blocked: this command touches credentials or system security. Run it yourself if you really mean it.")
             }
             if trust == .autonomous { return .allow }
+            if cmd.contains("VAULT_") { return .ask("Run a command that uses a vault secret") }
             return shellIsReadOnly(cmd) ? .allow : .ask("Run shell command")
 
         case "run_applescript":
@@ -99,11 +112,31 @@ enum Policy {
             let label = (input["_label"] as? String ?? "").lowercased()
             return isRisky(label) ? .ask("Click “\(input["_label"] as? String ?? "")”") : .allow
 
-        case "key":
+        case "key", "press_keys":
             if trust == .autonomous { return .allow }
-            let k = (input["text"] as? String ?? "").lowercased().replacingOccurrences(of: "super", with: "cmd")
-            if k == "cmd+delete" || k == "cmd+backspace" || k.hasPrefix("cmd+shift+delete") || k.hasPrefix("cmd+shift+backspace") {
-                return .ask("Press \(k) (moves to Trash / deletes)")
+            let all = tool == "key" ? [input["text"] as? String ?? ""] : (input["keys"] as? [Any] ?? []).compactMap { $0 as? String }
+            for raw in all {
+                let k = raw.lowercased().replacingOccurrences(of: "super", with: "cmd")
+                if k == "cmd+delete" || k == "cmd+backspace" || k.hasPrefix("cmd+shift+delete") || k.hasPrefix("cmd+shift+backspace") {
+                    return .ask("Press \(k) (moves to Trash / deletes)")
+                }
+            }
+            return .allow
+
+        case "act":
+            if trust == .autonomous { return .allow }
+            let app = Act.appName(input["app"])
+            let steps = (input["steps"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.dropFirst(input["_startAt"] as? Int ?? 0)
+            for s in steps {
+                if let k = (s["key"] as? String)?.lowercased().replacingOccurrences(of: "super", with: "cmd"),
+                   k == "cmd+delete" || k == "cmd+backspace" || k.hasPrefix("cmd+shift+delete") || k.hasPrefix("cmd+shift+backspace") {
+                    return .ask("Press \(k) (moves to Trash / deletes)")
+                }
+                for key in ["click", "double_click", "right_click"] {
+                    guard let t = s[key] else { continue }
+                    let label = Act.label(of: t, appName: app)
+                    if isRisky(label) { return .ask("Click “\(label.prefix(60))”\(app.map { " in \($0)" } ?? "")") }
+                }
             }
             return .allow
 
@@ -133,14 +166,16 @@ enum Policy {
     }
 
     private static func shellIsReadOnly(_ cmd: String) -> Bool {
-        let friday = NSHomeDirectory() + "/.friday/"
+        let friday = (Brand.dataDir.path as NSString).standardizingPath + "/"
+        /// Inside Friday's own folder after resolving `~`, `..` and `.` (so `~/.friday/../.zshrc` doesn't count).
+        func inFriday(_ path: String) -> Bool { ((path as NSString).expandingTildeInPath as NSString).standardizingPath.hasPrefix(friday) }
         // Output redirection is a write — allowed only into Friday's own folder (scratch scripts, notes).
         let redirect = try! NSRegularExpression(pattern: #"(?<![0-9&])>{1,2}\s*([^\s;&|]+)"#)
         for m in redirect.matches(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) {
             guard let r = Range(m.range(at: 1), in: cmd) else { return false }
-            let target = (String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) as NSString).expandingTildeInPath
+            let target = String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
             if target == "/dev/null" || target.hasPrefix("&") { continue }
-            if !target.hasPrefix(friday) { return false }
+            if !inFriday(target) { return false }
         }
         if cmd.contains("-delete") || cmd.contains("-exec") || cmd.contains("--force") { return false }
         // Heredoc bodies are data, not commands.
@@ -149,14 +184,21 @@ enum Policy {
             let tag = body[h.upperBound..<nl].trimmingCharacters(in: CharacterSet(charactersIn: " '\"-"))
             if let end = body.range(of: "\n\(tag)", range: nl..<body.endIndex) { body.removeSubrange(nl..<end.upperBound) }
         }
+        // Command substitutions ($(…) and backticks) are commands too: check each one as its own segment.
+        body = body.replacingOccurrences(of: "$(", with: ";").replacingOccurrences(of: "`", with: ";").replacingOccurrences(of: ")", with: ";")
         let segments = body.components(separatedBy: CharacterSet(charactersIn: "|;&\n")).map { $0.trimmingCharacters(in: .whitespaces) }
         for seg in segments where !seg.isEmpty {
             var words = seg.split(separator: " ").map(String.init)
             while let w = words.first, w.contains("="), !w.hasPrefix("-") { words.removeFirst() }       // VAR=value prefixes
             while let w = words.first, ["do", "then", "else", "!", "{", "("].contains(w) { words.removeFirst() }
+            // Wrappers run another command: judge that one instead.
+            while let w = words.first, ["xargs", "env", "command", "time", "nice", "nohup"].contains((w as NSString).lastPathComponent) {
+                words.removeFirst()
+                while let a = words.first, a.hasPrefix("-") || a.contains("=") { words.removeFirst() }
+            }
             guard let first = words.first else { continue }
-            let name = ((first.hasPrefix("$(") ? String(first.dropFirst(2)) : first) as NSString).lastPathComponent
-            if name == "mkdir", words.dropFirst().filter({ !$0.hasPrefix("-") }).allSatisfy({ ($0 as NSString).expandingTildeInPath.hasPrefix(friday) }) { continue }
+            let name = (first as NSString).lastPathComponent
+            if name == "mkdir", words.dropFirst().filter({ !$0.hasPrefix("-") }).allSatisfy({ inFriday($0) }) { continue }
             guard readOnlyCommands.contains(name) else { return false }
             if name == "git", seg.range(of: #"git\s+(push|reset|clean|checkout|rebase|commit|rm|merge|pull|stash)"#, options: .regularExpression) != nil { return false }
             if name == "curl", seg.range(of: #"(-X\s*(POST|PUT|DELETE|PATCH)|--data|-d\s|-F\s|--upload|-o\s|--output)"#, options: .regularExpression) != nil { return false }

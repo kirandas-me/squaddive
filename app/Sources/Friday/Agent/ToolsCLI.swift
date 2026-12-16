@@ -17,6 +17,11 @@ extension Tools {
             + "cd \(quote(ctx.cwd)) 2>/dev/null || cd ~\n\(cmd)\n__rc=$?\nprintf '\\n\(marker)%s' \"$PWD\"\nexit $__rc"
         // Files the command writes through shell redirection or tee aren't seen by the rm/mv/cp wrappers:
         // back up existing targets now and record new ones afterwards, so the run stays undoable.
+        // Commands that rewrite many files in place (sed -i, find -delete, git reset --hard, formatters…) get an
+        // instant snapshot of the working folder first, so the whole run can be rewound.
+        if UndoJournal.isBulkRewrite(cmd), ctx.undoGroup != nil {
+            _ = UndoJournal.shared.checkpoint(ctx.undoGroup, folder: ctx.cwd)
+        }
         let targets = redirectTargets(cmd, cwd: ctx.cwd)
         var fresh: [String] = []
         for t in targets {
@@ -24,7 +29,12 @@ extension Tools {
                 if let b = backup(URL(fileURLWithPath: t)) { UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .modified, path: t, backup: b)) }
             } else { fresh.append(t) }
         }
-        let r = await Shell.run(wrapped, timeout: 600)
+        let (env, denied) = Vault.shared.shellEnv(for: cmd, agent: ctx.agent)
+        if !denied.isEmpty {
+            return Outcome(content: "Not run: vault items unavailable — \(denied.joined(separator: "; ")). Use vault action=list.", isError: true, summary: "Vault item unavailable")
+        }
+        let level = Sandbox.level(for: ctx.agent)
+        let r = await Shell.run(wrapped, timeout: 600, env: env, sandbox: level)
         UndoJournal.shared.drain(ctx.undoGroup)
         for t in fresh where FileManager.default.fileExists(atPath: t) {
             UndoJournal.shared.record(ctx.undoGroup, UndoOp(kind: .created, path: t))
@@ -36,7 +46,11 @@ extension Tools {
             out = String(out[..<range.lowerBound])
             if out.hasSuffix("\n") { out.removeLast() }
         }
+        if !env.isEmpty || !Vault.shared.entries.isEmpty { out = Vault.shared.redact(out) }
         var body = out.isEmpty ? "(no output)" : out
+        if level != .off, r.exitCode != 0, out.contains("Operation not permitted") || out.contains("deny(") {
+            body += "\n[Friday sandbox (\(level.rawValue)) blocked part of this command. Credential stores, login items and ~/.ssh are protected\(level == .strict ? "; writes are limited to the working folder and there is no internet" : ""). Use the vault for secrets.]"
+        }
         if r.timedOut { body = "[timed out after 600s — use start_job for long-running commands]\n" + body }
         if r.exitCode != 0 { body += "\n[exit \(r.exitCode)]" }
         let dir = (ctx.cwd as NSString).abbreviatingWithTildeInPath
@@ -86,12 +100,19 @@ extension Tools {
         let log = dir.appendingPathComponent("\(id).log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", UndoJournal.shared.shellPrelude(ctx.undoGroup) + cmd]
+        let (env, denied) = Vault.shared.shellEnv(for: cmd, agent: ctx.agent)
+        if !denied.isEmpty { return Outcome(content: "Not started: vault items unavailable — \(denied.joined(separator: "; ")).", isError: true, summary: "Vault item unavailable") }
+        let (exe, args) = Sandbox.command(UndoJournal.shared.shellPrelude(ctx.undoGroup) + cmd, level: Sandbox.level(for: ctx.agent), cwd: cwd)
+        p.executableURL = exe
+        p.arguments = args
         p.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        if !env.isEmpty { p.environment = ProcessInfo.processInfo.environment.merging(env) { $1 } }
         if let h = try? FileHandle(forWritingTo: log) { p.standardOutput = h; p.standardError = h }
         p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { return Outcome(content: "Failed to start: \(error)", isError: true, summary: "Job failed to start") }
+        try? (p.standardOutput as? FileHandle)?.close()   // the child has its own copy
+        // Forget jobs that finished more than an hour ago.
+        jobs = jobs.filter { $0.value.process.isRunning || Date().timeIntervalSince($0.value.started) < 3600 }
         jobs[id] = Job(id: id, command: cmd, process: p, log: log)
         return Outcome(content: "Started \(id) (pid \(p.processIdentifier)). Log: \(log.path)", summary: "Started job · \(cmd.prefix(60))")
     }
@@ -101,7 +122,7 @@ extension Tools {
         guard let j = jobs[input["id"] as? String ?? ""] else { return Outcome(content: "No such job.", isError: true, summary: "Job not found") }
         let n = max(1, min(input["tail_lines"] as? Int ?? 80, 1000))
         let text = (try? String(contentsOf: j.log, encoding: .utf8)) ?? ""
-        let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(n).joined(separator: "\n")
+        let tail = Vault.shared.redact(text.split(separator: "\n", omittingEmptySubsequences: false).suffix(n).joined(separator: "\n"))
         let state = j.process.isRunning ? "running for \(Int(Date().timeIntervalSince(j.started)))s" : "exited (\(j.process.terminationStatus))"
         return Outcome(content: "\(j.id): \(state)\n\(tail)", summary: "Job \(j.id) · \(state)")
     }

@@ -15,6 +15,7 @@ spikes/s5-stt/audio/
 *.key
 .env
 .env.*
+!.env.example
 # SwiftPM / Xcode metadata
 **/.swiftpm/
 **/xcuserdata/
@@ -31,3 +32,8 @@ spikes/s5-stt/audio/
 *.aiff
 *.wav
 *.mlmodelc/
+# Third-party reference repos (read-only research, never committed)
+research/
+
+# Local archives
+friday-specs.zip

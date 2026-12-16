@@ -1,27 +1,64 @@
 import AppKit
 import SwiftUI
 
-/// Sections of the single main window. Chat (with history) is home; everything else is one click or ⌘-number away,
-/// the way Claude and Codex keep chats central and open settings, tasks and memory in the same window.
+/// The pages of the single main window. Chats and work come first; setup lives in Settings.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", settings = "Settings"
+    case dashboard = "Dashboard", chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", activity = "Activity", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
+        case .dashboard: return "square.grid.2x2"
         case .chat: return "bubble.left.and.bubble.right"
-        case .tasks: return "rectangle.3.group"
+        case .tasks: return "checklist"
         case .memory: return "brain"
         case .agents: return "person.3"
+        case .activity: return "clock.arrow.circlepath"
         case .settings: return "gearshape"
         }
     }
     var shortcut: String {
         switch self {
+        case .dashboard: return "0"
         case .chat: return "1"
         case .tasks: return "2"
         case .memory: return "3"
         case .agents: return "4"
+        case .activity: return "5"
         case .settings: return ","
+        }
+    }
+}
+
+enum ActivityTab: String, CaseIterable { case runs = "Runs", files = "Files" }
+enum MemoryTab: String, CaseIterable { case knowledge = "Knowledge", people = "People" }
+
+/// A place in the window: a page, and the tab to open on it. `named` understands the words people and agents use.
+struct Destination {
+    var route: MainRoute
+    var settings: SettingsTab? = nil
+    var activity: ActivityTab? = nil
+    var memory: MemoryTab? = nil
+
+    var label: String { settings?.rawValue ?? activity?.rawValue ?? memory?.rawValue ?? route.rawValue }
+
+    static func named(_ name: String) -> Destination? {
+        let n = name.lowercased().trimmingCharacters(in: .whitespaces)
+        if let r = MainRoute.allCases.first(where: { $0.rawValue.lowercased() == n || "\($0)" == n }) { return Destination(route: r) }
+        if let t = SettingsTab.allCases.first(where: { $0.rawValue.lowercased() == n || "\($0)" == n }) { return Destination(route: .settings, settings: t) }
+        switch n {
+        case "home", "widgets": return Destination(route: .dashboard)
+        case "conversation", "canvas": return Destination(route: .chat)
+        case "board", "task board", "schedule", "goals": return Destination(route: .tasks)
+        case "graph", "knowledge", "knowledge graph": return Destination(route: .memory, memory: .knowledge)
+        case "people", "contacts": return Destination(route: .memory, memory: .people)
+        case "crew": return Destination(route: .agents)
+        case "files", "documents", "artifacts": return Destination(route: .activity, activity: .files)
+        case "audit", "runs", "log", "history": return Destination(route: .activity, activity: .runs)
+        case "plugins", "skills", "mcp": return Destination(route: .settings, settings: .extensions)
+        case "spend", "costs": return Destination(route: .settings, settings: .usage)
+        case "secrets", "passwords": return Destination(route: .settings, settings: .vault)
+        case "preferences", "shortcuts": return Destination(route: .settings, settings: .general)
+        default: return nil
         }
     }
 }
@@ -32,53 +69,90 @@ struct SidebarNavItem: View {
     let route: MainRoute
     var badge: Int = 0
     @ObservedObject var controller: ChatWindowController
+    @State private var hover = false
 
     var body: some View {
+        let on = controller.route == route
         Button { controller.go(route) } label: {
             HStack(spacing: 9) {
-                Image(systemName: route.symbol).font(.system(size: 12.5)).frame(width: 18)
-                Text(route == .chat ? "Chats" : route.rawValue).font(.system(size: 13))
-                Spacer()
+                Image(systemName: route.symbol)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(on ? DS.accent : DS.ink2)
+                    .frame(width: 18)
+                Text(route.rawValue)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(on ? DS.ink : DS.ink2)
+                Spacer(minLength: 4)
                 if badge > 0 {
-                    Text("\(badge)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Capsule().fill(.white.opacity(0.08)))
+                    Text("\(badge)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(on ? .white : DS.ink2)
+                        .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 17)
+                        .background(Capsule().fill(on ? DS.accent : DS.ink.opacity(0.07)))
+                        .contentTransition(.numericText())
                 }
             }
-            .foregroundStyle(controller.route == route ? .primary : .secondary)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(controller.route == route ? Color.white.opacity(0.09) : .clear))
+            .padding(.horizontal, 9).frame(height: 30)
+            .background {
+                if on {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                } else if hover {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
         .help("\(route.rawValue) (⌘\(route.shortcut))")
     }
 }
 
-/// Bottom of the sidebar: who is working, the model, and settings.
+/// Bottom of the sidebar: who is working, the model, today's spend and settings.
 struct SidebarFooter: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var settings = Settings.shared
     @ObservedObject var crew = Crew.shared
+    @ObservedObject var spend = Spend.shared
+    @ObservedObject private var gateway = Gateway.shared
 
     var body: some View {
-        HStack(spacing: 8) {
-            FridayOrb(phase: crew.busySessions.isEmpty ? .idle : .acting, size: 18)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(Self.modelName(settings.model)).font(.system(size: 12, weight: .medium))
-                Text(crew.busySessions.isEmpty ? "Ready" : "\(crew.busySessions.count) working")
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+        let busy = crew.busySessions.count
+        HStack(spacing: 9) {
+            FridayOrb(phase: busy == 0 ? .idle : .acting, size: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Self.modelName(settings.model)).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink)
+                HStack(spacing: 4) {
+                    StatusDot(color: busy == 0 ? DS.green : DS.accent, pulse: busy > 0, size: 5)
+                    Text(busy == 0 ? "Ready" : "\(busy) working").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.ink2)
+                        .contentTransition(.numericText())
+                }
             }
-            Spacer()
-            Button { controller.go(.settings) } label: { Image(systemName: "gearshape") }
-                .buttonStyle(.borderless).help("Settings (⌘,)")
+            Spacer(minLength: 4)
+            Button { controller.go(.settings, settingsTab: .usage) } label: {
+                Text(String(format: "$%.2f", spend.today)).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? DS.red : DS.ink2)
+                    .padding(.horizontal, 7).frame(height: 22)
+                    .background(Capsule().fill(DS.ink.opacity(0.05)))
+            }
+            .buttonStyle(.plain).help("Spent today — open Usage")
+            let waiting = gateway.pending.count   // people asking to pair on a channel
+            Button { controller.go(.settings, settingsTab: waiting > 0 ? .channels : nil) } label: { Image(systemName: "gearshape") }
+                .buttonStyle(.icon(26, active: controller.route == .settings))
+                .overlay(alignment: .topTrailing) { if waiting > 0 { StatusDot(color: DS.accent, size: 6).padding(3) } }
+                .help(waiting > 0 ? "\(waiting) waiting to pair in Channels" : "Settings (⌘,)")
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .overlay(alignment: .top) { Divider().opacity(0.5) }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .tile(radius: 12)
+        .padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 6)
     }
 
     static func modelName(_ id: String) -> String {
-        id.replacingOccurrences(of: "claude-", with: "").split(separator: "-").enumerated()
+        if Settings.allModels.contains(where: { $0.id == id }) { return Settings.shortLabel(id).replacingOccurrences(of: "Claude ", with: "") }
+        if Settings.provider(of: id) == .openai { return id.replacingOccurrences(of: "gpt", with: "GPT") }
+        return id.replacingOccurrences(of: "claude-", with: "").split(separator: "-").enumerated()
             .map { $0.offset == 0 ? $0.element.capitalized : String($0.element) }.joined(separator: " ")
             .replacingOccurrences(of: #"(\d) (\d)"#, with: "$1.$2", options: .regularExpression)
     }
@@ -86,60 +160,110 @@ struct SidebarFooter: View {
 
 // MARK: Pages
 
-/// Common page chrome for non-chat sections.
+private struct EmbeddedPageKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Set when a page is shown as a tab of another one: it drops its title and scroller and keeps its subtitle and actions.
+    var embeddedPage: Bool {
+        get { self[EmbeddedPageKey.self] }
+        set { self[EmbeddedPageKey.self] = newValue }
+    }
+}
+
+/// The standard page: a title row and a scrolling column. Header and content share one centered column, so
+/// actions line up with the content's right edge instead of drifting to the window's edge on wide windows.
 struct PageScaffold<Content: View, Actions: View>: View {
     let title: String
     var subtitle: String = ""
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var content: () -> Content
+    static var columnWidth: CGFloat { DS.column }
+    @Environment(\.embeddedPage) private var embedded
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 20, weight: .semibold))
-                    if !subtitle.isEmpty { Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary) }
-                }
-                Spacer()
-                actions()
+        if embedded { tab } else { page }
+    }
+
+    private var tab: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Text(subtitle).text(.body, DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                actions().buttonStyle(.pill).controlSize(.small)
             }
-            .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 14)
-            Divider().opacity(0.5)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) { content() }
-                    .padding(.horizontal, 28).padding(.vertical, 22)
-                    .frame(maxWidth: 860, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            content()
         }
+    }
+
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(title).text(.title)
+                        if !subtitle.isEmpty {
+                            Text(subtitle).text(.body, DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                .contentTransition(.numericText())
+                        }
+                    }
+                    Spacer(minLength: 12)
+                    actions()
+                        .buttonStyle(.pill)
+                        .controlSize(.small)
+                }
+                .padding(.top, 44).padding(.bottom, 22)
+                VStack(alignment: .leading, spacing: 16) { content() }
+                    .padding(.bottom, 36)
+            }
+            .padding(.horizontal, 32)
+            .frame(maxWidth: Self.columnWidth + 64, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.automatic)
     }
 }
 
 struct SettingsPage: View {
     @ObservedObject var model: SettingsModel
-    static let tabs: [SettingsTab] = [.general, .extensions, .automations, .permissions]
 
     var body: some View {
         PageScaffold(title: "Settings", actions: {
-            Picker("", selection: $model.tab) {
-                ForEach(Self.tabs) { t in Text(t.rawValue).tag(t) }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 380)
+            PillTabs(selection: $model.tab, options: SettingsTab.allCases.map { ($0, $0.rawValue) })
         }) {
-            switch model.tab {
-            case .general, .crew: GeneralTab()
-            case .extensions: ExtensionsTab()
-            case .automations: AutomationsTab()
-            case .permissions: PermissionsTab()
+            Group {
+                switch model.tab {
+                case .general: GeneralTab()
+                case .extensions: ExtensionsPage()
+                case .channels: ChannelsPage()
+                case .vault: VaultPage()
+                case .usage: UsagePage()
+                case .permissions: AccessMapView()
+                }
             }
+            .environment(\.embeddedPage, true)
         }
     }
+}
+
+/// What the crew did: every run with its steps and undo, and every file it made or changed.
+struct ActivityPage: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View {
+        switch controller.activityTab {
+        case .runs: AuditPage(controller: controller)
+        case .files: FilesPage(controller: controller)
+        }
+    }
+}
+
+struct ActivityTabs: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View { PillTabs(selection: $controller.activityTab, options: ActivityTab.allCases.map { ($0, $0.rawValue) }) }
 }
 
 struct AgentsPage: View {
     @ObservedObject var crew = Crew.shared
     var body: some View {
-        PageScaffold(title: "Agents", subtitle: "\(crew.agents.count) in the crew · each has its own soul, memory, model and permissions",
+        PageScaffold(title: "Agents", subtitle: "\(crew.agents.count == 1 ? "One agent, with its" : "\(crew.agents.count) agents, each with their") own soul, memory, model and permissions",
                      actions: { EmptyView() }) {
             CrewTab()
         }
@@ -147,9 +271,26 @@ struct AgentsPage: View {
 }
 
 struct MemoryPage: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View {
+        switch controller.memoryTab {
+        case .knowledge: KnowledgePage(controller: controller)
+        case .people: PeoplePage(controller: controller)
+        }
+    }
+}
+
+struct MemoryTabs: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View { PillTabs(selection: $controller.memoryTab, options: MemoryTab.allCases.map { ($0, $0.rawValue) }) }
+}
+
+struct KnowledgePage: View {
+    @ObservedObject var controller: ChatWindowController
     @ObservedObject var memory = MemoryStore.shared
     @ObservedObject var crew = Crew.shared
     @State private var query = ""
+    @State private var graphMode = 0
     @State private var result = ""
 
     var body: some View {
@@ -158,15 +299,60 @@ struct MemoryPage: View {
                         (memory.lastDream.map { "dreamt \($0.formatted(.relative(presentation: .named)))" } ?? "hasn't dreamt yet"),
                      actions: {
                          HStack(spacing: 8) {
-                             if !result.isEmpty { Text(result).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 260) }
-                             Button { NSWorkspace.shared.open(memory.knowledgeDir) } label: { Label("Open folder", systemImage: "folder") }
+                             if !result.isEmpty { Text(result).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1).frame(maxWidth: 260) }
+                             Menu {
+                                 Button("Open folder") { NSWorkspace.shared.open(memory.knowledgeDir) }
+                                 Menu("Backups") {
+                                     let list = memory.backups
+                                     if list.isEmpty { Text("No backups yet") }
+                                     ForEach(list.prefix(15), id: \.self) { b in
+                                         Button("Restore \(b.lastPathComponent)") { result = memory.restore(b) }
+                                     }
+                                 }
+                             } label: { Image(systemName: "ellipsis") }
+                             .menuIndicator(.hidden).fixedSize().help("Folder and backups")
                              Button { Task { result = await memory.dream() } } label: {
                                  Label(memory.dreaming ? "Dreaming…" : "Dream now", systemImage: "moon")
                              }
-                             .disabled(memory.dreaming)
+                             .fixedSize().disabled(memory.dreaming)
+                             MemoryTabs(controller: controller)
                          }
                          .controlSize(.small)
                      }) {
+            card("Knowledge graph", subtitle: "People, places, projects and facts — learned automatically from conversations, kept with their history") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(DS.ink2)
+                        TextField("Filter facts", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
+                        PillTabs(selection: $graphMode, options: [(0, "Map"), (1, "List"), (2, "History")], small: true)
+                        if memory.extracting { ProgressView().controlSize(.mini).help("Learning from recent conversations") }
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(DS.board))
+                    if graphMode == 0 { KnowledgeGraphView(filter: query).frame(height: 580) }
+                    if graphMode == 2 { GraphHistoryView() }
+                    let list = graphMode == 1 ? nodes : []
+                    if graphMode == 1 && list.isEmpty {
+                        Text(query.isEmpty ? "No knowledge yet." : "No matches.").font(.system(size: 12)).foregroundStyle(DS.ink2)
+                    }
+                    ForEach(list.prefix(150)) { n in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(n.name).font(.system(size: 12.5, weight: .medium))
+                                Text(n.type).font(.system(size: 10.5)).foregroundStyle(DS.ink2)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                if n.owner != nil { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(DS.ink3) }
+                                Spacer()
+                                Text(n.updated.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(DS.ink3)
+                            }
+                            if !n.summary.isEmpty { Text(n.summary).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(3) }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
             card("Core memory", subtitle: "What every agent starts with — consolidated by dreaming") {
                 Text(memory.coreMemory.isEmpty ? "Nothing consolidated yet. Dreaming runs nightly or after lots of activity." : memory.coreMemory)
                     .font(.system(size: 12.5)).foregroundStyle(memory.coreMemory.isEmpty ? .secondary : .primary)
@@ -178,11 +364,15 @@ struct MemoryPage: View {
                     ForEach(crew.agents) { a in
                         HStack(spacing: 10) {
                             AgentMark(agent: a, size: 13).frame(width: 100, alignment: .leading)
-                            Text(a.memory.isEmpty ? "No notes yet" : a.memory.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            Text(a.memory.isEmpty ? "No notes yet" : a.memory.trimmingCharacters(in: .whitespacesAndNewlines)
                                 .split(separator: "\n").last.map(String.init) ?? "")
-                                .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(1)
                             Spacer()
-                            if a.privateMemory { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(.secondary).help("Private memory") }
+                            let rules = crew.learnedRules(a.id).count
+                            if rules > 0 { Text("\(rules) rule\(rules == 1 ? "" : "s")").font(.system(size: 10.5)).foregroundStyle(DS.ink2).help(crew.learnedRules(a.id).joined(separator: "\n")) }
+                            Text("\(a.memory.count * 100 / Crew.memoryLimit)%").font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(a.memory.count > Crew.memoryLimit * 9 / 10 ? DS.amber : Color.secondary).help("MEMORY.md: \(a.memory.count)/\(Crew.memoryLimit) characters")
+                            if a.privateMemory { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(DS.ink2).help("Private memory") }
                             Button { NSWorkspace.shared.open(memory.memoryDir(a.id)) } label: { Image(systemName: "folder") }
                                 .buttonStyle(.borderless).help("Open \(a.name)'s memory folder")
                         }
@@ -192,39 +382,10 @@ struct MemoryPage: View {
                 }
             }
 
-            card("Knowledge graph", subtitle: "People, projects, places and facts the crew has learned") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-                        TextField("Filter facts", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
-                    }
-                    .padding(.horizontal, 9).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.05)))
-                    let list = nodes
-                    if list.isEmpty {
-                        Text(query.isEmpty ? "No knowledge yet." : "No matches.").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    ForEach(list.prefix(150)) { n in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(n.name).font(.system(size: 12.5, weight: .medium))
-                                Text(n.type).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(Capsule().fill(.white.opacity(0.06)))
-                                if n.owner != nil { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary) }
-                                Spacer()
-                                Text(n.updated.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.tertiary)
-                            }
-                            if !n.summary.isEmpty { Text(n.summary).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3) }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
 
             if !memory.lastDreamSummary.isEmpty {
                 card("Last dream", subtitle: "") {
-                    Text(memory.lastDreamSummary).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(memory.lastDreamSummary).font(.system(size: 12)).foregroundStyle(DS.ink2).textSelection(.enabled)
                 }
             }
         }
@@ -237,28 +398,42 @@ struct MemoryPage: View {
     }
 
     private func card<C: View>(_ title: String, subtitle: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold))
-                if !subtitle.isEmpty { Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).text(.headline)
+                if !subtitle.isEmpty { Text(subtitle).text(.caption, DS.ink3) }
             }
             content()
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.06)))
+        .board(padding: 16)
     }
 }
 
 // MARK: App menu
 
-/// While the main window is open Friday behaves like a regular app (Dock icon, menu bar with standard Edit
-/// commands and shortcuts); when it closes it goes back to living in the menu bar.
+/// Friday is a regular app while it runs: an icon in the Mac's Dock, ⌘Tab, and a menu bar with the standard commands.
+/// With "Show in the Mac's Dock" off, that lasts only while the main window is open.
 @MainActor
 final class MainMenu: NSObject, NSWindowDelegate {
     static let shared = MainMenu()
     weak var controller: ChatWindowController?
+
+    var inDock: Bool {
+        get { UserDefaults.standard.object(forKey: "showInMacDock") as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "showInMacDock")
+            let windowOpen = ChatWindowController.shared.isVisible
+            NSApp.setActivationPolicy(newValue || windowOpen ? .regular : .accessory)
+            // Changing the policy can drop the window behind others.
+            if windowOpen { ChatWindowController.shared.show() }
+        }
+    }
+
+    /// The number of things waiting for the user's OK, on the Dock icon.
+    func badge(_ waiting: Int) {
+        let label = waiting > 0 ? "\(waiting)" : nil
+        if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
+    }
 
     func activate() {
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
@@ -266,7 +441,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        if !inDock { NSApp.setActivationPolicy(.accessory) }
     }
 
     private func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command,
@@ -318,6 +493,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
             item("Tasks", #selector(openTasks), "2"),
             item("Memory", #selector(openMemory), "3"),
             item("Agents", #selector(openAgents), "4"),
+            item("Activity", #selector(openActivity), "5"),
+            item("Dashboard", #selector(openDashboard), "0"),
             .separator(),
             item("Toggle Sidebar", #selector(toggleSidebar), "s", [.command, .control]),
             item("Toggle Canvas", #selector(toggleCanvas), "c", [.command, .option]),
@@ -334,6 +511,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
     @objc func openTasks() { controller?.go(.tasks) }
     @objc func openMemory() { controller?.go(.memory) }
     @objc func openAgents() { controller?.go(.agents) }
+    @objc func openActivity() { controller?.go(.activity) }
+    @objc func openDashboard() { controller?.go(.dashboard) }
     @objc func openSettings() { controller?.go(.settings) }
     @objc func toggleSidebar() { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller?.sidebarVisible.toggle() } }
     @objc func toggleCanvas() {

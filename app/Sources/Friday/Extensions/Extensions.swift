@@ -15,6 +15,7 @@ final class Extensions: ObservableObject {
         let description: String
         let dir: URL
         let source: String   // "friday", "claude", or "plugin:<name>"
+        var file: URL? = nil  // a plugin command (commands/<name>.md) instead of <dir>/SKILL.md
     }
 
     struct Plugin: Identifiable, Hashable {
@@ -46,6 +47,9 @@ final class Extensions: ObservableObject {
         didSet { UserDefaults.standard.set(useClaudeSkills, forKey: "useClaudeSkills"); reload() }
     }
 
+    /// Screenshot runs turn this off so the user's own Claude skills never show up in docs images.
+    static var importsClaudeSkills = true
+
     var skillsDir: URL { Brand.dataDir.appendingPathComponent("skills", isDirectory: true) }
     var pluginsDir: URL { Brand.dataDir.appendingPathComponent("plugins", isDirectory: true) }
     var mcpFile: URL { Brand.dataDir.appendingPathComponent("mcp.json") }
@@ -57,8 +61,11 @@ final class Extensions: ObservableObject {
         plugins = loadPlugins()
 
         var found: [Skill] = scanSkills(in: skillsDir, source: "friday")
-        for p in plugins where p.enabled { found += scanSkills(in: p.dir.appendingPathComponent("skills"), source: "plugin:\(p.name)") }
-        if useClaudeSkills {
+        for p in plugins where p.enabled {
+            found += scanSkills(in: p.dir.appendingPathComponent("skills"), source: "plugin:\(p.name)")
+            found += scanCommands(in: p.dir.appendingPathComponent("commands"), source: "plugin:\(p.name)")
+        }
+        if useClaudeSkills && Self.importsClaudeSkills {
             found += scanSkills(in: fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/skills"), source: "claude")
         }
         var seen = Set<String>()
@@ -85,8 +92,18 @@ final class Extensions: ObservableObject {
         }
     }
 
+    /// Claude Code plugin commands (`commands/*.md`) work as skills: the file is the instructions.
+    private func scanCommands(in dir: URL, source: String) -> [Skill] {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).compactMap { f in
+            guard f.pathExtension == "md", let text = try? String(contentsOf: f, encoding: .utf8) else { return nil }
+            let fm = Self.frontMatter(text)
+            return Skill(name: f.deletingPathExtension().lastPathComponent, description: fm["description"] ?? "", dir: dir, source: source, file: f)
+        }
+    }
+
     func loadSkill(_ name: String) -> String? {
         guard let s = skills.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
+        if let f = s.file { return "<skill name=\"\(s.name)\" dir=\"\(s.dir.path)\">\n\((try? String(contentsOf: f, encoding: .utf8)) ?? "")\n</skill>" }
         let body = (try? String(contentsOf: s.dir.appendingPathComponent("SKILL.md"), encoding: .utf8)) ?? ""
         let files = (FileManager.default.enumerator(atPath: s.dir.path)?.allObjects as? [String] ?? [])
             .filter { !$0.hasPrefix(".") && $0 != "SKILL.md" }.prefix(60)
@@ -184,7 +201,7 @@ final class Extensions: ObservableObject {
                 }
                 out.append(AgentProfile(id: "plugin-\(raw)", name: display, color: palette[(pi + out.count) % palette.count],
                                         icon: "puzzlepiece.extension.fill", role: fm["description"] ?? "Plugin agent from \(p.name)",
-                                        model: fm["model"].flatMap { $0.hasPrefix("claude-") ? $0 : nil }, soul: body))
+                                        model: fm["model"].flatMap { $0.hasPrefix("claude-") || Settings.provider(of: $0) == .openai ? $0 : nil }, soul: body))
             }
         }
         return out

@@ -64,8 +64,13 @@ enum Headless {
                 printed[s.id] = n
             }
         }
-        while session.isBusy || session.phase == .idle || crew.busySessions.count > 0 {
+        // FRIDAY_TEST_STEER="<seconds>|<text>" sends a steer mid-run.
+        var steer = ProcessInfo.processInfo.environment["FRIDAY_TEST_STEER"].map { $0.split(separator: "|", maxSplits: 1).map(String.init) }
+        while session.isBusy || session.phase == .idle || crew.busySessions.count > 0 || !Waiters.shared.active.isEmpty {
             try? await Task.sleep(nanoseconds: 50_000_000)
+            if let st = steer, st.count == 2, let at = Double(st[0]), Date().timeIntervalSince(t0) > at, session.isBusy {
+                out(String(format: "%6.2fs  ↪ steer: %@", Date().timeIntervalSince(t0), st[1])); session.steer(st[1]); steer = nil
+            }
             for s in crew.sessions where s.phase == .awaitingApproval {
                 if let a = s.approval {
                     out(String(format: "%6.2fs  ⚠︎ [%@] approval: %@ — %@ → %@", Date().timeIntervalSince(t0), s.agent.name, a.title,
@@ -78,6 +83,10 @@ enum Headless {
         }
         flush()
         out(String(format: "%6.2fs  ■ %@ — %@", Date().timeIntervalSince(t0), session.phase == .done ? "DONE" : "FAILED", session.finalText))
+        if session.transcript.count > 2 {
+            out("transcript:")
+            for t in session.transcript { out("  \(t.role == .user ? "you" : "ai "): \(t.text.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(300))") }
+        }
         if let g = session.goal, let f = g.file { out("goal log: \(f.path)") }
         for t in TaskBoard.shared.tasks {
             out("   task \(t.id) [\(t.status.rawValue)] \(t.title) — \(t.agentName ?? "me") · \(t.scheduleLabel ?? "no time")\(t.lastResult.map { " → \($0)" } ?? "")")
@@ -85,6 +94,9 @@ enum Headless {
         if session.canUndo, let g = UndoJournal.shared.group(session.undoGroupID) {
             out("   undo group \(g.id): " + g.ops.map { "\($0.kind.rawValue) \(($0.path as NSString).lastPathComponent)" }.joined(separator: ", "))
             if ProcessInfo.processInfo.environment["FRIDAY_TEST_UNDO"] == "1" { out("   ↩︎ " + UndoJournal.shared.undo(g.id)) }
+        }
+        if let linger = Double(ProcessInfo.processInfo.environment["FRIDAY_HEADLESS_LINGER"] ?? "") {
+            try? await Task.sleep(nanoseconds: UInt64(linger * 1e9))
         }
         out(String(format: "cost ≈ $%.4f", crew.sessions.reduce(0) { $0 + $1.costUSD }))
         MCPHub.shared.stopAll()

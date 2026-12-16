@@ -21,8 +21,17 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     var parentID: String? = nil
     var soul: String = ""
     var memory: String = ""
+    /// Path to an image or GIF shown instead of the orb (nil = animated orb).
+    var avatar: String? = nil
+    /// Monthly spend cap in USD for this agent (nil = no cap of its own).
+    var budgetUSD: Double? = nil
+    /// Speaking voice (identifier for AVSpeech / neural voice) and tone instructions.
+    var voice: String? = nil
+    var tone: String? = nil
+    /// Shell sandbox level for this agent (nil = the global setting).
+    var sandbox: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory }
+    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone, sandbox }
 
     init(id: String, name: String, aliases: [String] = [], color: String, icon: String, role: String,
          model: String? = nil, effort: String? = nil, trust: String? = nil, tools: [String]? = nil, isChief: Bool = false, soul: String = "") {
@@ -44,6 +53,11 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
         tools = try c.decodeIfPresent([String].self, forKey: .tools)
         isChief = try c.decodeIfPresent(Bool.self, forKey: .isChief) ?? false
         privateMemory = try c.decodeIfPresent(Bool.self, forKey: .privateMemory) ?? false
+        avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
+        budgetUSD = try c.decodeIfPresent(Double.self, forKey: .budgetUSD)
+        voice = try c.decodeIfPresent(String.self, forKey: .voice)
+        tone = try c.decodeIfPresent(String.self, forKey: .tone)
+        sandbox = try c.decodeIfPresent(String.self, forKey: .sandbox)
     }
 
     var tint: Color { Color(hex: color) ?? Palette.cyan }
@@ -70,7 +84,7 @@ final class Crew: ObservableObject {
     var onPhaseChange: ((AgentSession, AgentSession.Phase) -> Void)?
 
     var dir: URL { Brand.dataDir.appendingPathComponent("agents", isDirectory: true) }
-    var chief: AgentProfile { agents.first { $0.isChief } ?? agents.first ?? Self.defaults[0] }
+    var chief: AgentProfile { agents.first { $0.isChief } ?? agents.first ?? Self.chiefProfile }
 
     // MARK: Loading
 
@@ -78,7 +92,11 @@ final class Crew: ObservableObject {
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let existing = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        if existing.filter({ $0.hasDirectoryPath }).isEmpty { Self.defaults.forEach { save($0) } }
+        if existing.filter({ $0.hasDirectoryPath }).isEmpty {
+            // A new user starts with the chief alone and adds specialists from the Agents page. Demos and probes use the full crew.
+            let full = CommandLine.arguments.contains { $0.hasPrefix("--demo") || $0.hasSuffix("-probe") }
+            (full ? [Self.chiefProfile] + Self.specialists : [Self.chiefProfile]).forEach { save($0) }
+        }
 
         var loaded: [AgentProfile] = []
         for folder in ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []) where folder.hasDirectoryPath {
@@ -114,15 +132,21 @@ final class Crew: ObservableObject {
     }
 
     @discardableResult
-    func create(name: String, role: String, color: String, icon: String) -> AgentProfile {
+    func create(name: String, role: String, color: String, icon: String, model: String? = nil) -> AgentProfile {
         var id = name.lowercased().filter { $0.isLetter || $0.isNumber }
         if id.isEmpty { id = "agent" }
         while agents.contains(where: { $0.id == id }) { id += "2" }
-        let a = AgentProfile(id: id, name: name, color: color, icon: icon, role: role,
+        var a = AgentProfile(id: id, name: name, color: color, icon: icon, role: role,
                              soul: "# \(name)\n\nRole: \(role)\n\nWork style: fast, precise, zero fluff. Prefer native hands (scripts, accessibility) over screenshots.\n")
+        a.model = model
         save(a); load()
         return a
     }
+
+    /// Specialists the user hasn't added yet.
+    var available: [AgentProfile] { Self.specialists.filter { s in !agents.contains { $0.id == s.id } } }
+
+    func add(_ specialist: AgentProfile) { save(specialist); load() }
 
     func remove(_ id: String) {
         guard let a = agents.first(where: { $0.id == id }), !a.isChief else { return }
@@ -157,10 +181,18 @@ final class Crew: ObservableObject {
 
     /// The agent's main (persistent) session.
     func session(for agent: AgentProfile) -> AgentSession {
-        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask }) { s.agent = agent; return s }
+        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask && $0.groupID == nil }) {
+            if s.agent != agent { s.agent = agent }   // views call this while drawing: only publish real changes
+            return s
+        }
         let s = AgentSession(agent: agent)
         attach(s)
         return s
+    }
+
+    /// The agent's main session if it has one (without creating it).
+    func mainSession(of agentID: String) -> AgentSession? {
+        sessions.first { $0.agent.id == agentID && !$0.isSubtask && $0.groupID == nil }
     }
 
     /// A one-off session for a delegated sub-task, shown as its own pill while it works.
@@ -170,16 +202,30 @@ final class Crew: ObservableObject {
         return s
     }
 
+    /// A member's seat in a group chat: a persistent session of its own, separate from the agent's main chat.
+    func groupSession(for agent: AgentProfile, groupID: String) -> AgentSession {
+        let s = AgentSession(agent: agent)
+        s.groupID = groupID
+        attach(s)
+        return s
+    }
+
+    /// A persistent session for one channel contact (Telegram chat, iMessage thread…), separate from the agent's main chat.
+    func channelSession(for agent: AgentProfile) -> AgentSession {
+        let s = AgentSession(agent: agent)
+        attach(s)
+        return s
+    }
+
     private func attach(_ s: AgentSession) {
         s.onPhaseChange = { [weak self, weak s] p in
             guard let self, let s else { return }
+            self.objectWillChange.send()   // the dock and sidebars show each session's phase
             self.onPhaseChange?(s, p)
             if s.isSubtask, p == .idle { self.sessions.removeAll { $0 === s } }
         }
         sessions.append(s)
     }
-
-    func dropSubtask(_ s: AgentSession) { sessions.removeAll { $0 === s } }
 
     var oldestAwaitingApproval: AgentSession? { sessions.first { $0.phase == .awaitingApproval } }
     var busySessions: [AgentSession] { sessions.filter(\.isBusy) }
@@ -222,16 +268,19 @@ final class Crew: ObservableObject {
 
     // MARK: Defaults
 
-    static let defaults: [AgentProfile] = [
+    static let chiefProfile =
         AgentProfile(id: "friday", name: "Friday", color: "#5CDBFF", icon: "circle.hexagongrid.fill",
                      role: "Chief of staff. Handles anything on the Mac; hands work to specialists when that's faster.",
                      isChief: true,
                      soul: """
                      # Friday — Chief of Staff
-                     You run the user's Mac. You can do anything yourself, and you can hand parallel work to the crew with
-                     `delegate` (Fred: web, Maya: files & research, Atlas: code & terminal). Delegate when tasks can run in
-                     parallel or need deep focus; otherwise just do it.
-                     """),
+                     You run the user's Mac. You can do anything yourself, and you can hand parallel work to the rest of the
+                     crew, or to helpers when you work alone. Hand work over when tasks can run in parallel or
+                     need deep focus; otherwise just do it.
+                     """)
+
+    /// Ready-made agents the user can add with one click.
+    static let specialists: [AgentProfile] = [
         AgentProfile(id: "fred", name: "Fred", aliases: ["fredd", "fread"], color: "#FF9F45", icon: "globe",
                      role: "Web operator: browses, researches, extracts pages into CSV/JSON, fills web forms.",
                      soul: """
