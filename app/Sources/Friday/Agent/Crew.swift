@@ -178,6 +178,11 @@ final class Crew: ObservableObject {
         return s
     }
 
+    /// The agent's main session if it has one (without creating it).
+    func mainSession(of agentID: String) -> AgentSession? {
+        sessions.first { $0.agent.id == agentID && !$0.isSubtask && $0.groupID == nil }
+    }
+
     /// A one-off session for a delegated sub-task, shown as its own pill while it works.
     func subtaskSession(for agent: AgentProfile) -> AgentSession {
         let s = AgentSession(agent: agent, isSubtask: true)

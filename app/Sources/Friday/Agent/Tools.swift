@@ -26,7 +26,7 @@ enum Tools {
         if computerToolsetMembers.contains(name) || name == "press_keys" || name == "act" { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
-        case "spawn_subagents", "delegate", "subagents", "team_up": return "agents"
+        case "spawn_subagents", "delegate", "subagents", "team_up", "crew": return "agents"
         case "str_replace_based_edit_tool": return "files"
         case "run_applescript": return "applescript"
         case "ax_snapshot", "ax_act", "menu": return "ui"
@@ -155,6 +155,7 @@ enum Tools {
         }
         defs += backgroundDefinitions(for: ctx)
         defs += GroupChats.definitions(for: ctx)
+        if let c = CrewLink.definition(for: ctx) { defs.append(c) }
         defs += catalogDefinitions() + avatarDefinitions()
         defs.append(tool("search_chats",
                          "Search past conversations (yours and the crew's, every channel) by keywords. Returns matching chats with ids, dates and snippets. Use for 'what did we decide about…', 'that thing I asked last week', or to pick up earlier work; then read_chat for the full text.",
@@ -186,7 +187,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "team" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "files" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "team" || n == "crew" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "files" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -469,6 +470,7 @@ enum Tools {
             }
             if computerToolsetMembers.contains(name) || name == "press_keys" { return await runComputer(name, input) }
             if name == "act" { return await Act.run(input, ctx: ctx) }
+            if name == "crew" { return await CrewLink.shared.run(input, ctx: ctx) }
             return Outcome(content: "Unknown tool \(name)", isError: true, summary: "Unknown tool \(name)")
         }
     }

@@ -156,6 +156,8 @@ final class Waiters {
         case "subagents":
             let list = SubagentHub.shared.children(of: session).filter { target.isEmpty || target == "all" || target.contains($0.id) }
             guard !list.contains(where: { $0.status == "running" }) else { return nil }
+            // Crew members this agent messaged count as helpers too: their replies arrive as <crew_update>.
+            if list.isEmpty, let s = session, CrewLink.shared.awaitingReplies(for: s.agent.id) { return nil }
             return list.isEmpty ? "No helpers to wait for." : await SubagentHub.shared.wait(list, timeout: 0)
         default:
             return "Unknown wait kind '\(kind)'."
@@ -321,7 +323,13 @@ extension Tools {
                         return Outcome(content: m, summary: "Wait done · \(kind)")
                     }
                     if Date() >= deadline { return Outcome(content: "Still waiting after the block timeout. Use mode=background to be woken later.", isError: true, summary: "Wait timed out") }
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    // A message for this agent (the user, a helper or a crew member) ends the wait: it may be what it was waiting for.
+                    for _ in 0..<8 where !Task.isCancelled {
+                        if ctx.session?.hasPendingMessages == true {
+                            return Outcome(content: "Stopped waiting: a message arrived (it follows).", summary: "Wait ended · message arrived")
+                        }
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                    }
                 }
                 return Outcome(content: "Cancelled.", isError: true, summary: "Wait cancelled")
             }

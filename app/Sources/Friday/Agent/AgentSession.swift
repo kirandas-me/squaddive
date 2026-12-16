@@ -210,7 +210,15 @@ final class AgentSession: ObservableObject, Identifiable {
         wake(w.conversationID, text: text, display: same.isEmpty ? w.display : "\(same.count + 1) events")
     }
 
+    /// Whether a reply says what the agent is about to do, rather than giving a result.
+    nonisolated static func announcesWork(_ reply: String) -> Bool {
+        reply.range(of: #"\b(I'?ll|I will|I'?m going to|going to|let me|let's|I'?m (now )?(opening|starting|working|checking|looking|getting|setting|going|trying)|on it|one moment|hang on|next,? I|then I)\b"#,
+                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     var isBusy: Bool { phase == .thinking || phase == .acting || phase == .awaitingApproval }
+    /// Whether steers or background events are waiting to join the current run.
+    var hasPendingMessages: Bool { !inbox.isEmpty }
     var elapsed: TimeInterval { Date().timeIntervalSince(startedAt) }
 
     // MARK: Control
@@ -242,6 +250,7 @@ final class AgentSession: ObservableObject, Identifiable {
         speech = VoiceConversation.SentenceChunker()
         self.origin = origin
         lastCommand = resuming?.command ?? command
+        CrewLink.shared.began(self, task: display ?? lastCommand)
         steps.removeAll(); finalText = ""; note = ""; liveText = ""; offers = []; liveSpoke = false
         inbox.removeAll()
         if let objective = resuming?.goalObjective {
@@ -417,6 +426,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if p == .done || p == .failed {
             completions.forEach { $0.resume(returning: finalText) }
             completions.removeAll()
+            CrewLink.shared.ended(self, ok: p == .done)
             scheduleHide()
             if !pendingWakes.isEmpty { DispatchQueue.main.async { [weak self] in self?.flushPendingWakes() } }
         } else {
@@ -460,7 +470,8 @@ final class AgentSession: ObservableObject, Identifiable {
     private var maxSteps: Int { goal != nil ? 300 : 80 }
 
     private func loop(_ command: String, context: String?) async {
-        let parts = [context, GroupChats.shared.contextBlock(for: self)].compactMap { $0 }
+        let crewNow = CrewLink.shared.tracks(self) ? CrewLink.shared.board(for: agent.id) : nil
+        let parts = [context, GroupChats.shared.contextBlock(for: self), crewNow].compactMap { $0 }
         let context: String? = parts.isEmpty ? nil : parts.joined(separator: "\n")
         let tStart = Date()
         let apiKey = Settings.shared.key(forModel: effectiveModel)
@@ -700,6 +711,12 @@ final class AgentSession: ObservableObject, Identifiable {
                             liveSpoke = true
                             VoiceConversation.shared.replyStarted(agent: agent)
                             Speaker.shared.say(reply, voice: agent.voice)
+                        }
+                        // An answer that doesn't promise more work is the end of the turn; only a reply that announces
+                        // what it will do next gets a check that it was actually done (a model call saved per answer).
+                        guard Self.announcesWork(reply) else {
+                            finalText = reply; note = ""; liveText = ""
+                            setPhase(.done); finishTurn(); return
                         }
                         appendUser([["type": "text", "text": "<live_check>If the user's request is not fully done yet, carry on now without asking. If it is done, or you need something only the user can give, reply with just DONE.</live_check>"]])
                         continue
@@ -1016,6 +1033,7 @@ final class AgentSession: ObservableObject, Identifiable {
         let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
         switch Policy.check(tool: name, input: input, trust: trust) {
         case .deny(let why):
+            Act.streamed[id] = nil
             addStep(icon: "hand.raised.fill", title: why, state: .blocked)
             audit("blocked", title: why, tool: name, input: Step.pretty(use["input"], cap: 4000), ok: false)
             if toolset != nil { exec.computerBatchFailed = true }
@@ -1026,6 +1044,7 @@ final class AgentSession: ObservableObject, Identifiable {
             audit("approval", title: (ok ? "Approved: " : "Declined: ") + what, tool: name,
                   input: Step.pretty(use["input"], cap: 4000), output: pv.text.isEmpty ? nil : pv.text, ok: ok)
             if !ok {
+                Act.streamed[id] = nil
                 addStep(icon: "xmark.circle.fill", title: "Declined: \(what)", state: .blocked)
                 if toolset != nil { exec.computerBatchFailed = true }
                 return fail("The user declined this action. Do not retry it; continue another way or stop and explain.")
@@ -1186,6 +1205,7 @@ final class AgentSession: ObservableObject, Identifiable {
     @discardableResult
     private func addStep(icon: String, title: String, state: Step.State) -> Int {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { steps.append(Step(icon: icon, title: title, state: state)) }
+        CrewLink.shared.step(self, title)
         if steps.count > 200 { steps.removeFirst(steps.count - 200) }
         return steps.count - 1
     }

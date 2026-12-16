@@ -243,6 +243,8 @@ final class LiveMode: ObservableObject {
             let s = Crew.shared.session(for: member)
             timing.agent = member.name
             timing.steer = s.isBusy
+            // Friday hears how it went if it is still working, so the two can build on each other's results.
+            CrewLink.shared.expectReply(from: member.id, to: session)
             if s.isBusy { s.steer(rest) } else { s.run(rest, context: Self.crewContext, viaVoice: true, keepThread: true) }
             caption = "\(member.name) · \(rest)"
             record(timing)
@@ -293,7 +295,9 @@ final class LiveMode: ObservableObject {
     picture, so you never need a separate screenshot after acting. Apps receive input in order even while the \
     screen is still animating, so don't wait or pause between keystrokes or clicks. Look at the screen only when \
     you need to see something you can't otherwise know. Hand a long job that can run on its own to a crew member \
-    with delegate: they work inside apps in the background while you stay with the user. When the screen changes as you act, work in quick cycles: look, send a \
+    with delegate: they work inside apps in the background while you stay with the user. Crew members the user \
+    talks to work alongside you: <crew_now> shows what they are doing, their results reach you as <crew_update>, \
+    and the crew tool passes them what they need or asks them something. When the screen changes as you act, work in quick cycles: look, send a \
     short burst of actions that the current state supports, then look again. The user watches you work, so don't \
     stop to report progress: keep going until the task is actually finished, or until they tell you to stop or \
     change course. Only end your turn when there is nothing left to do or you need something only the user can \
@@ -304,8 +308,9 @@ final class LiveMode: ObservableObject {
     static let crewContext = """
     The user said this to you by name while working live with Friday, who is operating their screen. Work without \
     taking the screen: do anything inside apps with act naming the app, so the user and Friday keep the pointer, \
-    keyboard and front app. Anything more they say to you arrives as <user_steer> notes. When you're done, reply in \
-    1–3 short plain sentences that read well aloud.
+    keyboard and front app. Anything more they say to you arrives as <user_steer> notes. Friday and the rest of the \
+    crew work at the same time: <crew_now> shows what they are doing, and the crew tool lets you hand them results \
+    or ask them for what you need. When you're done, reply in 1–3 short plain sentences that read well aloud.
     """
 
     // MARK: Timing

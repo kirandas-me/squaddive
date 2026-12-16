@@ -49,6 +49,15 @@ extension Probes {
             check(display().contains("12"), "Calculator by named buttons in the background: 5 + 7 = 12 (display: \(display().prefix(80)))")
             check((out.content as? [[String: Any]])?.contains { $0["type"] as? String == "image" } == true, "…and a picture of its window came back")
 
+            // Named lookups in a row reuse one walk of the app's elements.
+            if let a = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.calculator" }) {
+                ElementFinder.forget()
+                var tf = Date(); let f1 = ElementFinder.find("9", pid: a.processIdentifier); let walk = Date().timeIntervalSince(tf) * 1000
+                tf = Date(); let f2 = ElementFinder.find("divide", pid: a.processIdentifier); let reuse = Date().timeIntervalSince(tf) * 1000
+                print(String(format: "   element lookup: first %.1f ms, next %.1f ms", walk, reuse))
+                check(f1 != nil && f2 != nil && reuse < walk, "named lookups reuse the element list while the app is unchanged")
+            }
+
             if let a = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.calculator" }),
                let eight = ElementFinder.find("8", pid: a.processIdentifier), let c = eight.point, let m = Act.windows[a.processIdentifier] {
                 let px = [Double((c.x - m.origin.x) * m.scale), Double((c.y - m.origin.y) * m.scale)]
@@ -80,6 +89,33 @@ extension Probes {
             check(NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.calculator" }
                     .map { ElementFinder.texts(pid: $0.processIdentifier).joined(separator: " | ").contains("42") } ?? false, "streamed act on the screen: 6 × 7 = 42")
             front?.activate()
+        }
+
+        // 3c. Crew board: agents working at once see what the others are doing and where.
+        if Crew.shared.agents.isEmpty { Crew.shared.load() }
+        if let other = Crew.shared.agents.first(where: { !$0.isChief }) {
+            let chief = Crew.shared.chief
+            let chiefS = Crew.shared.session(for: chief), otherS = Crew.shared.session(for: other)
+            CrewLink.shared.began(otherS, task: "work out 123 × 4 in Calculator")
+            CrewLink.shared.step(otherS, "Act in Calculator · 4 steps")
+            _ = CrewLink.shared.acted(other.id, app: "Calculator")
+            let board = CrewLink.shared.board(for: chief.id) ?? ""
+            check(board.contains(other.name) && board.contains("Calculator") && board.contains("123"), "crew board: \(chief.name) sees what \(other.name) is doing and where")
+            check(!(CrewLink.shared.board(for: other.id) ?? "").contains("- \(other.name):"), "crew board: an agent isn't shown its own entry")
+            CrewLink.shared.began(chiefS, task: "probe")
+            let sharing = CrewLink.shared.acted(chief.id, app: "Calculator")
+            check(sharing == [other.name], "crew: acting in the same app names the other agent (\(sharing))")
+            CrewLink.shared.ended(otherS, ok: true); CrewLink.shared.ended(chiefS, ok: true)
+            check((CrewLink.shared.board(for: chief.id) ?? "").contains("finished"), "crew board: a finished task stays visible with its result")
+            let names = Tools.definitions(for: ctx, screenshots: true).compactMap { $0["name"] as? String }
+            check(names.contains("crew") && names.contains("act"), "crew and act tools are offered")
+        }
+
+        // 3d. Live answers end the turn unless they announce more work.
+        for (reply, want) in [("Atlas worked it out in Calculator: 123 times 4 is 492.", false), ("It's 5:20 PM.", false),
+                              ("I'll open Safari and look that up.", true), ("Let me check your calendar.", true),
+                              ("Opening it now — I'm going to sort the files next.", true), ("You have three meetings today.", false)] {
+            check(AgentSession.announcesWork(reply) == want, "live: “\(reply)” \(want ? "gets a check" : "ends the turn")")
         }
 
         // 4. TextEdit in the background: type into a document whose window is not in front.

@@ -128,6 +128,10 @@ enum Act {
         if run.background { HandsStats.shared.record(background: true) }
 
         var text = summary(run, total: steps.count)
+        let sharing = CrewLink.shared.acted(ctx.agent.id, app: run.appName)
+        if !sharing.isEmpty {
+            text += "\n\(sharing.joined(separator: " and ")) \(sharing.count == 1 ? "is" : "are") also working \(run.appName.map { "in \($0)" } ?? "on the screen") right now."
+        }
         let look = input["look"] as? Bool ?? true
         guard look else {
             return Tools.Outcome(content: text, isError: run.failed != nil, summary: title(run, total: steps.count))
@@ -514,34 +518,33 @@ enum Act {
     /// Waits until the screen (or the app's window) stops changing: animations, page loads, redraws. Up to ~1.2 s.
     static func settle(pid: pid_t?) async {
         let t0 = Date()
-        try? await Task.sleep(nanoseconds: 60_000_000)
-        var prev = await tinyGrid(pid: pid)
+        // Finding the window to watch costs about as much as a capture: do it once, while the app reacts.
+        async let f = tinyFilter(pid: pid)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        guard let filter = await f else { return }
+        let cfg = SCStreamConfiguration()
+        cfg.width = 160; cfg.height = 100; cfg.showsCursor = false
+        func shot() async -> [UInt8]? { (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)).flatMap(grid) }
+        var prev = await shot()
         while Date().timeIntervalSince(t0) < 1.2, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 70_000_000)
-            let g = await tinyGrid(pid: pid)
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            let g = await shot()
             guard let p = prev, let g else { return }
             if !differs(p, g) { return }
             prev = g
         }
     }
 
-    private static func tinyGrid(pid: pid_t?) async -> [UInt8]? {
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: pid == nil)
-            let cfg = SCStreamConfiguration()
-            cfg.width = 160; cfg.height = 100; cfg.showsCursor = false
-            let filter: SCContentFilter
-            if let pid {
-                guard let wid = windows[pid]?.windowID ?? windowID(pid: pid, at: nil),
-                      let w = content.windows.first(where: { $0.windowID == wid }) else { return nil }
-                filter = SCContentFilter(desktopIndependentWindow: w)
-            } else {
-                guard let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { return nil }
-                let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-                filter = SCContentFilter(display: d, excludingApplications: me, exceptingWindows: [])
-            }
-            return grid(try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg))
-        } catch { return nil }
+    private static func tinyFilter(pid: pid_t?) async -> SCContentFilter? {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: pid == nil) else { return nil }
+        if let pid {
+            guard let wid = windows[pid]?.windowID ?? windowID(pid: pid, at: nil),
+                  let w = content.windows.first(where: { $0.windowID == wid }) else { return nil }
+            return SCContentFilter(desktopIndependentWindow: w)
+        }
+        guard let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { return nil }
+        let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        return SCContentFilter(display: d, excludingApplications: me, exceptingWindows: [])
     }
 
     static let gridW = 96, gridH = 60
@@ -622,7 +625,48 @@ enum ElementFinder {
             if !stop.contains(w) { want.append(w) }
         }
         let quoted = description.lowercased().trimmingCharacters(in: .whitespaces)
+        // A walk of a big UI (a web page) can take most of a second; steps in a row reuse it while the app's
+        // windows are unchanged and the element picked from it is still where it was.
+        let sig = signature(pid: pid)
+        if let c = cache, c.pid == pid, c.sig == sig, Date().timeIntervalSince(c.at) < 4,
+           let hit = pick(from: c.list, want: want, kinds: kinds, ordinal: ordinal, quoted: quoted), stillThere(hit) {
+            return found(hit)
+        }
         let all = candidates(pid: pid)
+        cache = (pid, sig, Date(), all)
+        guard let hit = pick(from: all, want: want, kinds: kinds, ordinal: ordinal, quoted: quoted) else { return nil }
+        return found(hit)
+    }
+
+    private static var cache: (pid: pid_t, sig: String, at: Date, list: [Candidate])?
+
+    /// Drops the remembered element list (after the app's UI may have changed in ways the signature misses).
+    static func forget() { cache = nil }
+
+    /// Which windows the app has and which is focused: a cheap check that the remembered elements are current.
+    private static func signature(pid: pid_t) -> String {
+        let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 0.3)
+        let wins = (AX.attr(appEl, kAXWindowsAttribute) as [AXUIElement]?) ?? []
+        let focused: AXUIElement? = AX.attr(appEl, kAXFocusedWindowAttribute)
+        let title: String = focused.flatMap { AX.attr($0, kAXTitleAttribute) } ?? ""
+        let kids = focused.flatMap { (AX.attr($0, kAXChildrenAttribute) as [AXUIElement]?)?.count } ?? 0
+        return "\(wins.count)|\(title)|\(kids)|\(focused.map { CFHash($0) } ?? 0)"
+    }
+
+    private static func stillThere(_ c: Candidate) -> Bool {
+        guard let pv: AXValue = AX.attr(c.el, kAXPositionAttribute) else { return false }
+        var p = CGPoint.zero
+        AXValueGetValue(pv, .cgPoint, &p)
+        return abs(p.x - c.frame.minX) < 2 && abs(p.y - c.frame.minY) < 2
+    }
+
+    private static func found(_ pick: Candidate) -> Act.Found {
+        let center = pick.frame.isEmpty ? nil : CGPoint(x: pick.frame.midX, y: pick.frame.midY)
+        return Act.Found(point: center, element: pick.el, label: pick.label, role: pick.role)
+    }
+
+    private static func pick(from all: [Candidate], want: [String], kinds: Set<String>?, ordinal: Int?, quoted: String) -> Candidate? {
         var scored: [(Candidate, Double)] = []
         for c in all {
             if let kinds, !kinds.contains(c.role) { continue }
@@ -651,8 +695,7 @@ enum ElementFinder {
         } else {
             pick = top[0]
         }
-        let center = pick.frame.isEmpty ? nil : CGPoint(x: pick.frame.midX, y: pick.frame.midY)
-        return Act.Found(point: center, element: pick.el, label: pick.label, role: pick.role)
+        return pick
     }
 
     private static func candidates(pid: pid_t) -> [Candidate] {
