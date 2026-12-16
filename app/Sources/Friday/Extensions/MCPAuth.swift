@@ -194,7 +194,7 @@ enum MCPAuth {
         """
         <!doctype html><meta charset="utf-8"><title>\(title)</title>
         <body style="font:15px -apple-system;background:#111;color:#eee;display:grid;place-items:center;height:90vh">
-        <div style="text-align:center"><h2>\(title)</h2><p style="color:#aaa">\(body)</p></div><script>setTimeout(()=>window.close(),1500)</script>
+        <div style="text-align:center">\(FridayMark.svg)<h2>\(title)</h2><p style="color:#aaa">\(body)</p></div><script>setTimeout(()=>window.close(),1500)</script>
         """
     }
 

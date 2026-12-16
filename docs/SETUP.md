@@ -28,7 +28,7 @@ Check it with `swift --version`; it should report Swift 6.0 or later.
 ## 2. Add your API key
 
 Friday needs an [Anthropic API key](https://console.anthropic.com/). Usage is billed to that key, so set a spending limit in
-the Anthropic console if you want a hard cap. Friday also has its own budgets on the Usage page.
+the Anthropic console if you want a hard cap. Friday also has its own budgets in Settings › Usage.
 
 Copy the example file and fill in the key:
 
@@ -84,7 +84,7 @@ with `cd app && ./scripts/build-app.sh`.
 Always launch with `open` (which is what `make run` does), not by running the binary inside the bundle. That way macOS
 attributes permissions to Friday rather than to your terminal.
 
-Friday has no Dock icon. Look for it in the menu bar and for the crew dock (a column of orbs) at the edge of the screen.
+Friday sits in the Mac's Dock and the menu bar while it runs (Settings can hide the Dock icon). Look for the crew dock (a column of orbs) at the edge of the screen.
 
 ## 5. Grant permissions
 
@@ -109,11 +109,10 @@ All of these are off until you set them up, and each one is configured inside th
 
 - **Google (Gmail, Calendar, Tasks, Contacts):** Settings › General › Google Account. Google requires you to create your own
   OAuth client once (about two minutes, free); the "How to set it up" section in the app walks through it.
-- **Messaging channels (Telegram, iMessage/SMS, Slack, WhatsApp, phone calls):** the Channels page. Each channel lists the
-  token it needs; tokens go into the Vault, never into a file. New contacts must pair with a code before an agent answers
+- **Messaging channels (Telegram, iMessage/SMS):** Settings › Channels. Each channel lists what it needs; tokens go into the Vault, never into a file. New contacts must pair with a code before an agent answers
   them.
-- **MCP servers, skills and plugins:** the Extensions page. You can import the MCP servers you already use in Claude
-  Desktop and Claude Code. Skills in `~/.claude/skills` are picked up too; switch that off on the Extensions page.
+- **MCP servers, skills and plugins:** Settings › Extensions. You can import the MCP servers you already use in Claude
+  Desktop and Claude Code. Skills in `~/.claude/skills` are picked up too; switch that off in the same place.
 - **Claude Code and Codex as workers:** install the official `claude` and/or `codex` CLIs and sign in to them as usual.
   Friday runs them headless for big coding tasks and never reads their credentials.
 - **Voice:** speech recognition (Parakeet) and the neural voice (Phonon) are downloaded on first use and run on-device.
@@ -150,10 +149,10 @@ shows where the key was found.
 
 **Hotkeys do nothing.**
 Another app may own the same shortcut. ⌥Space and ⌃⌥Space both open the command bar; try the other one. The full list is
-on the Features page (⌘/ in the main window).
+in Settings › General.
 
 **Something an agent did needs reversing.**
-Press ⌃⌥Z, type `/undo`, or open the Files page and use Rewind.
+Press ⌃⌥Z, type `/undo`, or open Activity › Files and use Rewind.
 
 **Check the machine without spending anything.**
 `make selftest` measures each hand and checks the sandbox. It makes no model calls.

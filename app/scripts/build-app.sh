@@ -10,7 +10,8 @@ swift build -c "$CONFIG" 2>&1 | grep -vE "^\[[0-9]+/[0-9]+\] (Compiling|Write|Em
 BIN="$(swift build -c "$CONFIG" --show-bin-path)/Friday"
 [[ -x "$BIN" ]] || { echo "build failed"; exit 1; }
 
-APP="$ROOT/build/Friday.app"
+# FRIDAY_APP_OUT builds somewhere else, e.g. to test while the normal app is open.
+APP="${FRIDAY_APP_OUT:-$ROOT/build/Friday.app}"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Friday"
@@ -27,6 +28,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Friday</string>
   <key>CFBundleIdentifier</key><string>com.agentos.shell</string>
   <key>CFBundleExecutable</key><string>Friday</string>
+  <key>CFBundleIconFile</key><string>Friday</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
@@ -37,7 +39,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Friday</string><key>CFBundleURLSchemes</key><array><string>friday</string></array></dict></array>
   <key>NSAppleEventsUsageDescription</key><string>Friday controls apps on your behalf when you ask it to.</string>
   <key>NSMicrophoneUsageDescription</key><string>Friday listens while you hold the push-to-talk key, or for its wake word when you turn that on.</string>
-  <key>NSCameraUsageDescription</key><string>Friday looks through the camera only when you or an agent asks who's in front of it (face recognition stays on your Mac).</string>
+  <key>NSCameraUsageDescription</key><string>Friday uses the camera only when something you asked for needs it.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Friday recognises its wake word (“Hey Friday”) on your Mac.</string>
   <key>NSContactsUsageDescription</key><string>Friday shows names instead of numbers for your Messages conversations.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Friday looks at the screen when an app can't be read directly.</string>

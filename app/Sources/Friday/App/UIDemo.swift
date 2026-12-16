@@ -21,12 +21,6 @@ enum UIDemo {
         let chat = ChatWindowController.shared
         chat.go(.dashboard); await wait(3.0)
         await winShot(chat.windowNumber, "30-dashboard.png")
-        chat.go(.features); await wait(2.5)
-        await winShot(chat.windowNumber, "36-features.png")
-        for (i, f) in [0.42, 1.0].enumerated() {
-            scrollMain(to: f); await wait(1.2)
-            await winShot(chat.windowNumber, "3\(7 + i)-features-\(i + 2).png")
-        }
         chat.go(.dashboard); await wait(1.0)
         scrollMain(to: 1.0); await wait(1.2)
         await winShot(chat.windowNumber, "39-dashboard-bottom.png")
@@ -89,12 +83,10 @@ enum UIDemo {
         for mode in ["light", "dark"] {
             NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
             await wait(0.8)
-            for r in MainRoute.allCases {
-                chat.go(r); await wait(r == .memory ? 5 : 1.6)
-                await winShot(chat.windowNumber, "\(mode)-\(r.rawValue.lowercased()).png")
+            for (name, place) in Self.places {
+                chat.go(place); await wait(name == "memory" ? 5 : 1.6)
+                await winShot(chat.windowNumber, "\(mode)-\(name).png")
             }
-            chat.go(.settings, settingsTab: .permissions); await wait(1.6)
-            await winShot(chat.windowNumber, "\(mode)-settings-access.png")
             // A real conversation (read-only) so bubbles, markdown and tool steps show up.
             if let m = ConversationStore.shared.list(crew.chief.id).first(where: { $0.title.lowercased().contains("briefing") }) ?? ConversationStore.shared.list(crew.chief.id).first {
                 chat.show(agent: crew.chief, conversation: m.id); chat.go(.chat); await wait(2.0)
@@ -132,6 +124,14 @@ enum UIDemo {
         }
         chat.close()
         print("theme shots in \(dir.path)")
+    }
+
+    /// Every page except Chats, with each tab as its own shot.
+    static var places: [(String, Destination)] {
+        [("dashboard", .init(route: .dashboard)), ("tasks", .init(route: .tasks)), ("memory", .init(route: .memory, memory: .knowledge)),
+         ("people", .init(route: .memory, memory: .people)), ("agents", .init(route: .agents)),
+         ("activity", .init(route: .activity, activity: .runs)), ("files", .init(route: .activity, activity: .files))]
+            + SettingsTab.allCases.map { ($0 == .general ? "settings" : $0.rawValue.lowercased(), .init(route: .settings, settings: $0)) }
     }
 
     /// `--demo-gallery` (scratch FRIDAY_DATA_DIR only): every page and panel with sample data, in light and dark.
@@ -207,9 +207,9 @@ enum UIDemo {
         for mode in modes {
             NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
             await wait(0.6)
-            for r in MainRoute.allCases where r != .chat && want(r.rawValue) {
-                chat.go(r); await wait(r == .memory ? 4 : r == .dashboard ? 2.2 : 1.4)
-                await winShot("\(mode)-\(r.rawValue.lowercased()).png")
+            for (name, place) in Self.places where want(name) {
+                chat.go(place); await wait(name == "memory" ? 4 : name == "dashboard" ? 2.2 : 1.4)
+                await winShot("\(mode)-\(name).png")
             }
             if want("chat") {
                 chat.show(agent: maya); chat.go(.chat)
@@ -400,7 +400,7 @@ enum UIDemo {
         await shot(hp.frame, "09-target-highlight.png")
         hp.orderOut(nil)
 
-        // Mission Control with sample tasks (in memory only — your real board is untouched).
+        // Tasks with sample data (in memory only — your real board is untouched).
         let now = Date()
         var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/, Installers/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(4 * 86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
         var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "fred"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
@@ -485,35 +485,31 @@ enum UIDemo {
         await winShot("14-memory.png")
         chat.go(.agents); await wait(1.0)
         await winShot("10-agents.png")
-        chat.go(.extensions); await wait(3.0)
-        await winShot("15-extensions.png")
-        chat.go(.usage); await wait(1.0)
-        await winShot("16-usage.png")
-        chat.go(.channels); await wait(1.0)
-        await winShot("17-channels.png")
-        chat.go(.vault); await wait(1.0)
-        await winShot("18-vault.png")
+        for (i, t) in [SettingsTab.extensions, .usage, .channels, .vault].enumerated() {
+            chat.go(.settings, settingsTab: t); await wait(t == .extensions ? 3 : 1)
+            await winShot("\(15 + i)-\(t.rawValue.lowercased()).png")
+        }
         // Personal layer — seeded only into a scratch data folder, never the user's real one.
         if ProcessInfo.processInfo.environment["FRIDAY_DATA_DIR"] != nil {
             Dashboard.shared.load(); Alarms.shared.load(); People.shared.load()
             chat.go(.dashboard); await wait(1.2)
             await winShot("19-dashboard-empty.png")
             seedPersonal()
-            chat.go(.people); await wait(1.0)
+            chat.go(Destination(route: .memory, memory: .people)); await wait(1.0)
             await winShot("20-people.png")
             chat.go(.dashboard); await wait(2.5)
             await winShot("19-dashboard.png")
-            chat.go(.memory); await wait(3.0)
+            chat.go(Destination(route: .memory, memory: .knowledge)); await wait(3.0)
             await winShot("21-memory-graph.png")
         }
-        chat.go(.settings); await wait(1.0)
+        chat.go(.settings, settingsTab: .general); await wait(1.0)
         await winShot("11-settings.png")
         chat.go(.chat)
         chat.close()
         print("dir \(dir.path)")
     }
 
-    /// `Friday --demo-trust` (scratch FRIDAY_DATA_DIR only): approval card with an action preview, the Audit page, Personality settings.
+    /// `Friday --demo-trust` (scratch FRIDAY_DATA_DIR only): approval card with an action preview, the Activity page, Personality settings.
     static func trust() async {
         guard ProcessInfo.processInfo.environment["FRIDAY_DATA_DIR"] != nil else { print("needs FRIDAY_DATA_DIR"); return }
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
@@ -563,7 +559,7 @@ enum UIDemo {
         let chat = ChatWindowController.shared
         chat.show(agent: Crew.shared.chief)
         AuditPage.demoOpenNewest = true
-        chat.go(.audit); await wait(1.6)
+        chat.go(Destination(route: .activity, activity: .runs)); await wait(1.6)
         if let n = chat.windowNumber { try? await captureWindow(n, to: dir.appendingPathComponent("32-audit.png")) }
         chat.go(.settings); await wait(1.2)
         if let n = chat.windowNumber { try? await captureWindow(n, to: dir.appendingPathComponent("33-settings-personality.png")) }

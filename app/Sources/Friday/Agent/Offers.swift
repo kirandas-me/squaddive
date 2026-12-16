@@ -91,7 +91,7 @@ enum Offers {
             if let u = URL(string: a.value) { NSWorkspace.shared.open(u) }
             return ""
         case "open_view":
-            ChatWindowController.shared.go(MainRoute.allCases.first { $0.rawValue.lowercased() == a.value.lowercased() || "\($0)" == a.value } ?? .chat)
+            ChatWindowController.shared.go(Destination.named(a.value) ?? Destination(route: .chat))
             return ""
         default: return ""
         }
@@ -177,7 +177,7 @@ extension Tools {
                  - `add_widget` (widget = the dashboard `add` spec: title, kind, icon, size, data, source{type,prompt|script|url|server/tool,every}): add a dashboard widget.
                  - `prompt` (value = what the user would say): e.g. "Yes, check it every morning".
                  - `url` (value = link) · `open_view` (value = dashboard|tasks|memory|people|…).
-                 Proactively offer an add_widget button when the user asks you to track, watch or monitor something over time (a fare, a stock, a package, a deadline, weather for a trip): build the widget spec with a live source so it refreshes itself.
+                 Proactively offer an add_widget button when the user asks you to track, watch or monitor something over time (a fare, a stock, a package, a deadline, weather for a trip): build the widget spec with a real source.
                  The user's click comes back to you as a new message (or the action just happens). Keep 1–4 options.
                  """,
                  ["title": ["type": "string", "description": "short question or headline"],

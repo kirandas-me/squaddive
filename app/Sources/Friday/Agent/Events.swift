@@ -105,7 +105,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
     func deliver(kind: String, title: String, body: String, prompt: String? = nil, priority: Int = 1) async -> String {
         var n = Nudge(kind: kind, title: title, body: body, prompt: prompt, delivered: "banner")
         let interrupt = priority >= 2 || (priority == 1 && sentLastHour < budgetPerHour && interest(kind) >= 0.2)
-        if !interrupt || quiet && priority < 2 || MeetingCopilot.shared.recording && priority < 2 {
+        if !interrupt || quiet && priority < 2 {
             n.delivered = "digest"; digest.append(n); nudges.append(n); save()
             return "digest"
         }
@@ -412,7 +412,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let summary = text.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") } ?? text
         if let fwd = forwardWhenAway, await fwd("\(kind.capitalized) briefing", String(text.prefix(3500))) { return text }
         Activity.shared.post(title: "\(kind.capitalized) briefing", body: String(summary.prefix(300)))
-        if speakBriefings, !Presence.isAway(idleAfter: 120), !MeetingCopilot.shared.recording { Speaker.shared.say(Speaker.speakable(summary)) }
+        if speakBriefings, !Presence.isAway(idleAfter: 120) { Speaker.shared.say(Speaker.speakable(summary)) }
         CanvasModel.shared.open(file.path, reveal: BackgroundMode.mayInterrupt(nil))
         return text
     }

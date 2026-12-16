@@ -317,7 +317,7 @@ final class Routines: ObservableObject {
         }
         func app(_ bundle: String?) -> NSRunningApplication? {
             guard let bundle else { return pid.flatMap { NSRunningApplication(processIdentifier: $0) } }
-            return NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+            return UserApps.running(bundleID: bundle)
         }
         func bringForward(_ a: NSRunningApplication) async {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != a.processIdentifier {
@@ -339,8 +339,7 @@ final class Routines: ObservableObject {
                 guard let b = s.app else { continue }
                 var a = app(b)
                 if a == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
-                    let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = false
-                    a = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+                    a = try? await NSWorkspace.shared.openApplication(at: url, configuration: UserApps.opening(url, activates: false))
                     for _ in 0..<30 where (AXFinder.windows(pid: a?.processIdentifier ?? 0, prefer: nil)).isEmpty { try? await Task.sleep(nanoseconds: 250_000_000) }
                 }
                 guard let a else { return fail(i, "\(s.appName ?? b) isn't installed.") }

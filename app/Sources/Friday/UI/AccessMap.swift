@@ -69,9 +69,9 @@ final class AccessModel: ObservableObject {
                        why: "See windows, even covered ones, when an interface can't be read",
                        state: CGPreflightScreenCaptureAccess() ? .granted : .missing, pane: "Privacy_ScreenCapture"),
             Permission(id: "fda", name: "Full Disk Access", symbol: "externaldrive.fill.badge.checkmark",
-                       why: "Search and index Mail, Messages and other protected app data",
+                       why: "Search Messages and other protected app data",
                        state: Self.hasFullDiskAccess() ? .granted : .missing, pane: "Privacy_AllFiles"),
-            Permission(id: "mic", name: "Microphone", symbol: "mic.fill", why: "Voice commands and meeting notes, transcribed on device",
+            Permission(id: "mic", name: "Microphone", symbol: "mic.fill", why: "Voice commands, transcribed on device",
                        state: mic, pane: "Privacy_Microphone"),
         ]
         checkedAt = Date()

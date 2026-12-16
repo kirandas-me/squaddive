@@ -79,12 +79,12 @@ extension Probes {
         check(back.contains("notes.md") && back.contains("sales.csv"), "earlier chats are scanned for their files (\(back.sorted().joined(separator: ", ")))")
         h.save()
 
-        // 7. Render the Files page with one file open in its canvas, for a look.
+        // 7. Render Activity › Files with one file open in its canvas, for a look.
         let c = ChatWindowController.shared
         c.canvasVisible = true
         CanvasModel.shared.open(dir.appendingPathComponent("sales.csv").path, reveal: false)
         let view = NSHostingView(rootView: ChatRootView(controller: c).frame(width: 1400, height: 820))
-        c.route = .files
+        c.route = .activity; c.activityTab = .files
         let win = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 1400, height: 820), styleMask: [.borderless], backing: .buffered, defer: false)
         win.contentView = view
         view.layoutSubtreeIfNeeded()

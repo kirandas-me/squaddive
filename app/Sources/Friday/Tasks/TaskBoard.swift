@@ -98,7 +98,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
 final class TaskBoard: ObservableObject {
     static let shared = TaskBoard()
     @Published private(set) var tasks: [TaskItem] = []
-    /// Live sessions for running tasks (task id → session), so the board can show their current step.
+    /// Live sessions for running tasks (task id → session), so the Tasks page can show their current step.
     @Published private(set) var live: [String: AgentSession] = [:]
     var onOpenBoard: (() -> Void)?
     /// Demo/testing: keep changes in memory only.
@@ -295,7 +295,7 @@ final class TaskBoard: ObservableObject {
         let session = Crew.shared.subtaskSession(for: agent)
         live[id] = session
         session.$phase.sink { [weak self] p in self?.phaseChanged(id, p) }.store(in: &bag)
-        var brief = "Task from the Task Board (\(t.id)): \(t.title)" + (t.notes.isEmpty ? "" : "\n\n\(t.notes)")
+        var brief = "Task (\(t.id)): \(t.title)" + (t.notes.isEmpty ? "" : "\n\n\(t.notes)")
         let recurring = t.recurrence != nil
         if resumed {
             brief += "\n\nA previous attempt at this task was interrupted when Friday restarted. Check what was already done " +

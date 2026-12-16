@@ -53,7 +53,7 @@ struct DashSource: Codable, Equatable {
     var path: String? = nil          // url/mcp: dot path into the JSON, e.g. "data.items"
     var tool: String? = nil          // mcp: full tool name mcp__server__tool
     var args: String? = nil          // mcp: JSON arguments
-    var every: Int? = nil            // seconds between refreshes
+    var every: Int? = nil            // seconds between refreshes; an agent source without it only refreshes when asked
 }
 
 struct DashAction: Codable, Equatable, Hashable {
@@ -177,10 +177,10 @@ final class Dashboard: ObservableObject {
     }
 
     @discardableResult
-    func addRecipe(_ r: Recipe, prompt: String? = nil, owner: String? = nil) -> DashWidget {
+    func addRecipe(_ r: Recipe, prompt: String? = nil, every: Int? = nil, owner: String? = nil) -> DashWidget {
         var w = DashWidget(id: "", title: r.title, kind: r.kind, size: r.size, icon: r.icon, owner: owner, data: r.data)
         let p = (prompt ?? r.prompt).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !p.isEmpty { w.source = DashSource(type: "agent", prompt: p, every: r.every) }
+        if !p.isEmpty { w.source = DashSource(type: "agent", prompt: p, every: every) }
         if r.id == "water", !Alarms.shared.alarms.contains(where: { $0.title == "Drink water" }) {
             Alarms.shared.add(Alarm(title: "Drink water", note: "Tap + on the Water widget", due: Alarms.nextWindowStart(after: Date(), window: [9, 21], step: 60),
                                     repeatRule: "every:60", window: [9, 21]))
@@ -254,9 +254,12 @@ final class Dashboard: ObservableObject {
     private func interval(_ w: DashWidget) -> TimeInterval? {
         if w.kind == "weather" { return TimeInterval(w.source?.every ?? 1800) }
         guard let s = w.source, s.type != "push" else { return nil }
-        let every = s.every ?? (s.type == "agent" ? 3600 : 900)
+        // An agent refresh is a model call, so it only repeats when someone asked for that.
+        let every = s.every ?? (s.type == "agent" ? 0 : 900)
         return every > 0 ? TimeInterval(max(60, every)) : nil
     }
+
+    func repeats(_ w: DashWidget) -> Bool { interval(w) != nil }
 
     func tick() {
         let today = MemoryStore.dayFormatter.string(from: Date())
@@ -475,7 +478,7 @@ final class Dashboard: ObservableObject {
             let r = Tools.runRemindersAction(["action": "add"].merging(body) { $1 }, agent: nil)
             return .json(["ok": !r.isError, "result": r.content as? String ?? ""], status: r.isError ? 400 : 201)
         case ("POST", "ask", 1):
-            return await ShortcutsBridge.ask(body)
+            return await Inbound.ask(body)
         case ("POST", "notify", 1):
             Tools.notify(title: body["title"] as? String ?? Brand.appName, body: body["body"] as? String ?? "", speak: body["speak"] as? Bool ?? false)
             return .json(["ok": true])
@@ -504,9 +507,11 @@ extension Tools {
         return [
             tool("dashboard",
                  """
-                 Program the user's dashboard (the Dashboard page — empty until you add things). Add widgets that keep themselves fresh: \
-                 give a `source` and they refresh on their own (agent = you or a crew member runs `prompt` and returns JSON; script = a zsh \
-                 command printing JSON; url = GET JSON with optional `path`; mcp = call an MCP tool; push = data arrives via set_data/the HTTP API). \
+                 Program the user's dashboard (the Dashboard page — empty until you add things). Give a widget a `source` and it can refetch its \
+                 data (agent = you or a crew member runs `prompt` and returns JSON; script = a zsh command printing JSON; url = GET JSON with \
+                 optional `path`; mcp = call an MCP tool; push = data arrives via set_data/the HTTP API). script, url and mcp refresh on their own, \
+                 for free: prefer them. Every agent refresh costs a model call, so it only repeats if you set `every`; do that when the user asked \
+                 to be kept up to date, otherwise they refresh it with one click. \
                  Use it proactively: when the user asks you to track something (fares, prices, a package, a stock, a habit) or keeps asking about \
                  the same thing, put it on the dashboard. For anything custom, kind=html with a self-contained page. \
                  Actions: list, add, update (any field; data merges unless replace_data), set_data, remove, refresh, move, recipes, kinds. \
@@ -529,7 +534,7 @@ extension Tools {
                       "prompt": ["type": "string"], "agent": ["type": "string"], "model": ["type": "string"],
                       "script": ["type": "string"], "url": ["type": "string"], "path": ["type": "string"],
                       "tool": ["type": "string"], "args": ["type": "object"],
-                      "every": ["type": "integer", "description": "seconds between refreshes (min 60)"]]],
+                      "every": ["type": "integer", "description": "seconds between refreshes (min 60). On an agent source, set it only if the user wants it kept up to date"]]],
                   "prompt": ["type": "string"],
                   "actions": ["type": "array", "description": "buttons on the widget that run an agent prompt. Only add ones tied to what the widget shows and useful now (e.g. Rebook on a delayed flight, Book on a fare that dropped); no generic Refresh/Check buttons. Clear them (empty array) when they stop being relevant.",
                               "items": ["type": "object", "properties": ["label": ["type": "string"], "prompt": ["type": "string"], "agent": ["type": "string"]], "required": ["label", "prompt"]]],
@@ -579,9 +584,10 @@ extension Tools {
         case "recipes":
             return Outcome(content: Dashboard.recipes.map { "\($0.id) — \($0.title) (\($0.kind))\($0.prompt.isEmpty ? "" : ": \($0.prompt.prefix(160))…")\($0.extra.isEmpty ? "" : " [\($0.extra)]")" }.joined(separator: "\n"), summary: "Dashboard recipes")
         case "add":
+            let repeatEvery = (input["source"] as? [String: Any])?["every"] as? Int
             if let rid = input["recipe"] as? String {
                 guard let r = Dashboard.recipes.first(where: { $0.id == rid }) else { return fail("No recipe \(rid).") }
-                var w = d.addRecipe(r, prompt: input["prompt"] as? String, owner: agent?.id)
+                var w = d.addRecipe(r, prompt: input["prompt"] as? String, every: repeatEvery, owner: agent?.id)
                 if let t = input["title"] as? String { d.update(w.id) { $0.title = t }; w.title = t }
                 if let data = input["data"] as? [String: Any] { d.patchData(w.id, data) }
                 return Outcome(content: "Added \(w.title) [\(w.id)].", summary: "Dashboard · added \(w.title)")
@@ -596,10 +602,10 @@ extension Tools {
             w.icon = input["icon"] as? String; w.accent = input["accent"] as? String; w.owner = agent?.id
             if let data = input["data"] { w.data = Dashboard.json(Dashboard.normalize(data, kind: kind)) }
             w.source = source(input["source"])
-            if w.source == nil, let p = input["prompt"] as? String, !p.isEmpty { w.source = DashSource(type: "agent", prompt: p, every: 3600) }
+            if w.source == nil, let p = input["prompt"] as? String, !p.isEmpty { w.source = DashSource(type: "agent", prompt: p, every: repeatEvery) }
             w.actions = actions(input["actions"])
             let added = d.add(w, at: input["position"] as? Int)
-            return Outcome(content: "Added \(added.title) [\(added.id)]\(added.source != nil ? "; it will refresh from its \(added.source!.type) source" : "").",
+            return Outcome(content: "Added \(added.title) [\(added.id)]\(added.source != nil ? (d.repeats(added) ? "; it refreshes on its own from its \(added.source!.type) source" : "; it refreshes when the user asks") : "").",
                            summary: "Dashboard · added \(added.title)")
         case "update", "set_data":
             guard let id = input["id"] as? String, let w = d.widget(id) else { return fail("No widget \(input["id"] as? String ?? "") — call list.") }

@@ -1,7 +1,7 @@
 # Friday: common tasks. Run `make help` for the list.
 APP := app/build/Friday.app
 
-.PHONY: help app debug run test selftest prompt-check hands-probe screenshots clean
+.PHONY: help app debug run test selftest prompt-check hands-probe cursors-probe screenshots clean
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -26,6 +26,9 @@ prompt-check: ## Check every agent's system prompt and tools (free token count, 
 
 hands-probe: ## Background hands against real apps (TextEdit, Calculator; no model calls)
 	app/scripts/probe.sh --hands-probe
+
+cursors-probe: ## Three agents in three real apps at once, each with its own cursor (no model calls)
+	app/scripts/probe.sh --scratch --cursors-probe
 
 screenshots: ## Retake docs/ui-shots with sample data in a scratch folder (no model calls)
 	app/scripts/probe.sh --scratch --demo-ui | tee /dev/stderr | awk '/^dir /{print $$2}' | xargs -I{} sh -c 'cp {}/*.png docs/ui-shots/'

@@ -3,7 +3,7 @@ import Charts
 import SwiftUI
 import WebKit
 
-/// The user's dashboard: empty until agents (or the user) add widgets. Widgets keep themselves fresh from their source.
+/// The user's dashboard: empty until agents (or the user) add widgets. Each refetches its data from its source.
 struct DashboardPage: View {
     @ObservedObject var dash = Dashboard.shared
     @ObservedObject var beat = Heartbeat.shared
@@ -20,9 +20,9 @@ struct DashboardPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 askBar.padding(.top, 22)
-                DashboardTiles().padding(.top, 16)
+                CrewStage().padding(.top, 16)
                 VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader(title: "Widgets", detail: dash.widgets.isEmpty ? "Agents add them as they learn what you need." : "Live from their sources. Drag to reorder.") { addMenu }
+                    SectionHeader(title: "Widgets", detail: dash.widgets.isEmpty ? "Agents add them as they learn what you need." : "Drag to reorder.") { addMenu }
                     if dash.widgets.isEmpty { suggestions } else { DashGrid(widgets: dash.widgets, onEdit: { editing = $0 }) }
                 }
                 .padding(.top, 36)
@@ -41,7 +41,7 @@ struct DashboardPage: View {
 
     private var header: some View {
         HStack(alignment: .bottom, spacing: 12) {
-            DashboardGreeting(subtitle: subtitle)
+            TimelineView(.periodic(from: .now, by: 1)) { _ in DashboardGreeting(subtitle: subtitle) }
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
                 if beat.running {
@@ -68,9 +68,9 @@ struct DashboardPage: View {
     private var subtitle: String {
         let crew = Crew.shared
         let busy = crew.sessions.filter(\.isBusy).count
-        var s = busy == 0 ? "Your crew of \(crew.agents.count) is ready." : "\(busy) of \(crew.agents.count) agents are working."
-        if !beat.enabled { s += " Check-ins are off." }
-        else if let b = beat.lastBeat { s += " Last check-in \(b.formatted(.relative(presentation: .named)))." }
+        var s = crew.agents.count == 1 ? "\(crew.chief.name) is \(busy == 0 ? "ready" : "working")."
+            : busy == 0 ? "Your crew of \(crew.agents.count) is ready." : busy == 1 ? "\(crew.sessions.first(where: \.isBusy)?.agent.name ?? "One agent") is working." : "\(busy) agents are working right now."
+        if beat.enabled, let b = beat.lastBeat { s += " Last check-in \(b.formatted(.relative(presentation: .named)))." }
         return s
     }
 
@@ -208,7 +208,7 @@ private struct DashGrid: View {
                         ForEach(row) { w in
                             let span = CGFloat(Self.cols(w))
                             WidgetCard(widget: w, onEdit: { onEdit(w) }, unit: unit)
-                                .frame(width: unit * span + Self.gap * (span - 1), height: Self.height(rows: Self.rows(w)))
+                                .frame(width: unit * span + Self.gap * (span - 1), height: Self.height(rows: Self.rows(w)), alignment: .top)
                                 .opacity(dragging == w.id ? 0.45 : 1)
                                 .onDrag {
                                     dragging = w.id
@@ -311,6 +311,10 @@ private struct WidgetCard: View {
                 Spacer(minLength: 4)
                 if dash.refreshing.contains(widget.id) { StatusDot(color: DS.accent, pulse: true, size: 6).help("Refreshing") }
                 else if let e = widget.error { StatusDot(color: DS.amber, size: 6).help(e) }
+                if let src = widget.source, src.type != "push", !dash.refreshing.contains(widget.id) {
+                    Button { Task { await dash.refresh(widget.id) } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.icon(20)).opacity(hover ? 1 : 0).help("Refresh now")
+                }
                 menu.opacity(hover ? 1 : 0)
             }
             .frame(height: 20)
@@ -758,11 +762,12 @@ private struct WeatherBody: View {
             EmptyHint(text: str(d, "location") == nil ? "Set a location (Edit…)" : "Loading…")
         } else {
             let (sym, desc) = Dashboard.weatherSymbol((cur["weather_code"] as? NSNumber)?.intValue ?? 0)
-            VStack(alignment: .leading, spacing: 8) {
+            // Sized to fit a one-row card.
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 12) {
-                    Image(systemName: sym).symbolRenderingMode(.multicolor).font(.system(size: 34))
+                    Image(systemName: sym).symbolRenderingMode(.multicolor).font(.system(size: 28))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(Int((num(cur, "temperature_2m") ?? 0).rounded()))°").font(.system(size: 30, weight: .medium))
+                        Text("\(Int((num(cur, "temperature_2m") ?? 0).rounded()))°").font(.system(size: 22, weight: .medium))
                         Text("\(desc) · feels \(Int((num(cur, "apparent_temperature") ?? 0).rounded()))°").font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
                     Spacer()
@@ -776,9 +781,9 @@ private struct WeatherBody: View {
                 let codes = daily["weather_code"] as? [Any] ?? []
                 HStack(spacing: 0) {
                     ForEach(Array(days.enumerated()), id: \.offset) { i, day in
-                        VStack(spacing: 3) {
+                        VStack(spacing: 1) {
                             Text(i == 0 ? "Today" : (Alarms.parseWhen(day)?.formatted(.dateTime.weekday(.abbreviated)) ?? day)).font(.system(size: 10)).foregroundStyle(DS.ink2)
-                            Image(systemName: Dashboard.weatherSymbol((codes[safe: i] as? NSNumber)?.intValue ?? 0).0).symbolRenderingMode(.hierarchical).foregroundStyle(DS.ink2).font(.system(size: 14)).frame(height: 18)
+                            Image(systemName: Dashboard.weatherSymbol((codes[safe: i] as? NSNumber)?.intValue ?? 0).0).symbolRenderingMode(.hierarchical).foregroundStyle(DS.ink2).font(.system(size: 12)).frame(height: 15)
                             Text("\(Int(((maxs[safe: i] as? NSNumber)?.doubleValue ?? 0).rounded()))° \(Int(((mins[safe: i] as? NSNumber)?.doubleValue ?? 0).rounded()))°")
                                 .font(.system(size: 10)).foregroundStyle(DS.ink2)
                         }
@@ -838,7 +843,7 @@ private struct RemindersBody: View {
 private struct PeopleBody: View {
     @ObservedObject var people = People.shared
     var body: some View {
-        if people.people.isEmpty { EmptyHint(text: "Add people on the People page") } else {
+        if people.people.isEmpty { EmptyHint(text: "Add people in Memory › People") } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(people.people) { p in
@@ -875,6 +880,7 @@ private struct WidgetEditor: View {
     @State private var tool = ""
     @State private var args = "{}"
     @State private var every = 60
+    @State private var auto = false
     @State private var location = ""
     @State private var dataJSON = "{}"
     @State private var error = ""
@@ -906,7 +912,8 @@ private struct WidgetEditor: View {
                         TextField("JSON path (optional)", text: $path)
                     default: Text("Send data to POST /api/widgets/<id>/data (see Connect).").font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
-                    if sourceType != "push" { Stepper("Refresh every \(every) min", value: $every, in: 1...1440, step: every < 15 ? 1 : 15) }
+                    if sourceType == "agent" { Toggle("Refresh on its own (each refresh is a model call)", isOn: $auto) }
+                    if sourceType != "push", sourceType != "agent" || auto { Stepper("Refresh every \(every) min", value: $every, in: 1...1440, step: every < 15 ? 1 : 15) }
                 }
                 if original != nil, kind != "weather" {
                     TextField("Data (JSON)", text: $dataJSON, axis: .vertical).lineLimit(3...10).font(.system(size: 11, design: .monospaced))
@@ -934,7 +941,7 @@ private struct WidgetEditor: View {
         dataJSON = w.data
         if let s = w.source {
             sourceType = s.type; prompt = s.prompt ?? ""; script = s.script ?? ""; url = s.url ?? ""; path = s.path ?? ""
-            tool = s.tool ?? ""; args = s.args ?? "{}"; every = max(1, (s.every ?? 3600) / 60)
+            tool = s.tool ?? ""; args = s.args ?? "{}"; every = max(1, (s.every ?? 3600) / 60); auto = (s.every ?? 0) > 0
         } else { sourceType = "push" }
     }
 
@@ -943,7 +950,7 @@ private struct WidgetEditor: View {
         var src: DashSource?
         if kind == "weather" { src = DashSource(type: "push", every: every * 60) }
         else if !["activity", "reminders", "people", "notes", "checklist", "counter"].contains(kind) {
-            var s = DashSource(type: sourceType, every: every * 60)
+            var s = DashSource(type: sourceType, every: sourceType == "agent" && !auto ? nil : every * 60)
             switch sourceType {
             case "agent": s.prompt = prompt
             case "script": s.script = script
@@ -982,15 +989,17 @@ private struct RecipeSheet: View {
     let done: () -> Void
     @State private var prompt = ""
     @State private var location = ""
+    @State private var auto = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(recipe.title, systemImage: recipe.icon).font(.system(size: 15, weight: .medium))
             if recipe.kind == "weather" {
                 TextField("City", text: $location, prompt: Text("e.g. London")).textFieldStyle(.tile)
             } else {
-                Text("An agent runs this every \(recipe.every / 60) minutes and fills the widget. Edit it to fit you:").font(.system(size: 12)).foregroundStyle(DS.ink2)
+                Text("An agent runs this and fills the widget. Edit it to fit you:").font(.system(size: 12)).foregroundStyle(DS.ink2)
                 TextEditor(text: $prompt).font(.system(size: 12.5)).frame(height: 150).scrollContentBackground(.hidden)
                     .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(DS.board))
+                Toggle("Refresh on its own every \(recipe.every / 60) minutes (each refresh is a model call)", isOn: $auto).font(.system(size: 12))
                 if !recipe.extra.isEmpty { Text(recipe.extra).font(.system(size: 11)).foregroundStyle(DS.amber) }
             }
             HStack {
@@ -1000,7 +1009,7 @@ private struct RecipeSheet: View {
                     if recipe.kind == "weather" {
                         var r = recipe; r.data = Dashboard.json(["location": location])
                         Dashboard.shared.addRecipe(r)
-                    } else { Dashboard.shared.addRecipe(recipe, prompt: prompt) }
+                    } else { Dashboard.shared.addRecipe(recipe, prompt: prompt, every: auto ? recipe.every : nil) }
                     done()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1031,7 +1040,7 @@ private struct ConnectPopover: View {
                 Spacer()
             }
             .controlSize(.small)
-            Text("Listens on this Mac only. A tunnel (Channels page) makes it reachable from outside — the token is still required.")
+            Text("Listens on this Mac only. A tunnel (Settings › Channels) makes it reachable from outside — the token is still required.")
                 .font(.system(size: 10.5)).foregroundStyle(DS.ink2)
         }
         .padding(16).frame(width: 520)

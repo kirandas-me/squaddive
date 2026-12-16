@@ -6,8 +6,8 @@ import PDFKit
 import SQLite3
 import SwiftUI
 
-/// A private, on-device index of your digital life — files, Messages, browser history and meeting
-/// notes — so any agent can answer "that PDF about the lease", "what did Sam text me about Saturday", "the article on
+/// A private, on-device index of your digital life — files, Messages and browser history
+/// — so any agent can answer "that PDF about the lease", "what did Sam text me about Saturday", "the article on
 /// battery chemistry I read last month". SQLite FTS5 for exact words plus Apple's on-device sentence embeddings for
 /// meaning, fused by rank. Nothing leaves the Mac; sources the app can't read (no Full Disk Access) are skipped and
 /// reported. Read-only on every source.
@@ -17,10 +17,10 @@ final class PersonalIndex: @unchecked Sendable {
     struct Doc { var key: String; var source: String; var title: String; var body: String; var ref: String; var date: Date; var who: String = "" }
     struct Hit { let source: String; let title: String; let snippet: String; let ref: String; let date: Date; let who: String; let score: Double }
 
-    static let sources = ["files", "messages", "browser", "meetings"]
+    static let sources = ["files", "messages", "browser"]
     /// Sources earlier versions indexed from the Mac's Mail and Calendar apps. Email and calendar now come only from
-    /// the user's connected accounts (Gmail / Google Calendar), so anything left from those is purged.
-    static let retiredSources = ["mail", "calendar"]
+    /// the user's connected accounts (Gmail / Google Calendar), so anything left from those is purged. Meeting notes are gone too.
+    static let retiredSources = ["mail", "calendar", "meetings"]
 
     private let q = DispatchQueue(label: "friday.personal-index")
     private var db: OpaquePointer?
@@ -319,7 +319,6 @@ final class PersonalIndex: @unchecked Sendable {
             case "files": status = indexFiles(roots: roots ?? Self.defaultRoots)
             case "messages": status = indexMessages()
             case "browser": status = indexBrowsers()
-            case "meetings": status = indexFiles(roots: [Brand.dataDir.appendingPathComponent("meetings")], source: "meetings")
             default: continue
             }
             setMark(s, status: status)
@@ -608,7 +607,7 @@ final class PersonalIndexer: ObservableObject {
 
     static let toolDefinition: [String: Any] = [
         "name": "search_personal",
-        "description": "Search the user's private on-device index of their own data on this Mac — files (names and contents, incl. PDF/Word), Messages, browser history and meeting notes — by exact words and by meaning. Use it whenever the answer may be in something the user has, wrote, received or read. Email, calendar, tasks and contacts are not in it: they come from the user's connected accounts. Returns ranked hits with source, date, a snippet and a path/URL/ref to open for the full item. action status shows what's indexed and which sources need permission.",
+        "description": "Search the user's private on-device index of their own data on this Mac — files (names and contents, incl. PDF/Word), Messages and browser history — by exact words and by meaning. Use it whenever the answer may be in something the user has, wrote, received or read. Email, calendar, tasks and contacts are not in it: they come from the user's connected accounts. Returns ranked hits with source, date, a snippet and a path/URL/ref to open for the full item. action status shows what's indexed and which sources need permission.",
         "input_schema": ["type": "object", "properties": [
             "query": ["type": "string"],
             "sources": ["type": "array", "items": ["type": "string", "enum": PersonalIndex.sources]],
@@ -646,7 +645,7 @@ struct PersonalIndexSettings: View {
     @AppStorage("personalIndex") private var on = true
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Index my files, Messages, browser history and meeting notes on this Mac so agents can find anything (never uploaded)", isOn: $on)
+            Toggle("Index my files, Messages and browser history on this Mac so agents can find anything (never uploaded)", isOn: $on)
             ForEach(PersonalIndex.sources, id: \.self) { s in
                 HStack(alignment: .firstTextBaseline) {
                     Text(s.capitalized).font(.system(size: 12, weight: .medium)).frame(width: 80, alignment: .leading)

@@ -66,6 +66,21 @@ final class AnthropicClient: @unchecked Sendable {
         return (nil, k)
     }
 
+    /// The API refuses `is_error` on a result that carries a picture, and a failed `act` step sends one so the agent
+    /// can see what went wrong. The text already says what failed, so only the flag goes.
+    static func withoutPictureErrors(_ messages: [[String: Any]]) -> [[String: Any]] {
+        messages.map { m in
+            guard let blocks = m["content"] as? [[String: Any]] else { return m }
+            var m = m
+            m["content"] = blocks.map { b -> [String: Any] in
+                guard b["type"] as? String == "tool_result", b["is_error"] as? Bool == true, let parts = b["content"] as? [[String: Any]],
+                      parts.contains(where: { $0["type"] as? String != "text" }) else { return b }
+                var b = b; b.removeValue(forKey: "is_error"); return b
+            }
+            return m
+        }
+    }
+
     /// History written by an OpenAI model, made valid for Claude: encrypted OpenAI reasoning is dropped, and its
     /// tool calls (which Claude never issued) become plain text, with their results, so nothing is lost.
     static func forClaude(_ messages: [[String: Any]]) -> [[String: Any]] {
@@ -104,7 +119,7 @@ final class AnthropicClient: @unchecked Sendable {
 
     private func request(_ body: [String: Any], apiKey: String, stream: Bool) throws -> URLRequest {
         var b = body
-        if let m = b["messages"] as? [[String: Any]] { b["messages"] = Self.forClaude(m) }
+        if let m = b["messages"] as? [[String: Any]] { b["messages"] = Self.withoutPictureErrors(Self.forClaude(m)) }
         var betas: [String] = []
         let model = b["model"] as? String ?? ""
         if useFallbacks, !model.contains("haiku") {

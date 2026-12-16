@@ -190,6 +190,13 @@ final class DockController: ObservableObject {
     private let labelModel = DockLabelModel()
 
     private var labelOrb: NSRect = .zero
+    /// Each agent's place in the dock (window coordinates, origin top-left): where its cursor leaves from and returns to.
+    var orbFrames: [String: CGRect] = [:]
+
+    func orbCenter(_ agentID: String) -> NSPoint? {
+        guard panel.isVisible, !(autoHide && collapsed), let r = orbFrames[agentID], r.width > 0 else { return nil }
+        return NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.maxY - r.midY)
+    }
 
     func showLabel(for agent: AgentProfile, orbInWindow r: CGRect) {
         guard draggingAgent == nil, r.width > 0 else { return }
@@ -411,8 +418,8 @@ struct DockView: View {
                 .help(demo.recording ? "Watching — click when you're done to turn it into a skill (⌃⌥W)" : "Watch and learn — do a task once and \(Brand.appName) learns it (⌃⌥W)")
             DockButton(symbol: "bubble.left.and.bubble.right.fill") { controller.onChat?(Crew.shared.chief) }
                 .help("Chats & canvas (⌃⌥F)").accessibilityLabel("Chats")
-            DockButton(symbol: "rectangle.3.group.fill") { controller.onBoard?() }
-                .help("Mission Control — task board (⌃⌥T)").accessibilityLabel("Mission Control")
+            DockButton(symbol: "checklist") { controller.onBoard?() }
+                .help("Tasks (⌃⌥T)").accessibilityLabel("Tasks")
             DockButton(symbol: bg.isOn ? "moon.fill" : "moon", active: bg.isOn) { bg.toggle() }
                 .accessibilityLabel("Background mode")
                 .help(bg.isOn ? "Background mode is ON — agents work silently, no pop-ups (⌃⌥B)" : "Background mode — agents work without pop-ups (⌃⌥B)")
@@ -535,8 +542,8 @@ struct DockOrb: View {
             if on { controller.showLabel(for: agent, orbInWindow: frameInWindow) } else { controller.hideLabel(agent) }
         }
         .opacity(dragging ? 0.35 : 1)
-        .background(GeometryReader { g in Color.clear.onAppear { frameInWindow = g.frame(in: .global) }
-            .onChange(of: g.frame(in: .global)) { _, f in frameInWindow = f } })
+        .background(GeometryReader { g in Color.clear.onAppear { frameInWindow = g.frame(in: .global); controller.orbFrames[agent.id] = frameInWindow }
+            .onChange(of: g.frame(in: .global)) { _, f in frameInWindow = f; controller.orbFrames[agent.id] = f } })
         .contentShape(Circle())
         .onHover { h in
             withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h }

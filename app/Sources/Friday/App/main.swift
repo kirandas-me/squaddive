@@ -146,7 +146,7 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
-    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect), ("--meeting-probe", Probes.meeting), ("--capture-probe", Probes.capture), ("--index-probe", Probes.personalIndex), ("--proactive-probe", Probes.proactive), ("--away-probe", Probes.away), ("--teach-probe", Probes.demonstration), ("--local-probe", Probes.localModel), ("--audit-probe", Probes.audit), ("--shortcuts-probe", Probes.shortcuts), ("--personality-probe", Probes.personality), ("--briefing-probe", Probes.liveBriefing), ("--google-probe", Probes.google), ("--phone-probe", Probes.phone), ("--team-probe", Probes.team), ("--openai-probe", Probes.openAI), ("--files-probe", Probes.files), ("--files-backfill-probe", Probes.filesBackfill), ("--reference-probe", Probes.reference), ("--hands-probe", Probes.hands)] where args.contains(flag) {
+    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect), ("--capture-probe", Probes.capture), ("--index-probe", Probes.personalIndex), ("--proactive-probe", Probes.proactive), ("--away-probe", Probes.away), ("--teach-probe", Probes.demonstration), ("--local-probe", Probes.localModel), ("--audit-probe", Probes.audit), ("--api-probe", Probes.api), ("--personality-probe", Probes.personality), ("--briefing-probe", Probes.liveBriefing), ("--google-probe", Probes.google), ("--team-probe", Probes.team), ("--openai-probe", Probes.openAI), ("--files-probe", Probes.files), ("--files-backfill-probe", Probes.filesBackfill), ("--reference-probe", Probes.reference), ("--hands-probe", Probes.hands), ("--cursors-probe", Probes.cursors)] where args.contains(flag) {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in await probe(); exit(0) }
         app.run()
@@ -258,6 +258,6 @@ MainActor.assumeIsolated {
     }
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)   // menu bar only, no Dock icon
+    app.setActivationPolicy(MainMenu.shared.inDock ? .regular : .accessory)
     app.run()
 }

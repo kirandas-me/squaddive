@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// When you step away from the Mac (locked, display asleep, or idle), the crew keeps working and reaches you on your
-/// phone over a paired channel — Telegram, WhatsApp or SMS (Twilio) — so it works on Android. You get:
+/// phone over a paired channel: Telegram, or Messages. You get:
 /// - approvals: "Maya wants to …" → reply YES / NO (with the code if several are waiting);
 /// - results of work you started at the Mac that finished while you were away;
 /// - proactive nudges and briefings (routed here by `Proactive`).
@@ -13,7 +13,6 @@ final class AwayMode: ObservableObject {
 
     @Published var enabled: Bool { didSet { UserDefaults.standard.set(enabled, forKey: "away.enabled") } }
     @Published var idleMinutes: Int { didSet { UserDefaults.standard.set(idleMinutes, forKey: "away.idle") } }
-    @Published var preferred: String { didSet { UserDefaults.standard.set(preferred, forKey: "away.channel") } }   // auto | telegram | whatsapp | twilio-sms | sms
     /// Set by "I'm out" from the phone or the menu; cleared when you're back at the Mac.
     @Published var manualAway = false
     @Published private(set) var away = false
@@ -21,8 +20,8 @@ final class AwayMode: ObservableObject {
     @Published private(set) var lastError: String?
 
     /// Outbound transport. Defaults to the gateway; replaceable for probes.
-    var sender: (_ channel: String, _ handle: String, _ replyTo: String?, _ text: String) async -> String? = { c, h, r, t in
-        await Gateway.shared.send(channel: c, handle: h, replyTo: r, text: t)
+    var sender: (_ channel: String, _ handle: String, _ text: String) async -> String? = { c, h, t in
+        await Gateway.shared.send(channel: c, handle: h, text: t)
     }
     /// Presence source; replaceable for probes.
     var isAwayNow: () -> Bool = { Presence.isAway(idleAfter: Double(AwayMode.shared.idleMinutes) * 60) }
@@ -37,7 +36,6 @@ final class AwayMode: ObservableObject {
         let d = UserDefaults.standard
         enabled = d.object(forKey: "away.enabled") as? Bool ?? true
         idleMinutes = d.object(forKey: "away.idle") as? Int ?? 5
-        preferred = d.string(forKey: "away.channel") ?? "auto"
     }
 
     func start() {
@@ -48,23 +46,22 @@ final class AwayMode: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in Task { @MainActor in await AwayMode.shared.tick() } }
     }
 
-    /// The owner's phone channel: a paired owner contact on Telegram, WhatsApp or SMS (never iMessage — not on Android).
+    /// Where the owner reads messages away from the Mac: Telegram first, since it reaches any phone.
     var target: ChannelContact? {
-        let owners = Gateway.shared.contacts.filter { $0.owner && $0.channel != "imessage" && $0.channel != "slack" }
-        if preferred != "auto", let c = owners.first(where: { $0.channel == preferred }) { return c }
-        for ch in ["telegram", "whatsapp", "twilio-sms", "sms"] { if let c = owners.first(where: { $0.channel == ch }) { return c } }
+        let owners = Gateway.shared.contacts.filter(\.owner)
+        for ch in ["telegram", "sms", "imessage"] { if let c = owners.first(where: { $0.channel == ch }) { return c } }
         return nil
     }
 
     var statusLine: String {
-        guard let t = target else { return "No phone channel paired — pair Telegram, WhatsApp or SMS as the owner in Channels." }
+        guard let t = target else { return "No phone paired yet. Pair Telegram or Messages as the owner in Settings › Channels." }
         return "\(away ? "Away" : "At the Mac") · phone: \(Gateway.label(t.channel))\(lastError.map { " · last error: \($0)" } ?? "")"
     }
 
     @discardableResult
     func send(_ text: String) async -> Bool {
         guard let t = target else { lastError = "no phone channel paired"; return false }
-        if let err = await sender(t.channel, t.handle, t.replyTo, text) { lastError = err; return false }
+        if let err = await sender(t.channel, t.handle, text) { lastError = err; return false }
         lastError = nil; sentWhileAway += 1
         return true
     }

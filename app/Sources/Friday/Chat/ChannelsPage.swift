@@ -12,7 +12,7 @@ struct ChannelsPage: View {
     @State private var copied = ""
 
     var body: some View {
-        PageScaffold(title: "Channels", subtitle: "Talk to the crew from Telegram, Messages, Slack, WhatsApp or a phone call — and let other apps wake them", actions: { EmptyView() }) {
+        PageScaffold(title: "Channels", subtitle: "Talk to the crew from Telegram or Messages, and let other apps wake them", actions: { EmptyView() }) {
             if !g.pending.isEmpty { pairing }
             pairOwner
             channels
@@ -66,9 +66,6 @@ struct ChannelsPage: View {
         switch ch {
         case "telegram": return "paperplane.fill"
         case "imessage", "sms": return "message.fill"
-        case "slack": return "number"
-        case "whatsapp", "twilio-sms": return "bubble.left.fill"
-        case "call", "twilio": return "phone.fill"
         default: return "antenna.radiowaves.left.and.right"
         }
     }
@@ -82,7 +79,7 @@ struct ChannelsPage: View {
                             Image(systemName: ch.icon).foregroundStyle(DS.accent).frame(width: 20)
                             Text(ch.name).font(.system(size: 13.5, weight: .medium))
                             if let s = g.status[ch.id] {
-                                Text(s).font(.system(size: 11.5)).foregroundStyle(s.hasPrefix("Connected") || s.hasPrefix("Watching") || s.hasPrefix("Webhooks") ? DS.green : DS.amber).lineLimit(1)
+                                Text(s).font(.system(size: 11.5)).foregroundStyle(s.hasPrefix("Connected") || s.hasPrefix("Watching") ? DS.green : DS.amber).lineLimit(1)
                             }
                             Spacer()
                             Toggle("", isOn: Binding(get: { g.enabled.contains(ch.id) }, set: { on in
@@ -104,19 +101,6 @@ struct ChannelsPage: View {
             Hint("Create a bot with @BotFather (/newbot), paste its token, turn this on, then message your bot. No public URL needed.")
         case "imessage":
             Hint("Watches Messages on this Mac and replies there (SMS too, with iPhone Text Message Forwarding). Needs Full Disk Access for Friday. Works best when Friday's Mac uses its own Apple ID, so you can text it from your phone.")
-        case "slack":
-            SecretRow(name: "SLACK_BOT_TOKEN", label: "Bot token (xoxb-)", note: "Slack bot token for Friday's channel")
-            SecretRow(name: "SLACK_APP_TOKEN", label: "App token (xapp-)", note: "Slack app-level token (Socket Mode)")
-            Hint("Create a Slack app with Socket Mode on, scopes chat:write, im:history, app_mentions:read, users:read, and events message.im + app_mention. DM it or @mention it.")
-        case "twilio":
-            SecretRow(name: "TWILIO_ACCOUNT_SID", label: "Account SID", note: "Twilio account SID")
-            SecretRow(name: "TWILIO_AUTH_TOKEN", label: "Auth token", note: "Twilio auth token")
-            HStack {
-                TextField("Twilio number (+15551234567)", text: $g.twilioNumber).textFieldStyle(.tile).frame(width: 220)
-                TextField("WhatsApp sender (optional)", text: $g.whatsappNumber).textFieldStyle(.tile).frame(width: 220)
-            }
-            Hint("Point the number's Messaging webhook to \(g.publicURL.isEmpty ? "<public URL>" : g.publicURL)/twilio/message and Voice webhook to …/twilio/voice (POST).")
-            PhoneLineSettings()
         default: EmptyView()
         }
     }
@@ -212,8 +196,8 @@ struct ChannelsPage: View {
                     }
                 }
                 Hint(Gateway.cloudflared != nil
-                     ? "Only 127.0.0.1 listens. “Start tunnel” opens a temporary Cloudflare URL so Twilio and outside services can reach webhooks; requests still need their token or Twilio signature."
-                     : "Only 127.0.0.1 listens. To let Twilio or outside services in, run a tunnel (brew install cloudflared, Tailscale Funnel or ngrok) and paste its URL. Telegram, Slack and iMessage don't need one.")
+                     ? "Only 127.0.0.1 listens. “Start tunnel” opens a temporary Cloudflare URL so outside services can reach your webhooks; requests still need their token."
+                     : "Only 127.0.0.1 listens. To let outside services in, run a tunnel (brew install cloudflared, Tailscale Funnel or ngrok) and paste its URL. Telegram and Messages don't need one.")
             }
         }
     }
@@ -244,36 +228,5 @@ struct SecretRow: View {
         draft = ""
         let on = Gateway.shared.enabled
         Gateway.shared.enabled = []; Gateway.shared.enabled = on     // reconnect with the new credential
-    }
-}
-
-/// Live calls: voice settings and what the phone line needs.
-struct PhoneLineSettings: View {
-    @ObservedObject var line = PhoneLine.shared
-    @ObservedObject var g = Gateway.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("Live calls", systemImage: "waveform").font(.system(size: 11.5, weight: .semibold))
-            HStack {
-                Picker("Voice", selection: $line.ttsProvider) {
-                    Text("Twilio default").tag("")
-                    Text("ElevenLabs").tag("ElevenLabs")
-                    Text("Google").tag("Google")
-                    Text("Amazon").tag("Amazon")
-                }.frame(width: 210)
-                TextField("Voice ID (optional)", text: $line.voice).textFieldStyle(.tile).frame(width: 200)
-                TextField("Language (en-US)", text: $line.language).textFieldStyle(.tile).frame(width: 130)
-            }
-            Hint("Call your Twilio number and talk to \(Brand.appName) live: replies start while it's still thinking, you can talk over it, steer what it's doing, and say yes or no when it asks before acting. Hang up mid-task and the result comes as a text. It can also ring you and talk it through. Needs an https public URL and, once in Twilio's Console, Voice › Settings › Privacy & Security › accept the AI/ML features addendum. Unknown callers can type the owner code on the keypad to pair.")
-            if !line.calls.isEmpty {
-                Label("\(line.calls.count) call\(line.calls.count == 1 ? "" : "s") live now", systemImage: "phone.connection.fill")
-                    .font(.system(size: 11)).foregroundStyle(DS.green)
-            }
-            if let e = line.lastError {
-                Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(DS.amber)
-            }
-        }
-        .padding(.top, 4)
     }
 }

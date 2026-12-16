@@ -13,7 +13,7 @@ enum AX {
 
     static func app(named query: String?) -> NSRunningApplication? {
         guard let q = query?.trimmingCharacters(in: .whitespaces), !q.isEmpty else { return WorldState.shared.lastUserApp }
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }
+        let apps = UserApps.running.filter { $0.activationPolicy != .prohibited }
         return apps.first { $0.bundleIdentifier?.caseInsensitiveCompare(q) == .orderedSame }
             ?? apps.first { $0.localizedName?.caseInsensitiveCompare(q) == .orderedSame }
             ?? apps.first { ($0.localizedName ?? "").localizedCaseInsensitiveContains(q) }
@@ -185,6 +185,14 @@ enum AX {
     static func act(id: Int, action: String, value: String?) -> String {
         guard let el = registry[id] else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
         let role: String = attr(el, kAXRoleAttribute) ?? ""
+        let shown: HandAction = switch action {
+        case "set_value", "insert_text": .type
+        case "show_menu": .rightClick
+        case "keys": .key(value ?? "")
+        case "raise", "focus": .point
+        default: .click
+        }
+        AgentCursor.show(shown, at: center(of: el), pid: pid(of: el), label: AXCursorLabel.of(el))
         let err: AXError
         switch action {
         case "press": err = AXUIElementPerformAction(el, kAXPressAction as CFString)
@@ -275,6 +283,7 @@ enum AX {
     static func pickMenu(appQuery: String?, path: [String]) -> String {
         guard AXIsProcessTrusted() else { return "Error: Accessibility permission not granted to Friday." }
         guard let running = app(named: appQuery) else { return "Error: no running app matches '\(appQuery ?? "")'." }
+        AgentCursor.show(.menu(path.joined(separator: " › ")), pid: running.processIdentifier)
         let appEl = AXUIElementCreateApplication(running.processIdentifier)
         AXUIElementSetMessagingTimeout(appEl, 1.0)
         // Menu commands act on the app's key window, and an app in the background has none: bring it forward for the
@@ -347,5 +356,16 @@ enum AX {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success, let v else { return nil }
         return v as? T
+    }
+}
+
+/// A short visible name for an element: its title or description, never what's typed in it.
+enum AXCursorLabel {
+    @MainActor
+    static func of(_ el: AXUIElement) -> String {
+        for a in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
+            if let s: String = AX.attr(el, a), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return s }
+        }
+        return ""
     }
 }

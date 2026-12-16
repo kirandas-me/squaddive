@@ -74,6 +74,12 @@ final class CrewLink {
             .map(\.name).sorted()
     }
 
+    /// One line about the last thing an agent finished, e.g. "Tidy Downloads · 12 min ago"; nil when it hasn't done anything yet.
+    func lastDone(_ agentID: String) -> String? {
+        guard let e = entries[agentID], !e.working, !e.task.isEmpty else { return nil }
+        return "\(e.task.prefix(40)) · \(Self.ago(e.updated)) ago"
+    }
+
     /// Whether a crew member this agent messaged hasn't replied yet.
     func awaitingReplies(for agentID: String) -> Bool {
         replyTo.contains { target, listeners in

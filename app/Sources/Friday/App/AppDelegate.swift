@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Extensions.shared.reload()
         Crew.shared.load()
+        if MainMenu.shared.inDock { MainMenu.shared.activate() }   // its menu bar is there before any window is
         ConversationStore.shared.reloadIndex()
         GroupChats.shared.load()
         GoogleAccount.shared.restoreIfNeeded()
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         GroupChats.shared.onShow = { g in ChatWindowController.shared.showGroup(g.id) }
         dock = DockController()
+        AgentCursors.shared.homeOf = { [weak self] in self?.dock.orbCenter($0) }
         dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
         dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
         dock.onGroupDrop = { [weak self] members, target, point in self?.bubble.open(team: members, target: target, at: point) }
@@ -93,7 +95,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Dashboard.shared.start()
         Alarms.shared.start()
         Heartbeat.shared.start()
-        MeetingCopilot.shared.startWatching()
         PersonalIndexer.shared.start()
         Proactive.shared.start()
         AwayMode.shared.start()
@@ -141,9 +142,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !Settings.shared.hasAnyKey || !AXIsProcessTrusted() { ChatWindowController.shared.go(.settings, settingsTab: .general) }
     }
 
-    /// friday:// links (from Shortcuts, Siri, automations, other apps).
+    /// friday:// links from other apps.
     func application(_ application: NSApplication, open urls: [URL]) {
-        for u in urls { ShortcutsBridge.handle(url: u, bar: bar) }
+        for u in urls { Inbound.handle(url: u, bar: bar) }
+    }
+
+    /// A click on the Dock icon opens the window (or brings it back).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        ChatWindowController.shared.show()
+        return false
+    }
+
+    /// Right-click on the Dock icon.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m = NSMenu()
+        m.addItem(withTitle: "Ask \(Brand.appName)…", action: #selector(openBar), keyEquivalent: "").target = self
+        m.addItem(withTitle: LiveMode.shared.isOn ? "Stop Live Mode" : "Go Live", action: #selector(toggleLive), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Tasks", action: #selector(openBoard), keyEquivalent: "").target = self
+        m.addItem(withTitle: dock.isVisible ? "Hide Crew Dock" : "Show Crew Dock", action: #selector(toggleDock), keyEquivalent: "").target = self
+        return m
     }
 
     func applicationWillTerminate(_ notification: Notification) { MCPHub.shared.stopAll() }
@@ -191,9 +208,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bgItem = menu.addItem(withTitle: "Background Mode — no pop-ups  (⌃⌥B)", action: #selector(toggleBackground), keyEquivalent: "")
         bgItem.target = self
         bgItem.tag = 4242
-        let meetItem = menu.addItem(withTitle: "Take Meeting Notes", action: #selector(toggleMeeting), keyEquivalent: "")
-        meetItem.target = self
-        meetItem.tag = 4245
         let recItem = menu.addItem(withTitle: "Record Screen", action: #selector(toggleRecording), keyEquivalent: "")
         recItem.target = self
         recItem.tag = 4246
@@ -212,11 +226,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusIcon() {
         let crew = Crew.shared
-        let name = crew.oldestAwaitingApproval != nil ? "exclamationmark.circle.fill"
-            : crew.busySessions.isEmpty ? "circle.hexagongrid" : "circle.hexagongrid.fill"
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: Brand.appName)
-        img?.isTemplate = true
-        statusItem?.button?.image = img
+        MainMenu.shared.badge(crew.sessions.filter { $0.phase == .awaitingApproval }.count)
+        if crew.oldestAwaitingApproval != nil {
+            let img = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: "\(Brand.appName) needs your OK")
+            img?.isTemplate = true
+            statusItem?.button?.image = img
+        } else {
+            statusItem?.button?.image = FridayMark.menuBar(working: !crew.busySessions.isEmpty)
+        }
     }
 
     @objc private func openBar() { bar.show() }
@@ -238,20 +255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if msg.hasPrefix("Error") { Tools.notify(title: "Screen recording", body: msg, speak: false) }
         }
     }
-    @objc private func toggleMeeting() {
-        let m = MeetingCopilot.shared
-        Task { @MainActor in
-            if m.recording { _ = await m.stop() }
-            else {
-                let r = await m.start(source: m.detected ?? "Manual")
-                if !m.recording { Tools.notify(title: "Meeting notes", body: r, speak: false) }
-            }
-        }
-    }
     @objc private func toggleBackground() { BackgroundMode.shared.toggle() }
     @objc private func openBoard() { ChatWindowController.shared.go(.tasks) }
 
-    /// ⌃⌥T: show the task board in the main window, or hide the window if the board is already in front.
+    /// ⌃⌥T: show the Tasks page, or hide the window if it is already in front.
     static func toggleBoard() {
         let c = ChatWindowController.shared
         if c.isKey, c.route == .tasks { c.close() } else { c.go(.tasks) }
@@ -276,7 +283,5 @@ extension AppDelegate: NSMenuDelegate {
         menu.item(withTag: 4244)?.state = ScreenPrivacy.shared.hideFromCapture ? .on : .off
         menu.item(withTag: 4247)?.title = Demonstration.shared.recording ? "Done Watching  (⌃⌥W)" : "Watch and Learn  (⌃⌥W)"
         menu.item(withTag: 4246)?.title = ScreenRecorder.shared.recording ? "Stop Screen Recording" : "Record Screen"
-        let m = MeetingCopilot.shared
-        menu.item(withTag: 4245)?.title = m.recording ? "Stop Meeting Notes (\(m.source))" : m.detected.map { "Take Notes on \($0) Call" } ?? "Take Meeting Notes"
     }
 }

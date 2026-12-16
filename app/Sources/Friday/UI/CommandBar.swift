@@ -13,7 +13,7 @@ final class CommandBarController: ObservableObject {
         guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
         let q = text.dropFirst().lowercased()
         let builtins = [("goal", "Work autonomously until an objective is done"), ("task", "Add a task to the board: /task <title>"),
-                        ("tasks", "Open Mission Control (task board)"), ("every", "Repeat on an interval: /every 30m <task>"),
+                        ("tasks", "Open Tasks"), ("every", "Repeat on an interval: /every 30m <task>"),
                         ("daily", "Repeat every day: /daily 09:00 <task>"), ("undo", "Undo the last agent action"), ("dream", "Consolidate memory into the knowledge graph now"), ("new", "Start a fresh conversation")]
         let wf = Extensions.shared.skills.map { ($0.name, String($0.description.prefix(70))) }
         return (builtins + wf).filter { q.isEmpty || $0.0.lowercased().hasPrefix(q) }.prefix(6).map { $0 }

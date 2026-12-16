@@ -94,7 +94,7 @@ enum Tools {
                  "List files agents have created or changed, most recent first, with who made each and the chat it came from. Filter by text in the path or chat title, by agent name, or by days back. Use it to find something made earlier, then open it with show_in_canvas.",
                  ["query": ["type": "string"], "agent": ["type": "string"], "days": ["type": "integer"], "limit": ["type": "integer", "description": "default 30"]]),
             tool("show_ui",
-                 "Bring Friday's own window to the front on a view, so the user sees it without touching the mouse: `canvas` (what you showed or created — the canvas opens beside the chat), `chat`, `files` (everything agents created or changed), `dashboard`, `tasks` (board), `memory` (knowledge graph), `people`, `agents`, `extensions`, `usage`, `channels`, `vault`, `settings`, or `hide` to put the window away. Use it when the user says \"show me\", \"open the board\", \"pull up the dashboard\". To bring another app to the front use `open` with the app's name instead.",
+                 "Bring Friday's own window to the front on a view, so the user sees it without touching the mouse: `canvas` (what you showed or created — the canvas opens beside the chat), `chat`, `dashboard`, `tasks`, `memory` (knowledge graph), `people`, `agents`, `activity` (every run, with undo), `files` (everything agents created or changed), `settings`, `extensions`, `channels`, `vault`, `usage`, or `hide` to put the window away. Use it when the user says \"show me\", \"open my tasks\", \"pull up the dashboard\". To bring another app to the front use `open` with the app's name instead.",
                  ["view": ["type": "string"], "agent": ["type": "string", "description": "for `chat`: whose conversation to show"]],
                  required: ["view"]),
             tool("undo_last_action",
@@ -163,8 +163,7 @@ enum Tools {
                           "days": ["type": "integer", "description": "only chats updated in the last N days"]], required: ["query"]))
         defs.append(tool("read_chat", "Read a past conversation's transcript by id (from search_chats).",
                          ["id": ["type": "string"], "max_chars": ["type": "integer", "description": "default 20000; the newest part is kept"]], required: ["id"]))
-        defs.append(tool("usage", "Report model API spend (Anthropic and OpenAI): today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user on the Usage page).", [:]))
-        defs.append(MeetingCopilot.toolDefinition)
+        defs.append(tool("usage", "Report model API spend (Anthropic and OpenAI): today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user in Settings › Usage).", [:]))
         defs.append(ScreenRecorder.toolDefinition)
         defs.append(PersonalIndexer.toolDefinition)
         defs.append(Proactive.toolDefinition)
@@ -172,7 +171,6 @@ enum Tools {
         defs.append(Routines.shared.toolDefinition)
         defs.append(BackgroundHands.seeWindowDefinition)
         defs.append(BackgroundHands.rewindDefinition)
-        defs.append(ShortcutsBridge.toolDefinition)
         defs.append(Personality.toolDefinition)
         if LocalModel.available { defs.append(LocalModel.toolDefinition) }
         defs += MCPHub.shared.toolDefinitions()
@@ -351,16 +349,8 @@ enum Tools {
             if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
             return Personality.shared.runTool(input)
 
-        case "shortcuts":
-            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
-            return await ShortcutsBridge.runTool(input)
-
         case "screen_capture":
             return await ScreenRecorder.shared.runTool(input, reveal: BackgroundMode.mayInterrupt(ctx.session))
-
-        case "meeting":
-            if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
-            return await MeetingCopilot.shared.runTool(input)
 
         case "undo_last_action":
             let r = UndoJournal.shared.undoLast(excluding: ctx.undoGroup)
@@ -485,21 +475,17 @@ extension Tools {
             c.close()
             return Outcome(content: "Put Friday's window away.", summary: "Hid the window")
         }
-        let aliases: [String: MainRoute] = ["board": .tasks, "task board": .tasks, "kanban": .tasks, "chats": .chat, "conversation": .chat,
-                                            "graph": .memory, "knowledge": .memory, "knowledge graph": .memory, "home": .dashboard,
-                                            "widgets": .dashboard, "contacts": .people, "crew": .agents, "plugins": .extensions,
-                                            "spend": .usage, "costs": .usage, "files": .files, "documents": .files, "artifacts": .files, "secrets": .vault, "preferences": .settings]
-        let route: MainRoute? = view == "canvas" ? .chat : MainRoute.allCases.first { $0.rawValue.lowercased() == view || "\($0)" == view } ?? aliases[view]
-        guard let route else {
-            return Outcome(content: "Unknown view “\(view)”. Use canvas, chat, files, dashboard, tasks, memory, people, agents, extensions, usage, channels, vault, settings or hide.", isError: true, summary: "Unknown view")
+        guard let place = Destination.named(view) else {
+            return Outcome(content: "Unknown view “\(view)”. Use canvas, chat, dashboard, tasks, memory, people, agents, activity, files, settings, extensions, channels, vault, usage, access or hide.", isError: true, summary: "Unknown view")
         }
+        let name = view == "canvas" ? "the canvas" : place.label
         guard BackgroundMode.mayInterrupt(ctx.session) else {
             let why = BackgroundMode.shared.isOn ? "Background mode is on" : "This is a background run"
-            return Outcome(content: "\(why), so I didn't bring Friday forward. Tell the user it's ready under \(route.rawValue)\(view == "canvas" ? " (canvas)" : "").", summary: "Stayed in the background")
+            return Outcome(content: "\(why), so I didn't bring Friday forward. Tell the user it's ready under \(name).", summary: "Stayed in the background")
         }
-        if route == .chat, let name = input["agent"] as? String, let a = Crew.shared.agent(named: name) { c.agentID = a.id }
+        if place.route == .chat, let who = input["agent"] as? String, let a = Crew.shared.agent(named: who) { c.agentID = a.id }
         if view == "canvas" { c.canvasVisible = true }
-        c.go(route)
-        return Outcome(content: "Friday is in front showing \(view == "canvas" ? "the canvas" : route.rawValue).", summary: "Showing \(view == "canvas" ? "canvas" : route.rawValue)")
+        c.go(place)
+        return Outcome(content: "Friday is in front showing \(name).", summary: "Showing \(name)")
     }
 }

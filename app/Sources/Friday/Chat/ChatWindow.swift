@@ -16,16 +16,25 @@ final class ChatWindowController: ObservableObject {
     @Published var groupID: String?
     var group: GroupChat? { groupID.flatMap { GroupChats.shared.room($0) } }
     let settingsModel = SettingsModel()
+    @Published var activityTab: ActivityTab = .runs
+    @Published var memoryTab: MemoryTab = .knowledge
     private var window: NSWindow?
     var isVisible: Bool { window?.isVisible ?? false }
+    /// Visible and not fully covered by other windows.
+    var isOnScreen: Bool { isVisible && window?.occlusionState.contains(.visible) == true }
     var windowNumber: Int? { window?.windowNumber }
 
-    /// Switches the main window to a section (opening the window if needed).
-    func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) {
-        if let t = settingsTab { settingsModel.tab = t == .crew ? .general : t }
-        withAnimation(Motion.soft) { route = settingsTab == .crew ? .agents : settingsTab == .extensions ? .extensions : r }
+    /// Switches the main window to a page, and to one of its tabs when given (opening the window if needed).
+    func go(_ d: Destination) {
+        if let t = d.settings { settingsModel.tab = t }
+        if let t = d.activity { activityTab = t }
+        if let t = d.memory { memoryTab = t }
+        withAnimation(Motion.soft) { route = d.route }
         show()
     }
+
+    func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) { go(Destination(route: r, settings: settingsTab)) }
+    func goFiles() { go(Destination(route: .activity, activity: .files)) }
 
     var frame: NSRect? { window?.frame }
     var isKey: Bool { window?.isKeyWindow ?? false }
@@ -39,8 +48,9 @@ final class ChatWindowController: ObservableObject {
             // The canvas lives beside the chat: switch there and bring the window forward so the result is in
             // front of the user — unless background mode is on or this came from a background run.
             guard reveal else { return }
-            // The Files page has its own canvas beside the list; everywhere else the canvas lives beside the chat.
-            if self.route != .chat && self.route != .files { withAnimation(.easeOut(duration: 0.15)) { self.route = .chat } }
+            // Activity › Files has its own canvas beside the list; everywhere else the canvas lives beside the chat.
+            let onFiles = self.route == .activity && self.activityTab == .files
+            if self.route != .chat && !onFiles { withAnimation(.easeOut(duration: 0.15)) { self.route = .chat } }
             self.show()
         }
     }
@@ -173,18 +183,11 @@ struct ChatRootView: View {
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                     }
-                case .files: FilesPage(controller: controller)
-                case .tasks: TaskBoardView()
-                case .memory: MemoryPage()
+                case .tasks: TasksPage()
+                case .memory: MemoryPage(controller: controller)
                 case .agents: AgentsPage()
-                case .extensions: ExtensionsPage()
-                case .usage: UsagePage()
-                case .audit: AuditPage()
-                case .channels: ChannelsPage()
-                case .vault: VaultPage()
+                case .activity: ActivityPage(controller: controller)
                 case .dashboard: DashboardPage()
-                case .features: FeaturesPage()
-                case .people: PeoplePage()
                 case .settings: SettingsPage(model: controller.settingsModel)
                 }
             }
@@ -214,12 +217,16 @@ struct ChatSidebar: View {
     @State private var query = ""
     @State private var results: [ConversationStore.Meta] = []
     @ObservedObject private var board = TaskBoard.shared
-    @ObservedObject private var gateway = Gateway.shared
-    @AppStorage("sidebarMoreOpen") private var moreOpen = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2) {
+                HStack(spacing: 7) {
+                    FridayMarkView(size: 22)
+                    Text(Brand.appName).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(DS.ink)
+                }
+                .padding(.leading, 8)
+                .accessibilityElement(children: .combine)
                 Spacer()
                 Button { withAnimation(Motion.soft) { controller.sidebarVisible = false } } label: { Image(systemName: "sidebar.left") }
                     .buttonStyle(.icon(26)).help("Hide sidebar (⌃⌘S)")
@@ -245,36 +252,8 @@ struct ChatSidebar: View {
                         if results.isEmpty { Text("No chats match.").text(.caption, DS.ink3).padding(.horizontal, 10).padding(.vertical, 6) }
                         ForEach(results) { m in ConversationRow(meta: m, controller: controller, showAgent: true) }
                     } else {
-                        SidebarNavItem(route: .dashboard, controller: controller)
-                        SidebarNavItem(route: .chat, controller: controller)
-                        SidebarNavItem(route: .tasks, badge: board.openCount, controller: controller)
-                        SidebarNavItem(route: .files, controller: controller)
-                        SidebarNavItem(route: .memory, controller: controller)
-                        SidebarNavItem(route: .people, controller: controller)
-
-                        Button { withAnimation(Motion.soft) { moreOpen.toggle() } } label: {
-                            HStack(spacing: 4) {
-                                Text("Workspace").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
-                                Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(DS.ink3)
-                                    .rotationEffect(.degrees(moreOpen ? 90 : 0))
-                                Spacer()
-                                if !moreOpen && gateway.pending.count > 0 { StatusDot(color: DS.accent, size: 6) }
-                            }
-                            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if moreOpen {
-                            Group {
-                                SidebarNavItem(route: .agents, controller: controller)
-                                SidebarNavItem(route: .extensions, controller: controller)
-                                SidebarNavItem(route: .channels, badge: gateway.pending.count, controller: controller)
-                                SidebarNavItem(route: .vault, controller: controller)
-                                SidebarNavItem(route: .usage, controller: controller)
-                                SidebarNavItem(route: .audit, controller: controller)
-                                SidebarNavItem(route: .features, controller: controller)
-                            }
-                            .transition(.opacity.combined(with: .offset(y: -4)))
+                        ForEach(MainRoute.allCases.filter { $0 != .settings }) { r in
+                            SidebarNavItem(route: r, badge: r == .tasks ? board.openCount : 0, controller: controller)
                         }
 
                         SectionLabel("Crew")

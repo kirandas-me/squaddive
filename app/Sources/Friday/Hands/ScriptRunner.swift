@@ -12,7 +12,9 @@ enum ScriptRunner {
     static func run(_ source: String, language: Language) -> Result {
         let t0 = Date()
         let lang = OSALanguage(forName: language == .appleScript ? "AppleScript" : "JavaScript")
-        let script = OSAScript(source: source, language: lang)
+        let script = language == .appleScript && ScriptRouting.appleScript != nil
+            ? OSAScript(source: source, from: nil, languageInstance: ScriptRouting.appleScript!, using: [])
+            : OSAScript(source: source, language: lang)
         var err: NSDictionary?
         let desc = script.executeAndReturnError(&err)
         let ms = Int(Date().timeIntervalSince(t0) * 1000)

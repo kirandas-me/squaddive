@@ -5,7 +5,7 @@ Friday has three layers of checks. The first two cost nothing; only the end-to-e
 | Layer | Command | Needs | Cost |
 |---|---|---|---|
 | Unit tests | `make test` | Nothing: no permissions, network or keys | Free |
-| On-device checks | `make selftest`, `make prompt-check`, `make hands-probe` | A built app and its permissions | Free |
+| On-device checks | `make selftest`, `make prompt-check`, `make hands-probe`, `make cursors-probe` | A built app and its permissions | Free |
 | End-to-end probes | `app/scripts/probe.sh --scratch --<name>-probe` | A built app, permissions and an API key | Model calls, billed to your key |
 
 ## Unit tests
@@ -21,7 +21,8 @@ The tests use [Swift Testing](https://developer.apple.com/documentation/testing)
 |---|---|
 | `SafetyTests.swift` | The policy gate: hard-deny rules, read-only shell detection (including writes hidden in substitutions, pipes and wrappers), approval rules for scripts, clicks and MCP tools, secret detection |
 | `ParsingTests.swift` | Intervals and times for loops, alarms and tasks; CSV/TSV tables; Markdown blocks; HTTP query strings; skill names |
-| `AgentTests.swift` | The default crew, routing by name, each agent's tool set, prompts free of secrets, CrewLink, Live mode's instant commands, step streaming, sentence chunking for speech |
+| `CursorTests.swift` | When an agent's cursor counts as covered or off screen, and that its label never shows typed text |
+| `AgentTests.swift` | The default crew, routing by name, page names, widget refresh defaults, old channel settings, each agent's tool set, prompts free of secrets, CrewLink, Live mode's instant commands, step streaming, sentence chunking for speech |
 
 Agent tests run against a temporary data folder (`FRIDAY_DATA_DIR`), never `~/.friday`.
 
@@ -42,6 +43,7 @@ calls.
 | `make selftest` | Times each hand on this machine (AppleScript, AX, shell, screenshots) and verifies the sandbox blocks what it should |
 | `make prompt-check` | Builds every agent's system prompt and tool set and checks for duplicates, unknown tool mentions, size limits and anything that looks like a secret. Uses the free token-counting endpoint for a size report |
 | `make hands-probe` | Drives TextEdit and Calculator in the background and checks the front app and pointer don't change; checks Live mode's turn-ending rules |
+| `make cursors-probe` | Three agents work in Calculator, Dictionary and Font Book at once: each has its own cursor in the right window, your pointer and front app don't change, and the dashboard shows all three live |
 
 `app/scripts/probe.sh` runs any flag the app understands. Pass `--scratch` to use a fresh, empty data folder:
 

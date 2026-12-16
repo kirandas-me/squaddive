@@ -25,6 +25,9 @@ final class AgentBrowser {
         "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
     ]
 
+    /// Apps the agent browser can be a second copy of.
+    nonisolated static let bundleIDs: Set<String> = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac", "com.google.Chrome.canary"]
+
     // MARK: Lifecycle
 
     private func http(_ path: String, method: String = "GET") async -> Any? {
@@ -155,6 +158,7 @@ final class AgentBrowser {
     func navigate(_ url: String) async -> (String, Bool) {
         do {
             let c = try await current()
+            AgentCursors.shared.ownBrowser(Hand.current, .point, at: nil, viewport: .zero, label: url)
             let r = try await c.send("Page.navigate", ["url": url], timeout: 30)
             if let err = r["errorText"] as? String, !err.isEmpty { return ("Navigation failed: \(err)", false) }
             await waitForLoad()
@@ -181,8 +185,10 @@ final class AgentBrowser {
     /// Acts on an element from the last read. Clicks and typing use real input events (trusted by pages).
     func act(id: Int, action: String, value: String?) async -> (String, Bool) {
         if action == "click" || action == "type" {
-            let (rect, ok) = await js("var e=document.querySelector('[data-friday-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; e.scrollIntoView({block:'center'}); var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2]);")
-            guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 2 else { return (rect, false) }
+            let (rect, ok) = await js("var e=document.querySelector('[data-friday-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; e.scrollIntoView({block:'center'}); var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
+            guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 4 else { return (rect, false) }
+            AgentCursors.shared.ownBrowser(Hand.current, action == "type" ? .type : .click, at: CGPoint(x: pt[0], y: pt[1]),
+                                           viewport: CGSize(width: pt[2], height: pt[3]), label: Browser.cursorLabel(id))
             do {
                 let c = try await current()
                 if action == "click" {

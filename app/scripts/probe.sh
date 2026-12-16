@@ -3,7 +3,7 @@
 # Launches through `open` so macOS applies Friday's own permissions (not the terminal's).
 # --scratch: use a fresh, empty data folder instead of ~/.friday (FRIDAY_DATA_DIR).
 set -euo pipefail
-APP="${0:A:h}/../build/Friday.app"
+APP="${FRIDAY_APP_OUT:-${0:A:h}/../build/Friday.app}"
 [[ -d "$APP" ]] || { echo "No app at $APP. Build it first: make app"; exit 1; }
 ENVARGS=()
 if [[ "${1:-}" == "--scratch" ]]; then

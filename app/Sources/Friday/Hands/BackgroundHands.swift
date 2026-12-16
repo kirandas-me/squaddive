@@ -30,19 +30,15 @@ enum BackgroundHands {
             let pick = wins.first { w in want.map { (w.title ?? "").lowercased().contains($0) } ?? false }
                 ?? wins.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
             guard let w = pick else { return Tools.Outcome(content: "Error: \(app.localizedName ?? q) has no open window.", isError: true, summary: "No window") }
-            let cfg = SCStreamConfiguration()
             // Keep the long edge near 1400px: sharp enough to read, small enough for the model.
-            let scale = min(2.0, 1400 / max(w.frame.width, w.frame.height))
-            cfg.width = Int(w.frame.width * scale); cfg.height = Int(w.frame.height * scale)
-            cfg.showsCursor = false
-            let img = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg)
+            let shot = try await WindowPicture.take(w, in: content, maxEdge: 1400)
+            let img = shot.image
             guard let data = NSBitmapImageRep(cgImage: img).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
                 return Tools.Outcome(content: "Error: couldn't encode the picture.", isError: true, summary: "Capture failed")
             }
             HandsStats.shared.record(background: true)
             // Coordinates in this picture can drive `act` with app set.
-            Act.windows[app.processIdentifier] = Act.WindowMap(windowID: w.windowID, origin: w.frame.origin,
-                                                               scale: CGFloat(img.width) / max(w.frame.width, 1), size: w.frame.size)
+            Act.windows[app.processIdentifier] = Act.WindowMap(windowID: w.windowID, origin: shot.area.origin, scale: shot.scale, size: shot.area.size)
             let name = app.localizedName ?? q
             return Tools.Outcome(content: [
                 ["type": "text", "text": "\(name) — “\(w.title ?? "")”, \(Int(w.frame.width))×\(Int(w.frame.height)) pt\(w.isOnScreen ? "" : ", not visible on screen right now")."],

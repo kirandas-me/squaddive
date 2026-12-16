@@ -20,7 +20,7 @@ final class Heartbeat: ObservableObject {
     private var log: URL { Brand.dataDir.appendingPathComponent("heartbeat.md") }
 
     init() {
-        enabled = d.object(forKey: "heartbeat") as? Bool ?? true
+        enabled = d.bool(forKey: "heartbeat")   // off until the user turns it on: every check is a model call
         minutes = d.object(forKey: "heartbeatMinutes") as? Int ?? 60
         model = d.string(forKey: "heartbeatModel") ?? "cheap"
         quiet = d.array(forKey: "heartbeatQuiet") as? [Int] ?? [23, 7]
@@ -32,9 +32,9 @@ final class Heartbeat: ObservableObject {
     func start() { schedule() }
 
     /// Why a manual check-in makes sense right now, or nil. The heartbeat normally runs by itself, so the button only
-    /// appears when one is overdue (missed while asleep, blocked by budget/key, or heartbeat off) outside quiet hours.
+    /// appears when one is overdue (missed while asleep, or blocked by budget or a missing key) outside quiet hours.
     var dueReason: String? {
-        guard !running, !isQuietHour else { return nil }
+        guard enabled, !running, !isQuietHour else { return nil }
         let interval = Double(max(10, minutes)) * 60
         guard let last = lastBeat else { return "No check-in yet today" }
         let since = Date().timeIntervalSince(last)
@@ -86,7 +86,7 @@ final class Heartbeat: ObservableObject {
         - Upcoming travel: flights, check-in windows, hotels not yet booked, leave-by times.
         - The dashboard: widgets with errors or stale data — fix their source or refresh them. If the user keeps asking about \
         something that isn't on the dashboard (see recent activity), add a widget for it.
-        - Reminders and unfinished tasks on the Task Board that are due or stuck.
+        - Reminders and unfinished tasks on the Tasks page that are due or stuck.
         - Anything you learned recently that should be remembered (people, preferences) — save it.
         Don't repeat a notification already sent (list below). Don't do anything irreversible or that spends money without asking.
         If nothing needs doing, reply exactly [SILENT]. Otherwise reply with one line per thing you did.

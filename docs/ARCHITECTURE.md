@@ -32,7 +32,7 @@ The original design notes, with measurements and the history of decisions, are i
    work begins before the model finishes writing. Results go back to the model until it stops. In goal mode an independent
    checker decides whether the goal is really done.
 3. **Tools.** Each agent gets a tool set based on its capabilities: the shell, the accessibility tree, AppleScript, `act`
-   (a run of mouse and keyboard steps), the browser, files, memory, the task board, MCP tools, the crew itself, and more.
+   (a run of mouse and keyboard steps), the browser, files, memory, tasks, MCP tools, the crew itself, and more.
 4. **Safety.** Every tool call goes through `Policy` before it runs. Shell commands then run inside a Seatbelt sandbox.
 5. **Bookkeeping.** File changes go to the undo journal, actions to the audit log, costs to the spend ledger, and in-progress
    runs to the run ledger so they can resume after a crash or reboot.
@@ -85,7 +85,7 @@ The guard rails are code, not prompts, and the model never decides whether its o
 - **`Agent/Spend.swift`: budgets.** Overall and per-agent caps stop runs before they overspend.
 
 Channels add their own rules (`Agent/Gateway.swift`): unknown senders get a pairing code instead of an answer, and
-webhooks are verified (for example, Twilio signatures).
+every webhook needs its own token.
 
 ## Voice
 
@@ -102,7 +102,7 @@ All speech runs on-device through FluidAudio on the Neural Engine.
 
 - `Memory/MemoryStore.swift`: the shared knowledge graph (people, projects, places, preferences, facts and their relations).
 - `Memory/Learning.swift`: each agent's `MEMORY.md`, nightly consolidation ("dreaming"), and rules learned from corrections.
-- `Memory/PersonalIndex.swift`: an on-device index of files, Messages, browser history and meeting notes, in SQLite.
+- `Memory/PersonalIndex.swift`: an on-device index of files, Messages and browser history, in SQLite.
 - `Memory/GraphView.swift`: the graph map, rendered by sigma.js in a web view (`app/Web/memory-graph`).
 
 ## Map of the code
@@ -111,15 +111,15 @@ All paths are under `app/Sources/Friday/`. Each file starts with a comment that 
 
 | Folder | What's in it |
 |---|---|
-| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), and the on-device probes and screenshot demo |
-| `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`, `PhoneLine`), proactive check-ins, away mode, alarms, spend and the run ledger |
+| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `friday://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), and the on-device probes and screenshot demo |
+| `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`), proactive check-ins, away mode, alarms, spend and the run ledger |
 | `Hands/` | Ways to act on the Mac: shell and sandbox, AX tree, AppleScript, `act`, input events, screen capture, browser control, background hands, takeover, watch-and-learn and routines |
-| `Chat/` | The main window: chats, the canvas and its viewers, Markdown, and the Dashboard, Files, Channels, Extensions, Usage, Vault, People and Features pages |
+| `Chat/` | The main window: chats, the canvas and its viewers, Markdown, and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs |
 | `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop bubble and the group basket |
-| `UI/` | The command bar, HUD, floating panels, settings, the theme (`Theme.swift`), access map and shared views |
-| `Voice/` | Push-to-talk, wake word, Live mode, meeting copilot, speech output and voice visuals |
+| `UI/` | Agents' named cursors (`AgentCursors.swift`), the command bar, HUD, floating panels, settings, the theme (`Theme.swift`), access map and shared views |
+| `Voice/` | Push-to-talk, wake word, Live mode, speech output and voice visuals |
 | `Memory/` | Knowledge graph, learning, personal index and graph view |
-| `Tasks/` | The task board (Mission Control) and its view |
+| `Tasks/` | The task store and scheduler, and the Tasks page |
 | `Extensions/` | MCP client and OAuth, skills and plugins, the extension catalog, Google account |
 | `Undo/` | The undo journal |
 

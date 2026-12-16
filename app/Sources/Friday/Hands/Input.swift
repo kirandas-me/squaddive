@@ -20,14 +20,14 @@ enum Input {
         CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
     }
 
-    static func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1, flags: CGEventFlags = []) {
+    static func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1, flags: CGEventFlags = [], label: String = "") {
         let (down, up): (CGEventType, CGEventType) = switch button {
         case .right: (.rightMouseDown, .rightMouseUp)
         case .center: (.otherMouseDown, .otherMouseUp)
         default: (.leftMouseDown, .leftMouseUp)
         }
         move(to: p)
-        AgentCursor.pulse(at: p)
+        AgentCursor.show(button == .right ? .rightClick : count > 1 ? .doubleClick : .click, at: p, label: label)
         for i in 1...max(1, count) {
             for type in [down, up] {
                 let e = CGEvent(mouseEventSource: src, mouseType: type, mouseCursorPosition: p, mouseButton: button)
@@ -45,6 +45,7 @@ enum Input {
 
     static func drag(from a: CGPoint, to b: CGPoint, flags: CGEventFlags = []) {
         move(to: a)
+        AgentCursor.show(.drag(from: a), at: b)
         let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left)
         d?.flags = flags; d?.post(tap: .cghidEventTap)
         let steps = 12
@@ -62,6 +63,7 @@ enum Input {
     static func scroll(at p: CGPoint?, direction: String, amount: Int) {
         lastPost = Date()
         if let p { move(to: p) }
+        AgentCursor.show(.scroll(direction), at: p)
         let n = Int32(max(1, min(amount, 50)))
         let (dy, dx): (Int32, Int32) = switch direction {
         case "up": (n, 0)

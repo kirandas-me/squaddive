@@ -48,9 +48,9 @@ enum Policy {
             guard (input["action"] as? String) == "send" else { return .allow }
             let ch = input["channel"] as? String ?? ""
             let to = (input["to"] as? String ?? "owner").lowercased()
-            let paired = to == "owner" || to == "me" || Gateway.shared.contacts.contains { ($0.channel == ch || ch == "call") && ($0.name.lowercased() == to || $0.handle.lowercased() == to) }
+            let paired = to == "owner" || to == "me" || Gateway.shared.contacts.contains { $0.channel == ch && ($0.name.lowercased() == to || $0.handle.lowercased() == to) }
             if trust == .autonomous && paired { return .allow }
-            return .ask("\(ch == "call" ? "Call" : "Send a \(Gateway.label(ch)) message to") \(input["to"] as? String ?? "you")")
+            return .ask("Send a \(Gateway.label(ch)) message to \(input["to"] as? String ?? "you")")
         case "vault":
             guard (input["action"] as? String) == "fill" else { return .allow }
             if trust == .autonomous { return .allow }

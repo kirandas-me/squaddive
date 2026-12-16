@@ -2,41 +2,27 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Friends and family the agents should know: who they are to the user, details, and faces to recognise.
+/// Friends and family the agents should know: who they are to the user, and details.
 struct PeoplePage: View {
+    @ObservedObject var controller: ChatWindowController
     @ObservedObject var people = People.shared
     @State private var editing: Person?
-    @State private var result = ""
-    @State private var identifying = false
 
     var body: some View {
-        PageScaffold(title: "People",
-                     subtitle: "\(people.people.count) \(people.people.count == 1 ? "person" : "people") · faces and details stay on this Mac",
+        PageScaffold(title: "Memory",
+                     subtitle: "\(people.people.count) \(people.people.count == 1 ? "person" : "people") · details stay on this Mac",
                      actions: {
                          HStack(spacing: 8) {
-                             Menu {
-                                 Button("A photo…") { identifyFile() }
-                                 Button("What's on screen") { identify("screen") }
-                                 Button("The camera") { identify("camera") }
-                             } label: { Label(identifying ? "Looking…" : "Who's this?", systemImage: "faceid") }
-                             .fixedSize().disabled(identifying || people.people.isEmpty)
                              Button { editing = Person(name: "") } label: { Label("Add person", systemImage: "plus") }
+                             MemoryTabs(controller: controller)
                          }
                          .controlSize(.small)
                      }) {
-            if !result.isEmpty {
-                HStack(alignment: .top, spacing: 10) {
-                    IconTile(symbol: "faceid", tint: DS.accent, size: 28)
-                    Text(result).text(.body).textSelection(.enabled)
-                }
-                .board(padding: 14)
-                .transition(.blurFade)
-            }
             if people.people.isEmpty {
                 VStack(spacing: 12) {
                     IconTile(symbol: "person.2", size: 44)
                     Text("Tell Friday about the people in your life").text(.heading)
-                    Text("Add friends and family with how they relate to you and anything worth knowing — birthdays, what they like, how to reach them. Add a few clear photos and the agents can recognise them in pictures, on screen or on camera. You can also just tell an agent: \"my sister Priya lives in Pune, here's her photo\".")
+                    Text("Add friends and family with how they relate to you and anything worth knowing. Agents use it when a name comes up. You can also just tell an agent about someone.")
                         .font(.system(size: 12.5)).foregroundStyle(DS.ink2).multilineTextAlignment(.center).frame(maxWidth: 520)
                     Button { editing = Person(name: "") } label: { Label("Add person", systemImage: "plus") }.buttonStyle(.pill(.primary)).padding(.top, 4)
                 }
@@ -50,25 +36,6 @@ struct PeoplePage: View {
         }
         .sheet(item: $editing) { p in PersonEditor(original: p) { editing = nil } }
     }
-
-    private func identifyFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        identify(nil, path: url.path)
-    }
-
-    private func identify(_ source: String?, path: String? = nil) {
-        identifying = true
-        Task {
-            var input: [String: Any] = ["action": "identify"]
-            if let source { input["source"] = source }
-            if let path { input["path"] = path }
-            let r = await Tools.runPeople(input, ctx: nil)
-            result = r.content as? String ?? ""
-            identifying = false
-        }
-    }
 }
 
 struct PersonAvatar: View {
@@ -76,7 +43,7 @@ struct PersonAvatar: View {
     var size: CGFloat = 44
     var body: some View {
         Group {
-            if let f = person.photos.first, let img = NSImage(contentsOf: People.shared.photoURL(person, f)) {
+            if let f = person.photos.last, let img = NSImage(contentsOf: People.shared.photoURL(person, f)) {
                 Image(nsImage: img).resizable().scaledToFill()
             } else {
                 Text(String(person.name.prefix(1)).uppercased()).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(DS.ink2)
@@ -102,7 +69,6 @@ private struct PersonCard: View {
                 if !person.details.isEmpty { Text(person.details).text(.caption, DS.ink2).lineLimit(3).padding(.top, 2) }
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
-                    Label("\(person.faces.count)", systemImage: "faceid").help("Face photos")
                     if let b = person.birthday { Label(b, systemImage: "gift") }
                 }
                 .font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3)
@@ -125,16 +91,12 @@ private struct PersonEditor: View {
     @State private var p = Person(name: "")
     @State private var aliases = ""
     @State private var status = ""
-    @State private var busy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 PersonAvatar(person: p, size: 56)
-                VStack(alignment: .leading) {
-                    Text(p.name.isEmpty ? "New person" : p.name).font(.system(size: 16, weight: .medium))
-                    Text("\(p.faces.count) face photo\(p.faces.count == 1 ? "" : "s")").font(.system(size: 11)).foregroundStyle(DS.ink2)
-                }
+                Text(p.name.isEmpty ? "New person" : p.name).font(.system(size: 16, weight: .medium))
             }
             Form {
                 TextField("Name", text: $p.name)
@@ -146,20 +108,9 @@ private struct PersonEditor: View {
                 TextField("Details", text: $p.details, prompt: Text("Anything the agents should know"), axis: .vertical).lineLimit(3...8)
             }
             .formStyle(.grouped)
-            if !p.photos.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(p.photos, id: \.self) { f in
-                            if let img = NSImage(contentsOf: people.photoURL(p, f)) {
-                                Image(nsImage: img).resizable().scaledToFill().frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                    }
-                }
-            }
             if !status.isEmpty { Text(status).font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
             HStack {
-                Button { addPhotos() } label: { Label("Add face photos…", systemImage: "photo.badge.plus") }.disabled(p.name.isEmpty || busy)
+                Button("Choose picture…") { choosePicture() }.disabled(p.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 if people.people.contains(where: { $0.id == p.id }) {
                     Button(role: .destructive) { people.remove(p.id); done() } label: { Text("Delete") }
                 }
@@ -177,19 +128,12 @@ private struct PersonEditor: View {
         p = people.upsert(p)
     }
 
-    private func addPhotos() {
+    private func choosePicture() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
         commit()
-        busy = true
-        Task {
-            var msgs: [String] = []
-            for u in panel.urls { msgs.append(await people.addPhoto(p.id, from: u)) }
-            if let fresh = people.people.first(where: { $0.id == p.id }) { p = fresh }
-            status = msgs.joined(separator: "\n")
-            busy = false
-        }
+        status = people.setPhoto(p.id, from: url) ?? ""
+        if let fresh = people.people.first(where: { $0.id == p.id }) { p = fresh }
     }
 }

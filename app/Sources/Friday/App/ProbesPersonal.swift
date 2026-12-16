@@ -113,23 +113,12 @@ extension Probes {
         check(!pr.isError && People.shared.find("pri")?.name == "Priya", "person added, found by alias")
         check(MemoryStore.shared.nodes.contains { $0.name == "Priya" && $0.type == "person" }, "person mirrored into the knowledge graph")
         check(Prompt.system(for: chief, isSubtask: false, goalMode: false).contains("Priya (sister)"), "agents' prompt knows the user's people")
-        let blank = FileManager.default.temporaryDirectory.appendingPathComponent("friday-noface.png")
+        let pic = FileManager.default.temporaryDirectory.appendingPathComponent("friday-picture.png")
         let img = NSImage(size: NSSize(width: 200, height: 200)); img.lockFocus(); NSColor.gray.setFill(); NSRect(x: 0, y: 0, width: 200, height: 200).fill(); img.unlockFocus()
-        if let t = img.tiffRepresentation, let rep = NSBitmapImageRep(data: t) { try? rep.representation(using: .png, properties: [:])?.write(to: blank) }
-        let noFace = await People.shared.addPhoto(People.shared.find("Priya")!.id, from: blank)
-        check(noFace.hasPrefix("No face"), "a photo without a face is rejected")
-        if let dir = ProcessInfo.processInfo.environment["FRIDAY_FACE_DIR"] {
-            // Optional: FRIDAY_FACE_DIR/<name>/*.jpg — learns each person from all but one photo, then identifies the held-out one.
-            let fm = FileManager.default
-            for person in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
-                let photos = ((try? fm.contentsOfDirectory(atPath: "\(dir)/\(person)")) ?? []).filter { !$0.hasPrefix(".") }.sorted()
-                guard photos.count >= 2 else { continue }
-                _ = await Tools.runPeople(["action": "add", "name": person], ctx: ctx)
-                for ph in photos.dropLast() { _ = await People.shared.addPhoto(People.shared.find(person)!.id, from: URL(fileURLWithPath: "\(dir)/\(person)/\(ph)")) }
-                let id = await Tools.runPeople(["action": "identify", "path": "\(dir)/\(person)/\(photos.last!)"], ctx: ctx)
-                check((id.content as? String ?? "").contains(person), "recognises \(person) in a held-out photo — \(id.content as? String ?? "")")
-            }
-        }
+        if let t = img.tiffRepresentation, let rep = NSBitmapImageRep(data: t) { try? rep.representation(using: .png, properties: [:])?.write(to: pic) }
+        let priya = People.shared.find("Priya")!.id
+        check(People.shared.setPhoto(priya, from: pic) == nil && People.shared.find("Priya")?.photos.count == 1, "a person gets a picture")
+        check(People.shared.setPhoto(priya, from: URL(fileURLWithPath: "/etc/hosts")) != nil, "a file that isn't an image is refused")
 
         // Temporal knowledge graph
         let mem = MemoryStore.shared
@@ -470,63 +459,6 @@ extension Probes {
     }
 }
 
-// MARK: - Meeting copilot
-
-extension Probes {
-    @MainActor static func meeting() async {
-        print("— meeting copilot —")
-        check(MeetingCopilot.classify(owner: "zoom.us", title: "Zoom Meeting") == "Zoom", "Zoom call window is detected")
-        check(MeetingCopilot.classify(owner: "zoom.us", title: "Zoom Workplace") == nil, "…but not the Zoom home window")
-        check(MeetingCopilot.classify(owner: "Google Chrome", title: "Meet - abc-defg-hij") == "Google Meet", "Google Meet tab is detected")
-        check(MeetingCopilot.classify(owner: "Microsoft Teams", title: "Weekly sync | Meeting") == "Microsoft Teams", "Teams meeting is detected")
-        check(MeetingCopilot.classify(owner: "Google Chrome", title: "Inbox - Gmail") == nil, "ordinary windows are not calls")
-
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("friday-meeting-probe-\(UUID().uuidString.prefix(6))")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let f = dir.appendingPathComponent("call.aiff")
-        let script = "Thanks everyone for joining. [[slnc 1200]] We agreed to ship the beta on Friday the twelfth. [[slnc 1200]] Priya will send the pricing deck to the board by Wednesday."
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say"); p.arguments = ["-v", "Samantha", "-o", f.path, script]
-        try? p.run(); p.waitUntilExit()
-
-        // Segmenter on real speech: three sentences separated by pauses → three segments.
-        if let af = try? AVAudioFile(forReading: f),
-           let pcm = AVAudioPCMBuffer(pcmFormat: af.processingFormat, frameCapacity: AVAudioFrameCount(af.length)),
-           (try? af.read(into: pcm)) != nil, let ch = pcm.floatChannelData {
-            let samples = Array(UnsafeBufferPointer(start: ch[0], count: Int(pcm.frameLength)))
-            let seg = AudioSegmenter()
-            var cuts: [[Float]] = []
-            seg.onSegment = { s, _ in cuts.append(s) }
-            let chunk = Int(af.processingFormat.sampleRate / 10)
-            stride(from: 0, to: samples.count, by: chunk).forEach { seg.feed(Array(samples[$0..<min($0 + chunk, samples.count)]), rate: af.processingFormat.sampleRate) }
-            seg.flush()
-            check(cuts.count == 3, "speech is cut at pauses into \(cuts.count) segments (expected 3)")
-            if let last = cuts.last, let text = try? await VoiceEngine.shared.transcribe(last, rate: af.processingFormat.sampleRate) {
-                check(text.lowercased().contains("pricing"), "a segment transcribes on-device: “\(text)”")
-            }
-        } else { check(false, "synthesised meeting audio") }
-
-        // End to end: capture the Mac's own audio output while it plays, exactly as during a call.
-        let m = MeetingCopilot.shared
-        let r = await m.start(source: "Probe")
-        guard m.recording else { check(false, "system audio capture starts — \(r)"); return }
-        check(true, "system audio capture starts")
-        let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = [f.path]
-        try? play.run()
-        while play.isRunning { try? await Task.sleep(nanoseconds: 200_000_000) }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        _ = await m.stop(writeNotes: false)
-        let them = m.lines.filter { $0.who == "Them" }.map(\.text).joined(separator: " ").lowercased()
-        print("   transcript: \(m.transcript().replacingOccurrences(of: "\n", with: " / "))")
-        check(them.contains("beta") && them.contains("friday"), "the call's audio is transcribed as “Them”")
-        check(m.transcript(query: "pricing deck").lowercased().contains("pricing"), "transcript search finds the pricing line")
-        if let file = try? FileManager.default.contentsOfDirectory(at: MeetingCopilot.folder, includingPropertiesForKeys: nil).first(where: { $0.lastPathComponent.contains("Probe") }) {
-            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-            check(text.contains("## Transcript") && text.lowercased().contains("beta"), "transcript saved to \(file.lastPathComponent)")
-            try? FileManager.default.removeItem(at: file)
-        } else { check(false, "transcript file saved") }
-    }
-}
-
 // MARK: - Screenshots & recordings
 
 extension Probes {
@@ -693,7 +625,7 @@ extension Probes {
         Extensions.shared.reload(); Crew.shared.load()
         let g = Gateway.shared, a = AwayMode.shared
         var outbox: [(String, String)] = []
-        a.sender = { ch, h, _, t in outbox.append((ch, t)); return nil }
+        a.sender = { ch, h, t in outbox.append((ch, t)); return nil }
         a.isAwayNow = { true }
         a.enabled = true
         check(a.target == nil, "no phone channel until the owner pairs one")
@@ -852,21 +784,9 @@ extension Probes {
         try? FileManager.default.removeItem(atPath: dir)
     }
 
-    @MainActor static func shortcuts() async {
-        print("— shortcuts bridge —")
-        let all = await ShortcutsBridge.list()
-        print("   \(all.count) shortcuts in the user's library")
-        let listed = await ShortcutsBridge.runTool(["action": "list"])
-        check(!listed.isError, "list works (\(listed.summary))")
-        let missing = await ShortcutsBridge.run("Friday Probe Does Not Exist \(UUID().uuidString.prefix(4))", text: "x", files: [], timeout: 30)
-        print("   missing shortcut → \(missing.text.prefix(90))")
-        check(!missing.ok, "running a shortcut that doesn't exist reports the failure")
-        if let first = ProcessInfo.processInfo.environment["FRIDAY_SHORTCUT"] {
-            let r = await ShortcutsBridge.run(first, text: "hello", files: [], timeout: 60)
-            print("   \(first) → ok=\(r.ok) \(r.text.prefix(200))")
-            check(r.ok, "ran “\(first)” and got its output")
-        }
-        // Inbound: the live HTTP API, end to end over the loopback socket.
+    /// The local HTTP API, end to end over the loopback socket (two short model calls).
+    @MainActor static func api() async {
+        print("— /api/ask —")
         Crew.shared.load(); Dashboard.shared.load()
         Gateway.shared.port = 18_000 + Int.random(in: 0..<999)   // didSet restarts the server
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -893,7 +813,6 @@ extension Probes {
         check(s4 == 200 && !(j["reply"] as? String ?? "").isEmpty, "an authorised request runs the agent and returns its reply")
         let (s5, j5) = await post(["text": "Say ok.", "wait": false], token: Dashboard.shared.apiToken)
         check(s5 == 202 && (j5["accepted"] as? Bool) == true, "wait=false returns immediately (\(s5))")
-        print(ShortcutsBridge.connectInstructions().split(separator: "\n").prefix(2).map { "   " + $0 }.joined(separator: "\n"))
     }
 
     @MainActor static func personality() async {

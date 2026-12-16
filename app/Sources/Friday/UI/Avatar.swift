@@ -70,9 +70,14 @@ struct AgentMonogram: View {
                     .opacity(scheme == .dark ? 0.6 : 0.32)
                     .transition(.opacity)
             }
-            Text(String(agent.name.prefix(1)).uppercased())
-                .font(.system(size: size * 0.5, weight: .semibold))
-                .foregroundStyle(agent.tint)
+            if agent.isChief, agent.name == Brand.appName {
+                // Friday's own initial is the app's mark.
+                FridayMarkView(size: size * 0.62, flat: agent.tint)
+            } else {
+                Text(String(agent.name.prefix(1)).uppercased())
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(agent.tint)
+            }
             if orbMotion {
                 HUDRings(size: size, active: busy, tint: live)
             } else if busy {

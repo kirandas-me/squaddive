@@ -84,7 +84,7 @@ final class Crew: ObservableObject {
     var onPhaseChange: ((AgentSession, AgentSession.Phase) -> Void)?
 
     var dir: URL { Brand.dataDir.appendingPathComponent("agents", isDirectory: true) }
-    var chief: AgentProfile { agents.first { $0.isChief } ?? agents.first ?? Self.defaults[0] }
+    var chief: AgentProfile { agents.first { $0.isChief } ?? agents.first ?? Self.chiefProfile }
 
     // MARK: Loading
 
@@ -92,7 +92,11 @@ final class Crew: ObservableObject {
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let existing = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        if existing.filter({ $0.hasDirectoryPath }).isEmpty { Self.defaults.forEach { save($0) } }
+        if existing.filter({ $0.hasDirectoryPath }).isEmpty {
+            // A new user starts with the chief alone and adds specialists from the Agents page. Demos and probes use the full crew.
+            let full = CommandLine.arguments.contains { $0.hasPrefix("--demo") || $0.hasSuffix("-probe") }
+            (full ? [Self.chiefProfile] + Self.specialists : [Self.chiefProfile]).forEach { save($0) }
+        }
 
         var loaded: [AgentProfile] = []
         for folder in ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []) where folder.hasDirectoryPath {
@@ -138,6 +142,11 @@ final class Crew: ObservableObject {
         save(a); load()
         return a
     }
+
+    /// Specialists the user hasn't added yet.
+    var available: [AgentProfile] { Self.specialists.filter { s in !agents.contains { $0.id == s.id } } }
+
+    func add(_ specialist: AgentProfile) { save(specialist); load() }
 
     func remove(_ id: String) {
         guard let a = agents.first(where: { $0.id == id }), !a.isChief else { return }
@@ -259,16 +268,19 @@ final class Crew: ObservableObject {
 
     // MARK: Defaults
 
-    static let defaults: [AgentProfile] = [
+    static let chiefProfile =
         AgentProfile(id: "friday", name: "Friday", color: "#5CDBFF", icon: "circle.hexagongrid.fill",
                      role: "Chief of staff. Handles anything on the Mac; hands work to specialists when that's faster.",
                      isChief: true,
                      soul: """
                      # Friday — Chief of Staff
-                     You run the user's Mac. You can do anything yourself, and you can hand parallel work to the crew with
-                     `delegate` (Fred: web, Maya: files & research, Atlas: code & terminal). Delegate when tasks can run in
-                     parallel or need deep focus; otherwise just do it.
-                     """),
+                     You run the user's Mac. You can do anything yourself, and you can hand parallel work to the rest of the
+                     crew, or to helpers when you work alone. Hand work over when tasks can run in parallel or
+                     need deep focus; otherwise just do it.
+                     """)
+
+    /// Ready-made agents the user can add with one click.
+    static let specialists: [AgentProfile] = [
         AgentProfile(id: "fred", name: "Fred", aliases: ["fredd", "fread"], color: "#FF9F45", icon: "globe",
                      role: "Web operator: browses, researches, extracts pages into CSV/JSON, fills web forms.",
                      soul: """

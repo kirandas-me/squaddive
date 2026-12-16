@@ -11,9 +11,15 @@ enum TestEnv {
         return url
     }()
 
+    /// Who a brand-new user starts with, before the tests add the specialists.
+    @MainActor private(set) static var starters: [String] = []
+
     @MainActor static func loadCrew() {
         _ = dataDir
-        if Crew.shared.agents.isEmpty { Crew.shared.load() }
+        guard Crew.shared.agents.isEmpty else { return }
+        Crew.shared.load()
+        starters = Crew.shared.agents.map(\.name)
+        Crew.shared.available.forEach { Crew.shared.add($0) }
     }
 }
 
@@ -23,11 +29,16 @@ struct AgentTests {
 
     // MARK: Crew
 
-    @Test func defaultCrewLoads() {
-        let names = Crew.shared.agents.map(\.name)
-        for n in ["Friday", "Fred", "Maya", "Atlas"] { #expect(names.contains(n)) }
+    @Test func newUsersStartWithFridayAlone() {
+        #expect(TestEnv.starters == ["Friday"])
         #expect(Crew.shared.chief.name == "Friday")
         #expect(Brand.dataDir.path.hasPrefix(TestEnv.dataDir.path))
+    }
+
+    @Test func specialistsCanBeAdded() {
+        let names = Crew.shared.agents.map(\.name)
+        for n in ["Friday", "Fred", "Maya", "Atlas"] { #expect(names.filter { $0 == n }.count == 1) }
+        #expect(Crew.shared.available.isEmpty)
     }
 
     @Test("Spoken requests route to the named agent", arguments: [
@@ -40,6 +51,39 @@ struct AgentTests {
         let (a, r) = Crew.shared.route(said)
         #expect(a.name == agent)
         #expect(r == rest)
+    }
+
+    // MARK: Pages
+
+    @Test("Names people use open the right page", arguments: [
+        ("dashboard", "Dashboard"), ("board", "Tasks"), ("goals", "Tasks"), ("people", "People"), ("files", "Files"), ("audit", "Runs"),
+        ("extensions", "Extensions"), ("channels", "Channels"), ("vault", "Vault"), ("usage", "Usage"), ("crew", "Agents"),
+    ])
+    func destinations(_ said: String, _ label: String) { #expect(Destination.named(said)?.label == label) }
+
+    @Test func unknownPagesAreRefused() { #expect(Destination.named("no such page") == nil) }
+
+    // MARK: Defaults that cost money
+
+    @Test func agentWidgetsRefreshOnlyWhenAsked() {
+        func widget(_ source: DashSource) -> DashWidget { DashWidget(id: "t", title: "t", kind: "text", source: source) }
+        #expect(!Dashboard.shared.repeats(widget(DashSource(type: "agent", prompt: "x"))))
+        #expect(Dashboard.shared.repeats(widget(DashSource(type: "agent", prompt: "x", every: 60))))
+        #expect(Dashboard.shared.repeats(widget(DashSource(type: "url", url: "https://example.com"))))
+    }
+
+    // MARK: Channels
+
+    @Test func removedChannelsAreDroppedFromOldSettings() throws {
+        let saved = """
+        {"enabled":["slack","whatsapp"],"pending":[],"webhooks":[],"port":8765,"publicURL":"","contacts":[
+          {"channel":"slack","handle":"U1","name":"A","owner":true,"paired":"2026-01-01T00:00:00Z"},
+          {"channel":"telegram","handle":"42","name":"B","owner":true,"paired":"2026-01-01T00:00:00Z"}]}
+        """
+        try Data(saved.utf8).write(to: TestEnv.dataDir.appendingPathComponent("gateway.json"))
+        Gateway.shared.load()
+        #expect(Gateway.shared.enabled.isEmpty)
+        #expect(Gateway.shared.contacts.map(\.channel) == ["telegram"])
     }
 
     // MARK: Prompts and tools
@@ -155,5 +199,25 @@ struct AgentTests {
         #expect(out.first == "First sentence here.")
         #expect(!out.joined().contains("let code"))
         #expect(out.last == "All done now.")
+    }
+}
+
+@Suite struct ToolResultTests {
+    /// A failed step that comes back with a picture must not end the run: the API rejects the error flag on pictures.
+    @Test func picturesNeverCarryTheErrorFlag() {
+        let picture: [String: Any] = ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": ""]]
+        let history: [[String: Any]] = [
+            ["role": "user", "content": [
+                ["type": "tool_result", "tool_use_id": "a", "is_error": true, "content": [["type": "text", "text": "Error at step 1"], picture]],
+                ["type": "tool_result", "tool_use_id": "b", "is_error": true, "content": "no such app"],
+            ] as [[String: Any]]],
+            ["role": "user", "content": "hello"],
+        ]
+        let out = AnthropicClient.withoutPictureErrors(history)
+        let blocks = out[0]["content"] as? [[String: Any]] ?? []
+        #expect(blocks[0]["is_error"] == nil)
+        #expect((blocks[0]["content"] as? [[String: Any]])?.count == 2)
+        #expect(blocks[1]["is_error"] as? Bool == true)
+        #expect(out[1]["content"] as? String == "hello")
     }
 }

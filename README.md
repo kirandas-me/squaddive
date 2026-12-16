@@ -1,4 +1,9 @@
-<h1 align="center">Friday</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/Friday-Logo-on-Dark.svg">
+    <img src="docs/brand/Friday-Logo-on-Light.svg" alt="Friday" width="300">
+  </picture>
+</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="License: MIT"></a>
@@ -7,25 +12,37 @@
   <img src="https://img.shields.io/badge/no%20Xcode-SwiftPM-black" alt="Builds with SwiftPM, no Xcode project">
 </p>
 
-<p align="center"><b>A crew of AI agents that works your Mac for you.</b></p>
+<p align="center"><b>A crew of AI agents that works your Mac for you.<br>Each with its own cursor. None of them takes yours.</b></p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#things-to-try">Things to try</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="docs/">Docs</a>
+</p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/dashboard-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/dashboard-light.png">
-    <img src="docs/ui-shots/readme/dashboard-light.png" alt="Friday's dashboard: a greeting, an ask bar, live tiles for the crew, background work and undo, and widgets drawn from your calendar, mail and the web." width="900">
+    <img src="docs/ui-shots/readme/dashboard-light.png" alt="Friday's dashboard: three agents working at once, each shown live in the app it is using with its own named cursor." width="900">
   </picture>
 </p>
 
-Friday is a native macOS app. You talk or type, and a crew of named agents (Friday, Atlas, Fred, Maya, plus any you hire)
-operate your apps, files, terminal and browser. They read apps through the accessibility tree, AppleScript and the shell,
-and use screenshots plus mouse and keyboard only as a last resort, so most work happens in the background while you keep
-using your Mac.
+Friday is a native macOS app. Say what you want, out loud or in a chat, and a crew of named agents does it in your real apps,
+files, terminal and browser. They work in windows behind yours while you carry on, and each one has its own coloured cursor
+with its name on it, so you can always see who is doing what.
+
+It starts with one agent, Friday. Add specialists when you want them, and they can split up work, hand it over, or argue it
+out in a group chat.
 
 > [!WARNING]
 > **Friday is early, experimental software with real autonomy.** It can click, type, run shell commands and send messages
 > for you. Read [Safety](#safety) first and keep backups. It calls the Anthropic API (and optionally OpenAI) with **your own
-> key, so using it costs money**. Spend and budgets are on the Usage page.
+> key, so using it costs money**. Spend and budgets are in Settings › Usage.
 
 ## Install
 
@@ -33,26 +50,36 @@ macOS 14 or later on Apple silicon. There is no signed download yet; build it fr
 Tools (`xcode-select --install`), not Xcode.
 
 ```bash
-git clone <repo-url> friday && cd friday
+git clone https://github.com/kiran-firedrill/friday.git && cd friday
 cp .env.example .env          # put ANTHROPIC_API_KEY in .env (or paste it in Settings later)
 make app                      # builds app/build/Friday.app, about 3 minutes the first time
 make run                      # opens it
 ```
 
 On first launch macOS asks for **Accessibility** and **Screen Recording**. Anything else (Microphone, Automation, Full Disk
-Access) is asked for the first time a feature needs it. Friday lives in the menu bar and in the crew dock at the edge of
+Access) is asked for the first time a feature needs it. Friday lives in the Mac's Dock, the menu bar and the crew dock at the edge of
 your screen:
 
 | | |
 |---|---|
 | **⌥Space** | Command bar: ask anything from any app |
 | **Hold Right ⌥** | Talk |
-| **⌃⌥F** | Main window: dashboard, chats, tasks, files, memory |
+| **⌃⌥F** | Main window: dashboard, chats, tasks, memory, agents, activity |
 | **⌃⌥L** | Live mode: keeps listening and acts while you talk |
 | **⌃⌥Z** | Undo the last agent run |
 
 A stable signing identity (so macOS remembers permissions across rebuilds), optional integrations and troubleshooting are in
 **[docs/SETUP.md](docs/SETUP.md)**.
+
+## Things to try
+
+Press **⌥Space** and type one, or hold **Right ⌥** and say it:
+
+- *"Sort my Downloads folder by type, and tell me what you moved."* Then press **⌃⌥Z** and watch it all go back.
+- *"Every weekday at 9, tell me what's on my calendar and which emails need a reply."*
+- *"Find every deadline in these PDFs and flag the ones that conflict."* Drop the files on an agent in the dock first.
+- *"Watch me do this once."* Do the task yourself, and it becomes a skill Friday can repeat.
+- *"Atlas, play Maya at chess in the browser window I have open."* Two agents, two cursors, one board.
 
 ## How it works
 
@@ -68,9 +95,9 @@ flowchart LR
     U[You move the mouse<br/>or type] -.->|pauses| H
 ```
 
-Everything runs in the one app process: no server, no daemon. The hands go from cheapest to most expensive: shell and files
-(milliseconds), AppleScript, the accessibility tree, menus and shortcuts, browser APIs, and only then screenshots with mouse
-and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Everything runs in the one app process: no server, no daemon. Agents pick the cheapest hand that can do the job: shell and
+files first (milliseconds), then AppleScript, the accessibility tree, menus and browser APIs, and only then screenshots with
+mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Features
 
@@ -91,23 +118,23 @@ and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 - **Voice.** Hold Right ⌥ and talk, say "Hey Friday", or turn on Live mode and keep talking. Speech recognition and the
   voices run on your Mac.
 - **Watch and learn.** Do a task once while Friday watches and it becomes a skill that replays in seconds, with no model calls.
-- **Tasks and schedules.** A board for work in flight, recurring jobs ("every weekday at 9"), and check-ins that come to you.
+- **Tasks and schedules.** One list of what needs you, what's running, what's scheduled ("every weekday at 9") and what's done.
 - **Memory.** Per-agent memory, a shared knowledge graph you can browse, nightly consolidation, and lasting rules learned
-  from your corrections. People you tell it about, faces included, stay on your Mac.
+  from your corrections. People you tell it about stay on your Mac.
 - **Undo.** One click or ⌃⌥Z reverses the file changes an agent run made, with folders snapshotted before bulk changes.
-- **Reach it from anywhere.** Telegram, iMessage and SMS, Slack, WhatsApp, a phone call, or a webhook.
+- **Reach it from anywhere.** Telegram, iMessage and SMS, or a webhook.
 - **Extensible.** MCP servers, Claude Code-style skills and plugins, and the Claude Code and Codex CLIs as workers.
 
 Every feature with its shortcut: [docs/FEATURES.md](docs/FEATURES.md).
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/ui-shots/readme/tasks-light.png" alt="The task board: columns for inbox, to do, scheduled, running, needs you and done, with agent cards."></td>
-    <td width="50%"><img src="docs/ui-shots/readme/usage-dark.png" alt="The usage page in dark mode: spend tiles, a 30-day bar chart and per-agent budgets."></td>
+    <td width="50%"><img src="docs/ui-shots/readme/tasks-light.png" alt="The Tasks page: one list grouped into needs you, working, to do, scheduled and done, with the agent on each row."></td>
+    <td width="50%"><img src="docs/ui-shots/readme/memory-dark.png" alt="The Memory page in dark mode: a map of people, places and projects and how they connect."></td>
   </tr>
   <tr>
     <td align="center">Tasks</td>
-    <td align="center">Usage and budgets</td>
+    <td align="center">Memory</td>
   </tr>
   <tr>
     <td><img src="docs/ui-shots/readme/hud-approval-light.png" alt="A floating card asking to approve sending an email, with Approve and Deny buttons."></td>
@@ -143,11 +170,26 @@ Everything Friday stores lives in `~/.friday`: agents, memory, chats, tasks and 
 | Goes to the model provider you chose | Stays on your Mac |
 |---|---|
 | The conversation and tool results | Speech recognition and voices |
-| Screenshots, only when an agent looks at the screen | Face recognition and the people you add |
+| Screenshots, only when an agent looks at the screen | The people you add |
 | | The personal index, memory files and audit log |
 | | Vault values (agents never see them) |
 
 Clipboard contents that look like secrets are redacted before they reach a model.
+
+## FAQ
+
+**Will it fight me for the mouse?** Not when it works in the background: clicks and keys go to the app's window, not your
+pointer. When an agent does need the screen, it waits while you're using the mouse or keyboard. Press Esc twice to stop every agent.
+
+**What does it cost?** Friday is free. You pay your model provider for what the agents use, and Settings › Usage shows the
+spend and lets you set a budget.
+
+**Which models?** Claude by default. An OpenAI key is optional.
+
+**Can it undo what it did?** File changes, yes, one agent run at a time. A sent message stays sent, which is why *ask first*
+mode exists.
+
+**Windows, Linux or Intel Macs?** Not supported. Friday is built on macOS accessibility, AppleScript and on-device speech.
 
 ## Documentation
 

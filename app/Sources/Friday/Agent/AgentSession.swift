@@ -67,7 +67,7 @@ final class AgentSession: ObservableObject, Identifiable {
     /// Set when this session is one member's seat in a group chat.
     var groupID: String?
 
-    @Published var phase: Phase = .idle
+    @Published var phase: Phase = .idle { didSet { if phase != oldValue { AgentCursors.shared.phase(id.uuidString, phase) } } }
     @Published var steps: [Step] = []
     @Published var note: String = ""              // latest progress update (streamed)
     @Published var liveText: String = ""          // streamed answer text
@@ -125,12 +125,6 @@ final class AgentSession: ObservableObject, Identifiable {
     private var liveSpoke = false
     private var speaksAloud: Bool { viaVoice && Settings.shared.speakReplies && !isSubtask && origin.isEmpty }
     var onPhaseChange: ((Phase) -> Void)?
-    /// An outside voice (a live phone call) that speaks the reply as it streams: every text delta, and a break
-    /// whenever the model stops writing to act, so a half sentence before a tool call is spoken right away.
-    var speechSink: ((String) -> Void)?
-    var speechBreak: (() -> Void)?
-    /// Called before each new model request of a run (after tools, or after a steer arrived).
-    var speechStep: (() -> Void)?
     let tools: ToolContext
 
     private var messages: [[String: Any]] = []
@@ -567,7 +561,6 @@ final class AgentSession: ObservableObject, Identifiable {
             }
             setPhase(.thinking)
             flushText()
-            speechStep?()
             var defs = Tools.definitions(for: tools, screenshots: settings.allowScreenshots) + Tools.webTools(model: model)
             if goal != nil { defs.insert(contentsOf: Self.goalTools, at: 0) }
             var body: [String: Any] = [
@@ -593,7 +586,6 @@ final class AgentSession: ObservableObject, Identifiable {
                     case .textDelta(let t):
                         if exec.thought != nil { self.closeThought(exec); exec.thinking = "" }
                         self.liveText += t
-                        self.speechSink?(t)
                         if self.speaksAloud, self.liveProfile == nil {
                             let sentences = self.speech.feed(t)
                             if !sentences.isEmpty, self.speech.emitted == sentences.count { VoiceConversation.shared.replyStarted(agent: self.agent) }
@@ -604,7 +596,6 @@ final class AgentSession: ObservableObject, Identifiable {
                         self.thinkingChunk(exec)
                         withAnimation(.easeOut(duration: 0.15)) { self.note = String(exec.thinking.suffix(220)) }
                     case .serverTool(let name):
-                        self.speechBreak?()
                         self.closeThought(exec)
                         self.flushText()
                         exec.thinking = ""
@@ -617,7 +608,6 @@ final class AgentSession: ObservableObject, Identifiable {
                         for step in a.parser.feed(json) { a.feed.yield(step) }
                     case .toolStarted(let id, let name):
                         if name == "act" { self.beginActStream(id: id, exec: exec) }
-                        self.speechBreak?()
                         self.closeThought(exec)
                         self.flushText()
                         exec.thinking = ""
@@ -785,7 +775,7 @@ final class AgentSession: ObservableObject, Identifiable {
         finishTurn()
     }
 
-    /// Every run, action, approval and refusal goes to the on-disk audit log (Audit page).
+    /// Every run, action, approval and refusal goes to the on-disk audit log (Activity page).
     func audit(_ kind: String, title: String, tool: String? = nil, input: String? = nil, output: String? = nil, ok: Bool = true, ms: Int? = nil) {
         guard let gid = undoGroupID else { return }
         Audit.shared.log(.init(run: gid, agent: agent.name + (isSubtask ? " (helper)" : ""), agentID: agent.id, kind: kind, title: String(title.prefix(300)),
@@ -944,7 +934,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 guard case .allow = Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: trust) else {
                     a.halted = true; continue
                 }
-                await Act.perform(step, r)
+                await Hand.$current.withValue(self.hand) { _ = await Act.perform(step, r) }
                 if let i = a.stepIndex { self.updateStep(i, title: "\(r.appName.map { "Acting in \($0)" } ?? "Acting") · \(r.done) step\(r.done == 1 ? "" : "s")", state: .running, ms: 0) }
             }
         }
@@ -1094,7 +1084,7 @@ final class AgentSession: ObservableObject, Identifiable {
         defer { runLog.info("tool end \(name, privacy: .public) \(Int(Date().timeIntervalSince(t0) * 1000))ms") }
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
-            : await Tools.run(name, input, ctx: tools)
+            : await Hand.$current.withValue(hand) { await Tools.run(name, input, ctx: tools) }
         if !out.isError, Tools.computerToolsetMembers.contains(name), !["screenshot", "zoom", "cursor_position", "wait"].contains(name) {
             HandsStats.shared.record(background: false)
         }
@@ -1132,7 +1122,9 @@ final class AgentSession: ObservableObject, Identifiable {
         if out.isError || (out.content as? String)?.localizedCaseInsensitiveContains("not authorized") == true,
            let o = Offers.fromError(tool: name, text: (out.content as? String) ?? "\(out.content)") {
             addOffer(o)
-            result["content"] = ((result["content"] as? String) ?? "") + "\n\n[Friday: the user now sees a “\(o.actions.first?.label ?? "")” button for this. Tell them briefly; don't just report failure. Friday resumes the task when they've fixed it.]"
+            let note = "[Friday: the user now sees a “\(o.actions.first?.label ?? "")” button for this. Tell them briefly; don't just report failure. Friday resumes the task when they've fixed it.]"
+            if let blocks = result["content"] as? [[String: Any]] { result["content"] = blocks + [["type": "text", "text": note]] }
+            else { result["content"] = ((result["content"] as? String) ?? "") + "\n\n" + note }
         }
         return result
     }
@@ -1265,7 +1257,6 @@ final class AgentSession: ObservableObject, Identifiable {
         case "run_applescript": return "applescript"
         case "ax_snapshot": return "eye"
         case "ax_act": return "hand.tap"
-        case "shortcuts": return "square.stack.3d.up"
         case "personality": return "theatermasks"
         case "menu": return "menubar.rectangle"
         case "open": return "arrow.up.forward.app"
@@ -1285,7 +1276,6 @@ final class AgentSession: ObservableObject, Identifiable {
         case "search_personal": return "magnifyingglass.circle"
         case "proactive": return "bell.badge"
         case "learn_by_watching": return "eye"
-        case "meeting": return "person.2.wave.2"
         case "type": return "keyboard"
         case "key", "hold_key", "press_keys": return "command"
         case "act": return "cursorarrow.rays"

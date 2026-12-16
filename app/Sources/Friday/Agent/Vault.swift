@@ -110,7 +110,7 @@ final class Vault: ObservableObject {
     /// Channel credentials (bot tokens) for Friday's own connections. Never passed to a model.
     func secretForGateway(_ name: String) -> String? { entry(name) != nil ? value(Vault.normalize(name)) : nil }
 
-    /// Shows a value to the user after Touch ID / password. Used by the Vault page only.
+    /// Shows a value to the user after Touch ID / password. Used by Settings › Vault only.
     func reveal(_ name: String) async -> String? {
         let ctx = LAContext()
         var err: NSError?
@@ -229,7 +229,7 @@ final class Vault: ObservableObject {
 
     func describe(for agent: AgentProfile) -> String {
         let mine = entries.filter { usable($0, by: agent) }
-        guard !mine.isEmpty else { return "The vault is empty. The user adds items on the Vault page; you can store new ones with action=save." }
+        guard !mine.isEmpty else { return "The vault is empty. The user adds items in Settings › Vault; you can store new ones with action=save." }
         return mine.map { e in
             var s = "• \(e.name) [\(e.kind)]"
             if let u = e.username, !u.isEmpty { s += " user=\(u)" }

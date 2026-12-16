@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Legacy v0.2 loop format — read once and migrated into recurring tasks on the Task Board.
+/// Legacy v0.2 loop format — read once and migrated into recurring tasks.
 struct LegacyLoop: Codable {
     var agentID: String
     var prompt: String
@@ -38,7 +38,7 @@ extension Tools {
     static func automationDefinitions() -> [[String: Any]] {
         [
             tool("create_task",
-                 "Add a task to the Task Board. Assign it to an agent and give it a time to have it run automatically: `run_at` for once (\"2026-12-08 09:00\", \"17:30\", \"in 45m\"), or a recurrence (every_minutes | daily_at \"HH:mm\" | weekdays [1=Sun…7=Sat] + daily_at). Without an agent it is a to-do for the user. Use it to break big work into tracked pieces for the crew, for reminders, and for anything recurring.",
+                 "Add a task to the Tasks page. Assign it to an agent and give it a time to have it run automatically: `run_at` for once (\"2026-12-08 09:00\", \"17:30\", \"in 45m\"), or a recurrence (every_minutes | daily_at \"HH:mm\" | weekdays [1=Sun…7=Sat] + daily_at). Without an agent it is a to-do for the user. Use it to break big work into tracked pieces for the crew, for reminders, and for anything recurring.",
                  ["title": ["type": "string"], "notes": ["type": "string", "description": "the full brief the agent will work from"],
                   "agent": ["type": "string"], "priority": ["type": "string", "enum": ["low", "normal", "high"]],
                   "run_at": ["type": "string"], "every_minutes": ["type": "integer"], "daily_at": ["type": "string"],
@@ -46,7 +46,7 @@ extension Tools {
                   "run_now": ["type": "boolean", "description": "start it immediately (needs an agent)"],
                   "check_script": ["type": "string", "description": "optional shell pre-check for recurring monitors: its output is passed to the agent; exit non-zero or print {\"wakeAgent\": false} last to skip the run at zero cost"]],
                  required: ["title"]),
-            tool("list_tasks", "List tasks on the Task Board with ids, status, assignee and schedule.",
+            tool("list_tasks", "List tasks with ids, status, assignee and schedule.",
                  ["status": ["type": "string", "enum": ["inbox", "todo", "scheduled", "running", "needsYou", "done", "failed", "open"]]]),
             tool("update_task", "Change a task: title, notes, assignee, priority, status, or schedule (same fields as create_task; clear_schedule removes it).",
                  ["id": ["type": "string"], "title": ["type": "string"], "notes": ["type": "string"], "agent": ["type": "string"],
@@ -57,7 +57,7 @@ extension Tools {
             tool("run_task", "Start a task now with its assigned agent (or the given one).",
                  ["id": ["type": "string"], "agent": ["type": "string"]], required: ["id"]),
             tool("delete_task", "Delete a task from the board.", ["id": ["type": "string"]], required: ["id"]),
-            tool("show_task_board", "Open the Task Board (Mission Control) window for the user.", [:]),
+            tool("show_task_board", "Open the Tasks page for the user.", [:]),
             tool("save_workflow",
                  "Save a procedure that worked as a reusable workflow (skill). Include clear step-by-step instructions and, if useful, a script that does the work.",
                  ["name": ["type": "string"], "description": ["type": "string", "description": "when to use it, one sentence"],
@@ -115,7 +115,7 @@ extension Tools {
             return Outcome(content: "Deleted.", summary: "Task deleted")
         case "show_task_board":
             TaskBoard.shared.onOpenBoard?()
-            return Outcome(content: "Opened the Task Board.", summary: "Opened Task Board")
+            return Outcome(content: "Opened the Tasks page.", summary: "Opened Tasks")
         case "save_workflow":
             let r = Automation.saveWorkflow(name: input["name"] as? String ?? "", description: input["description"] as? String ?? "",
                                             instructions: input["instructions"] as? String ?? "", script: input["script"] as? String,

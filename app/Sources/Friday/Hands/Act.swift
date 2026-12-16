@@ -85,7 +85,7 @@ enum Act {
     }
 
     private static func runningApp(_ q: String) -> NSRunningApplication? {
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let apps = UserApps.running.filter { $0.activationPolicy == .regular }
         return apps.first { $0.bundleIdentifier?.caseInsensitiveCompare(q) == .orderedSame }
             ?? apps.first { $0.localizedName?.caseInsensitiveCompare(q) == .orderedSame }
             ?? apps.first { ($0.localizedName ?? "").localizedCaseInsensitiveContains(q) }
@@ -106,8 +106,7 @@ enum Act {
             if let n = appName, runningApp(n) == nil {
                 // Not running yet: launch it without bringing it forward, then work in it.
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: n) ?? Tools.findApp(named: n) {
-                    let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = false
-                    _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+                    _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: UserApps.opening(url, activates: false))
                     for _ in 0..<40 where runningApp(n) == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                     try? await Task.sleep(nanoseconds: 600_000_000)
                 }
@@ -197,12 +196,13 @@ enum Act {
                 else if let p = f.point { click(at: p, button: .left, count: 1, flags: [], run) }
                 usleep(40_000)
             }
-            typeText(text, run)
+            await typeText(text, run)
             run.notes.append("typed \(text.count) characters")
             return nil
         }
         if let combo = s["key"] as? String {
             let n = max(1, min(s["repeat"] as? Int ?? 1, 100))
+            AgentCursor.show(.key(combo), pid: run.pid)
             for _ in 0..<n {
                 // Keys about two frames apart, so an app that animates after each one doesn't drop the next.
                 let since = Date().timeIntervalSince(Input.lastKey)
@@ -210,7 +210,7 @@ enum Act {
                 defer { Input.lastKey = Date() }
                 guard Input.press(combo: combo, toPid: run.pid) else {
                     // A lone character the key table doesn't name is typed as itself.
-                    if combo.count == 1 { typeText(combo, run); continue }
+                    if combo.count == 1 { await typeText(combo, run); continue }
                     return "unknown key '\(combo)'"
                 }
             }
@@ -278,6 +278,7 @@ enum Act {
         if run.background, button == .left, count == 1, flags.isEmpty, let el = f.element, ElementFinder.pressable.contains(f.role),
            AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
             run.notes.append("pressed “\(f.label.prefix(40))”")
+            AgentCursor.show(.click, at: f.point, pid: run.pid, label: f.label)
             return nil
         }
         if run.background, let el = f.element, ElementFinder.textRoles.contains(f.role), button == .left, count == 1 {
@@ -285,26 +286,31 @@ enum Act {
             return nil
         }
         guard let p = f.point else { return "\(describe(target)) has no position on screen" }
-        click(at: p, button: button, count: count, flags: flags, run)
+        click(at: p, button: button, count: count, flags: flags, label: f.label, run)
         if !f.label.isEmpty { run.notes.append("clicked “\(f.label.prefix(40))”") }
         return nil
     }
 
-    private static func click(at p: CGPoint, button: CGMouseButton, count: Int, flags: CGEventFlags, _ run: Run) {
-        guard let pid = run.pid else { Input.click(at: p, button: button, count: count, flags: flags); return }
+    private static func click(at p: CGPoint, button: CGMouseButton, count: Int, flags: CGEventFlags, label: String = "", _ run: Run) {
+        guard let pid = run.pid else { Input.click(at: p, button: button, count: count, flags: flags, label: label); return }
+        let shown: HandAction = button == .right ? .rightClick : count > 1 ? .doubleClick : .click
         // A window that isn't in front ignores most first clicks, so a single click on a control goes through
         // accessibility: press a button, focus a field, open a context menu.
         if count == 1, flags.isEmpty, let el = element(at: p, pid: pid) {
             let role: String = AX.attr(el, kAXRoleAttribute) ?? ""
             let name = [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? role
+            let title = name == role ? label : name
             if button == .left, ElementFinder.pressable.contains(role), AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
+                AgentCursor.show(.click, at: p, pid: pid, label: title)
                 run.notes.append("pressed “\(name.prefix(40))”"); return
             }
             if button == .left, ElementFinder.textRoles.contains(role),
                AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
+                AgentCursor.show(.click, at: p, pid: pid, label: title)
                 run.notes.append("focused “\(name.prefix(40))”"); return
             }
             if button == .right, AXUIElementPerformAction(el, kAXShowMenuAction as CFString) == .success {
+                AgentCursor.show(.rightClick, at: p, pid: pid, label: title)
                 run.notes.append("opened the menu of “\(name.prefix(40))”"); return
             }
         }
@@ -313,6 +319,7 @@ enum Act {
         case .center: (.otherMouseDown, .otherMouseUp)
         default: (.leftMouseDown, .leftMouseUp)
         }
+        AgentCursor.show(shown, at: p, pid: pid, label: label)
         let wid = windowID(pid: pid, at: p)
         post(.mouseMoved, at: p, button: button, flags: flags, pid: pid, window: wid)
         for i in 1...max(1, count) {
@@ -334,6 +341,7 @@ enum Act {
 
     private static func drag(from a: CGPoint, to b: CGPoint, flags: CGEventFlags, _ run: Run) {
         guard let pid = run.pid else { Input.drag(from: a, to: b, flags: flags); return }
+        AgentCursor.show(.drag(from: a), at: b, pid: pid)
         let wid = windowID(pid: pid, at: a)
         post(.leftMouseDown, at: a, button: .left, clicks: 1, flags: flags, pid: pid, window: wid)
         for i in 1...12 {
@@ -347,11 +355,12 @@ enum Act {
     private static func scroll(_ dir: String, amount: Int, at: CGPoint?, _ run: Run) {
         guard let pid = run.pid else { Input.scroll(at: at, direction: dir, amount: amount); return }
         let p = at ?? windows[pid].map { CGPoint(x: $0.origin.x + $0.size.width / 2, y: $0.origin.y + $0.size.height / 2) } ?? .zero
+        AgentCursor.show(.scroll(dir), at: at, pid: pid)
         let n = Int32(max(1, min(amount, 50)))
         let (dy, dx): (Int32, Int32) = switch dir { case "up": (n, 0); case "down": (-n, 0); case "left": (0, n); default: (0, -n) }
         guard let e = CGEvent(scrollWheelEvent2Source: bgSource, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
         e.location = p
-        tag(e, window: windowID(pid: pid, at: p))
+        tag(e, window: windowID(pid: pid, at: p), at: p)
         e.postToPid(pid)
     }
 
@@ -359,6 +368,8 @@ enum Act {
         if run.background {
             if AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) != .success, let c = center {
                 click(at: c, button: .left, count: 1, flags: [], run)
+            } else {
+                AgentCursor.show(.click, at: center, pid: run.pid)
             }
         } else if let c = center {
             Input.click(at: c)
@@ -369,7 +380,8 @@ enum Act {
 
     /// Types into the focused element. In the background, keystrokes go to the app's process; when the field didn't
     /// take them (some apps only read keys in their key window), the text is inserted through accessibility instead.
-    private static func typeText(_ text: String, _ run: Run) {
+    private static func typeText(_ text: String, _ run: Run) async {
+        AgentCursor.show(.type, pid: run.pid)
         guard let pid = run.pid else { Input.type(text); return }
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.4)
@@ -377,21 +389,32 @@ enum Act {
         let role: String? = field.flatMap { AX.attr($0, kAXRoleAttribute) }
         if role == "AXSecureTextField" { Input.type(text, toPid: pid); return }
         let before: String? = field.flatMap { AX.attr($0, kAXValueAttribute) }
+        let caret = field.flatMap(selection)
         // One character per event: apps that read keys themselves (calculators, games, terminals) take only the
         // first character of a multi-character event.
-        for ch in text {
+        // The short pauses also let the rest of Friday (other agents, the cursors) draw while a long text goes in.
+        for (i, ch) in text.enumerated() {
+            if i % 12 == 11 { try? await Task.sleep(nanoseconds: 2_000_000) }
             if ch == "\n" { Input.press(combo: "Return", toPid: pid) }
             else if ch == "\t" { Input.press(combo: "Tab", toPid: pid) }
             else { Input.type(String(ch), toPid: pid) }
         }
         guard let field, let before, ElementFinder.textRoles.contains(role ?? "") else { return }
-        for _ in 0..<4 {
-            usleep(40_000)
-            if (AX.attr(field, kAXValueAttribute) as String?) != before { return }
+        // Typing over a selected word with the same word leaves the value as it was, so the caret counts too. A busy app
+        // can take a while to read its keys; inserting before it does would enter the text twice.
+        for _ in 0..<15 {
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            if (AX.attr(field, kAXValueAttribute) as String?) != before || selection(field) != caret { return }
         }
         if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
             run.notes.append("inserted the text through accessibility")
         }
+    }
+
+    private static func selection(_ el: AXUIElement) -> NSRange? {
+        guard let v: AXValue = AX.attr(el, kAXSelectedTextRangeAttribute) else { return nil }
+        var r = CFRange()
+        return AXValueGetValue(v, .cfRange, &r) ? NSRange(location: r.location, length: r.length) : nil
     }
 
     private static func open(_ target: String, _ run: Run) -> String? {
@@ -415,7 +438,7 @@ enum Act {
         guard let url = ws.urlForApplication(withBundleIdentifier: target) ?? Tools.findApp(named: target) else {
             return "couldn't find an app, file or URL named '\(target)'"
         }
-        ws.openApplication(at: url, configuration: cfg)
+        ws.openApplication(at: url, configuration: UserApps.opening(url, activates: !run.background))
         return nil
     }
 
@@ -433,37 +456,56 @@ enum Act {
     /// server's hit test, so without a window number the app can't route a click.
     private static let windowUnder = CGEventField(rawValue: 91)!
     private static let windowCanHandle = CGEventField(rawValue: 92)!
+    private static let windowNumber = CGEventField(rawValue: 51)!
+    private static var pressNumber: Int64 = 1000
+    /// Where the event is inside its window. The window server fills this in for real clicks; a posted one has to bring
+    /// it, or web views ignore the press. Not a public function, so do without it if it's ever gone.
+    private typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
+    private static let setWindowLocation: SetWindowLocation? =
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation").map { unsafeBitCast($0, to: SetWindowLocation.self) }
 
     private static func post(_ type: CGEventType, at p: CGPoint, button: CGMouseButton, clicks: Int = 0, flags: CGEventFlags, pid: pid_t, window: CGWindowID?) {
         guard let e = CGEvent(mouseEventSource: bgSource, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
         if clicks > 0 { e.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
+        // A press, its drag and its release share a number; web views drop presses without one.
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown { pressNumber += 1 }
+        e.setIntegerValueField(.mouseEventNumber, value: pressNumber)
         e.flags = flags
-        tag(e, window: window)
+        tag(e, window: window, at: p)
         Input.lastPost = Date()
         e.postToPid(pid)
     }
 
-    private static func tag(_ e: CGEvent, window: CGWindowID?) {
+    private static func tag(_ e: CGEvent, window: CGWindowID?, at p: CGPoint) {
         e.setIntegerValueField(.eventSourceUserData, value: Input.marker)
         if let w = window {
             e.setIntegerValueField(windowUnder, value: Int64(w))
             e.setIntegerValueField(windowCanHandle, value: Int64(w))
+            e.setIntegerValueField(windowNumber, value: Int64(w))
+            if let o = bounds(of: w)?.origin { setWindowLocation?(e, CGPoint(x: p.x - o.x, y: p.y - o.y)) }
         }
     }
 
     /// The app's window under `p`, else its frontmost normal window.
     static func windowID(pid: pid_t, at p: CGPoint?) -> CGWindowID? {
-        guard let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
-        var fallback: CGWindowID?
+        // Only the on-screen list runs front to back, so it goes first; the full one adds the hidden windows.
+        let info = [CGWindowListOption.optionOnScreenOnly, .optionAll].flatMap {
+            CGWindowListCopyWindowInfo([$0, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        }
+        var front: CGWindowID?, hidden: (id: CGWindowID, area: CGFloat)?
         for w in info {
             guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
                   let id = w[kCGWindowNumber as String] as? CGWindowID,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat], (b["Width"] ?? 0) > 80, (b["Height"] ?? 0) > 60 else { continue }
             let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if let p, r.contains(p) { return id }
-            if fallback == nil, (w[kCGWindowIsOnscreen as String] as? Bool) ?? true { fallback = id }
+            if (w[kCGWindowIsOnscreen as String] as? Bool) ?? false {
+                if let p, r.contains(p) { return id }
+                if front == nil { front = id }
+            } else if r.width * r.height > hidden?.area ?? 0 {
+                hidden = (id, r.width * r.height)
+            }
         }
-        return fallback
+        return front ?? hidden?.id
     }
 
     private static func bounds(of wid: CGWindowID) -> CGRect? {
@@ -486,14 +528,9 @@ enum Act {
             guard let w = content.windows.first(where: { $0.windowID == wid }) else {
                 throw NSError(domain: "Friday", code: 3, userInfo: [NSLocalizedDescriptionKey: "its window isn't capturable"])
             }
-            let frame = bounds(of: wid) ?? w.frame
-            let scale = min(2.0, Screen.maxLongEdge / max(frame.width, frame.height))
-            let cfg = SCStreamConfiguration()
-            cfg.width = Int(frame.width * scale); cfg.height = Int(frame.height * scale)
-            cfg.showsCursor = false
-            let cg = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg)
-            let s = CGFloat(cg.width) / max(frame.width, 1)
-            windows[pid] = WindowMap(windowID: wid, origin: frame.origin, scale: s, size: frame.size)
+            let shot = try await WindowPicture.take(w, in: content, maxEdge: Screen.maxLongEdge)
+            let cg = shot.image
+            windows[pid] = WindowMap(windowID: wid, origin: shot.area.origin, scale: shot.scale, size: shot.area.size)
             let changed = noteChange(key: pid, grid(cg))
             guard let jpeg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
                 throw NSError(domain: "Friday", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encode failed"])

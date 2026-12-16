@@ -76,7 +76,6 @@ enum Probes {
         check(g.events.last?.body.contains("green") == true, "payload recorded for wait_for")
         let fired = await Waiters.check(kind: "webhook", target: "probe-hook", condition: "0\u{1}green", session: nil)
         check(fired?.contains("green") == true, "wait_for kind=webhook fires")
-        check(await req("/twilio/message", method: "POST", body: "From=%2B1555&Body=hi", headers: ["Content-Type": "application/x-www-form-urlencoded"]).0 == 403, "Twilio route refuses when off / unsigned")
         check(await req("/nope").0 == 404, "unknown path → 404")
 
         let first = await g.inbound(channel: "telegram", handle: "999", name: "Stranger", text: "hello")

@@ -1,45 +1,64 @@
 import AppKit
 import SwiftUI
 
-/// Sections of the single main window. Chat (with history) is home; everything else is one click or ⌘-number away,
-/// the way Claude and Codex keep chats central and open settings, tasks and memory in the same window.
+/// The pages of the single main window. Chats and work come first; setup lives in Settings.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case dashboard = "Dashboard", chat = "Chats", files = "Files", tasks = "Tasks", memory = "Memory", people = "People", agents = "Agents", extensions = "Extensions", usage = "Usage", audit = "Audit", channels = "Channels", vault = "Vault", features = "Features", settings = "Settings"
+    case dashboard = "Dashboard", chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", activity = "Activity", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .dashboard: return "square.grid.2x2"
-        case .people: return "person.crop.circle.badge.checkmark"
         case .chat: return "bubble.left.and.bubble.right"
-        case .tasks: return "rectangle.3.group"
+        case .tasks: return "checklist"
         case .memory: return "brain"
         case .agents: return "person.3"
-        case .extensions: return "puzzlepiece.extension"
-        case .usage: return "chart.bar.xaxis"
-        case .audit: return "checkmark.shield"
-        case .files: return "folder"
-        case .channels: return "antenna.radiowaves.left.and.right"
-        case .vault: return "lock.shield"
-        case .features: return "lightbulb"
+        case .activity: return "clock.arrow.circlepath"
         case .settings: return "gearshape"
         }
     }
     var shortcut: String {
         switch self {
         case .dashboard: return "0"
-        case .people: return "9"
         case .chat: return "1"
         case .tasks: return "2"
         case .memory: return "3"
         case .agents: return "4"
-        case .extensions: return "5"
-        case .usage: return "6"
-        case .audit: return ""
-        case .files: return ""
-        case .channels: return "7"
-        case .vault: return "8"
-        case .features: return "/"
+        case .activity: return "5"
         case .settings: return ","
+        }
+    }
+}
+
+enum ActivityTab: String, CaseIterable { case runs = "Runs", files = "Files" }
+enum MemoryTab: String, CaseIterable { case knowledge = "Knowledge", people = "People" }
+
+/// A place in the window: a page, and the tab to open on it. `named` understands the words people and agents use.
+struct Destination {
+    var route: MainRoute
+    var settings: SettingsTab? = nil
+    var activity: ActivityTab? = nil
+    var memory: MemoryTab? = nil
+
+    var label: String { settings?.rawValue ?? activity?.rawValue ?? memory?.rawValue ?? route.rawValue }
+
+    static func named(_ name: String) -> Destination? {
+        let n = name.lowercased().trimmingCharacters(in: .whitespaces)
+        if let r = MainRoute.allCases.first(where: { $0.rawValue.lowercased() == n || "\($0)" == n }) { return Destination(route: r) }
+        if let t = SettingsTab.allCases.first(where: { $0.rawValue.lowercased() == n || "\($0)" == n }) { return Destination(route: .settings, settings: t) }
+        switch n {
+        case "home", "widgets": return Destination(route: .dashboard)
+        case "conversation", "canvas": return Destination(route: .chat)
+        case "board", "task board", "schedule", "goals": return Destination(route: .tasks)
+        case "graph", "knowledge", "knowledge graph": return Destination(route: .memory, memory: .knowledge)
+        case "people", "contacts": return Destination(route: .memory, memory: .people)
+        case "crew": return Destination(route: .agents)
+        case "files", "documents", "artifacts": return Destination(route: .activity, activity: .files)
+        case "audit", "runs", "log", "history": return Destination(route: .activity, activity: .runs)
+        case "plugins", "skills", "mcp": return Destination(route: .settings, settings: .extensions)
+        case "spend", "costs": return Destination(route: .settings, settings: .usage)
+        case "secrets", "passwords": return Destination(route: .settings, settings: .vault)
+        case "preferences", "shortcuts": return Destination(route: .settings, settings: .general)
+        default: return nil
         }
     }
 }
@@ -60,7 +79,7 @@ struct SidebarNavItem: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(on ? DS.accent : DS.ink2)
                     .frame(width: 18)
-                Text(route == .chat ? "Chats" : route.rawValue)
+                Text(route.rawValue)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(on ? DS.ink : DS.ink2)
                 Spacer(minLength: 4)
@@ -87,7 +106,7 @@ struct SidebarNavItem: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .animation(.easeOut(duration: 0.12), value: hover)
-        .help(route.shortcut.isEmpty ? route.rawValue : "\(route.rawValue) (⌘\(route.shortcut))")
+        .help("\(route.rawValue) (⌘\(route.shortcut))")
     }
 }
 
@@ -97,6 +116,7 @@ struct SidebarFooter: View {
     @ObservedObject var settings = Settings.shared
     @ObservedObject var crew = Crew.shared
     @ObservedObject var spend = Spend.shared
+    @ObservedObject private var gateway = Gateway.shared
 
     var body: some View {
         let busy = crew.busySessions.count
@@ -111,15 +131,18 @@ struct SidebarFooter: View {
                 }
             }
             Spacer(minLength: 4)
-            Button { controller.go(.usage) } label: {
+            Button { controller.go(.settings, settingsTab: .usage) } label: {
                 Text(String(format: "$%.2f", spend.today)).font(.system(size: 11, weight: .medium)).monospacedDigit()
                     .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? DS.red : DS.ink2)
                     .padding(.horizontal, 7).frame(height: 22)
                     .background(Capsule().fill(DS.ink.opacity(0.05)))
             }
             .buttonStyle(.plain).help("Spent today — open Usage")
-            Button { controller.go(.settings) } label: { Image(systemName: "gearshape") }
-                .buttonStyle(.icon(26, active: controller.route == .settings)).help("Settings (⌘,)")
+            let waiting = gateway.pending.count   // people asking to pair on a channel
+            Button { controller.go(.settings, settingsTab: waiting > 0 ? .channels : nil) } label: { Image(systemName: "gearshape") }
+                .buttonStyle(.icon(26, active: controller.route == .settings))
+                .overlay(alignment: .topTrailing) { if waiting > 0 { StatusDot(color: DS.accent, size: 6).padding(3) } }
+                .help(waiting > 0 ? "\(waiting) waiting to pair in Channels" : "Settings (⌘,)")
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .tile(radius: 12)
@@ -137,6 +160,15 @@ struct SidebarFooter: View {
 
 // MARK: Pages
 
+private struct EmbeddedPageKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Set when a page is shown as a tab of another one: it drops its title and scroller and keeps its subtitle and actions.
+    var embeddedPage: Bool {
+        get { self[EmbeddedPageKey.self] }
+        set { self[EmbeddedPageKey.self] = newValue }
+    }
+}
+
 /// The standard page: a title row and a scrolling column. Header and content share one centered column, so
 /// actions line up with the content's right edge instead of drifting to the window's edge on wide windows.
 struct PageScaffold<Content: View, Actions: View>: View {
@@ -145,8 +177,24 @@ struct PageScaffold<Content: View, Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var content: () -> Content
     static var columnWidth: CGFloat { DS.column }
+    @Environment(\.embeddedPage) private var embedded
 
     var body: some View {
+        if embedded { tab } else { page }
+    }
+
+    private var tab: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Text(subtitle).text(.body, DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                actions().buttonStyle(.pill).controlSize(.small)
+            }
+            content()
+        }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .bottom, spacing: 12) {
@@ -176,26 +224,46 @@ struct PageScaffold<Content: View, Actions: View>: View {
 
 struct SettingsPage: View {
     @ObservedObject var model: SettingsModel
-    static let tabs: [SettingsTab] = [.general, .automations, .permissions]
 
     var body: some View {
         PageScaffold(title: "Settings", actions: {
-            PillTabs(selection: $model.tab, options: Self.tabs.map { ($0, $0.rawValue) })
+            PillTabs(selection: $model.tab, options: SettingsTab.allCases.map { ($0, $0.rawValue) })
         }) {
-            switch model.tab {
-            case .general, .crew: GeneralTab()
-            case .extensions: ExtensionsTab()
-            case .automations: AutomationsTab()
-            case .permissions: AccessMapView()
+            Group {
+                switch model.tab {
+                case .general: GeneralTab()
+                case .extensions: ExtensionsPage()
+                case .channels: ChannelsPage()
+                case .vault: VaultPage()
+                case .usage: UsagePage()
+                case .permissions: AccessMapView()
+                }
             }
+            .environment(\.embeddedPage, true)
         }
     }
+}
+
+/// What the crew did: every run with its steps and undo, and every file it made or changed.
+struct ActivityPage: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View {
+        switch controller.activityTab {
+        case .runs: AuditPage(controller: controller)
+        case .files: FilesPage(controller: controller)
+        }
+    }
+}
+
+struct ActivityTabs: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View { PillTabs(selection: $controller.activityTab, options: ActivityTab.allCases.map { ($0, $0.rawValue) }) }
 }
 
 struct AgentsPage: View {
     @ObservedObject var crew = Crew.shared
     var body: some View {
-        PageScaffold(title: "Agents", subtitle: "\(crew.agents.count) in the crew · each has its own soul, memory, model and permissions",
+        PageScaffold(title: "Agents", subtitle: "\(crew.agents.count == 1 ? "One agent, with its" : "\(crew.agents.count) agents, each with their") own soul, memory, model and permissions",
                      actions: { EmptyView() }) {
             CrewTab()
         }
@@ -203,6 +271,22 @@ struct AgentsPage: View {
 }
 
 struct MemoryPage: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View {
+        switch controller.memoryTab {
+        case .knowledge: KnowledgePage(controller: controller)
+        case .people: PeoplePage(controller: controller)
+        }
+    }
+}
+
+struct MemoryTabs: View {
+    @ObservedObject var controller: ChatWindowController
+    var body: some View { PillTabs(selection: $controller.memoryTab, options: MemoryTab.allCases.map { ($0, $0.rawValue) }) }
+}
+
+struct KnowledgePage: View {
+    @ObservedObject var controller: ChatWindowController
     @ObservedObject var memory = MemoryStore.shared
     @ObservedObject var crew = Crew.shared
     @State private var query = ""
@@ -216,19 +300,22 @@ struct MemoryPage: View {
                      actions: {
                          HStack(spacing: 8) {
                              if !result.isEmpty { Text(result).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1).frame(maxWidth: 260) }
-                             Button { NSWorkspace.shared.open(memory.knowledgeDir) } label: { Label("Open folder", systemImage: "folder") }
                              Menu {
-                                 let list = memory.backups
-                                 if list.isEmpty { Text("No backups yet") }
-                                 ForEach(list.prefix(15), id: \.self) { b in
-                                     Button("Restore \(b.lastPathComponent)") { result = memory.restore(b) }
+                                 Button("Open folder") { NSWorkspace.shared.open(memory.knowledgeDir) }
+                                 Menu("Backups") {
+                                     let list = memory.backups
+                                     if list.isEmpty { Text("No backups yet") }
+                                     ForEach(list.prefix(15), id: \.self) { b in
+                                         Button("Restore \(b.lastPathComponent)") { result = memory.restore(b) }
+                                     }
                                  }
-                             } label: { Label("Backups", systemImage: "clock.arrow.circlepath") }
-                             .fixedSize()
+                             } label: { Image(systemName: "ellipsis") }
+                             .menuIndicator(.hidden).fixedSize().help("Folder and backups")
                              Button { Task { result = await memory.dream() } } label: {
                                  Label(memory.dreaming ? "Dreaming…" : "Dream now", systemImage: "moon")
                              }
-                             .disabled(memory.dreaming)
+                             .fixedSize().disabled(memory.dreaming)
+                             MemoryTabs(controller: controller)
                          }
                          .controlSize(.small)
                      }) {
@@ -324,12 +411,29 @@ struct MemoryPage: View {
 
 // MARK: App menu
 
-/// While the main window is open Friday behaves like a regular app (Dock icon, menu bar with standard Edit
-/// commands and shortcuts); when it closes it goes back to living in the menu bar.
+/// Friday is a regular app while it runs: an icon in the Mac's Dock, ⌘Tab, and a menu bar with the standard commands.
+/// With "Show in the Mac's Dock" off, that lasts only while the main window is open.
 @MainActor
 final class MainMenu: NSObject, NSWindowDelegate {
     static let shared = MainMenu()
     weak var controller: ChatWindowController?
+
+    var inDock: Bool {
+        get { UserDefaults.standard.object(forKey: "showInMacDock") as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "showInMacDock")
+            let windowOpen = ChatWindowController.shared.isVisible
+            NSApp.setActivationPolicy(newValue || windowOpen ? .regular : .accessory)
+            // Changing the policy can drop the window behind others.
+            if windowOpen { ChatWindowController.shared.show() }
+        }
+    }
+
+    /// The number of things waiting for the user's OK, on the Dock icon.
+    func badge(_ waiting: Int) {
+        let label = waiting > 0 ? "\(waiting)" : nil
+        if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
+    }
 
     func activate() {
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
@@ -337,7 +441,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        if !inDock { NSApp.setActivationPolicy(.accessory) }
     }
 
     private func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command,
@@ -389,15 +493,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
             item("Tasks", #selector(openTasks), "2"),
             item("Memory", #selector(openMemory), "3"),
             item("Agents", #selector(openAgents), "4"),
-            item("Extensions", #selector(openExtensions), "5"),
-            item("Usage", #selector(openUsage), "6"),
-            item("Files", #selector(openFiles), ""),
-            item("Audit Log", #selector(openAudit), ""),
-            item("Channels", #selector(openChannels), "7"),
-            item("Vault", #selector(openVault), "8"),
-            item("People", #selector(openPeople), "9"),
+            item("Activity", #selector(openActivity), "5"),
             item("Dashboard", #selector(openDashboard), "0"),
-            item("Features & Shortcuts", #selector(openFeatures), "/"),
             .separator(),
             item("Toggle Sidebar", #selector(toggleSidebar), "s", [.command, .control]),
             item("Toggle Canvas", #selector(toggleCanvas), "c", [.command, .option]),
@@ -414,15 +511,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
     @objc func openTasks() { controller?.go(.tasks) }
     @objc func openMemory() { controller?.go(.memory) }
     @objc func openAgents() { controller?.go(.agents) }
-    @objc func openExtensions() { controller?.go(.extensions) }
-    @objc func openUsage() { controller?.go(.usage) }
-    @objc func openFiles() { controller?.go(.files) }
-    @objc func openAudit() { controller?.go(.audit) }
-    @objc func openChannels() { controller?.go(.channels) }
-    @objc func openVault() { controller?.go(.vault) }
-    @objc func openPeople() { controller?.go(.people) }
+    @objc func openActivity() { controller?.go(.activity) }
     @objc func openDashboard() { controller?.go(.dashboard) }
-    @objc func openFeatures() { controller?.go(.features) }
     @objc func openSettings() { controller?.go(.settings) }
     @objc func toggleSidebar() { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller?.sidebarVisible.toggle() } }
     @objc func toggleCanvas() {

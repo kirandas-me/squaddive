@@ -57,7 +57,7 @@ final class WorldState {
                 if let v = f.visibleText, !Self.looksSecret(v) { lines.append("visible_in_window: \(v.replacingOccurrences(of: "\n", with: " "))") }
             }
         }
-        let running = NSWorkspace.shared.runningApplications
+        let running = UserApps.running
             .filter { $0.activationPolicy == .regular }
             .compactMap(\.localizedName)
         lines.append("running_apps: \(running.joined(separator: ", "))")

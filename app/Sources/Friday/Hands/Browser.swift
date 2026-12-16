@@ -16,7 +16,7 @@ enum Browser {
     static var lastLabels: [Int: String] = [:]
 
     static func target(_ hint: String?) -> Target? {
-        let running = NSWorkspace.shared.runningApplications
+        let running = UserApps.running
         if let h = hint?.lowercased(), !h.isEmpty {
             if h.contains("safari"), running.contains(where: { $0.bundleIdentifier == "com.apple.Safari" }) { return Target(bundleID: "com.apple.Safari", name: "Safari", safari: true) }
             if let (b, n) = chromium.first(where: { $0.value.lowercased().contains(h) || h.contains($0.value.lowercased().components(separatedBy: " ").first!) }),
@@ -183,7 +183,30 @@ enum Browser {
 
     static func act(_ t: Target, id: Int, action: String, value: String?) -> (String, Bool) {
         guard let code = actScript(id: id, action: action, value: value) else { return ("Error: unknown action \(action)", false) }
-        return js(t, code)
+        // The script also reports where the element ended up on screen, for the agent's cursor.
+        let sep = "\u{241E}"
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let side = t.bundleID == "company.thebrowser.Browser" ? 1 : 0        // Arc keeps its sidebar on the left
+        let (out, ok) = js(t, "var __o=(function(){\(code)})();try{var __e=document.querySelector('[data-friday-id=\"\(id)\"]');var __r=__e.getBoundingClientRect();"
+            + "var __z=window.devicePixelRatio/\(scale);if(__r.width>0){__o+='\(sep)'+[screenX+\(side)*(outerWidth-innerWidth*__z)+(__r.left+__r.width/2)*__z,"
+            + "screenY+(outerHeight-innerHeight*__z)+(__r.top+__r.height/2)*__z].join(',');}}catch(x){}return __o;")
+        let parts = out.components(separatedBy: sep)
+        if ok, parts.count == 2 {
+            let xy = parts[1].split(separator: ",").compactMap { Double($0) }
+            let pid = UserApps.running(bundleID: t.bundleID)?.processIdentifier
+            if xy.count == 2 {
+                AgentCursor.show(action == "fill" ? .type : action == "scroll_to" ? .scroll("down") : action == "press_enter" ? .key("return") : .click,
+                                 at: CGPoint(x: xy[0], y: xy[1]), pid: pid, label: cursorLabel(id))
+            }
+        }
+        return (parts[0], ok)
+    }
+
+    /// The element's name from the last read, without its "] button:" prefix.
+    static func cursorLabel(_ id: Int) -> String {
+        guard var s = lastLabels[id] else { return "" }
+        if let q = s.firstIndex(of: "\"") { s = String(s[s.index(after: q)...]); return s.components(separatedBy: "\"").first ?? s }
+        return s.split(separator: " ").dropFirst(2).joined(separator: " ")
     }
 }
 

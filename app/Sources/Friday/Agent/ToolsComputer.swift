@@ -32,14 +32,14 @@ extension Tools {
             let p = pt() ?? Input.cursor
             let button: CGMouseButton = name == "right_click" ? .right : name == "middle_click" ? .center : .left
             let count = name == "double_click" ? 2 : name == "triple_click" ? 3 : 1
-            Input.click(at: p, button: button, count: count, flags: flags)
+            Input.click(at: p, button: button, count: count, flags: flags, label: input["_label"] as? String ?? "")
             return Outcome(content: "OK", summary: "\(name.replacingOccurrences(of: "_", with: " ")) \((input["_label"] as? String).map { "“\($0.prefix(30))”" } ?? "")")
         case "left_click_drag":
             guard let a = pt("start_coordinate"), let b = pt() else { return Outcome(content: "Error: need start_coordinate and coordinate", isError: true, summary: "Drag failed") }
             Input.drag(from: a, to: b, flags: flags)
             return Outcome(content: "OK", summary: "Drag")
         case "mouse_move":
-            if let p = pt() { Input.move(to: p) }
+            if let p = pt() { Input.move(to: p); AgentCursor.show(.point, at: p) }
             return Outcome(content: "OK", summary: "Move pointer")
         case "left_mouse_down", "left_mouse_up":
             Input.mouseButton(down: name == "left_mouse_down", at: Input.cursor)
@@ -53,10 +53,12 @@ extension Tools {
             return Outcome(content: "OK", summary: "Scroll \(input["scroll_direction"] as? String ?? "")")
         case "type":
             let text = input["text"] as? String ?? ""
+            AgentCursor.show(.type)
             Input.type(text)
             return Outcome(content: "OK", summary: "Type “\(text.prefix(40))\(text.count > 40 ? "…" : "")”")
         case "key":
             let combo = input["text"] as? String ?? ""
+            AgentCursor.show(.key(combo))
             // Back-to-back key calls get a short gap: apps that animate after each keystroke drop ones that arrive mid-animation.
             let since = Date().timeIntervalSince(Input.lastKey)
             if since < Input.keyGap { try? await Task.sleep(nanoseconds: UInt64((Input.keyGap - since) * 1_000_000_000)) }
@@ -66,6 +68,7 @@ extension Tools {
         case "press_keys":
             let keys = (input["keys"] as? [Any] ?? []).compactMap { $0 as? String }.prefix(200)
             guard !keys.isEmpty else { return Outcome(content: "Error: keys is empty", isError: true, summary: "Keys") }
+            AgentCursor.show(.key(keys.count == 1 ? keys[keys.startIndex] : "keys"))
             let gap = Input.keyGap
             var done = 0
             for k in keys {

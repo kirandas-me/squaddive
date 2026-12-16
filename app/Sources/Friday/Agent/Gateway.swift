@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import Foundation
 import Network
 import SQLite3
@@ -8,12 +7,11 @@ import SQLite3
 
 /// Someone allowed to talk to the crew over a channel. Unknown senders get a pairing code instead of an answer.
 struct ChannelContact: Codable, Identifiable, Hashable {
-    var channel: String          // telegram, imessage, sms, slack, whatsapp, call
-    var handle: String           // chat id, phone/email, Slack user id, E.164 number
+    var channel: String          // telegram, imessage, sms
+    var handle: String           // chat id, phone number or email
     var name: String
     var owner: Bool              // the user themself: full access. Others are guests (ask-first, strict sandbox).
     var agentID: String? = nil   // who answers (nil = the chief)
-    var replyTo: String? = nil   // channel-specific reply address (Slack DM channel)
     var paired = Date()
     var id: String { "\(channel):\(handle)" }
 }
@@ -25,7 +23,6 @@ struct PairingRequest: Codable, Identifiable, Hashable {
     var code: String
     var text: String
     var created = Date()
-    var replyTo: String? = nil
     var id: String { "\(channel):\(handle)" }
 }
 
@@ -44,15 +41,14 @@ struct WebhookDef: Codable, Identifiable, Hashable {
 
 // MARK: Gateway
 
-/// Messaging channels and incoming webhooks. Everything listens on 127.0.0.1; a tunnel (cloudflared, Tailscale
-/// Funnel, ngrok) exposes it when a service like Twilio needs to reach the Mac.
+/// Messaging channels (Telegram, and Messages on this Mac) and incoming webhooks. Everything listens on 127.0.0.1;
+/// a tunnel (cloudflared, Tailscale Funnel, ngrok) exposes it when an outside service needs to reach a webhook.
 @MainActor
 final class Gateway: ObservableObject {
     static let shared = Gateway()
 
     static let channels: [(id: String, name: String, icon: String)] = [
         ("telegram", "Telegram", "paperplane.fill"), ("imessage", "iMessage & SMS", "message.fill"),
-        ("slack", "Slack", "number"), ("twilio", "Twilio: SMS, WhatsApp & calls", "phone.fill"),
     ]
 
     @Published var enabled: Set<String> = [] { didSet { persist(); if oldValue != enabled { restartChannels() } } }
@@ -62,8 +58,6 @@ final class Gateway: ObservableObject {
     @Published var status: [String: String] = [:]
     @Published var port: Int = 8765 { didSet { if oldValue != port, loaded || server != nil { persist(); startServer() } } }   // not while load() runs: start() listens next
     @Published var publicURL: String = "" { didSet { if oldValue != publicURL { persist() } } }
-    @Published var twilioNumber: String = "" { didSet { if oldValue != twilioNumber { persist() } } }
-    @Published var whatsappNumber: String = "" { didSet { if oldValue != whatsappNumber { persist() } } }
     @Published private(set) var ownerCode = Gateway.newCode()
     @Published private(set) var serverStatus = "Stopped"
     @Published private(set) var tunnelRunning = false
@@ -76,7 +70,6 @@ final class Gateway: ObservableObject {
     private var sessions: [String: AgentSession] = [:]
     private var lastCodeSent: [String: Date] = [:]
     private var tunnel: Process?
-    private var callReplies: [String: String] = [:]   // CallSid → reply waiting to be spoken
     private var loaded = false
 
     private var file: URL { Brand.dataDir.appendingPathComponent("gateway.json") }
@@ -90,23 +83,24 @@ final class Gateway: ObservableObject {
 
     private struct Saved: Codable {
         var enabled: [String]; var contacts: [ChannelContact]; var pending: [PairingRequest]; var webhooks: [WebhookDef]
-        var port: Int; var publicURL: String; var twilioNumber: String; var whatsappNumber: String
+        var port: Int; var publicURL: String
     }
 
-    private func load() {
+    func load() {
         defer { loaded = true }
         guard let d = try? Data(contentsOf: file) else { return }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         guard let s = try? dec.decode(Saved.self, from: d) else { return }
-        contacts = s.contacts; pending = s.pending; webhooks = s.webhooks
-        port = s.port; publicURL = s.publicURL; twilioNumber = s.twilioNumber; whatsappNumber = s.whatsappNumber
-        enabled = Set(s.enabled)
+        // Channels that no longer exist (saved by an older version) are dropped.
+        let live = ["telegram", "imessage", "sms"]
+        contacts = s.contacts.filter { live.contains($0.channel) }; pending = s.pending.filter { live.contains($0.channel) }
+        webhooks = s.webhooks; port = s.port; publicURL = s.publicURL
+        enabled = Set(s.enabled).intersection(Self.channels.map(\.id))
     }
 
     private func persist() {
         guard loaded else { return }
-        let s = Saved(enabled: enabled.sorted(), contacts: contacts, pending: pending, webhooks: webhooks, port: port,
-                      publicURL: publicURL, twilioNumber: twilioNumber, whatsappNumber: whatsappNumber)
+        let s = Saved(enabled: enabled.sorted(), contacts: contacts, pending: pending, webhooks: webhooks, port: port, publicURL: publicURL)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try? enc.encode(s).write(to: file, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -125,8 +119,7 @@ final class Gateway: ObservableObject {
     func startServer() {
         server?.stop()
         do {
-            server = try HTTPServer(port: UInt16(port), handler: { req in await Gateway.shared.route(req) },
-                                    upgrade: { req, ws in await PhoneLine.shared.accept(req, ws) })
+            server = try HTTPServer(port: UInt16(port), handler: { req in await Gateway.shared.route(req) })
             serverStatus = "Listening on 127.0.0.1:\(port)"
         } catch {
             serverStatus = "Couldn't listen on port \(port): \(error.localizedDescription)"
@@ -136,12 +129,9 @@ final class Gateway: ObservableObject {
     private func restartChannels() {
         for (_, t) in loops { t.cancel() }
         loops.removeAll()
-        for c in ["telegram", "imessage", "slack"] { status[c] = enabled.contains(c) ? "Starting…" : nil }
+        for c in ["telegram", "imessage"] { status[c] = enabled.contains(c) ? "Starting…" : nil }
         if enabled.contains("telegram") { loops["telegram"] = Task { await telegramLoop() } }
         if enabled.contains("imessage") { loops["imessage"] = Task { await iMessageLoop() } }
-        if enabled.contains("slack") { loops["slack"] = Task { await slackLoop() } }
-        status["twilio"] = enabled.contains("twilio")
-            ? (publicURL.isEmpty ? "Needs a public URL (start a tunnel below)" : "Webhooks: \(publicURL)/twilio/message and /twilio/voice") : nil
     }
 
     // MARK: Contacts & pairing
@@ -153,9 +143,9 @@ final class Gateway: ObservableObject {
     func approve(_ r: PairingRequest, owner: Bool) {
         pending.removeAll { $0.id == r.id }
         contacts.removeAll { $0.id == r.id }
-        contacts.append(ChannelContact(channel: r.channel, handle: r.handle, name: r.name, owner: owner, replyTo: r.replyTo))
+        contacts.append(ChannelContact(channel: r.channel, handle: r.handle, name: r.name, owner: owner))
         persist()
-        Task { _ = await send(channel: r.channel, handle: r.handle, replyTo: r.replyTo, text: "You're paired with \(Brand.appName). Ask me anything.") }
+        Task { _ = await send(channel: r.channel, handle: r.handle, text: "You're paired with \(Brand.appName). Ask me anything.") }
     }
 
     func deny(_ r: PairingRequest) { pending.removeAll { $0.id == r.id }; persist() }
@@ -169,13 +159,13 @@ final class Gateway: ObservableObject {
     func rotateOwnerCode() { ownerCode = Self.newCode() }
 
     /// Every inbound message lands here. Unknown senders are answered with a pairing code and nothing else.
-    func inbound(channel: String, handle: String, name: String, text: String, replyTo: String? = nil) async -> String? {
+    func inbound(channel: String, handle: String, name: String, text: String) async -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        guard var c = contact(channel, handle) else {
+        guard let c = contact(channel, handle) else {
             // Sending the owner code from the page pairs you instantly as the owner.
             if text.replacingOccurrences(of: " ", with: "").contains(ownerCode) {
-                contacts.append(ChannelContact(channel: channel, handle: handle, name: name, owner: true, replyTo: replyTo))
+                contacts.append(ChannelContact(channel: channel, handle: handle, name: name, owner: true))
                 pending.removeAll { $0.id == "\(channel):\(handle)" }
                 rotateOwnerCode(); persist()
                 return "Paired. You're the owner on \(Self.label(channel)) — I'll answer here."
@@ -184,11 +174,10 @@ final class Gateway: ObservableObject {
             lastCodeSent["\(channel):\(handle)"] = Date()
             let code = Self.newCode()
             pending.removeAll { $0.id == "\(channel):\(handle)" }
-            pending.append(PairingRequest(channel: channel, handle: handle, name: name, code: code, text: String(text.prefix(200)), replyTo: replyTo))
+            pending.append(PairingRequest(channel: channel, handle: handle, name: name, code: code, text: String(text.prefix(200))))
             persist()
-            return "Hi — I'm \(Brand.appName), a personal assistant. I don't know you yet. Pairing code: \(code). The owner can approve it in \(Brand.appName) › Channels."
+            return "Hi — I'm \(Brand.appName), a personal assistant. I don't know you yet. Pairing code: \(code). The owner can approve it in \(Brand.appName) › Settings › Channels."
         }
-        if let replyTo, c.replyTo != replyTo { c.replyTo = replyTo; update(c) }
         let s = session(for: c)
         let origin = "\(Self.label(channel)) · \(c.name)"
         let framed: String
@@ -217,10 +206,7 @@ final class Gateway: ObservableObject {
         switch channel {
         case "telegram": return "Telegram"
         case "imessage": return "iMessage"
-        case "sms", "twilio-sms": return "SMS"
-        case "slack": return "Slack"
-        case "whatsapp": return "WhatsApp"
-        case "call": return "Call"
+        case "sms": return "SMS"
         default: return channel.capitalized
         }
     }
@@ -244,12 +230,12 @@ final class Gateway: ObservableObject {
 
     // MARK: Outbound
 
-    /// Sends a message (or places a call that speaks it). Returns an error description, or nil on success.
-    func send(channel: String, handle: String, replyTo: String? = nil, text: String) async -> String? {
+    /// Sends a message. Returns an error description, or nil on success.
+    func send(channel: String, handle: String, text: String) async -> String? {
         let text = Self.plain(text)
         switch channel {
         case "telegram":
-            guard let token = Vault.shared.secretForGateway("TELEGRAM_BOT_TOKEN") else { return "Add TELEGRAM_BOT_TOKEN on the Channels page." }
+            guard let token = Vault.shared.secretForGateway("TELEGRAM_BOT_TOKEN") else { return "Add TELEGRAM_BOT_TOKEN in Settings › Channels." }
             for part in Self.chunks(text, 3900) {
                 let r = await Self.post("https://api.telegram.org/bot\(token)/sendMessage", json: ["chat_id": handle, "text": part])
                 if let e = r.error { return "Telegram: \(e)" }
@@ -266,23 +252,6 @@ final class Gateway: ObservableObject {
             """
             let r = ScriptRunner.run(script, language: .appleScript)
             return r.ok ? nil : "Messages: \(r.output)"
-        case "slack":
-            guard let token = Vault.shared.secretForGateway("SLACK_BOT_TOKEN") else { return "Add SLACK_BOT_TOKEN on the Channels page." }
-            let r = await Self.post("https://slack.com/api/chat.postMessage", json: ["channel": replyTo ?? handle, "text": text], bearer: token)
-            if let e = r.error { return "Slack: \(e)" }
-            if r.json?["ok"] as? Bool == false { return "Slack: \(r.json?["error"] as? String ?? "failed")" }
-            return nil
-        case "whatsapp", "twilio-sms":
-            let from = channel == "whatsapp" ? "whatsapp:" + (whatsappNumber.isEmpty ? twilioNumber : whatsappNumber) : twilioNumber
-            let to = channel == "whatsapp" && !handle.hasPrefix("whatsapp:") ? "whatsapp:" + handle : handle
-            return await twilio("Messages.json", ["From": from, "To": to, "Body": String(text.prefix(1500))])
-        case "call":
-            // A paired contact gets a live two-way call that opens with the message; anyone else just hears it.
-            if let c = contact("call", handle), let live = PhoneLine.shared.connectTwiML(contact: c, greeting: text, reason: text) {
-                return await twilio("Calls.json", ["From": twilioNumber, "To": handle, "Twiml": live])
-            }
-            let twiml = "<Response><Say voice=\"Polly.Amy\">\(Self.xml(String(text.prefix(1500))))</Say></Response>"
-            return await twilio("Calls.json", ["From": twilioNumber, "To": handle, "Twiml": twiml])
         default:
             return "Unknown channel \(channel)."
         }
@@ -305,43 +274,19 @@ final class Gateway: ObservableObject {
         return out
     }
 
-    static func xml(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-    }
-
     struct HTTPResult { var json: [String: Any]?; var error: String? }
 
-    static func post(_ url: String, json: [String: Any]? = nil, form: [String: String]? = nil, bearer: String? = nil, basic: (String, String)? = nil,
-                     timeout: TimeInterval = 30) async -> HTTPResult {
+    static func post(_ url: String, json: [String: Any]) async -> HTTPResult {
         guard let u = URL(string: url) else { return HTTPResult(error: "bad URL") }
-        var req = URLRequest(url: u); req.httpMethod = "POST"; req.timeoutInterval = timeout
-        if let json { req.httpBody = try? JSONSerialization.data(withJSONObject: json); req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type") }
-        if let form {
-            req.httpBody = form.map { "\($0.key)=\(Self.formEscape($0.value))" }.joined(separator: "&").data(using: .utf8)
-            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        }
-        if let bearer { req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
-        if let (u, p) = basic { req.setValue("Basic " + Data("\(u):\(p)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization") }
+        var req = URLRequest(url: u); req.httpMethod = "POST"; req.timeoutInterval = 30
+        req.httpBody = try? JSONSerialization.data(withJSONObject: json)
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         do {
             let (d, resp) = try await URLSession.shared.data(for: req)
             let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             return HTTPResult(json: j, error: (200..<300).contains(code) ? nil : "HTTP \(code) \(String(decoding: d.prefix(300), as: UTF8.self))")
         } catch { return HTTPResult(error: error.localizedDescription) }
-    }
-
-    static func formEscape(_ s: String) -> String {
-        var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
-        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
-    }
-
-    private func twilio(_ endpoint: String, _ form: [String: String]) async -> String? {
-        guard let sid = Vault.shared.secretForGateway("TWILIO_ACCOUNT_SID"), let tok = Vault.shared.secretForGateway("TWILIO_AUTH_TOKEN") else {
-            return "Add TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN on the Channels page."
-        }
-        guard !twilioNumber.isEmpty else { return "Set your Twilio phone number on the Channels page." }
-        let r = await Self.post("https://api.twilio.com/2010-04-01/Accounts/\(sid)/\(endpoint)", form: form, basic: (sid, tok))
-        return r.error.map { "Twilio: \($0)" }
     }
 
     // MARK: Telegram (long polling: no public URL needed)
@@ -378,10 +323,9 @@ final class Gateway: ObservableObject {
         }
     }
 
-    static func get(_ url: String, timeout: TimeInterval = 20, bearer: String? = nil) async -> [String: Any]? {
+    static func get(_ url: String, timeout: TimeInterval = 20) async -> [String: Any]? {
         guard let u = URL(string: url) else { return nil }
         var req = URLRequest(url: u); req.timeoutInterval = timeout
-        if let bearer { req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         guard let (d, _) = try? await URLSession.shared.data(for: req) else { return nil }
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
@@ -459,67 +403,12 @@ final class Gateway: ObservableObject {
         return nil
     }
 
-    // MARK: Slack (Socket Mode: no public URL needed)
-
-    private func slackLoop() async {
-        guard let app = Vault.shared.secretForGateway("SLACK_APP_TOKEN"), Vault.shared.secretForGateway("SLACK_BOT_TOKEN") != nil else {
-            status["slack"] = "Add the app-level (xapp-) and bot (xoxb-) tokens below"; return
-        }
-        while !Task.isCancelled {
-            let open = await Self.post("https://slack.com/api/apps.connections.open", bearer: app)
-            guard let urlString = open.json?["url"] as? String, let url = URL(string: urlString) else {
-                status["slack"] = "Slack: \(open.json?["error"] as? String ?? open.error ?? "couldn't connect")"
-                try? await Task.sleep(nanoseconds: 15_000_000_000); continue
-            }
-            let ws = URLSession.shared.webSocketTask(with: url)
-            ws.resume()
-            status["slack"] = "Connected (Socket Mode)"
-            while !Task.isCancelled {
-                guard let msg = try? await ws.receive() else { break }
-                guard case .string(let s) = msg, let env = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] else { continue }
-                if let id = env["envelope_id"] as? String {
-                    let ack = (try? JSONSerialization.data(withJSONObject: ["envelope_id": id])).map { String(decoding: $0, as: UTF8.self) } ?? ""
-                    try? await ws.send(.string(ack))
-                }
-                if env["type"] as? String == "disconnect" { break }
-                guard env["type"] as? String == "events_api",
-                      let ev = (env["payload"] as? [String: Any])?["event"] as? [String: Any],
-                      ev["bot_id"] == nil, ev["subtype"] == nil,
-                      let user = ev["user"] as? String, let channel = ev["channel"] as? String else { continue }
-                let type = ev["type"] as? String ?? ""
-                guard type == "app_mention" || (type == "message" && (ev["channel_type"] as? String) == "im") else { continue }
-                var text = ev["text"] as? String ?? ""
-                text = text.replacingOccurrences(of: #"<@[A-Z0-9]+>\s*"#, with: "", options: .regularExpression)
-                Task { @MainActor in
-                    let name = await self.slackName(user)
-                    if let reply = await self.inbound(channel: "slack", handle: user, name: name, text: text, replyTo: channel) {
-                        _ = await self.send(channel: "slack", handle: user, replyTo: channel, text: reply)
-                    }
-                }
-            }
-            ws.cancel(with: .goingAway, reason: nil)
-            status["slack"] = "Reconnecting…"
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-        }
-    }
-
-    private var slackNames: [String: String] = [:]
-    private func slackName(_ user: String) async -> String {
-        if let n = slackNames[user] { return n }
-        guard let tok = Vault.shared.secretForGateway("SLACK_BOT_TOKEN"),
-              let u = (await Self.get("https://slack.com/api/users.info?user=\(user)", bearer: tok))?["user"] as? [String: Any] else { return user }
-        let n = (u["real_name"] as? String) ?? (u["name"] as? String) ?? user
-        slackNames[user] = n
-        return n
-    }
-
-    // MARK: HTTP routes (webhooks + Twilio)
+    // MARK: HTTP routes
 
     func route(_ req: HTTPServer.Request) async -> HTTPServer.Response {
         let parts = req.path.split(separator: "/").map(String.init)
         if req.method == "GET", parts.isEmpty || parts == ["health"] { return .json(["ok": true, "app": Brand.appName]) }
         if parts.first == "hook", parts.count >= 2 { return await webhook(parts[1], req) }
-        if parts.first == "twilio" { return await twilioRoute(Array(parts.dropFirst()), req) }
         if parts.first == "api" { return await Dashboard.shared.api(Array(parts.dropFirst()), req) }
         if req.method == "GET", parts == ["oauth", "callback"] { return MCPAuth.handleCallback(req.query) }
         return .text("Not found", status: 404)
@@ -566,94 +455,6 @@ final class Gateway: ObservableObject {
         return zip(x, y).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
-    /// Twilio signs each request: HMAC-SHA1(auth token, full URL + sorted POST params), base64.
-    private func twilioSignatureOK(_ req: HTTPServer.Request) -> Bool {
-        guard let tok = Vault.shared.secretForGateway("TWILIO_AUTH_TOKEN"), let sig = req.headers["x-twilio-signature"], !publicURL.isEmpty else { return false }
-        var s = publicURL + req.rawPath
-        for (k, v) in req.form.sorted(by: { $0.key < $1.key }) { s += k + v }
-        let mac = HMAC<Insecure.SHA1>.authenticationCode(for: Data(s.utf8), using: SymmetricKey(data: Data(tok.utf8)))
-        return Self.constantTimeEqual(Data(mac).base64EncodedString(), sig)
-    }
-
-    private func twilioRoute(_ parts: [String], _ req: HTTPServer.Request) async -> HTTPServer.Response {
-        guard enabled.contains("twilio") else { return .text("Twilio channel is off", status: 403) }
-        guard twilioSignatureOK(req) else { return .text("Bad signature", status: 403) }
-        let f = req.form
-        let rawFrom = f["From"] ?? ""
-        switch parts.first ?? "" {
-        case "message":
-            let whatsapp = rawFrom.hasPrefix("whatsapp:")
-            let channel = whatsapp ? "whatsapp" : "twilio-sms"
-            let handle = rawFrom.replacingOccurrences(of: "whatsapp:", with: "")
-            let name = f["ProfileName"] ?? handle
-            let text = f["Body"] ?? ""
-            Task { @MainActor in
-                if let reply = await self.inbound(channel: channel, handle: handle, name: name, text: text) {
-                    _ = await self.send(channel: channel, handle: handle, text: reply)
-                }
-            }
-            return .xml("<Response/>")
-        case "voice":
-            let call = f["CallSid"] ?? ""
-            let handle = rawFrom
-            switch parts.count > 1 ? parts[1] : "" {
-            case "said":
-                // Turn-by-turn fallback when the live line can't run.
-                let said = f["SpeechResult"] ?? ""
-                guard !said.isEmpty else { return .xml(gather("Sorry, I didn't catch that.")) }
-                callReplies[call] = nil
-                Task { @MainActor in
-                    let reply = await self.inbound(channel: "call", handle: handle, name: handle, text: said)
-                    self.callReplies[call] = reply ?? "Done."
-                }
-                return .xml("<Response><Say voice=\"Polly.Amy\">On it.</Say><Redirect method=\"POST\">\(publicURL)/twilio/voice/wait</Redirect></Response>")
-            case "wait":
-                for _ in 0..<20 {
-                    if let r = callReplies[call] {
-                        callReplies[call] = nil
-                        return .xml(gather(Self.xml(String(Self.plain(r).prefix(1200))) + " Anything else?"))
-                    }
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                }
-                return .xml("<Response><Pause length=\"1\"/><Redirect method=\"POST\">\(publicURL)/twilio/voice/wait</Redirect></Response>")
-            case "ended":
-                // The live session ended. If it failed (e.g. the AI features addendum isn't accepted), say why and
-                // carry on turn by turn so the call isn't lost.
-                let status = f["SessionStatus"] ?? "", code = f["ErrorCode"] ?? ""
-                if status == "failed" || !code.isEmpty {
-                    PhoneLine.shared.note("Live call failed\(code.isEmpty ? "" : " (error \(code))"): \(f["ErrorMessage"] ?? "unknown error"). Calls fall back to one question at a time.")
-                    if f["CallStatus"] == "in-progress" || f["CallStatus"] == nil {
-                        return .xml(gather("Sorry, the live line isn't working right now. You can still ask me one thing at a time."))
-                    }
-                }
-                return .xml("<Response><Hangup/></Response>")
-            case "code":
-                // An unknown caller typed a code on the keypad: the owner code pairs them as the owner.
-                let reply = await inbound(channel: "call", handle: handle, name: handle, text: f["Digits"] ?? "")
-                if let c = contact("call", handle) {
-                    if let live = PhoneLine.shared.connectTwiML(contact: c, greeting: "You're paired. Hi, it's \(Brand.appName). What can I do?") { return .xml(live) }
-                    return .xml(gather("You're paired. What can I do?"))
-                }
-                return .xml("<Response><Say voice=\"Polly.Amy\">\(Self.xml(reply ?? "That code didn't match."))</Say><Hangup/></Response>")
-            default:
-                guard let c = contact("call", handle) else {
-                    let reply = await inbound(channel: "call", handle: handle, name: handle, text: "(incoming call)")
-                    let intro = Self.xml(reply ?? "This line is private.")
-                    return .xml("<Response><Gather input=\"dtmf\" numDigits=\"6\" timeout=\"8\" action=\"\(publicURL)/twilio/voice/code\" method=\"POST\"><Say voice=\"Polly.Amy\">\(intro) If you're the owner, type the owner code from the Channels page now.</Say></Gather><Hangup/></Response>")
-                }
-                let first = c.name.components(separatedBy: " ").first ?? ""
-                if let live = PhoneLine.shared.connectTwiML(contact: c, greeting: "Hi \(first), it's \(Brand.appName).") { return .xml(live) }
-                return .xml(gather("Hi \(Self.xml(first)), it's \(Brand.appName). What can I do?"))
-            }
-        default:
-            return .text("Not found", status: 404)
-        }
-    }
-
-    private func gather(_ say: String) -> String {
-        "<Response><Gather input=\"speech\" speechTimeout=\"auto\" action=\"\(publicURL)/twilio/voice/said\" method=\"POST\"><Say voice=\"Polly.Amy\">\(say)</Say></Gather><Say voice=\"Polly.Amy\">Goodbye.</Say></Response>"
-    }
-
     // MARK: Tunnel (cloudflared quick tunnel)
 
     static var cloudflared: String? {
@@ -689,7 +490,7 @@ final class Gateway: ObservableObject {
     func describe() -> String {
         var lines: [String] = []
         lines.append("Channels on: \(enabled.isEmpty ? "none" : enabled.sorted().map(Self.label).joined(separator: ", "))")
-        if contacts.isEmpty { lines.append("No paired contacts yet (the user pairs them on the Channels page).") }
+        if contacts.isEmpty { lines.append("No paired contacts yet (the user pairs them in Settings › Channels).") }
         for c in contacts { lines.append("- \(c.name) · \(Self.label(c.channel)) \(c.handle)\(c.owner ? " · OWNER" : " · guest")") }
         if !webhooks.isEmpty { lines.append("Webhooks: " + webhooks.map(\.name).joined(separator: ", ")) }
         return lines.joined(separator: "\n")
@@ -701,15 +502,10 @@ final class Gateway: ObservableObject {
 final class HTTPServer: @unchecked Sendable {
     struct Request {
         var method: String
-        var rawPath: String
         var path: String
         var query: [String: String]
         var headers: [String: String]
         var body: Data
-        var form: [String: String] {
-            guard (headers["content-type"] ?? "").contains("x-www-form-urlencoded") else { return [:] }
-            return HTTPServer.parseQuery(String(decoding: body, as: UTF8.self))
-        }
     }
 
     struct Response {
@@ -718,7 +514,6 @@ final class HTTPServer: @unchecked Sendable {
         var body = Data()
         static func text(_ s: String, status: Int = 200) -> Response { Response(status: status, body: Data(s.utf8)) }
         static func html(_ s: String) -> Response { Response(type: "text/html; charset=utf-8", body: Data(s.utf8)) }
-        static func xml(_ s: String) -> Response { Response(type: "text/xml; charset=utf-8", body: Data(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + s).utf8)) }
         static func json(_ o: [String: Any], status: Int = 200) -> Response {
             Response(status: status, type: "application/json", body: (try? JSONSerialization.data(withJSONObject: o)) ?? Data())
         }
@@ -726,19 +521,15 @@ final class HTTPServer: @unchecked Sendable {
 
     private let listener: NWListener
     private let handler: @Sendable (Request) async -> Response
-    /// Decides whether to accept a WebSocket upgrade; on acceptance it receives the open socket.
-    private let upgrade: (@Sendable (Request, WebSocket) async -> Bool)?
     private let queue = DispatchQueue(label: "friday.http")
 
-    init(port: UInt16, handler: @escaping @Sendable (Request) async -> Response,
-         upgrade: (@Sendable (Request, WebSocket) async -> Bool)? = nil) throws {
+    init(port: UInt16, handler: @escaping @Sendable (Request) async -> Response) throws {
         let params = NWParameters.tcp
         params.requiredInterfaceType = .loopback
         params.allowLocalEndpointReuse = true
         guard let p = NWEndpoint.Port(rawValue: port) else { throw NSError(domain: "Friday", code: 1, userInfo: [NSLocalizedDescriptionKey: "bad port"]) }
         listener = try NWListener(using: params, on: p)
         self.handler = handler
-        self.upgrade = upgrade
         listener.newConnectionHandler = { [weak self] c in self?.accept(c) }
         listener.start(queue: queue)
     }
@@ -771,23 +562,8 @@ final class HTTPServer: @unchecked Sendable {
             let target = first.count > 1 ? first[1] : "/"
             let pathPart = target.components(separatedBy: "?").first ?? "/"
             let query = target.contains("?") ? HTTPServer.parseQuery(String(target.split(separator: "?", maxSplits: 1)[1])) : [:]
-            let req = Request(method: first.first ?? "GET", rawPath: target, path: pathPart.removingPercentEncoding ?? pathPart,
+            let req = Request(method: first.first ?? "GET", path: pathPart.removingPercentEncoding ?? pathPart,
                               query: query, headers: headers, body: Data(body.prefix(length)))
-            if (headers["upgrade"] ?? "").lowercased() == "websocket", let key = headers["sec-websocket-key"] {
-                let early = Data(body)   // frames that arrived with the handshake
-                let ws = WebSocket(c, queue: self.queue)
-                Task {
-                    guard let upgrade = self.upgrade, await upgrade(req, ws) else {
-                        c.send(content: Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8),
-                               completion: .contentProcessed { _ in c.cancel() })
-                        return
-                    }
-                    let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
-                    let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
-                    c.send(content: Data(head.utf8), completion: .contentProcessed { _ in self.queue.async { ws.start(early) } })
-                }
-                return
-            }
             Task {
                 let r = await self.handler(req)
                 let reason = [200: "OK", 202: "Accepted", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found"][r.status] ?? "OK"
@@ -811,109 +587,14 @@ final class HTTPServer: @unchecked Sendable {
     }
 }
 
-// MARK: WebSocket (server side, RFC 6455)
-
-/// One accepted WebSocket on the loopback server. Text frames only (binary is ignored); answers pings,
-/// reassembles fragments, unmasks client frames. All reads run on the server's serial queue.
-final class WebSocket: @unchecked Sendable {
-    private let c: NWConnection
-    private let queue: DispatchQueue
-    private var buf = Data()
-    private var fragments = Data()
-    private var fragmentOpcode: UInt8 = 0
-    private var finished = false
-    /// Called on the server queue for every complete text message.
-    var onText: (@Sendable (String) -> Void)?
-    /// Called once when the socket closes, from either side.
-    var onClose: (@Sendable () -> Void)?
-
-    init(_ c: NWConnection, queue: DispatchQueue) { self.c = c; self.queue = queue }
-
-    func start(_ early: Data) {
-        buf = early
-        parse()
-        receive()
-    }
-
-    func send(_ text: String) { frame(0x1, Data(text.utf8)) }
-
-    func send(json: [String: Any]) {
-        guard let d = try? JSONSerialization.data(withJSONObject: json), let s = String(data: d, encoding: .utf8) else { return }
-        send(s)
-    }
-
-    func close() {
-        queue.async { [self] in
-            guard !finished else { return }
-            frame(0x8, Data([0x03, 0xE8]))   // 1000 normal closure
-            queue.asyncAfter(deadline: .now() + 1) { self.finish() }
-        }
-    }
-
-    private func frame(_ opcode: UInt8, _ payload: Data) {
-        var out = Data([0x80 | opcode])
-        let n = payload.count
-        if n < 126 { out.append(UInt8(n)) }
-        else if n <= 0xFFFF { out.append(126); out.append(UInt8(n >> 8)); out.append(UInt8(n & 0xFF)) }
-        else { out.append(127); for i in (0..<8).reversed() { out.append(UInt8((UInt64(n) >> (UInt64(i) * 8)) & 0xFF)) } }
-        out.append(payload)
-        c.send(content: out, completion: .contentProcessed { _ in })
-    }
-
-    private func receive() {
-        c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, done, err in
-            guard let self else { return }
-            if let data { self.buf.append(data) }
-            self.parse()
-            if done || err != nil { self.finish() } else if !self.finished { self.receive() }
-        }
-    }
-
-    private func parse() {
-        while !finished, buf.count >= 2 {
-            let b = [UInt8](buf.prefix(14))
-            let fin = b[0] & 0x80 != 0, opcode = b[0] & 0x0F, masked = b[1] & 0x80 != 0
-            var len = UInt64(b[1] & 0x7F), at = 2
-            if len == 126 { guard b.count >= 4 else { return }; len = UInt64(b[2]) << 8 | UInt64(b[3]); at = 4 }
-            else if len == 127 { guard b.count >= 10 else { return }; len = (2..<10).reduce(0) { $0 << 8 | UInt64(b[$1]) }; at = 10 }
-            guard len <= 4_000_000 else { finish(); return }
-            var mask: [UInt8] = []
-            if masked { guard b.count >= at + 4 else { return }; mask = Array(b[at..<at + 4]); at += 4 }
-            guard buf.count >= at + Int(len) else { return }
-            var payload = [UInt8](buf.subdata(in: buf.startIndex + at ..< buf.startIndex + at + Int(len)))
-            if masked { for i in payload.indices { payload[i] ^= mask[i % 4] } }
-            buf.removeFirst(at + Int(len))
-            switch opcode {
-            case 0x0, 0x1, 0x2:
-                if opcode != 0 { fragmentOpcode = opcode; fragments = Data() }
-                fragments.append(contentsOf: payload)
-                if fin {
-                    if fragmentOpcode == 0x1, let s = String(data: fragments, encoding: .utf8) { onText?(s) }
-                    fragments = Data()
-                }
-            case 0x8: frame(0x8, Data(payload.prefix(2))); finish()
-            case 0x9: frame(0xA, Data(payload))
-            default: break
-            }
-        }
-    }
-
-    private func finish() {
-        guard !finished else { return }
-        finished = true
-        c.cancel()
-        onClose?()
-    }
-}
-
 // MARK: Agent tool
 
 extension Tools {
     static var messagingDefinitions: [[String: Any]] {
         [tool("send_message",
-              "Message someone over a paired channel, or call them: telegram, imessage, sms (iPhone relay), slack, whatsapp / twilio-sms (Twilio), call (Twilio voice: rings them; a paired contact gets a live two-way conversation that opens with the text, anyone else just hears it). `to` is a paired contact's name or handle, or \"owner\" for the user on that channel. action=contacts lists channels and paired contacts. Use it to notify the user when long work finishes or needs them while they're away.",
+              "Message someone over a paired channel: telegram, imessage or sms (through the user's iPhone). `to` is a paired contact's name or handle, or \"owner\" for the user on that channel. action=contacts lists channels and paired contacts. Use it to notify the user when long work finishes or needs them while they're away.",
               ["action": ["type": "string", "enum": ["send", "contacts"]],
-               "channel": ["type": "string", "enum": ["telegram", "imessage", "sms", "slack", "whatsapp", "twilio-sms", "call"]],
+               "channel": ["type": "string", "enum": ["telegram", "imessage", "sms"]],
                "to": ["type": "string"], "text": ["type": "string"]],
               required: ["action"])]
     }
@@ -927,12 +608,12 @@ extension Tools {
         let to = (input["to"] as? String ?? "owner").trimmingCharacters(in: .whitespaces)
         let text = input["text"] as? String ?? ""
         guard !text.isEmpty else { return Outcome(content: "text is required.", isError: true, summary: "Message not sent") }
-        let pool = g.contacts.filter { $0.channel == channel || (channel == "call" && $0.channel == "call") }
+        let pool = g.contacts.filter { $0.channel == channel }
         let c = to.lowercased() == "owner" || to.lowercased() == "me"
-            ? pool.first(where: \.owner) ?? g.contacts.first(where: { $0.owner && ($0.channel == channel || channel == "call") })
+            ? pool.first(where: \.owner)
             : pool.first { $0.name.lowercased() == to.lowercased() || $0.handle == to }
         let handle = c?.handle ?? to
-        if let err = await g.send(channel: channel, handle: handle, replyTo: c?.replyTo, text: text) {
+        if let err = await g.send(channel: channel, handle: handle, text: text) {
             return Outcome(content: err, isError: true, summary: "\(Gateway.label(channel)) failed")
         }
         return Outcome(content: "Sent via \(Gateway.label(channel)) to \(c?.name ?? handle).", summary: "\(Gateway.label(channel)) → \(c?.name ?? handle)")

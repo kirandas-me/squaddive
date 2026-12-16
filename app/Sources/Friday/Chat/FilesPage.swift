@@ -50,10 +50,10 @@ struct FilesPage: View {
     }
 
     private func header(count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Files").text(.title)
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Activity").text(.title)
                     Text(history.backfilling ? "Finding files from earlier chats…" : "Everything your agents created or changed, with the chat it came from")
                         .text(.body, DS.ink2)
                 }
@@ -64,6 +64,7 @@ struct FilesPage: View {
                     }
                     .buttonStyle(.icon(28)).help("Show canvas")
                 }
+                ActivityTabs(controller: controller)
             }
             HStack(spacing: 8) {
                 SearchField(prompt: "Search names, folders, chats", text: $query).frame(maxWidth: 320)
@@ -82,7 +83,8 @@ struct FilesPage: View {
                 Text("\(count) file\(count == 1 ? "" : "s")").font(.system(size: 11.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3)
             }
         }
-        .padding(.horizontal, 28).padding(.top, 44).padding(.bottom, 10)
+        .padding(.horizontal, 32).padding(.top, 44).padding(.bottom, 10)
+        .frame(maxWidth: DS.column + 64).frame(maxWidth: .infinity)
     }
 
     private func list(_ records: [FileRecord]) -> some View {
@@ -101,7 +103,8 @@ struct FilesPage: View {
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.bottom, 20)
+            .padding(.horizontal, 22).padding(.bottom, 20)
+            .frame(maxWidth: DS.column + 64).frame(maxWidth: .infinity)
         }
     }
 
@@ -237,7 +240,7 @@ struct ChatFilesList: View {
                 Text("Files from this chat").font(.system(size: 12.5, weight: .medium))
                 if !files.isEmpty { Text("\(files.count)").font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
                 Spacer()
-                Button("All files") { close(); controller.go(.files) }.buttonStyle(.borderless).font(.system(size: 11.5))
+                Button("All files") { close(); controller.goFiles() }.buttonStyle(.borderless).font(.system(size: 11.5))
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
             if files.isEmpty {

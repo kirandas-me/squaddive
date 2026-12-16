@@ -3,17 +3,8 @@ import AVFoundation
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general = "General", crew = "Crew", extensions = "Extensions", automations = "Automations", permissions = "Access"
+    case general = "General", extensions = "Extensions", channels = "Channels", vault = "Vault", usage = "Usage", permissions = "Access"
     var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .general: return "slider.horizontal.3"
-        case .crew: return "person.3.fill"
-        case .extensions: return "puzzlepiece.extension.fill"
-        case .automations: return "repeat"
-        case .permissions: return "lock.shield.fill"
-        }
-    }
 }
 
 final class SettingsModel: ObservableObject { @Published var tab: SettingsTab = .general }
@@ -49,8 +40,6 @@ struct GeneralTab: View {
     @ObservedObject var privacy = ScreenPrivacy.shared
     @ObservedObject var convo = VoiceConversation.shared
     @ObservedObject var voiceID = VoiceID.shared
-    @AppStorage("meeting.detect") private var meetingDetect = true
-    @AppStorage("meeting.autoStart") private var meetingAuto = false
     @AppStorage("screenAwareness") private var screenAware = true
     @AppStorage("localModel.fast") private var localFast = true
     @ObservedObject var beat = Heartbeat.shared
@@ -94,7 +83,7 @@ struct GeneralTab: View {
                     Text("Effort")
                     PillTabs(selection: $settings.effort, options: [("low", "Low — fastest"), ("medium", "Medium"), ("high", "High — most careful")])
                 }
-                Hint("Each agent can override the model in the Crew tab, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider has no key runs on the same tier from the other provider.")
+                Hint("Each agent can override the model on the Agents page, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider has no key runs on the same tier from the other provider.")
             }
         }
         SettingsSection(title: "Google account") { GoogleAccountSettings() }
@@ -122,7 +111,7 @@ struct GeneralTab: View {
         }
         SettingsSection(title: "Proactive") {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Heartbeat: agents check in on their own — prep meetings, watch travel, keep the dashboard fresh, nudge you", isOn: $beat.enabled)
+                Toggle("Regular check-ins: \(Brand.appName) looks at what's coming up and acts without being asked. Each check is a model call", isOn: $beat.enabled)
                 HStack(spacing: 12) {
                     Picker("Every", selection: $beat.minutes) {
                         Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60); Text("2 hours").tag(120); Text("4 hours").tag(240)
@@ -135,7 +124,7 @@ struct GeneralTab: View {
                     .frame(width: 220)
                 }
                 .disabled(!beat.enabled)
-                Hint("Quiet from \(beat.quiet.first ?? 23):00 to \(beat.quiet.last ?? 7):00. During quiet hours, once a day, each agent reflects on its work and improves its own SOUL.md and skills (backed up, see the agent's history folder).\(beat.lastResult.isEmpty ? "" : " Last check: \(beat.lastResult.prefix(120))")")
+                if beat.enabled { Hint("Quiet from \(beat.quiet.first ?? 23):00 to \(beat.quiet.last ?? 7):00. During quiet hours, once a day, each agent reflects on its work and improves its own SOUL.md and skills (backed up, see the agent's history folder).\(beat.lastResult.isEmpty ? "" : " Last check: \(beat.lastResult.prefix(120))")") }
                 Toggle("Learn from every conversation (a cheap model adds people, places, plans and preferences to the knowledge graph)", isOn: $autoExtract)
                 Divider().opacity(0.3)
                 HStack(spacing: 12) {
@@ -152,9 +141,6 @@ struct GeneralTab: View {
                 Toggle("Away mode: when I'm away from the Mac, send approvals, finished work and alerts to my phone (reply YES/NO to approve)", isOn: $away.enabled)
                 HStack(spacing: 12) {
                     Stepper("Away after \(away.idleMinutes) min idle (or when locked)", value: $away.idleMinutes, in: 1...60)
-                    Picker("Phone channel", selection: $away.preferred) {
-                        Text("Automatic").tag("auto"); Text("Telegram").tag("telegram"); Text("WhatsApp").tag("whatsapp"); Text("SMS").tag("twilio-sms")
-                    }.frame(width: 220)
                 }
                 Hint(away.statusLine)
                 Hint("Everything else waits for the next briefing. \(Brand.appName) learns from what you open and what you mark “Not useful”, and stops interrupting for kinds you ignore. \(pro.digest.count) held back now; \(pro.watches.count) watch(es) active.")
@@ -172,6 +158,8 @@ struct GeneralTab: View {
                 }
                 .font(.system(size: 12.5))
                 Toggle("Show the crew dock — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
+                MacDockToggle()
+                AgentCursorToggle()
                 Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))
                 Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { BackgroundMode.shared.isOn }, set: { BackgroundMode.shared.set($0) }))
                 LiveModeSettings()
@@ -192,8 +180,6 @@ struct GeneralTab: View {
                 Toggle("Only respond to my voice (ignore other people and the TV)", isOn: Binding(get: { voiceID.onlyOwner }, set: { voiceID.setOnlyOwner($0) }))
                     .disabled(!voiceID.isEnrolled)
                 if let s = voiceID.lastScore { Hint(String(format: "Last match: %.2f (needs %.2f)", s, VoiceID.threshold)) }
-                Toggle("Notice video calls (Zoom, Meet, Teams, Webex, FaceTime) and offer to take notes", isOn: $meetingDetect)
-                Toggle("Take meeting notes automatically when a call starts — both sides transcribed on this Mac; notes with decisions and action items when it ends", isOn: $meetingAuto)
                 Toggle("Screen awareness: agents see your selected text and the document in front (secure fields are never read)", isOn: $screenAware)
                 Toggle("Fast on-device replies: Apple's on-device model answers simple messages instantly and hands everything else to Claude", isOn: $localFast)
                 Hint(LocalModel.status)
@@ -218,14 +204,9 @@ struct GeneralTab: View {
         }
         SettingsSection(title: "Shortcuts") {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(ShortcutCatalog.groups.prefix(2)) { ShortcutGroupView(group: $0, compact: true) }
-                LinkButton(title: "All features and shortcuts") { ChatWindowController.shared.go(.features) }
+                ForEach(ShortcutCatalog.groups) { ShortcutGroupView(group: $0, compact: true) }
             }
         }
-    }
-
-    private func shortcut(_ name: String, _ keys: String) -> some View {
-        HStack { Text(name).font(.system(size: 12.5)); Spacer(); Keycap(text: keys) }
     }
 }
 
@@ -247,8 +228,24 @@ struct CrewTab: View {
                 ForEach(crew.agents) { a in AgentRow(agent: a) }
             }
         }
-        MemorySection()
-        SettingsSection(title: "Hire an agent") {
+        if !crew.available.isEmpty {
+            SettingsSection(title: "Add a specialist") {
+                VStack(spacing: 10) {
+                    ForEach(crew.available) { a in
+                        HStack(spacing: 12) {
+                            AgentAvatar(agent: a, size: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.name).font(.system(size: 13.5, weight: .medium))
+                                Text(a.role).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
+                            }
+                            Spacer()
+                            Button("Add") { withAnimation(Motion.soft) { crew.add(a) } }.buttonStyle(.pill(.secondary, small: true))
+                        }
+                    }
+                }
+            }
+        }
+        SettingsSection(title: "Create your own") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     TextField("Name (e.g. Nova)", text: $name).textFieldStyle(.tile).frame(width: 180)
@@ -263,7 +260,7 @@ struct CrewTab: View {
                 }
                 .frame(maxWidth: 420)
                 HStack {
-                    Button("Hire") {
+                    Button("Create") {
                         let ns = NSColor(color).usingColorSpace(.sRGB)
                         let hex = ns.map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#FF6B9A"
                         let a = crew.create(name: name.trimmingCharacters(in: .whitespaces), role: role, color: hex, icon: icon,
@@ -442,76 +439,7 @@ struct ExtensionsTab: View {
     }
 }
 
-// MARK: Automations
-
-struct AutomationsTab: View {
-    @ObservedObject var board = TaskBoard.shared
-    @ObservedObject var crew = Crew.shared
-
-    var body: some View {
-        SettingsSection(title: "Scheduled & recurring tasks") {
-            VStack(alignment: .leading, spacing: 10) {
-                let scheduled = board.tasks.filter { $0.recurrence != nil || $0.runAt != nil }
-                if scheduled.isEmpty { Hint("Nothing scheduled. Ask any agent (“every weekday at 9 summarize my inbox”), use /every 30m <task>, or add one in Mission Control.") }
-                ForEach(scheduled) { t in
-                    HStack(alignment: .top, spacing: 10) {
-                        FridayOrb(phase: board.live[t.id] != nil ? .acting : .idle, size: 22, tint: t.agent?.tint)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
-                            Text("\(t.agentName ?? "unassigned") · \(t.statusLine)").font(.system(size: 11)).foregroundStyle(DS.ink2)
-                            if let r = t.lastResult { Text("Last: \(r)").font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(2) }
-                        }
-                        Spacer()
-                        Button("Run now") { board.run(t.id) }.controlSize(.small)
-                        Toggle("", isOn: Binding(get: { t.enabled }, set: { var x = t; x.enabled = $0; board.update(x) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                        Button { board.remove(t.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Delete this task")
-                    }
-                }
-                Button("Open Mission Control (⌃⌥T)") { board.onOpenBoard?() }
-            }
-        }
-        SettingsSection(title: "Goals") {
-            VStack(alignment: .leading, spacing: 6) {
-                Hint("Type /goal <objective> (or say “Goal: …”). The agent plans, works, verifies and keeps going until it's done or genuinely blocked. Logs: ~/.friday/goals/")
-                Button("Open goal logs") {
-                    let d = Brand.dataDir.appendingPathComponent("goals"); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(d)
-                }
-            }
-        }
-    }
-}
-
-// MARK: Memory
-
-struct MemorySection: View {
-    @ObservedObject var memory = MemoryStore.shared
-    @State private var result = ""
-    var body: some View {
-        SettingsSection(title: "Memory & knowledge") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 16) {
-                    Label("\(memory.nodes.filter { $0.owner == nil }.count) shared facts", systemImage: "point.3.connected.trianglepath.dotted")
-                    Label("\(memory.edges.count) links", systemImage: "link")
-                    Label(memory.lastDream.map { "dreamt \($0.formatted(.relative(presentation: .named)))" } ?? "hasn't dreamt yet", systemImage: "moon")
-                }
-                .font(.system(size: 12)).foregroundStyle(DS.ink2)
-                if !memory.coreMemory.isEmpty {
-                    Text(memory.coreMemory).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(6)
-                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(DS.board))
-                }
-                HStack {
-                    Button(memory.dreaming ? "Dreaming…" : "Dream now") { Task { result = await memory.dream() } }.disabled(memory.dreaming)
-                    Button("Open knowledge folder") { NSWorkspace.shared.open(memory.knowledgeDir) }
-                    Text(result).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(2)
-                }
-                Hint("Each agent keeps dated logs in its memory/ folder. Dreaming (nightly, or after lots of activity) consolidates them into the shared knowledge graph and a core memory every agent starts with. Lock an agent below to keep its memory private.")
-            }
-        }
-    }
-}
-
+// MARK: Agents
 
 /// Click an agent's face to pick an image/GIF, have the crew design one, or go back to the orb.
 struct AvatarMenu: View {
@@ -647,5 +575,22 @@ struct LiveModeSettings: View {
                             t.actMs.map { String(format: ", acting %.1f s after you stopped talking", Double($0) / 1000) } ?? ""))
             }
         }
+    }
+}
+
+private struct MacDockToggle: View {
+    @State private var on = MainMenu.shared.inDock
+    var body: some View {
+        Toggle("Show \(Brand.appName) in the Mac's Dock while it runs", isOn: $on)
+            .onChange(of: on) { _, v in MainMenu.shared.inDock = v }
+    }
+}
+
+/// Its own view, so cursors moving around don't redraw the rest of Settings.
+private struct AgentCursorToggle: View {
+    @State private var on = AgentCursors.shared.enabled
+    var body: some View {
+        Toggle("Show each agent's cursor while it works in an app", isOn: $on)
+            .onChange(of: on) { _, v in AgentCursors.shared.enabled = v }
     }
 }

@@ -28,7 +28,7 @@ final class ScreenPrivacy: ObservableObject {
             })
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            MainActor.assumeIsolated { ScreenPrivacy.shared.apply() }
+            Task { @MainActor in ScreenPrivacy.shared.apply() }
         }
     }
 

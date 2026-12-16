@@ -60,7 +60,6 @@ final class Personality: ObservableObject {
         let h = Calendar.current.component(.hour, from: Date())
         let part = h < 5 ? "late night" : h < 9 ? "early morning" : h < 12 ? "morning" : h < 17 ? "afternoon" : h < 21 ? "evening" : "night"
         var bits = [part]
-        if let call = MeetingCopilot.shared.detected { bits.append("user is in a call (\(call))") }
         let idle = Presence.idleSeconds
         if Presence.screenLocked { bits.append("screen locked — user away") }
         else if idle > 300 { bits.append("user idle \(Int(idle / 60)) min") }
@@ -130,7 +129,7 @@ struct PersonalitySettings: View {
                     .scrollContentBackground(.hidden).padding(6)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Palette.well))
             }
-            Hint("Applies to the whole crew from the next message; an agent's own tone (Crew tab) wins. You can also just tell Friday — “be funnier”, “keep it short”.")
+            Hint("Applies to the whole crew from the next message; an agent's own tone (Agents page) wins. You can also just tell Friday — “be funnier”, “keep it short”.")
         }
     }
 

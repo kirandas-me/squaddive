@@ -143,8 +143,10 @@ enum ActionPreview {
         let local = CGPoint(x: p.x - d.frame.minX, y: p.y - d.frame.minY)
         let rect = CGRect(x: max(0, min(d.frame.width - w, local.x - w / 2)), y: max(0, min(d.frame.height - h, local.y - h / 2)), width: w, height: h)
         let cfg = SCStreamConfiguration()
-        cfg.sourceRect = rect; cfg.width = Int(w * 2); cfg.height = Int(h * 2); cfg.showsCursor = false
-        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, excludingApplications: me, exceptingWindows: []), configuration: cfg) else { return nil }
+        let filter = SCContentFilter(display: d, excludingApplications: me, exceptingWindows: [])
+        let scale = CGFloat(filter.pointPixelScale)
+        cfg.sourceRect = rect; cfg.width = Int(w * scale); cfg.height = Int(h * scale); cfg.showsCursor = false
+        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else { return nil }
         let img = NSImage(size: NSSize(width: w, height: h))
         img.lockFocus()
         NSImage(cgImage: cg, size: NSSize(width: w, height: h)).draw(in: NSRect(x: 0, y: 0, width: w, height: h))
@@ -188,7 +190,7 @@ struct ApprovalPreview: View {
 // MARK: - Audit log
 
 /// Every action every agent takes, kept on disk (JSONL per day): what was asked, each tool call with its input and
-/// result, approvals and refusals, and how the run ended. Powers the Audit page (search, replay, undo, run again).
+/// result, approvals and refusals, and how the run ended. Powers the Activity page (search, replay, undo, run again).
 @MainActor
 final class Audit: ObservableObject {
     static let shared = Audit()
@@ -276,6 +278,7 @@ final class Audit: ObservableObject {
 // MARK: - Audit page
 
 struct AuditPage: View {
+    @ObservedObject var controller: ChatWindowController
     @ObservedObject var audit = Audit.shared
     @ObservedObject var undo = UndoJournal.shared
     @State private var query = ""
@@ -285,9 +288,12 @@ struct AuditPage: View {
 
     var body: some View {
         let runs = audit.runs(matching: query)
-        return PageScaffold(title: "Audit", subtitle: "Everything the crew did — every action, approval and result — with undo and replay",
+        return PageScaffold(title: "Activity", subtitle: "Every run, with its actions, approvals and results. Undo one or run it again",
                      actions: {
-                         Button { NSWorkspace.shared.open(Brand.dataDir.appendingPathComponent("audit")) } label: { Label("Raw log", systemImage: "doc.text") }
+                         HStack(spacing: 8) {
+                             Button { NSWorkspace.shared.open(Brand.dataDir.appendingPathComponent("audit")) } label: { Label("Raw log", systemImage: "doc.text") }
+                             ActivityTabs(controller: controller)
+                         }
                      }) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
@@ -299,7 +305,7 @@ struct AuditPage: View {
             .background(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).fill(DS.tile))
             .overlay(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
             if runs.isEmpty {
-                EmptyState(symbol: "checkmark.shield", title: query.isEmpty ? "Nothing to audit yet" : "Nothing matches",
+                EmptyState(symbol: "checkmark.shield", title: query.isEmpty ? "No runs yet" : "Nothing matches",
                            detail: query.isEmpty ? "Every action, approval and result the crew takes shows up here, with undo and replay." : "Try different words.")
                     .frame(maxWidth: .infinity).padding(.vertical, 60)
             }
