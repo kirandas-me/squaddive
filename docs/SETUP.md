@@ -85,7 +85,7 @@ with `cd app && ./scripts/build-app.sh`.
 Always launch with `open` (which is what `make run` does), not by running the binary inside the bundle. That way macOS
 attributes permissions to SquadDive rather than to your terminal.
 
-SquadDive sits in the Mac's Dock and the menu bar while it runs (Settings can hide the Dock icon). Look for the crew dock (a column of orbs) at the edge of the screen.
+SquadDive sits in the Mac's Dock and the menu bar while it runs (Settings can hide the Dock icon). Look for the agent dock (a column of agent letters) at the edge of the screen.
 
 ## 5. Grant permissions
 

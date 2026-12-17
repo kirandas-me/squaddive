@@ -16,7 +16,7 @@ The shortcuts are also in the app, under Settings › General.
 | Watch and learn / done watching | ⌃⌥W |
 | Undo the last agent action | ⌃⌥Z |
 | Tasks | ⌃⌥T |
-| Show or hide the crew dock | ⌃⌥D |
+| Show or hide the agent dock | ⌃⌥D |
 | Hide SquadDive from screen sharing | ⌃⌥H |
 | Background mode (no pop-ups) | ⌃⌥B |
 
@@ -27,7 +27,7 @@ The shortcuts are also in the app, under Settings › General.
 | Approve the staged action | ⌥↩ |
 | Deny, or stop the run | ⌥Esc |
 
-Each agent has its own cursor, in its own colour with its name, like people in a shared design file. It appears only where
+Each agent has its own cursor, in its own color with its name, like people in a shared design file. It appears only where
 the agent really points, drags, scrolls or types, fades when another window covers the app, and flies back to the dock when
 the work is done. Your own pointer stays yours. What an agent types is never shown in the label. Turn cursors off in
 Settings.
@@ -82,7 +82,7 @@ Hold Right ⌥, or turn on the wake word in Settings.
   (scrolling, shortcuts, switching tabs) run instantly without a model call.
 - **Chats and canvas** (⌃⌥F): every agent's conversations with full history and search, file attachments, and a canvas with
   viewers for spreadsheets (CSV, XLSX), Word documents, PDFs, images, video, code, web pages and artifacts.
-- **Channels:** reach the crew from Telegram or iMessage/SMS, with pairing codes for anyone new. Agents can message you when
+- **Channels:** reach your agents from Telegram or iMessage/SMS, with pairing codes for anyone new. Agents can message you when
   work is done. Incoming webhooks wake agents from other apps.
 
 ### Knows what you mean
@@ -106,14 +106,14 @@ Hold Right ⌥, or turn on the wake word in Settings.
 - **Code and scripts:** a persistent bash shell, background jobs, a file editor, and scripts it writes and runs itself. Big
   coding tasks can go to the official Claude Code or Codex CLIs, under your own login.
 - **Screen recording:** records the screen, a window or an app, for you or to show you something.
-- **Watch and learn** (⌃⌥W): do a task once while SquadDive watches; it saves a routine that replays in seconds without model
-  calls.
+- **Routines** (⌃⌥W): let SquadDive watch you do a repetitive task once and save it as a routine that replays in seconds
+  without model calls. Watch me, learn it, do it again.
 
-### Your crew
+### Your squad
 
-- **Agents:** SquadDive runs the crew. Setup offers three ready-made specialists (Fred, Maya, Atlas), and you can create your
+- **Agents:** you start with one agent, SquadDive, which leads the squad. Setup offers three ready-made specialists (Fred, Maya, Atlas), and you can create your
   own. Each has its own soul, memory, model (Claude or OpenAI), voice and permissions. Agents can edit their own `SOUL.md` and write skills, with backups and rollback.
-- **Crew dock:** a draggable rail with everyone on it. Click an agent to talk to them.
+- **Agent dock:** a draggable rail with everyone on it. Click an agent to talk to them.
 - **Drop an agent on something:** drag one onto a file, folder, window or browser tab. What's under the pointer lights up,
   and a small box asks what to do there. You can also drop files on an agent in the dock.
 - **Drop a group:** hold ⇧ while you drag to gather agents in a basket, then drop the basket. They get a group chat for that
@@ -125,7 +125,7 @@ Hold Right ⌥, or turn on the wake word in Settings.
   quiet when nothing changed and can use zero-cost pre-check scripts.
 - **Check-ins:** a morning briefing, meeting prep, and reminders that can run an agent when they fire. An hourly check-in (on
   a cheap model) is off until you turn it on in Settings.
-- **Away mode:** when you step away, the crew keeps working and reaches you on your phone.
+- **Away mode:** when you step away, your agents keep working and reaches you on your phone.
 
 ### Memory
 
@@ -160,5 +160,5 @@ Hold Right ⌥, or turn on the wake word in Settings.
 
 - **MCP servers** (stdio and HTTP, with OAuth sign-in), importable from Claude Desktop and Claude Code.
 - **Skills** (`SKILL.md`, including `~/.claude/skills`) and Claude Code-style **plugins**.
-- **`SquadDive --mcp`:** a stdio MCP server so other agents can program the dashboard, tasks and crew.
+- **`SquadDive --mcp`:** a stdio MCP server so other agents can program the dashboard, tasks and agents.
 - **Local API:** `POST /api/ask` runs a request and returns the reply; `squaddive://` links open one for you to confirm.

@@ -18,7 +18,7 @@ enum ShortcutCatalog {
                 Item(name: "Watch and learn / done watching", keys: "⌃⌥W"),
                 Item(name: "Undo the last agent action", keys: "⌃⌥Z"),
                 Item(name: "Tasks", keys: "⌃⌥T"),
-                Item(name: "Show or hide the crew dock", keys: "⌃⌥D"),
+                Item(name: "Show or hide the agent dock", keys: "⌃⌥D"),
                 Item(name: "Hide from screen sharing", keys: "⌃⌥H"),
                 Item(name: "Background Mode (no pop-ups)", keys: "⌃⌥B"),
             ]),

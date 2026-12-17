@@ -12,7 +12,7 @@ struct ChannelsPage: View {
     @State private var copied = ""
 
     var body: some View {
-        PageScaffold(title: "Channels", subtitle: "Talk to the crew from Telegram or Messages, and let other apps wake them", actions: { EmptyView() }) {
+        PageScaffold(title: "Channels", subtitle: "Talk to your agents from Telegram or Messages, and let other apps wake them", actions: { EmptyView() }) {
             if !g.pending.isEmpty { pairing }
             pairOwner
             channels

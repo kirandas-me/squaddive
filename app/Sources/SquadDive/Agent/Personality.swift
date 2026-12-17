@@ -129,7 +129,7 @@ struct PersonalitySettings: View {
                     .scrollContentBackground(.hidden).padding(6)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Palette.well))
             }
-            Hint("Applies to the whole crew from the next message; an agent's own tone (Agents page) wins. You can also just tell SquadDive — “be funnier”, “keep it short”.")
+            Hint("Applies to every agent from the next message; an agent's own tone (Agents page) wins. You can also just tell SquadDive — “be funnier”, “keep it short”.")
         }
     }
 

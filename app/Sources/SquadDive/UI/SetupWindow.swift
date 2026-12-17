@@ -100,7 +100,7 @@ struct SetupView: View {
     private var titles: [(String, String)] {
         [("Give \(Brand.appName) a brain", "Paste a key from Anthropic or OpenAI. One is enough, and you can add the other any time."),
          ("Let it use your Mac", "macOS asks you for each of these. \(Brand.appName) works with what you allow."),
-         ("Meet your crew", "They work side by side, and you can drag them onto things. Add or make more any time."),
+         ("Meet your squad", "They work side by side, and you can drag them onto things. Add or make more any time."),
          ("You're set", "Four things to try first.")]
     }
 
@@ -252,7 +252,7 @@ struct SetupView: View {
                         Text(a.role).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    if crew.agents.contains(where: { $0.id == a.id }) { Chip(text: "On the crew", dot: DS.green) }
+                    if crew.agents.contains(where: { $0.id == a.id }) { Chip(text: "In your squad", dot: DS.green) }
                     else {
                         Toggle("Add \(a.name)", isOn: Binding(get: { joining.contains(a.id) }, set: { if $0 { joining.insert(a.id) } else { joining.remove(a.id) } }))
                             .toggleStyle(.switch).controlSize(.small).labelsHidden()

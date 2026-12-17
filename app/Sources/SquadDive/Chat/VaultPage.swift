@@ -23,7 +23,7 @@ struct VaultPage: View {
             }
             SettingsSection(title: "\(vault.entries.count) item\(vault.entries.count == 1 ? "" : "s")") {
                 if vault.entries.isEmpty {
-                    Text("Nothing here yet. Add the logins and API keys you want the crew to be able to use.")
+                    Text("Nothing here yet. Add the logins and API keys you want your agents to be able to use.")
                         .font(.system(size: 12.5)).foregroundStyle(DS.ink2)
                 } else {
                     VStack(spacing: 0) {

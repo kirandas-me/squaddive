@@ -60,7 +60,7 @@ reused, so one from an old snapshot can't name something new. A new message from
 an agent can work in a covered window or another Space without moving your pointer or taking focus. **Takeover**
 (`Hands/Takeover.swift`) watches for your own mouse and keyboard and pauses an agent that is driving the screen.
 
-## The crew
+## Agents and the squad
 
 An agent is a folder in `~/.squaddive/agents/<id>/`: `SOUL.md` (identity and instructions), `MEMORY.md` (always in its prompt,
 size-limited), dated logs, settings (model, voice, trust mode, capabilities) and an optional avatar. `Crew` loads them, owns
@@ -147,5 +147,5 @@ Other parts of `app/`:
   `--prompt-check` enforces size and secret-free prompts.
 - **One place for names.** `Brand.swift` holds the app name, bundle id, Keychain service and data folder, so a fork can
   rename the app in one place.
-- **Restrained UI.** One accent colour for interaction and live work, amber only for "needs you", red only for failure,
-  agent colours only as small marks (`UI/Theme.swift`).
+- **Restrained UI.** One accent color for interaction and live work, amber only for "needs you", red only for failure,
+  agent colors only as small marks (`UI/Theme.swift`).

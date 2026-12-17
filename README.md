@@ -14,24 +14,24 @@
 </p>
 
 <p align="center"><b>You talk. Your agents work in parallel.</b><br>
-The open-source alternative to OpenAI Skydive, for macOS.</p>
+Open-source AI agents for macOS.</p>
 
 <p align="center">
   <a href="https://squaddive.com/">squaddive.com</a> ·
   <a href="#install">Install</a> ·
-  <a href="#drop-an-agent-on-it">What it does</a> ·
+  <a href="#one-voice-several-cursors">How it works</a> ·
   <a href="#things-to-try">Things to try</a> ·
-  <a href="#squaddive-compared">Compared</a> ·
+  <a href="#why-dive-solo">Compared</a> ·
   <a href="#safety">Safety</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="docs/">Docs</a>
 </p>
 
-Create your own agents on your Mac. Hold Right Option and tell them what you need, or turn on Live mode so they can act as you speak.
-Each agent uses its own labelled cursor, so you can see who is working where.
+Tell your Mac what you need. Create a team of AI agents that work in parallel across your apps, each with its own labeled
+cursor, so you can see who is working where. Hold Right Option to talk, or turn on Live mode and they act as you speak.
 
-It's a native Swift app, it's free, and it runs on **Claude or OpenAI models with your own key**: either one is enough, and
-with both you can pick a model for each agent.
+It's a native Swift app, free and open source, and it runs on **Claude or OpenAI models with your own key**: either one is
+enough, and with both you can pick a model for each agent.
 
 > [!WARNING]
 > **SquadDive is early, experimental software with real autonomy.** It can click, type, run shell commands and send messages
@@ -61,7 +61,7 @@ Once is enough, and the one-line installer skips it.
 
 **Setup takes a minute.** SquadDive asks for an [Anthropic](https://console.anthropic.com/settings/keys) or
 [OpenAI](https://platform.openai.com/api-keys) key (saved in your Keychain), shows the two Mac permissions it needs
-(Accessibility and Screen Recording), introduces the crew, and asks how much it may do without checking with you. The first
+(Accessibility and Screen Recording), offers three agents to join your squad, and asks how much it may do without checking with you. The first
 time you use your voice it downloads its speech model, about 0.5 GB, once.
 
 <details>
@@ -80,7 +80,16 @@ troubleshooting are in **[docs/SETUP.md](docs/SETUP.md)**.
 
 </details>
 
-SquadDive lives in the Mac's Dock, the menu bar and the crew dock at the edge of your screen:
+## One voice. Several cursors.
+
+Give your agents separate jobs or put them on the same task. You can keep using your Mac while they work.
+
+1. **Create your squad.** Name each agent, choose its model, and decide which tools it can use and what it may do without asking.
+2. **Start talking.** Hold Right Option to talk. Turn on Live mode to let SquadDive listen and act as you speak.
+3. **Work in parallel.** Each agent has a labeled cursor. Follow their progress across your apps from one dashboard.
+4. **Stay in control.** Review sensitive actions before they happen. Press Esc twice to stop all agents at once.
+
+SquadDive lives in the Mac's Dock, the menu bar and the agent dock at the edge of your screen:
 
 | | |
 |---|---|
@@ -90,7 +99,11 @@ SquadDive lives in the Mac's Dock, the menu bar and the crew dock at the edge of
 | **⌃⌥L** | Live mode: keeps listening and acts while you talk |
 | **⌃⌥Z** | Undo the last agent run |
 
-## Drop an agent on it
+## Drag one agent or a group
+
+Drop agents onto a file, folder or window to show them where to work.
+
+### Drop an agent on it
 
 Grab an agent from the dock and let go over a file, a folder, a window or a browser tab. That's its job now: no path to type,
 nothing to upload, no explaining which one you mean.
@@ -100,7 +113,7 @@ nothing to upload, no explaining which one you mean.
   <sub>Drop an agent onto a contract and ask, “What are the payment terms here?”</sub>
 </p>
 
-### Or drop the whole crew
+### Or drop a group
 
 Hold **⇧** while you drag and agents gather in a basket. Drop the basket on a folder and they split the work, check each other,
 and come back with one answer.
@@ -144,10 +157,10 @@ Press **⌥Space** and type one, or hold **Right ⌥** and say it:
 - *"Sort my Downloads folder by type, and tell me what you moved."* Then press **⌃⌥Z** and watch it all go back.
 - *"Every weekday at 9, tell me what's on my calendar and which emails need a reply."*
 - *"Find every deadline in these PDFs and flag the ones that conflict."* Select the files and drop them on an agent in the dock.
-- *"Watch me do this once."* Do the task yourself, and it becomes a skill SquadDive can repeat.
+- *"Watch me do this once."* Do the task yourself, and it becomes a routine SquadDive replays without model calls.
 - *"Play a game of chess against each other in the browser window I have open."* Two agents, two cursors, one board.
 
-## How it works
+## Under the hood
 
 ```mermaid
 flowchart LR
@@ -175,7 +188,7 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
   </picture>
 </p>
 
-- **A crew, not a chatbot.** Each agent has its own soul, memory, model and permissions. They work in parallel, see what the
+- **A squad, not a chatbot.** Each agent has its own soul, memory, model and permissions. They work in parallel, see what the
   others are doing, hand work to each other, and can talk it out in a group chat.
 - **Hands that don't take your screen.** Agents act inside apps in the background, read native UI as text, and drive your
   browser through its own APIs. Move the mouse or type and a driving agent pauses.
@@ -183,7 +196,8 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
   took. Finished turns fold into one line; open it to see the whole chain.
 - **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey SquadDive", or turn on Live mode and keep talking. Speech
   recognition (Parakeet) and the agents' voices (Phonon) run on your Mac, so your audio never leaves it and costs nothing.
-- **Watch and learn.** Do a task once while SquadDive watches and it becomes a skill that replays in seconds, with no model calls.
+- **Repeatable routines.** Let SquadDive watch a repetitive task once and save it as a routine that replays in seconds, with no
+  model calls.
 - **Tasks and schedules.** One list of what needs you, what's running, what's scheduled ("every weekday at 9") and what's done.
 - **Memory.** Per-agent memory, a shared knowledge graph you can browse, nightly consolidation, and lasting rules learned
   from your corrections. People you tell it about stay on your Mac.
@@ -205,17 +219,19 @@ Every feature with its shortcut: [docs/FEATURES.md](docs/FEATURES.md).
   </tr>
   <tr>
     <td><img src="docs/ui-shots/readme/hud-approval-light.png" alt="A floating card asking to approve sending an email, with Approve and Deny buttons."></td>
-    <td><img src="docs/ui-shots/readme/dock-light.png" alt="The crew dock: four agent monograms and buttons for talk, live mode, watch and learn, chats, tasks and background mode."></td>
+    <td><img src="docs/ui-shots/readme/dock-light.png" alt="The agent dock: four agent monograms and buttons for talk, live mode, watch and learn, chats, tasks and background mode."></td>
   </tr>
   <tr>
     <td align="center">Approvals float over any app</td>
-    <td align="center">The crew dock</td>
+    <td align="center">The agent dock</td>
   </tr>
 </table>
 
-## SquadDive compared
+## Why dive solo?
 
-Where each one stood in December 2026, from its own public pages. "Not stated" means we couldn't find it there.
+Freefall and Skydive let you control your Mac by voice. SquadDive lets you direct several agents at once, each with its own
+cursor, tools and memory. Here's where each one stood in December 2026, from its own public pages. "Not stated" means we
+couldn't find it there.
 
 | | **SquadDive** | [OpenAI Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) | [Grok Bot](https://grok.com/product/bot) | [Freefall](https://github.com/walidboulanouar/freefall) |
 |---|---|---|---|---|
@@ -224,13 +240,14 @@ Where each one stood in December 2026, from its own public pages. "Not stated" m
 | Models | Claude and OpenAI | OpenAI | Not stated | Any, including local ones |
 | What you pay | Your own API use | ChatGPT Pro or Business Premium | A paid plan | Your own API use |
 | Several agents at once | Yes, each with its own cursor and window | Not stated | Yes, each on its own cloud computer | Not stated |
+| Agent group chat | Give a group one task and follow their conversation | Not stated | Not stated | Not stated |
 | Drop agents and groups on a file, folder or window | Yes | Not stated | Not stated | Not stated |
 | Speech recognition | On your Mac | Not stated | Not stated | Cloud by default, on-device optional |
 | Undo file changes | Yes, a whole run at a time | Not stated | Not stated | Not stated |
 | Runs on | macOS 14+, Apple silicon | macOS 26+ | macOS, iOS, Slack, Teams | macOS 14+, Apple silicon; Windows and Linux in preview |
 
-Want local models or Windows? Freefall is a good pick. Want agents that run while your Mac is off? That's Grok Bot. Want a crew
-that works in your own apps next to you, in the open? That's SquadDive. If you came from HeyClicky or Clicky: same idea of an AI by
+Want local models or Windows? Freefall is a good pick. Want agents that run while your Mac is off? That's Grok Bot. Want several
+agents working in your own apps next to you, in the open? That's SquadDive. If you came from HeyClicky or Clicky: same idea of an AI by
 your cursor, but SquadDive is open source and there are several of them.
 
 SquadDive isn't affiliated with any of these. Spotted something out of date? Open an issue or a pull request.
@@ -271,12 +288,16 @@ us nothing.
 
 ## FAQ
 
+**Do I create the agents?** Yes. You start with one agent, SquadDive, and setup offers three more. Create as many as you like
+and choose their names, personalities, models, voices and permissions. Each agent has its own memory.
+
 **Do I need both keys?** No. An Anthropic key or an OpenAI key is enough. With both, every agent and chat can pick from either.
 
-**Will it fight me for the mouse?** Not when it works in the background: clicks and keys go to the app's window, not your
-pointer. When an agent does need the screen, it waits while you're using the mouse or keyboard. Press Esc twice to stop every agent.
+**Does it work while I'm using my Mac?** Yes. Agents act in background windows through app APIs and macOS accessibility, so
+clicks and keys go to the app's window, not your pointer. When an agent does need the screen, it pauses while you move the
+mouse or type. Some actions in the same app take turns. Press Esc twice to stop every agent.
 
-**What does it cost?** SquadDive is free. You pay your model provider for what the agents use, and Settings › Usage shows the
+**What does it cost?** SquadDive is free and open source under the MIT license. You pay your model provider for what the agents use, and Settings › Usage shows the
 spend and lets you set a budget. For a sense of it, on Claude Sonnet 5.5 our small file tasks cost 2 to 10 cents each, and three
 agents comparing a folder cost 34 cents. Bigger models cost more.
 
