@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds the download: app/build/dist/SquadDive.dmg and its SHA256SUMS.
 # `dmg.sh --draft` also puts both on a draft GitHub release. Nobody sees a draft until you publish it on GitHub.
+# .github/workflows/release.yml runs this on GitHub for a pushed tag or a manual run.
 set -euo pipefail
 ROOT="${0:A:h}/.."
 OUT="$ROOT/build/dist"
@@ -17,7 +18,12 @@ if grep -rqaE 'sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20}|sk-proj-[A-Za-z0-9_-]{20}' "
 codesign --verify --deep --strict "$STAGE/SquadDive.app"
 
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -ov -volname "SquadDive" -srcfolder "$STAGE" -format UDZO "$OUT/SquadDive.dmg"
+# hdiutil sometimes reports "Resource busy" on build machines; a second try works.
+for try in 1 2 3; do
+  hdiutil create -quiet -ov -volname "SquadDive" -srcfolder "$STAGE" -format UDZO "$OUT/SquadDive.dmg" && break
+  [[ $try -lt 3 ]] || exit 1
+  sleep 5
+done
 (cd "$OUT" && shasum -a 256 SquadDive.dmg > SHA256SUMS)
 echo "SquadDive $VERSION: $OUT/SquadDive.dmg ($(du -h "$OUT/SquadDive.dmg" | cut -f1 | tr -d ' '))"
 
@@ -29,6 +35,6 @@ if [[ "${1:-}" == "--draft" ]]; then
     gh release upload "v$VERSION" "$OUT/SquadDive.dmg" "$OUT/SHA256SUMS" --clobber
     gh release edit "v$VERSION" --notes-file "$NOTES"
   else
-    gh release create "v$VERSION" "$OUT/SquadDive.dmg" "$OUT/SHA256SUMS" --draft --target main --title "SquadDive $VERSION" --notes-file "$NOTES"
+    gh release create "v$VERSION" "$OUT/SquadDive.dmg" "$OUT/SHA256SUMS" --draft --target "${GITHUB_SHA:-main}" --title "SquadDive $VERSION" --notes-file "$NOTES"
   fi
 fi
