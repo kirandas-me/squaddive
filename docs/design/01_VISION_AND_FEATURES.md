@@ -1,10 +1,10 @@
 # 01 — Vision, UX & Core Features
-> **Working Codename:** `Friday` *(Rename-ready: all user-facing branding is decoupled from internal modules so the product name can be swapped at any time.)*
+> **Working Codename:** `SquadDive` *(Rename-ready: all user-facing branding is decoupled from internal modules so the product name can be swapped at any time.)*
 
 ---
 
 ## 1. Product Vision
-**Friday** is an ambient, local-first **Agentic OS Shell** for macOS—not another chatbot window. It sits invisibly on top of your existing apps, files, and workflows, combining **wordless-first interaction**, **always-on local voice**, **proactive background execution**, and **user-named sub-agents** so your computer feels alive like Iron Man's F.R.I.D.A.Y.
+**SquadDive** is an ambient, local-first **Agentic OS Shell** for macOS—not another chatbot window. It sits invisibly on top of your existing apps, files, and workflows, combining **wordless-first interaction**, **always-on local voice**, **proactive background execution**, and **user-named sub-agents** so your computer feels alive like Iron Man's F.R.I.D.A.Y.
 
 ### Core Design Principles
 1. **Wordless First, Voice Second, Text Optional:** Move past the friction of typing paragraphs or even speaking full sentences. Dragging an agent onto a folder or hitting `Opt+Tab` to approve a staged action beats opening a chat box every time.
@@ -36,7 +36,7 @@ Instead of one generic assistant, users hire and name their own team of speciali
 ### C. Always-On Granola-Style Note-Taking
 - **Auto-Session Detection:** Automatically starts a live note during calls (Zoom, Meet, Teams, Slack), in-person conversations, or on-demand (*"Take notes on this"*), while ignoring music/entertainment (Spotify, Netflix).
 - **Hybrid Scratchpad + AI Enhance:** Open the Command Card during a call to jot rough 2-word bullets (e.g., `"pricing pushback"`). When the call ends, the agent uses your bullets as priority anchors, expanding them with exact quotes and context from the local transcript (your notes in crisp primary text, AI expansions in muted gray).
-- **Notes as Live Agent Fuel:** Saved as plain Markdown in `~/.friday/notes/` and indexed locally. Unlocks 2-minute pre-call briefs, cross-call queries (*"Maya, what were the top 3 objections this week?"*), and instant post-call action staging.
+- **Notes as Live Agent Fuel:** Saved as plain Markdown in `~/.squaddive/notes/` and indexed locally. Unlocks 2-minute pre-call briefs, cross-call queries (*"Maya, what were the top 3 objections this week?"*), and instant post-call action staging.
 
 ### D. The Morphing HUD (Always One Tap Away)
 No permanent Dock window—just one translucent native HUD with three states plus Pin Mode:
@@ -60,7 +60,7 @@ Users create and name agents in three ways:
 | **Temporary ("Ephemeral")** | Single job (auto-cleans after TTL) | Dynamic mini-`SOUL.md` + task scratchpad | Parallel batch research, heavy PDF parsing, isolated experiments |
 
 ### F. OpenClaw-Grade Local Autonomy
-- **Self-Writing Skills (`~/.friday/skills/`):** If an agent lacks a tool for a recurring task (e.g., parsing a weird bank CSV), it writes, tests, and saves a local Python/Bash script to reuse in 200ms next time.
+- **Self-Writing Skills (`~/.squaddive/skills/`):** If an agent lacks a tool for a recurring task (e.g., parsing a weird bank CSV), it writes, tests, and saves a local Python/Bash script to reuse in 200ms next time.
 - **Plain-Text Identity & Memory (`SOUL.md` & `MEMORY.md`):** Human-editable Markdown files instead of opaque cloud memory.
 - **Proactive Heartbeat:** Periodic cron + event loop (e.g., 8:30 AM morning brief, 2-minute pre-call context staging, calendar conflict alerts).
 - **Desk + Pocket Continuity:** Optional lightweight Telegram/WhatsApp bridge wired to the exact same local daemon so you can text your Mac while away from your desk.

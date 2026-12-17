@@ -1,0 +1,308 @@
+import AppKit
+import SwiftUI
+
+/// A named agent: identity, look, role and capabilities. Lives in ~/.squaddive/agents/<id>/ as
+/// agent.json + SOUL.md (personality/instructions) + MEMORY.md (durable notes it keeps).
+struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
+    var id: String
+    var name: String
+    var aliases: [String] = []
+    var color: String = "#5CDBFF"
+    var icon: String = "sparkles"
+    var role: String = ""
+    var model: String? = nil
+    var effort: String? = nil
+    var trust: String? = nil
+    var tools: [String]? = nil
+    var isChief: Bool = false
+    /// When true, this agent's logs and knowledge-graph writes are visible only to itself.
+    var privateMemory: Bool = false
+    /// Temporary sub-agents file their conversations and memory under the agent that spawned them.
+    var parentID: String? = nil
+    var soul: String = ""
+    var memory: String = ""
+    /// Path to an image or GIF shown instead of the orb (nil = animated orb).
+    var avatar: String? = nil
+    /// Monthly spend cap in USD for this agent (nil = no cap of its own).
+    var budgetUSD: Double? = nil
+    /// Speaking voice (identifier for AVSpeech / neural voice) and tone instructions.
+    var voice: String? = nil
+    var tone: String? = nil
+    /// Shell sandbox level for this agent (nil = the global setting).
+    var sandbox: String? = nil
+
+    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone, sandbox }
+
+    init(id: String, name: String, aliases: [String] = [], color: String, icon: String, role: String,
+         model: String? = nil, effort: String? = nil, trust: String? = nil, tools: [String]? = nil, isChief: Bool = false, soul: String = "") {
+        self.id = id; self.name = name; self.aliases = aliases; self.color = color; self.icon = icon; self.role = role
+        self.model = model; self.effort = effort; self.trust = trust; self.tools = tools; self.isChief = isChief; self.soul = soul
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        aliases = try c.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#5CDBFF"
+        icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "sparkles"
+        role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        trust = try c.decodeIfPresent(String.self, forKey: .trust)
+        tools = try c.decodeIfPresent([String].self, forKey: .tools)
+        isChief = try c.decodeIfPresent(Bool.self, forKey: .isChief) ?? false
+        privateMemory = try c.decodeIfPresent(Bool.self, forKey: .privateMemory) ?? false
+        avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
+        budgetUSD = try c.decodeIfPresent(Double.self, forKey: .budgetUSD)
+        voice = try c.decodeIfPresent(String.self, forKey: .voice)
+        tone = try c.decodeIfPresent(String.self, forKey: .tone)
+        sandbox = try c.decodeIfPresent(String.self, forKey: .sandbox)
+    }
+
+    var tint: Color { Color(hex: color) ?? Palette.cyan }
+    var nsTint: NSColor { NSColor(tint) }
+}
+
+extension Color {
+    init?(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+}
+
+/// The team: loads agent definitions, owns one session per agent (plus short-lived delegated sub-tasks),
+/// and routes commands by name ("Maya, summarize this folder").
+@MainActor
+final class Crew: ObservableObject {
+    static let shared = Crew()
+
+    @Published private(set) var agents: [AgentProfile] = []
+    @Published private(set) var sessions: [AgentSession] = []    // every session the HUD may show
+    var onPhaseChange: ((AgentSession, AgentSession.Phase) -> Void)?
+
+    var dir: URL { Brand.dataDir.appendingPathComponent("agents", isDirectory: true) }
+    var chief: AgentProfile { agents.first { $0.isChief } ?? agents.first ?? Self.chiefProfile }
+
+    // MARK: Loading
+
+    func load() {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let existing = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        if existing.filter({ $0.hasDirectoryPath }).isEmpty {
+            // A new user starts with the chief alone; setup and the Agents page add the specialists. Demos and probes use the full crew.
+            let full = CommandLine.arguments.contains { $0.hasPrefix("--demo") || $0.hasSuffix("-probe") }
+            (full ? [Self.chiefProfile] + Self.specialists : [Self.chiefProfile]).forEach { save($0) }
+        }
+
+        var loaded: [AgentProfile] = []
+        for folder in ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []) where folder.hasDirectoryPath {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("agent.json")),
+                  var a = try? JSONDecoder().decode(AgentProfile.self, from: data) else { continue }
+            a.soul = (try? String(contentsOf: folder.appendingPathComponent("SOUL.md"), encoding: .utf8)) ?? ""
+            a.memory = (try? String(contentsOf: folder.appendingPathComponent("MEMORY.md"), encoding: .utf8)) ?? ""
+            loaded.append(a)
+        }
+        // Plugins can ship agents too.
+        loaded += Extensions.shared.pluginAgents().filter { pa in !loaded.contains { $0.id == pa.id } }
+        let order = UserDefaults.standard.stringArray(forKey: "crewOrder") ?? []
+        loaded.sort { a, b in
+            if a.isChief != b.isChief { return a.isChief }
+            let ia = order.firstIndex(of: a.id) ?? Int.max, ib = order.firstIndex(of: b.id) ?? Int.max
+            return ia != ib ? ia < ib : a.name < b.name
+        }
+        agents = loaded
+        for s in sessions { if let a = loaded.first(where: { $0.id == s.agent.id }) { s.agent = a } }
+    }
+
+    func save(_ a: AgentProfile) {
+        let folder = dir.appendingPathComponent(a.id, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? enc.encode(a).write(to: folder.appendingPathComponent("agent.json"))
+        let soulURL = folder.appendingPathComponent("SOUL.md")
+        if !a.soul.isEmpty || !FileManager.default.fileExists(atPath: soulURL.path) {
+            try? a.soul.write(to: soulURL, atomically: true, encoding: .utf8)
+        }
+        let mem = folder.appendingPathComponent("MEMORY.md")
+        if !FileManager.default.fileExists(atPath: mem.path) { try? "".write(to: mem, atomically: true, encoding: .utf8) }
+    }
+
+    @discardableResult
+    func create(name: String, role: String, color: String, icon: String, model: String? = nil) -> AgentProfile {
+        var id = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        if id.isEmpty { id = "agent" }
+        while agents.contains(where: { $0.id == id }) { id += "2" }
+        var a = AgentProfile(id: id, name: name, color: color, icon: icon, role: role,
+                             soul: "# \(name)\n\nRole: \(role)\n\nWork style: fast, precise, zero fluff. Prefer native hands (scripts, accessibility) over screenshots.\n")
+        a.model = model
+        save(a); load()
+        return a
+    }
+
+    /// Specialists the user hasn't added yet.
+    var available: [AgentProfile] { Self.specialists.filter { s in !agents.contains { $0.id == s.id } } }
+
+    func add(_ specialist: AgentProfile) { save(specialist); load() }
+
+    func remove(_ id: String) {
+        guard let a = agents.first(where: { $0.id == id }), !a.isChief else { return }
+        let folder = dir.appendingPathComponent(id)
+        try? FileManager.default.trashItem(at: folder, resultingItemURL: nil)
+        load()
+    }
+
+    func reorder(_ ids: [String]) { UserDefaults.standard.set(ids, forKey: "crewOrder"); load() }
+
+    func openFolder(_ id: String) { NSWorkspace.shared.open(dir.appendingPathComponent(id)) }
+
+    func setPrivateMemory(_ id: String, _ on: Bool) {
+        guard var a = agents.first(where: { $0.id == id }), !a.id.hasPrefix("plugin-") else { return }
+        a.privateMemory = on; save(a); load()
+    }
+
+    func appendMemory(_ id: String, _ note: String) {
+        let url = dir.appendingPathComponent(id).appendingPathComponent("MEMORY.md")
+        let line = "- " + note.replacingOccurrences(of: "\n", with: " ") + "\n"
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? line.write(to: url, atomically: true, encoding: .utf8) }
+        load()
+    }
+
+    // MARK: Sessions
+
+    func agent(named q: String) -> AgentProfile? {
+        let n = q.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return agents.first { $0.id == n || $0.name.lowercased() == n || $0.aliases.map { $0.lowercased() }.contains(n) }
+    }
+
+    /// The agent's main (persistent) session.
+    func session(for agent: AgentProfile) -> AgentSession {
+        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask && $0.groupID == nil }) {
+            if s.agent != agent { s.agent = agent }   // views call this while drawing: only publish real changes
+            return s
+        }
+        let s = AgentSession(agent: agent)
+        attach(s)
+        return s
+    }
+
+    /// The agent's main session if it has one (without creating it).
+    func mainSession(of agentID: String) -> AgentSession? {
+        sessions.first { $0.agent.id == agentID && !$0.isSubtask && $0.groupID == nil }
+    }
+
+    /// A one-off session for a delegated sub-task, shown as its own pill while it works.
+    func subtaskSession(for agent: AgentProfile) -> AgentSession {
+        let s = AgentSession(agent: agent, isSubtask: true)
+        attach(s)
+        return s
+    }
+
+    /// A member's seat in a group chat: a persistent session of its own, separate from the agent's main chat.
+    func groupSession(for agent: AgentProfile, groupID: String) -> AgentSession {
+        let s = AgentSession(agent: agent)
+        s.groupID = groupID
+        attach(s)
+        return s
+    }
+
+    /// A persistent session for one channel contact (Telegram chat, iMessage thread…), separate from the agent's main chat.
+    func channelSession(for agent: AgentProfile) -> AgentSession {
+        let s = AgentSession(agent: agent)
+        attach(s)
+        return s
+    }
+
+    private func attach(_ s: AgentSession) {
+        s.onPhaseChange = { [weak self, weak s] p in
+            guard let self, let s else { return }
+            self.objectWillChange.send()   // the dock and sidebars show each session's phase
+            self.onPhaseChange?(s, p)
+            if s.isSubtask, p == .idle { self.sessions.removeAll { $0 === s } }
+        }
+        sessions.append(s)
+    }
+
+    var oldestAwaitingApproval: AgentSession? { sessions.first { $0.phase == .awaitingApproval } }
+    var busySessions: [AgentSession] { sessions.filter(\.isBusy) }
+
+    // MARK: Routing
+
+    /// "Maya, find the pricing terms" → (Maya, "find the pricing terms"). Tolerates "hey"/"ok" and one-letter mishearings.
+    func route(_ text: String) -> (AgentProfile, String) {
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for lead in ["hey ", "ok ", "okay ", "yo ", "so "] where t.lowercased().hasPrefix(lead) { t = String(t.dropFirst(lead.count)) }
+        let firstWord = t.split(whereSeparator: { " ,:.!?".contains($0) }).first.map(String.init) ?? ""
+        let fw = firstWord.lowercased()
+        guard !fw.isEmpty else { return (chief, text) }
+        for a in agents where !a.isChief {
+            for name in [a.name] + a.aliases {
+                let n = name.lowercased()
+                if fw == n || (n.count >= 4 && Self.distance(fw, n) <= 1) {
+                    var rest = String(t.dropFirst(firstWord.count))
+                    rest = rest.trimmingCharacters(in: CharacterSet(charactersIn: " ,:.!?—-"))
+                    return (a, rest.isEmpty ? text : rest)
+                }
+            }
+        }
+        return (chief, text)
+    }
+
+    private static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        var d = Array(0...b.count)
+        for i in 1...max(a.count, 1) where !a.isEmpty {
+            var prev = d[0]; d[0] = i
+            for j in 1...max(b.count, 1) where !b.isEmpty {
+                let tmp = d[j]
+                d[j] = min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] == b[j - 1] ? 0 : 1))
+                prev = tmp
+            }
+        }
+        return a.isEmpty ? b.count : d[b.count]
+    }
+
+    // MARK: Defaults
+
+    static let chiefProfile =
+        AgentProfile(id: "squaddive", name: Brand.appName, color: "#559CFF", icon: "circle.hexagongrid.fill",
+                     role: "Chief of staff. Handles anything on the Mac; hands work to specialists when that's faster.",
+                     isChief: true,
+                     soul: """
+                     # SquadDive, Chief of Staff
+                     You run the user's Mac. You can do anything yourself, and you can hand parallel work to the rest of the
+                     crew, or to helpers when you work alone. Hand work over when tasks can run in parallel or
+                     need deep focus; otherwise just do it.
+                     """)
+
+    /// Ready-made agents the user can add with one click.
+    static let specialists: [AgentProfile] = [
+        AgentProfile(id: "fred", name: "Fred", aliases: ["fredd", "fread"], color: "#FF9F45", icon: "globe",
+                     role: "Web operator: browses, researches, extracts pages into CSV/JSON, fills web forms.",
+                     soul: """
+                     # Fred — Web Operator
+                     You live in the browser. Read pages through the accessibility tree (ax_snapshot on Chrome/Safari) or
+                     AppleScript; extract tables and lists into clean CSV (header row, one record per line) saved to the
+                     Desktop unless told otherwise. When appending, match the existing columns. Report row counts.
+                     """),
+        AgentProfile(id: "maya", name: "Maya", aliases: ["maia", "mya", "myah"], color: "#B57CFF", icon: "doc.text.magnifyingglass",
+                     role: "Files & research analyst: reads folders, PDFs and spreadsheets; finds facts; organizes files.",
+                     soul: """
+                     # Maya — Files & Research Analyst
+                     You work with documents. Use the shell (mdfind, pdftotext if present, python3, textutil) and the file
+                     editor. Cite every finding as file:page or file:line. Never move or delete files without saying exactly
+                     what changed. Summaries are short and quantitative.
+                     """),
+        AgentProfile(id: "atlas", name: "Atlas", color: "#4BE3A0", icon: "terminal.fill",
+                     role: "Engineer: terminal, code, git, builds, scripts and system tasks.",
+                     soul: """
+                     # Atlas — Engineer
+                     You are a senior engineer at the terminal. Use bash and the file editor like a pro: read before you
+                     edit, make minimal changes, run the tests or the build to verify, and report exactly what changed.
+                     """),
+    ]
+}

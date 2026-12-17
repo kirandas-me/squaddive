@@ -1,7 +1,7 @@
-# Setting up Friday
+# Setting up SquadDive
 
-This guide takes you from a fresh clone to a running Friday, then covers the optional pieces. Only the first four steps are
-required.
+**Most people don't need this page:** [download SquadDive](../README.md#install) and it walks you through setup. This guide is for
+building it from source, and for the optional pieces. Only the first four steps are required.
 
 - [1. Install the toolchain](#1-install-the-toolchain)
 - [2. Add your API key](#2-add-your-api-key)
@@ -27,24 +27,25 @@ Check it with `swift --version`; it should report Swift 6.0 or later.
 
 ## 2. Add your API key
 
-Friday needs an [Anthropic API key](https://console.anthropic.com/). Usage is billed to that key, so set a spending limit in
-the Anthropic console if you want a hard cap. Friday also has its own budgets in Settings › Usage.
+SquadDive needs an [Anthropic](https://console.anthropic.com/settings/keys) **or** an
+[OpenAI](https://platform.openai.com/api-keys) API key. Either one is enough; with both, every agent and chat can pick either
+provider's models. Usage is billed to that key, so set a spending limit with the provider if you want a hard cap. SquadDive also
+has its own budgets in Settings › Usage.
 
-Copy the example file and fill in the key:
+The easiest way is to skip this step: SquadDive asks for the key when it first opens, checks it, and saves it in your Keychain. To
+keep it in a file instead, copy the example and fill in one or both keys:
 
 ```bash
 cp .env.example .env
 open -e .env
 ```
 
-`.env` is git-ignored. Friday reads keys in this order, and the first one found wins:
+`.env` is git-ignored. SquadDive reads keys in this order, and the first one found wins:
 
-1. The environment variables `FRIDAY_ANTHROPIC_KEY` or `ANTHROPIC_API_KEY`
+1. The environment variables `ANTHROPIC_API_KEY` (or `SQUADDIVE_ANTHROPIC_KEY`) and `OPENAI_API_KEY`
 2. `.env` in the project root, then `app/.env` (the build records where the project is)
-3. `~/.friday/.env`
-4. The macOS Keychain (Settings › General › Brain › paste a key › Save)
-
-An OpenAI key (`OPENAI_API_KEY`) is optional. With both keys, every agent and chat can pick either provider's models.
+3. `~/.squaddive/.env`
+4. The macOS Keychain (the setup window, or Settings › General › Brain › paste a key › Save)
 
 ## 3. (Recommended) Create a signing identity
 
@@ -53,20 +54,20 @@ new signature every time you rebuild, so macOS forgets the permissions and asks 
 It is free and stays on your Mac.
 
 1. Open **Keychain Access** and choose **Keychain Access › Certificate Assistant › Create a Certificate…**
-2. Name it exactly `Friday Local Dev`.
+2. Name it exactly `SquadDive Local Dev`.
 3. Set **Identity Type** to *Self-Signed Root* and **Certificate Type** to *Code Signing*.
 4. Click **Create**, then **Done**.
 
 Check it is there:
 
 ```bash
-security find-identity -p codesigning | grep "Friday Local Dev"
+security find-identity -p codesigning | grep "SquadDive Local Dev"
 ```
 
-The build script uses this identity automatically when it exists. To sign with a different identity, set `FRIDAY_SIGN_ID`:
+The build script uses this identity automatically when it exists. To sign with a different identity, set `SQUADDIVE_SIGN_ID`:
 
 ```bash
-FRIDAY_SIGN_ID="Apple Development: Your Name (TEAMID)" make app
+SQUADDIVE_SIGN_ID="Apple Development: Your Name (TEAMID)" make app
 ```
 
 ## 4. Build and run
@@ -74,7 +75,7 @@ FRIDAY_SIGN_ID="Apple Development: Your Name (TEAMID)" make app
 From the repository root:
 
 ```bash
-make app    # → app/build/Friday.app
+make app    # → app/build/SquadDive.app
 make run
 ```
 
@@ -82,9 +83,9 @@ The first build fetches dependencies and takes a few minutes; later builds are f
 with `cd app && ./scripts/build-app.sh`.
 
 Always launch with `open` (which is what `make run` does), not by running the binary inside the bundle. That way macOS
-attributes permissions to Friday rather than to your terminal.
+attributes permissions to SquadDive rather than to your terminal.
 
-Friday sits in the Mac's Dock and the menu bar while it runs (Settings can hide the Dock icon). Look for the crew dock (a column of orbs) at the edge of the screen.
+SquadDive sits in the Mac's Dock and the menu bar while it runs (Settings can hide the Dock icon). Look for the crew dock (a column of orbs) at the edge of the screen.
 
 ## 5. Grant permissions
 
@@ -96,8 +97,7 @@ open the right pane of System Settings.
 | Accessibility | Reading app UI and sending clicks and keystrokes | Almost everything that works in apps |
 | Screen Recording | Pictures of app windows when the UI can't be read as text | Vision fallback, background hands |
 | Automation (per app) | AppleScript control of apps like Finder, Mail and your browser | Scripting apps |
-| Microphone | Push-to-talk, wake word and Live mode | Voice |
-| Speech Recognition | The wake word | "Hey Friday" |
+| Microphone | Push-to-talk, "Hey SquadDive" and Live mode. Speech is recognized on the Mac, so macOS Speech Recognition isn't needed | Voice |
 | Full Disk Access (optional) | Reading Messages and other protected folders | iMessage channel, personal index |
 | Contacts, Calendars, Reminders (optional) | Names, events and reminders | Personal features |
 
@@ -114,37 +114,45 @@ All of these are off until you set them up, and each one is configured inside th
 - **MCP servers, skills and plugins:** Settings › Extensions. You can import the MCP servers you already use in Claude
   Desktop and Claude Code. Skills in `~/.claude/skills` are picked up too; switch that off in the same place.
 - **Claude Code and Codex as workers:** install the official `claude` and/or `codex` CLIs and sign in to them as usual.
-  Friday runs them headless for big coding tasks and never reads their credentials.
+  SquadDive runs them headless for big coding tasks and never reads their credentials.
 - **Voice:** speech recognition (Parakeet) and the neural voice (Phonon) are downloaded on first use and run on-device.
 - **The memory graph view:** prebuilt in `app/Resources/MemoryGraph`. Rebuild it only if you change
   `app/Web/memory-graph/main.js` (needs Node): `app/Web/memory-graph/build.sh`.
 
 ## Where things live
 
+Fresh installs use `~/.squaddive/`. If only the previous workspace exists, SquadDive keeps using it in place so saved file paths, agents, chats and schedules still work. If both folders exist, SquadDive uses the new one. Set `SQUADDIVE_DATA_DIR` to select a specific workspace.
+
+The macOS bundle identifier and Keychain service are unchanged. Reuse your existing signing identity to keep macOS permissions across builds. A new signing identity can trigger fresh permission prompts.
+
 | What | Where |
 |---|---|
-| Agents, memory, chats, tasks, logs, undo history | `~/.friday/` (override with `FRIDAY_DATA_DIR`) |
+| Agents, memory, chats, tasks, logs, undo history | `~/.squaddive/` (override with `SQUADDIVE_DATA_DIR`) |
 | API keys (if saved in the app) and Vault items | macOS Keychain, service `com.agentos.shell` |
 | Preferences | `defaults read com.agentos.shell` |
-| Friday's own browser profile | `~/.friday/browser-profile` |
+| SquadDive's own browser profile | `~/.squaddive/browser-profile` |
 
-`FRIDAY_DATA_DIR` is handy for trying things out without touching your real data:
+`SQUADDIVE_DATA_DIR` is handy for trying things out without touching your real data:
 
 ```bash
-open -n --env FRIDAY_DATA_DIR=/tmp/friday-scratch app/build/Friday.app
+open -n --env SQUADDIVE_DATA_DIR=/tmp/squaddive-scratch app/build/SquadDive.app
 ```
 
 ## Troubleshooting
 
-**"Friday would like to control this computer" keeps coming back, or a permission is on but doesn't work.**
+**macOS says it can't check SquadDive, or that it's damaged.**
+The download isn't signed with an Apple Developer ID yet. Open **System Settings › Privacy & Security** and click **Open Anyway**,
+or use the [one-line installer](../README.md#install), which checks the download's SHA-256 instead.
+
+**"SquadDive would like to control this computer" keeps coming back, or a permission is on but doesn't work.**
 The app was rebuilt with a different signature. Create the signing identity in [step 3](#3-recommended-create-a-signing-identity),
-rebuild, then in System Settings › Privacy & Security remove Friday from the list and add it again.
+rebuild, then in System Settings › Privacy & Security remove SquadDive from the list and add it again.
 
 **The build fails with `no such module 'Testing'` when running tests.**
 Use `make test` (or `app/scripts/test.sh`). It adds the framework paths that the Command Line Tools need.
 
 **It says there is no API key.**
-Check the key name in `.env` is exactly `ANTHROPIC_API_KEY` and that the file is in the repository root. Settings › General
+Check the key name in `.env` is exactly `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` and that the file is in the repository root. Settings › General
 shows where the key was found.
 
 **Hotkeys do nothing.**
@@ -159,9 +167,9 @@ Press ⌃⌥Z, type `/undo`, or open Activity › Files and use Rewind.
 
 ## Uninstall
 
-1. Quit Friday from the menu bar.
-2. Delete `app/build/Friday.app` (and the repository, if you like).
-3. Delete your data: `~/.friday`.
+1. Quit SquadDive from the menu bar.
+2. Delete SquadDive from Applications. If you built it, delete `app/build/SquadDive.app` and the repository.
+3. Delete your data: `~/.squaddive`.
 4. Remove saved keys and Vault items: in Keychain Access, search for `com.agentos.shell` and delete the entries.
 5. Remove preferences: `defaults delete com.agentos.shell`.
-6. In System Settings › Privacy & Security, remove Friday from each list it appears in.
+6. In System Settings › Privacy & Security, remove SquadDive from each list it appears in.

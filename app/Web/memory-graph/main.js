@@ -1,6 +1,6 @@
-// Friday's memory graph: sigma.js renders on the GPU (WebGL), graphology holds the graph, ForceAtlas2 lays it out in a
-// Web Worker so tens of thousands of nodes stay interactive. Swift drives it through window.FridayGraph and hears back
-// through the `friday` message handler (select / ready / stats).
+// SquadDive's memory graph: sigma.js renders on the GPU (WebGL), graphology holds the graph, ForceAtlas2 lays it out in a
+// Web Worker so tens of thousands of nodes stay interactive. Swift drives it through window.SquadDiveGraph and hears back
+// through the `squaddive` message handler (select / ready / stats).
 import Graph from "graphology";
 import Sigma from "sigma";
 import forceAtlas2 from "graphology-layout-forceatlas2";
@@ -37,7 +37,7 @@ const T = () => (darkQuery.matches ? THEMES.dark : THEMES.light);
 const EDGE = THEMES.dark.edge;
 const typeLabel = (t) => (t || "thing").toLowerCase();
 
-const post = (msg) => { try { window.webkit?.messageHandlers?.friday?.postMessage(msg); } catch (_) {} };
+const post = (msg) => { try { window.webkit?.messageHandlers?.squaddive?.postMessage(msg); } catch (_) {} };
 const $ = (id) => document.getElementById(id);
 
 const graph = new Graph({ multi: true, type: "directed", allowSelfLoops: false });
@@ -322,7 +322,7 @@ function createRenderer() {
   $("relayout").onclick = () => { graph.forEachNode((n) => graph.removeNodeAttribute(n, "fixed")); runLayout(); };
 }
 
-window.FridayGraph = {
+window.SquadDiveGraph = {
   graph, fa2: forceAtlas2, setData, search, focus: (k) => select(k, true), select: (k) => select(k, false),
   // For stress tests and demos: n random nodes in clustered communities.
   synthetic(n = 10000, m = 2) {

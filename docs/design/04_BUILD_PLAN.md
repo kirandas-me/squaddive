@@ -1,6 +1,6 @@
 # 04 — Detailed Build Plan
 
-> Written after reviewing `01_VISION_AND_FEATURES.md`, `02_ARCHITECTURE_AND_STACK.md`, and `03_EDGE_CASES_AND_ROADMAP.md`. (`friday-specs.zip` holds the same three files.)
+> Written after reviewing `01_VISION_AND_FEATURES.md`, `02_ARCHITECTURE_AND_STACK.md`, and `03_EDGE_CASES_AND_ROADMAP.md`.
 > Companion doc: `05_CONCEPT_REVIEW.md` (product feedback and willingness to pay).
 
 > **Superseded in part (2026-12-06):** the product is now a general native Mac agent. See `06_NATIVE_AGENT_ARCHITECTURE.md` for the current architecture, measured results and roadmap. The edge cases, safety notes and spike findings here still apply.
@@ -34,9 +34,9 @@
 | C7 | Brain slot defaults to Opus for all deep work | Cost. See §2.6: a heavy user on an Opus-only brain runs about $150–250/month in API spend. | Default the **brain to Claude Sonnet 5.5** (`claude-sonnet-5-5`, $2/$10 per MTok) and **escalate to Opus 5.5** (`claude-opus-5-5`, $4/$20) per task or per agent. Use **Claude Haiku 5.5** (`claude-haiku-5-5`, $0.10/$0.50) for reflex routing, file triage, and extraction. |
 | C8 | Gate only on "HTTP POST" and other outward actions | Data can leave through a GET (`https://evil.tld/?d=<secrets>`), a DNS lookup, image loads in rendered HTML, or a scraper "following a link". | Use **taint tracking**: once an agent's context contains untrusted content (a web page, a third-party PDF, someone else's speech) *and* private data, every network call outside its allowlisted domains becomes `gated`. Untrusted content plus private data plus outbound communication is the dangerous combination. |
 | C9 | Agents keep plain-text `SOUL.md` / `MEMORY.md` and write their own skills | That design is a persistence vector. OpenClaw reportedly had incidents in early 2026 where malicious skills wrote payloads into `MEMORY.md` and `SOUL.md`. | Agents **can never write** `SOUL.md` or `policy.json`. Writes to `MEMORY.md` show up as a reviewable diff in the Command Card (batched daily). A new or changed skill is **gated on first run**, then pinned by content hash. Any edit made outside the app's own editor invalidates the hash and forces re-approval. |
-| C10 | Badge folders as "alive" with a custom folder badge | Custom badges need a **Finder Sync extension**, which is fiddly and limited. Setting a custom folder icon writes an `Icon\r` file that syncs to iCloud, Dropbox, and git. | Use a **Finder tag** ("Friday", coloured). It's native, reversible, searchable, and invisible to sync conflicts. Add a Finder Sync badge later if users want one. |
+| C10 | Badge folders as "alive" with a custom folder badge | Custom badges need a **Finder Sync extension**, which is fiddly and limited. Setting a custom folder icon writes an `Icon\r` file that syncs to iCloud, Dropbox, and git. | Use a **Finder tag** ("SquadDive", coloured). It's native, reversible, searchable, and invisible to sync conflicts. Add a Finder Sync badge later if users want one. |
 | C11 | Hotkeys `Opt+Space`, `Opt+Tab` | `Opt+Space` types a non-breaking space and is ChatGPT desktop's default. `Opt+Tab` is the default for the popular AltTab utility. | Register hotkeys with Carbon `RegisterEventHotKey`, which needs no Input Monitoring permission. Make them configurable, detect conflicts at onboarding, and suggest `Ctrl+Opt+Space` / `Ctrl+Opt+Return` as defaults. |
-| C12 | "Folders become alive": watched folder plus auto-processing | Many folders live in iCloud Drive, Dropbox, or Google Drive. Their files can be *dataless placeholders* (reading one triggers a download), and anything the agent writes **syncs to collaborators' machines**. | Detect the File Provider location. In shared folders, write outputs to a sidecar location (`~/.friday/outputs/<folder-id>/`) by default. Never write into a folder shared with others without an explicit per-folder opt-in. |
+| C12 | "Folders become alive": watched folder plus auto-processing | Many folders live in iCloud Drive, Dropbox, or Google Drive. Their files can be *dataless placeholders* (reading one triggers a download), and anything the agent writes **syncs to collaborators' machines**. | Detect the File Provider location. In shared folders, write outputs to a sidecar location (`~/.squaddive/outputs/<folder-id>/`) by default. Never write into a folder shared with others without an explicit per-folder opt-in. |
 
 ---
 
@@ -45,7 +45,7 @@
 ### 2.1 Process topology
 
 ```text
-┌──────────────────────────── FridayApp.app (Swift, LSUIElement) ────────────────────────────┐
+┌──────────────────────────── SquadDiveApp.app (Swift, LSUIElement) ────────────────────────────┐
 │  UI: MenuBarExtra · OrbRail (NSPanels) · StagingPill · CommandCard · Onboarding            │
 │  WorldState observer (NSWorkspace, AX, NSPasteboard)                                        │
 │  DropTarget detector                                                                         │
@@ -58,7 +58,7 @@
 │         │                                  └ emits TranscriptSegment events, never raw audio  │
 └─────────┼───────────────────────────────────────────────────────────────────────────────────┘
           ▼
-┌──────────────── agentd (Bun-compiled binary, child of FridayApp) ────────────────┐
+┌──────────────── agentd (Bun-compiled binary, child of SquadDiveApp) ────────────────┐
 │  IPC server · Router (name pre-router → reflex → brain)                           │
 │  AgentRuntime (permanent + ephemeral, flat hierarchy, max 4 concurrent)            │
 │  PolicyEngine (deterministic, out-of-band)  · ApprovalQueue → StagedAction events  │
@@ -79,7 +79,7 @@
 **Why this split:**
 - UI crash → the audio XPC keeps running and the supervisor relaunches the UI.
 - Daemon crash → the supervisor restarts it with backoff, and the UI shows a "brain restarting" dot.
-- Every TCC-sensitive call (AX, `CGEvent`, Automation, Files & Folders) goes through processes the app is responsible for, so the user sees permission prompts attributed to "Friday" only.
+- Every TCC-sensitive call (AX, `CGEvent`, Automation, Files & Folders) goes through processes the app is responsible for, so the user sees permission prompts attributed to "SquadDive" only.
 
 ### 2.2 Daemon language: choose **TypeScript on Bun**
 
@@ -91,7 +91,7 @@
 
 ### 2.3 IPC contract (define in Week 1, never break casually)
 
-- Transport: Unix domain socket at `~/.friday/run/agentd.sock` (mode `0600`), newline-delimited JSON-RPC 2.0.
+- Transport: Unix domain socket at `~/.squaddive/run/agentd.sock` (mode `0600`), newline-delimited JSON-RPC 2.0.
 - Every message carries `v` (the schema version).
 - Source of truth: JSON Schema in `shared/schema/`, code-generated to Zod (TypeScript) and `Codable` (Swift).
 
@@ -112,7 +112,7 @@
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `agents` | id, name, aliases, class, trust, slot overrides, soul_hash | mirrors `~/.friday/agents/*`; files are the source of truth, the table is an index |
+| `agents` | id, name, aliases, class, trust, slot overrides, soul_hash | mirrors `~/.squaddive/agents/*`; files are the source of truth, the table is an index |
 | `folders` | id, path, bookmark_blob, agent_id, mode (`ask`/`watch`), is_shared, ignore_globs | bookmark data survives moves and renames |
 | `runs` | id, agent_id, trigger (`drop`/`voice`/`watch`/`heartbeat`), status, tokens_in/out, cost_usd, tainted | one row per agent job |
 | `staged_actions` | id, run_id, effect_class, payload_json, status, decided_at | append-only audit trail |
@@ -170,8 +170,8 @@ Prices are per million tokens: Haiku 5.5 $0.10 in / $0.50 out; Sonnet 5.5 $2 / $
 ### 2.7 Repository layout
 
 ```text
-friday/
-├── apps/mac/                  # Xcode project (FridayApp + AudioService.xpc + NativeMessagingHost)
+squaddive/
+├── apps/mac/                  # Xcode project (SquadDiveApp + AudioService.xpc + NativeMessagingHost)
 │   ├── App/                   # AppDelegate, MenuBarExtra, Supervisor, Permissions
 │   ├── HUD/                   # StagingPill, CommandCard, ArtifactViews, PinMode
 │   ├── Orbs/                  # OrbRail, OrbPanel, DragController, DropTargetDetector
@@ -195,10 +195,10 @@ Each spike is a throwaway prototype with a **go / no-go** result. Don't start Ph
 
 | # | Question | How to test | Pass criterion | Fallback if it fails |
 |---|---|---|---|---|
-| S1 | Can dropping an orb onto a Finder folder (icon, open window, Desktop, sidebar) reliably return the folder path? | `NSDraggingSession` with an `NSFilePromiseProvider`; write a zero-byte `.friday-drop` file and delete it immediately. | Exact folder path in under 200 ms, no Finder error dialog, works on Desktop and in list, icon, and column views | Hit-test Finder via AX (`AXUIElementCopyElementAtPosition` → `AXURL` / `AXDocument`), or use a "drop zone" in the Command Card |
+| S1 | Can dropping an orb onto a Finder folder (icon, open window, Desktop, sidebar) reliably return the folder path? | `NSDraggingSession` with an `NSFilePromiseProvider`; write a zero-byte `.squaddive-drop` file and delete it immediately. | Exact folder path in under 200 ms, no Finder error dialog, works on Desktop and in list, icon, and column views | Hit-test Finder via AX (`AXUIElementCopyElementAtPosition` → `AXURL` / `AXDocument`), or use a "drop zone" in the Command Card |
 | S2 | What does each browser do when a **file promise** is dropped on it? Chrome may open the file or upload it to a page drop zone such as Gmail compose. | Drop the S1 drag session on Chrome, Arc, and Safari pages, including pages with upload zones. | No navigation and no upload. If that fails, switch drag modes. | Use a **custom drag** (not `NSDraggingSession`) for orbs. On drop, hit-test with `CGWindowListCopyWindowInfo`, excluding your own PID. Finder drops then go through the AX path from S1. |
 | S3 | Can a Core Audio process tap on Zoom, Chrome (Meet), and Slack, plus the mic, run for 2+ hours across sleep/wake and AirPods switching? | Minimal Swift CLI and the XPC service | Clean `[YOU]` / `[SYSTEM]` streams, auto-recovery in under 2 s, no permanent screen-recording indicator | ScreenCaptureKit audio-only stream (accept the indicator) |
-| S4 | Are TCC permissions attributed to "Friday" when the work is done by the Bun child process and the XPC service? | Trigger Desktop and Documents file access and Mail.app automation from `agentd`. | Prompts name Friday; a grant persists across rebuilds signed with a consistent certificate | Move the TCC-sensitive file access into Swift and proxy it over IPC |
+| S4 | Are TCC permissions attributed to "SquadDive" when the work is done by the Bun child process and the XPC service? | Trigger Desktop and Documents file access and Mail.app automation from `agentd`. | Prompts name SquadDive; a grant persists across rebuilds signed with a consistent certificate | Move the TCC-sensitive file access into Swift and proxy it over IPC |
 | S5 | FluidAudio Parakeet: streaming latency and energy use | Push-to-talk on 30 s of speech, and 1 h of call audio | Under 500 ms after key-up for push-to-talk; Energy Impact "Low" in Activity Monitor during calls | Apple's `SpeechAnalyzer` (macOS 26+), or WhisperKit |
 | S6 | Bun binary: custom SQLite + `sqlite-vec`, hardened runtime, notarization | Build → sign → `notarytool` → run on a clean Mac | Launches from a notarized DMG; vector query works | Node single-executable app, or a Python daemon packaged with PyInstaller |
 | S7 | Extension ↔ native host ↔ daemon round trip | MV3 extension reads the active tab's DOM and sends it to `agentd` | Active-tab URL + main-content HTML in under 300 ms | AppleScript URL plus a server-side fetch (degraded) |
@@ -219,7 +219,7 @@ Assumes **one senior engineer** comfortable with both Swift/AppKit and TypeScrip
   - [ ] Consistent Developer ID signing from day one (edge case #7).
 - [ ] `DaemonSupervisor`: spawns `agentd`, restarts it on crash with exponential backoff, and runs a health ping every 5 s.
 - [ ] IPC schema v1 plus codegen. Write a round-trip test in both languages.
-- [ ] `~/.friday/` bootstrap:
+- [ ] `~/.squaddive/` bootstrap:
   - [ ] `config.json` and `models.json` loader.
   - [ ] Validation of `SOUL.md`, `policy.json`, and `orb.json` (Zod).
   - [ ] Hot reload via FSEvents.
@@ -280,7 +280,7 @@ Assumes **one senior engineer** comfortable with both Swift/AppKit and TypeScrip
 **Goal:** someone can drop an agent on `~/Receipts` or `~/Contracts` and forget about it. It keeps working for weeks, safely.
 
 - **Watchers:**
-  - [ ] FSEvents per folder with ignore globs (`.DS_Store`, `.friday*`, `*.crdownload`, `*.part`, `~$*`, `.git/`, `node_modules/`).
+  - [ ] FSEvents per folder with ignore globs (`.DS_Store`, `.squaddive*`, `*.crdownload`, `*.part`, `~$*`, `.git/`, `node_modules/`).
   - [ ] A "settle" debounce: wait until size/mtime has been stable for 2 s, so half-downloaded files are skipped.
   - [ ] The write-suppression cache (path plus hash, edge case #2).
   - [ ] Per-folder rate limits.
@@ -295,13 +295,13 @@ Assumes **one senior engineer** comfortable with both Swift/AppKit and TypeScrip
 - **Agent creation:**
   - [ ] The `+` card (name, colour, role, scope, lifespan, trust).
   - [ ] **Voice-to-Hire**, which produces a *draft* agent file set shown for 1-tap approval.
-  - [ ] Duplicate and export agents (shareable `.fridayagent` bundles, laying groundwork for a marketplace).
+  - [ ] Duplicate and export agents (shareable `.squaddiveagent` bundles, laying groundwork for a marketplace).
 - **Ephemeral workers:**
   - [ ] `run_<id>/TASK.md` contract with a JSON output schema; max 4 concurrent; TTL purge.
   - [ ] They inherit the parent's jail and taint.
 - **Exec sandbox:**
   - [ ] Generate a Seatbelt profile per run.
-  - [ ] Python via `uv` in a Friday-managed venv.
+  - [ ] Python via `uv` in a SquadDive-managed venv.
   - [ ] Skills: gated first run, hash pinning, `last_run_ok` tracking, auto-disable after 3 failures.
 - **Memory hygiene:** `MEMORY.md` proposals arrive as a daily reviewable diff; the "What does Maya remember?" view supports deletion.
 - **Exit:**
@@ -427,4 +427,4 @@ Not in v0: always-on ambient listening, in-person conversation capture, Tier 2/3
 3. **Minimum macOS:** 15 (broader reach) vs 26 (simpler: `SpeechAnalyzer`, Containerization, newer audio APIs).
 4. **Business model at launch:** BYOK-only vs BYOK plus a managed plan (see doc 05 §5).
 5. **Team:** solo (16 weeks to beta) vs adding a Swift/macOS specialist (~10–11 weeks).
-6. **Name:** "Friday" collides with Marvel's F.R.I.D.A.Y. and with existing apps. Fine as a codename; pick the public name before the demo goes viral.
+6. **Name:** "SquadDive" collides with Marvel's F.R.I.D.A.Y. and with existing apps. Fine as a codename; pick the public name before the demo goes viral.

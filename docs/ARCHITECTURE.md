@@ -1,8 +1,8 @@
 # Architecture
 
-Friday is one native macOS app written in Swift (SwiftUI and AppKit), built as a single SwiftPM package in `app/`. There is
+SquadDive is one native macOS app written in Swift (SwiftUI and AppKit), built as a single SwiftPM package in `app/`. There is
 no server and no helper daemon: agents, tools, voice and the UI all run in the app process, and everything it stores lives in
-`~/.friday`.
+`~/.squaddive`.
 
 The original design notes, with measurements and the history of decisions, are in [design/](design/), mainly
 [06_NATIVE_AGENT_ARCHITECTURE.md](design/06_NATIVE_AGENT_ARCHITECTURE.md).
@@ -27,7 +27,7 @@ The original design notes, with measurements and the history of decisions, are i
 
 1. **Input.** Every surface (command bar, push-to-talk, wake word, Live mode, the chat window, a dock drop, a channel
    message, a webhook, an MCP call) turns into a request for an agent. `CommandRouter` handles slash commands; `Crew.route`
-   sends "Maya, …" to Maya, and everything else to the chief (Friday).
+   sends "Maya, …" to Maya, and everything else to the chief (SquadDive).
 2. **The agent loop.** `AgentSession` streams the model's reply and starts each tool the moment its input is complete, so
    work begins before the model finishes writing. Results go back to the model until it stops. In goal mode an independent
    checker decides whether the goal is really done.
@@ -39,7 +39,7 @@ The original design notes, with measurements and the history of decisions, are i
 
 ## How agents see and act
 
-Friday prefers the cheapest, most exact way to do something and falls back only when it has to:
+SquadDive prefers the cheapest, most exact way to do something and falls back only when it has to:
 
 | Order | Hand | Speed | Where |
 |---|---|---|---|
@@ -62,7 +62,7 @@ an agent can work in a covered window or another Space without moving your point
 
 ## The crew
 
-An agent is a folder in `~/.friday/agents/<id>/`: `SOUL.md` (identity and instructions), `MEMORY.md` (always in its prompt,
+An agent is a folder in `~/.squaddive/agents/<id>/`: `SOUL.md` (identity and instructions), `MEMORY.md` (always in its prompt,
 size-limited), dated logs, settings (model, voice, trust mode, capabilities) and an optional avatar. `Crew` loads them, owns
 one `AgentSession` per conversation, and routes requests. `CrewLink` is a live board where agents working at the same time
 see each other and message each other. `Background` runs temporary helpers in parallel.
@@ -82,7 +82,7 @@ The guard rails are code, not prompts, and the model never decides whether its o
   command would delete or overwrite, the diff of an edit, and where on screen a click lands.
 - **`Hands/Sandbox.swift`: Seatbelt.** Agent shell commands run under `sandbox-exec`. The *guarded* level blocks reading
   the Keychain, browser cookies, Messages and the Vault index, and writing LaunchAgents or `~/.ssh`. The *strict* level also
-  confines writes to the working folder, temp and `~/.friday`, and blocks the network.
+  confines writes to the working folder, temp and `~/.squaddive`, and blocks the network.
 - **`Agent/Vault.swift`: secrets without exposure.** Values live only in the Keychain. Agents fill them into fields or pass
   them to commands as `$VAULT_NAME`; the value never enters the model's context. Clipboard text that looks like a secret is
   redacted (`Hands/WorldState.swift`).
@@ -98,7 +98,7 @@ every webhook needs its own token.
 All speech runs on-device through FluidAudio on the Neural Engine.
 
 - `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe with Parakeet when you let go.
-- `Voice/WakeWord.swift`: listens for "Hey Friday" or an agent's name.
+- `Voice/WakeWord.swift`: listens for "Hey SquadDive" or an agent's name.
 - `Voice/LiveMode.swift` and `Voice/LiveListener.swift`: an always-open microphone with a streaming model; every pause in
   your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs) without a
   model call.
@@ -113,11 +113,11 @@ All speech runs on-device through FluidAudio on the Neural Engine.
 
 ## Map of the code
 
-All paths are under `app/Sources/Friday/`. Each file starts with a comment that says what it is for.
+All paths are under `app/Sources/SquadDive/`. Each file starts with a comment that says what it is for.
 
 | Folder | What's in it |
 |---|---|
-| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `friday://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), and the on-device probes and screenshot demo |
+| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `squaddive://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), and the on-device probes and screenshot demo |
 | `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`), proactive check-ins, away mode, alarms, spend and the run ledger |
 | `Hands/` | Ways to act on the Mac: shell and sandbox, AX tree, AppleScript, `act`, input events, screen capture, browser control, background hands, takeover, watch-and-learn and routines |
 | `Chat/` | The main window: chats, the canvas and its viewers, Markdown, and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs |
@@ -133,7 +133,7 @@ Other parts of `app/`:
 
 | Path | What's in it |
 |---|---|
-| `Tests/FridayTests/` | Unit tests (Swift Testing) |
+| `Tests/SquadDiveTests/` | Unit tests (Swift Testing) |
 | `Vendor/ThinkingOrbsKit/` | The animated orbs (MIT, vendored) |
 | `Web/memory-graph/` | Source of the memory graph view; built into `Resources/MemoryGraph/` |
 | `scripts/` | `build-app.sh`, `test.sh`, `probe.sh` |

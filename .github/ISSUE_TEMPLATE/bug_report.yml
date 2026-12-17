@@ -34,7 +34,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Friday commit
+      label: SquadDive commit
       description: Output of `git rev-parse --short HEAD`.
   - type: dropdown
     id: toolchain
@@ -45,5 +45,5 @@ body:
     id: logs
     attributes:
       label: Logs or output
-      description: Output of `make selftest`, or relevant lines from Console.app (search "Friday").
+      description: Output of `make selftest`, or relevant lines from Console.app (search "SquadDive").
       render: text

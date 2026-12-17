@@ -1,6 +1,6 @@
 # Third-party notices
 
-Friday includes or downloads the following third-party software and models. Each is used under its own license, reproduced
+SquadDive includes or downloads the following third-party software and models. Each is used under its own license, reproduced
 or linked below.
 
 ## Bundled in this repository

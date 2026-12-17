@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "Friday",
+    name: "SquadDive",
     platforms: [.macOS(.v14)],
     dependencies: [
         // On-device speech recognition (Parakeet TDT v3 on the Neural Engine).
@@ -12,12 +12,12 @@ let package = Package(
         // Vendored from github.com/Jakubantalik/Libraries.dev (MIT): pure SwiftUI, no Metal.
         .target(name: "ThinkingOrbsKit", path: "Vendor/ThinkingOrbsKit", exclude: ["LICENSE"]),
         .executableTarget(
-            name: "Friday",
+            name: "SquadDive",
             dependencies: ["ThinkingOrbsKit", .product(name: "FluidAudio", package: "FluidAudio")],
-            path: "Sources/Friday",
+            path: "Sources/SquadDive",
             linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ScreenCaptureKit"), .linkedFramework("OSAKit"), .linkedFramework("AVFoundation"), .linkedFramework("CoreAudio")]
         ),
         // Unit tests (Swift Testing): `swift test`. No permissions, network or model calls needed.
-        .testTarget(name: "FridayTests", dependencies: ["Friday"], path: "Tests/FridayTests"),
+        .testTarget(name: "SquadDiveTests", dependencies: ["SquadDive"], path: "Tests/SquadDiveTests"),
     ]
 )

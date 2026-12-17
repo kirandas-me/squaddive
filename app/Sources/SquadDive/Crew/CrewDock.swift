@@ -1,0 +1,659 @@
+import AppKit
+import SwiftUI
+
+/// The always-available rail of agent orbs. Drag it anywhere; it snaps to an edge (turning vertical or horizontal),
+/// can auto-hide to a glowing sliver, and every orb can be clicked (talk) or dragged onto any folder, file, tab or window.
+@MainActor
+final class DockController: ObservableObject {
+    enum Edge: String { case left, right, top, bottom, floating }
+
+    @Published var edge: Edge
+    @Published var vertical: Bool
+    @Published var autoHide: Bool { didSet { UserDefaults.standard.set(autoHide, forKey: "dock.autoHide"); place(animated: true) } }
+    @Published var collapsed = false                 // auto-hidden into the edge
+    @Published var draggingAgent: AgentProfile?
+    @Published var hoveredTarget: DropTarget?
+
+    var onTalk: ((AgentProfile) -> Void)?
+    var onDrop: ((AgentProfile, DropTarget, NSPoint) -> Void)?
+    var onNewAgent: (() -> Void)?
+    var onBoard: (() -> Void)?
+    var onChat: ((AgentProfile) -> Void)?
+    var onFilesDropped: ((AgentProfile, [URL]) -> Void)?
+    /// A basket of agents (shift-drag orbs into it) dropped on a target, or opened as a chat.
+    var onGroupDrop: (([AgentProfile], DropTarget, NSPoint) -> Void)?
+    var onGroupChat: (([AgentProfile]) -> Void)?
+    @Published var basket: [AgentProfile] = []
+    var basketPanel: HUDPanel?
+    var basketMoveOrigin: (mouse: NSPoint, panel: NSPoint)?
+    let ghostModel = GhostModel()
+
+    var panel: HUDPanel!
+    private var anchor: CGPoint            // floating: top-left in Cocoa coords; edges: center along the edge (fraction 0…1 in x)
+    private var hideWork: DispatchWorkItem?
+    private var moveOrigin: NSPoint?
+    private var panelOrigin: NSPoint?
+
+    // Drag-to-target machinery
+    var ghost: HUDPanel?
+    var highlight: HUDPanel?
+    var lastProbe = Date.distantPast
+    let highlightModel = HighlightModel()
+    /// Where the drag is and whether ⇧ is held. `--drops-probe` stands in for the user's hand here.
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+    var shiftHeld: () -> Bool = { NSEvent.modifierFlags.contains(.shift) }
+
+    init() {
+        let d = UserDefaults.standard
+        edge = Edge(rawValue: d.string(forKey: "dock.edge") ?? "") ?? .right
+        vertical = d.object(forKey: "dock.vertical") as? Bool ?? true
+        autoHide = d.object(forKey: "dock.autoHide") as? Bool ?? false
+        anchor = CGPoint(x: d.double(forKey: "dock.anchorX"), y: d.object(forKey: "dock.anchorY") as? Double ?? 0.5)
+        if edge == .left || edge == .right { vertical = true } else if edge != .floating { vertical = false }
+        panel = PanelFactory.make(HUDPanel.self, root: DockView(controller: self), size: NSSize(width: 90, height: 360))
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        PanelFactory.onContentSize(panel) { [weak self] s in self?.contentSizeChanged(s) }
+    }
+
+    var isVisible: Bool { panel.isVisible }
+    var frame: NSRect { panel.frame }
+
+    func show() {
+        UserDefaults.standard.set(false, forKey: "dock.hidden")
+        ScreenPrivacy.shared.dockDidChange(visible: true)
+        place(animated: false)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.25; panel.animator().alphaValue = 1 }
+    }
+
+    func hide() {
+        UserDefaults.standard.set(true, forKey: "dock.hidden")
+        ScreenPrivacy.shared.dockDidChange(visible: false)
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
+            Task { @MainActor in self?.panel.orderOut(nil) }
+        })
+    }
+
+    func toggle() { panel.isVisible ? hide() : show() }
+
+    // MARK: Layout
+
+    private var screen: NSScreen { NSScreen.screens.first { $0.frame.contains(panel.frame.center) } ?? NSScreen.main ?? NSScreen.screens[0] }
+
+    func contentSizeChanged(_ size: CGSize) {
+        guard size.width > 10 else { return }
+        var f = panel.frame
+        f.size = NSSize(width: ceil(size.width), height: ceil(size.height))
+        panel.setFrame(f, display: true)
+        place(animated: false)
+    }
+
+    /// Positions the panel for the current edge/anchor, honoring auto-hide (leaving a 7 pt sliver on screen).
+    func place(animated: Bool) {
+        let vf = screen.visibleFrame, sf = screen.frame
+        let s = panel.frame.size
+        var o = NSPoint.zero
+        let sliver: CGFloat = 7
+        let tucked = autoHide && collapsed && edge != .floating
+        switch edge {
+        case .left:
+            o = NSPoint(x: tucked ? sf.minX - s.width + sliver : vf.minX + 6, y: vf.minY + (vf.height - s.height) * anchor.y)
+        case .right:
+            o = NSPoint(x: tucked ? sf.maxX - sliver : vf.maxX - s.width - 6, y: vf.minY + (vf.height - s.height) * anchor.y)
+        case .top:
+            o = NSPoint(x: vf.minX + (vf.width - s.width) * anchor.x, y: tucked ? vf.maxY - sliver : vf.maxY - s.height - 4)
+        case .bottom:
+            o = NSPoint(x: vf.minX + (vf.width - s.width) * anchor.x, y: tucked ? sf.minY - s.height + sliver : vf.minY + 6)
+        case .floating:
+            o = NSPoint(x: min(max(anchor.x, vf.minX), vf.maxX - s.width), y: min(max(anchor.y - s.height, vf.minY), vf.maxY - s.height))
+        }
+        let target = NSRect(origin: o, size: s)
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.32; ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+                panel.animator().setFrame(target, display: true)
+            }
+        } else {
+            panel.setFrame(target, display: true)
+        }
+    }
+
+    // MARK: Moving the dock
+
+    func dockDragChanged() {
+        let m = NSEvent.mouseLocation
+        if moveOrigin == nil { moveOrigin = m; panelOrigin = panel.frame.origin; collapsed = false }
+        guard let mo = moveOrigin, let po = panelOrigin else { return }
+        panel.setFrameOrigin(NSPoint(x: po.x + m.x - mo.x, y: po.y + m.y - mo.y))
+    }
+
+    func dockDragEnded() {
+        moveOrigin = nil; panelOrigin = nil
+        let f = panel.frame, vf = screen.visibleFrame
+        let snap: CGFloat = 110
+        let distances: [(Edge, CGFloat)] = [(.left, f.minX - vf.minX), (.right, vf.maxX - f.maxX), (.top, vf.maxY - f.maxY), (.bottom, f.minY - vf.minY)]
+        let nearest = distances.min { $0.1 < $1.1 }!
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+            if nearest.1 < snap {
+                edge = nearest.0
+                vertical = edge == .left || edge == .right
+                if vertical { anchor = CGPoint(x: 0, y: max(0, min(1, (f.minY - vf.minY) / max(1, vf.height - f.height)))) }
+                else { anchor = CGPoint(x: max(0, min(1, (f.minX - vf.minX) / max(1, vf.width - f.width))), y: 0) }
+            } else {
+                edge = .floating
+                anchor = CGPoint(x: f.minX, y: f.maxY)
+            }
+        }
+        persist()
+        DispatchQueue.main.async { self.place(animated: true) }
+    }
+
+    func setOrientation(vertical v: Bool) {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { vertical = v }
+        if edge != .floating { edge = v ? (edge == .top || edge == .bottom ? .right : edge) : (edge == .left || edge == .right ? .bottom : edge) }
+        persist(); DispatchQueue.main.async { self.place(animated: true) }
+    }
+
+    func snap(to e: Edge) {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)   // a trackpad tick as it docks
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            edge = e; vertical = e == .left || e == .right || (e == .floating && vertical)
+            anchor = e == .floating ? CGPoint(x: panel.frame.minX, y: panel.frame.maxY) : CGPoint(x: 0.5, y: 0.5)
+        }
+        persist(); DispatchQueue.main.async { self.place(animated: true) }
+    }
+
+    private func persist() {
+        let d = UserDefaults.standard
+        d.set(edge.rawValue, forKey: "dock.edge"); d.set(vertical, forKey: "dock.vertical")
+        d.set(Double(anchor.x), forKey: "dock.anchorX"); d.set(Double(anchor.y), forKey: "dock.anchorY")
+    }
+
+    // MARK: Auto-hide
+
+    func hoverChanged(_ inside: Bool) {
+        hideWork?.cancel()
+        if inside {
+            if collapsed { collapsed = false; place(animated: true) }
+        } else if autoHide, edge != .floating, draggingAgent == nil {
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, self.draggingAgent == nil else { return }
+                self.collapsed = true; self.place(animated: true)
+            }
+            hideWork = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: w)
+        }
+    }
+
+    // MARK: Name labels (own panel, so they're never clipped by the dock's bounds)
+
+    private var labelPanel: HUDPanel?
+    private let labelModel = DockLabelModel()
+
+    private var labelOrb: NSRect = .zero
+    /// Each agent's place in the dock (window coordinates, origin top-left): where its cursor leaves from and returns to.
+    var orbFrames: [String: CGRect] = [:]
+
+    func orbCenter(_ agentID: String) -> NSPoint? {
+        guard panel.isVisible, !(autoHide && collapsed), let r = orbFrames[agentID], r.width > 0 else { return nil }
+        return NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.maxY - r.midY)
+    }
+
+    func showLabel(for agent: AgentProfile, orbInWindow r: CGRect) {
+        guard draggingAgent == nil, r.width > 0 else { return }
+        if labelPanel == nil {
+            let lp = PanelFactory.make(HUDPanel.self, root: DockLabelView(model: labelModel), size: NSSize(width: 260, height: 80))
+            lp.ignoresMouseEvents = true
+            lp.level = .popUpMenu
+            // Re-place whenever the label's measured size changes (e.g. a longer role text).
+            PanelFactory.onContentSize(lp) { [weak self] s in self?.placeLabel(size: s) }
+            labelPanel = lp
+        }
+        labelModel.agent = agent
+        // Orb rect in screen coordinates (SwiftUI's global space is top-left within the window).
+        let pf = panel.frame
+        labelOrb = NSRect(x: pf.minX + r.minX, y: pf.maxY - r.maxY, width: r.width, height: r.height)
+        placeLabel(size: labelPanel?.contentView?.fittingSize ?? NSSize(width: 240, height: 70))
+        labelPanel?.orderFrontRegardless()
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { labelModel.visible = true }
+    }
+
+    /// Puts the label beside the orb on the side facing into the screen, clamped to the visible area.
+    private func placeLabel(size: CGSize) {
+        guard let lp = labelPanel, labelOrb.width > 0, size.width > 1 else { return }
+        let orb = labelOrb, gap: CGFloat = 8
+        var origin: NSPoint
+        switch edge {
+        case .right: origin = NSPoint(x: orb.minX - size.width - gap, y: orb.midY - size.height / 2)
+        case .left: origin = NSPoint(x: orb.maxX + gap, y: orb.midY - size.height / 2)
+        case .top: origin = NSPoint(x: orb.midX - size.width / 2, y: orb.minY - size.height - gap)
+        case .bottom: origin = NSPoint(x: orb.midX - size.width / 2, y: orb.maxY + gap)
+        case .floating:
+            let vf = screen.visibleFrame
+            origin = vertical
+                ? (orb.maxX + gap + size.width < vf.maxX ? NSPoint(x: orb.maxX + gap, y: orb.midY - size.height / 2)
+                                                         : NSPoint(x: orb.minX - size.width - gap, y: orb.midY - size.height / 2))
+                : (orb.maxY + gap + size.height < vf.maxY ? NSPoint(x: orb.midX - size.width / 2, y: orb.maxY + gap)
+                                                          : NSPoint(x: orb.midX - size.width / 2, y: orb.minY - size.height - gap))
+        }
+        lp.setFrame(PanelFactory.clamp(NSRect(origin: origin, size: size)), display: true)
+    }
+
+    /// Test hook: shows the label for the n-th orb using the dock's known layout.
+    func demoLabel(index: Int) -> NSRect? {
+        guard Crew.shared.agents.indices.contains(index) else { return nil }
+        let top: CGFloat = 18 + 12 + 14 + 10 + CGFloat(index) * 58
+        showLabel(for: Crew.shared.agents[index], orbInWindow: CGRect(x: 18 + 9, y: top, width: 48, height: 48))
+        return labelPanel?.frame
+    }
+
+    func hideLabel(_ agent: AgentProfile) {
+        guard labelModel.agent?.id == agent.id || agent.id.isEmpty else { return }
+        withAnimation(.easeOut(duration: 0.12)) { labelModel.visible = false }
+        let lp = labelPanel
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in if self?.labelModel.visible == false { lp?.orderOut(nil) } }
+    }
+
+    // MARK: Dragging an orb onto a target
+
+    func orbDragChanged(_ agent: AgentProfile) {
+        let m = pointer()
+        if draggingAgent?.id != agent.id {
+            draggingAgent = agent
+            ghost = PanelFactory.make(HUDPanel.self, root: GhostOrb(agent: agent, model: ghostModel), size: NSSize(width: 120, height: 120))
+            ghost?.ignoresMouseEvents = true
+            ghost?.level = .popUpMenu
+            ghost?.orderFrontRegardless()
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        ghost?.setFrameOrigin(NSPoint(x: m.x - 60, y: m.y - 60))
+        // Holding ⇧ (or hovering the basket) puts the agent in the group basket instead of on a target.
+        let grouping = shiftHeld() || overBasket(m)
+        if ghostModel.grouping != grouping { withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { ghostModel.grouping = grouping } }
+        guard Date().timeIntervalSince(lastProbe) > 0.06 else { return }
+        lastProbe = Date()
+        let overDock = panel.frame.insetBy(dx: -8, dy: -8).contains(m)
+        let t = overDock || grouping ? nil : TargetDetector.target(at: m.cgPoint)
+        if t != hoveredTarget {
+            hoveredTarget = t
+            showHighlight(t, agent: agent)
+            if t != nil { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+        }
+    }
+
+    func orbDragEnded(_ agent: AgentProfile) {
+        let m = pointer()
+        if shiftHeld() || overBasket(m) {
+            showHighlight(nil, agent: agent)
+            hoveredTarget = nil; draggingAgent = nil; ghostModel.grouping = false
+            let g = ghost; ghost = nil
+            addToBasket(agent, at: m, ghost: g)
+            return
+        }
+        ghostModel.grouping = false
+        let overDock = panel.frame.insetBy(dx: -8, dy: -8).contains(m)
+        let target = overDock ? nil : (TargetDetector.target(at: m.cgPoint) ?? hoveredTarget)
+        showHighlight(nil, agent: agent)
+        hoveredTarget = nil
+        draggingAgent = nil
+        guard let g = ghost else { return }
+        ghost = nil
+        if let target {
+            Ripple.play(at: m, tint: agent.nsTint)
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.28
+                g.animator().alphaValue = 0
+                g.animator().setFrame(NSRect(x: m.x - 12, y: m.y - 12, width: 24, height: 24), display: true)
+            }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+            onDrop?(agent, target, m)
+        } else {
+            // Not dropped on anything: fly back to the dock.
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.3
+                g.animator().alphaValue = 0
+                g.animator().setFrameOrigin(NSPoint(x: panel.frame.midX - 60, y: panel.frame.midY - 60))
+            }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+        }
+    }
+
+    func showHighlight(_ t: DropTarget?, agent: AgentProfile, label: String? = nil) {
+        guard let t else {
+            withAnimation(.easeOut(duration: 0.15)) { highlightModel.visible = false }
+            let h = highlight
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { if self.hoveredTarget == nil { h?.orderOut(nil) } }
+            return
+        }
+        if highlight == nil {
+            highlight = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: highlightModel), size: NSSize(width: 100, height: 100))
+            highlight?.ignoresMouseEvents = true
+            highlight?.level = .floating
+        }
+        let r = t.frame.cocoaRect.insetBy(dx: -6, dy: -6)
+        highlight?.setFrame(r, display: true)
+        highlightModel.agent = agent
+        highlightModel.label = label
+        highlightModel.target = t
+        highlight?.orderFrontRegardless()
+        ghost?.orderFrontRegardless()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { highlightModel.visible = true }
+    }
+}
+
+final class DockLabelModel: ObservableObject {
+    @Published var agent: AgentProfile?
+    @Published var visible = false
+}
+
+struct DockLabelView: View {
+    @ObservedObject var model: DockLabelModel
+    var body: some View {
+        let tint = model.agent?.tint ?? DS.accent
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Circle().fill(tint).frame(width: 6, height: 6)
+                Text(model.agent?.name ?? "").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+            }
+            Text(model.agent?.role ?? "").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65))
+                .lineLimit(4).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text("Click to talk · drag onto anything · ⇧-drag to group").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.45))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.78)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.lineStrong, lineWidth: 0.7))
+        .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+        .padding(6)
+        .fixedSize()
+        .opacity(model.visible ? 1 : 0)
+        .scaleEffect(model.visible ? 1 : 0.92)
+    }
+}
+
+final class HighlightModel: ObservableObject {
+    @Published var agent: AgentProfile?
+    @Published var label: String?
+    @Published var target: DropTarget?
+    @Published var visible = false
+}
+
+extension NSRect { var center: NSPoint { NSPoint(x: midX, y: midY) } }
+
+// MARK: Views
+
+struct DockView: View {
+    @ObservedObject var bg = BackgroundMode.shared
+    @ObservedObject var controller: DockController
+    @ObservedObject var crew = Crew.shared
+    @ObservedObject var voice = VoiceEngine.shared
+    @ObservedObject var live = LiveMode.shared
+    @ObservedObject var demo = Demonstration.shared
+    @State private var hovering = false
+
+    /// What an agent's orb reflects: a run waiting for the user first, then any run in progress (delegated and board
+    /// tasks too), then its main chat.
+    private func shownSession(for agent: AgentProfile) -> AgentSession? {
+        let own = crew.sessions.filter { $0.agent.id == agent.id }
+        return own.first { $0.phase == .awaitingApproval } ?? own.first { $0.isBusy } ?? own.first { !$0.isSubtask }
+    }
+
+    var body: some View {
+        let shape = Capsule(style: .continuous)
+        let layout = controller.vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            Grip(vertical: controller.vertical)
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { _ in controller.dockDragChanged() }
+                    .onEnded { _ in controller.dockDragEnded() })
+                .help("Drag to move · snaps to screen edges")
+            ForEach(crew.agents) { agent in
+                DockOrb(agent: agent, controller: controller,
+                        session: shownSession(for: agent))
+            }
+            Divider().frame(width: controller.vertical ? 26 : nil, height: controller.vertical ? nil : 26).opacity(0.35)
+            DockButton(symbol: voice.state == .listening ? "waveform" : "mic.fill", active: voice.state == .listening) { voice.toggle() }
+                .help("Talk (or hold Right ⌥)").accessibilityLabel("Talk")
+            DockButton(symbol: "dot.radiowaves.left.and.right", active: live.isOn, tint: DS.red, pulsing: live.state == .listening) { live.toggle() }
+                .accessibilityLabel("Live mode")
+                .help(live.isOn ? "Live mode is ON — always listening, acting as you talk. Click to stop (⌃⌥L · Esc Esc)" : "Go Live — keeps listening and acts as you talk, until you stop it (⌃⌥L)")
+            DockButton(symbol: "hand.point.up.left.and.text", active: demo.recording, tint: DS.red, pulsing: demo.recording) { AppDelegate.toggleTeach() }
+                .accessibilityLabel("Watch and learn")
+                .help(demo.recording ? "Watching — click when you're done to turn it into a skill (⌃⌥W)" : "Watch and learn — do a task once and \(Brand.appName) learns it (⌃⌥W)")
+            DockButton(symbol: "bubble.left.and.bubble.right.fill") { controller.onChat?(Crew.shared.chief) }
+                .help("Chats & canvas (⌃⌥F)").accessibilityLabel("Chats")
+            DockButton(symbol: "checklist") { controller.onBoard?() }
+                .help("Tasks (⌃⌥T)").accessibilityLabel("Tasks")
+            DockButton(symbol: bg.isOn ? "moon.fill" : "moon", active: bg.isOn) { bg.toggle() }
+                .accessibilityLabel("Background mode")
+                .help(bg.isOn ? "Background mode is ON — agents work silently, no pop-ups (⌃⌥B)" : "Background mode — agents work without pop-ups (⌃⌥B)")
+            DockButton(symbol: "plus") { controller.onNewAgent?() }
+                .help("Hire a new agent").accessibilityLabel("New agent")
+        }
+        .padding(controller.vertical ? EdgeInsets(top: 12, leading: 9, bottom: 12, trailing: 9) : EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12))
+        .glass(shape, tint: DS.accent)
+        // The beam and its halo appear only while an agent works, so an idle dock costs no animation frames.
+        .overlay(BorderBeam(shape: shape, intensity: crew.busySessions.isEmpty ? 0 : 0.9, speed: 0.35, glow: true))
+        .shadow(color: DS.accent.opacity(crew.busySessions.isEmpty ? 0 : 0.22), radius: 8)
+        .padding(18)
+        .onHover { h in hovering = h; controller.hoverChanged(h) }
+        .contextMenu {
+            Button("Snap Left") { controller.snap(to: .left) }
+            Button("Snap Right") { controller.snap(to: .right) }
+            Button("Snap Top") { controller.snap(to: .top) }
+            Button("Snap Bottom") { controller.snap(to: .bottom) }
+            Button("Float Freely") { controller.snap(to: .floating) }
+            Divider()
+            Button(controller.vertical ? "Make Horizontal" : "Make Vertical") { controller.setOrientation(vertical: !controller.vertical) }
+            Toggle("Auto-hide at Edge", isOn: $controller.autoHide)
+            Toggle("Hide from Screen Sharing (⌃⌥H)", isOn: Binding(get: { ScreenPrivacy.shared.hideFromCapture }, set: { ScreenPrivacy.shared.setHideFromCapture($0) }))
+            Button("Hide Dock (⌃⌥D)") { controller.hide() }
+        }
+        .fixedSize()
+        .reportSize { controller.contentSizeChanged($0) }
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: controller.vertical)
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: crew.agents.map(\.id))
+    }
+}
+
+struct Grip: View {
+    var vertical: Bool
+    var body: some View {
+        let dots = (0..<3).map { _ in Circle().fill(DS.ink3).frame(width: 3, height: 3) }
+        Group {
+            if vertical { HStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in dots[i] } } }
+            else { VStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in dots[i] } } }
+        }
+        .frame(width: vertical ? 40 : 14, height: vertical ? 14 : 40)
+        .contentShape(Rectangle())
+        .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
+    }
+}
+
+struct DockButton: View {
+    var symbol: String
+    var active = false
+    /// Colour when active (defaults to violet).
+    var tint: Color = DS.accent
+    /// A soft ring that breathes while something is running (Live mode listening, a lesson being watched).
+    var pulsing = false
+    var action: () -> Void
+    @State private var hover = false
+    @State private var breathe = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(active ? (pulsing ? Color.white : tint) : (hover ? DS.ink : DS.ink2))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(active && pulsing ? AnyShapeStyle(tint) : AnyShapeStyle(DS.ink.opacity(hover || active ? 0.09 : 0))))
+                .background(
+                    Circle().stroke(tint.opacity(0.7), lineWidth: 2)
+                        .scaleEffect(breathe ? 1.45 : 1).opacity(pulsing && breathe ? 0 : (pulsing ? 0.8 : 0))
+                )
+        }
+        .onAppear { if pulsing { startBreathing() } }
+        .onChange(of: pulsing) { _, on in if on { startBreathing() } else { breathe = false } }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h } }
+    }
+
+    private func startBreathing() {
+        breathe = false
+        withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) { breathe = true }
+    }
+}
+
+struct DockOrb: View {
+    let agent: AgentProfile
+    @ObservedObject var controller: DockController
+    var session: AgentSession?
+    @State private var hover = false
+    @State private var dragging = false
+    @State private var frameInWindow: CGRect = .zero
+    @State private var fileTargeted = false
+
+    var body: some View {
+        let phase = session?.phase ?? .idle
+        let busy = session?.isBusy ?? false
+        ZStack {
+            AgentAvatar(agent: agent, phase: busy ? phase : .idle, size: 40, orbMotion: true)
+            Image(systemName: agent.icon)
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(DS.ink2)
+                .frame(width: 17, height: 17)
+                .background(Circle().fill(DS.tile))
+                .overlay(Circle().strokeBorder(DS.line, lineWidth: 1))
+                .offset(x: 15, y: 15)
+            if phase == .awaitingApproval {
+                Circle().fill(DS.amber).frame(width: 9, height: 9)
+                    .overlay(Circle().strokeBorder(DS.tile, lineWidth: 1.5))
+                    .offset(x: 15, y: -15)
+            }
+        }
+        .frame(width: 48, height: 48)
+        .overlay(Circle().strokeBorder(DS.accent, lineWidth: 2).padding(-3).opacity(fileTargeted ? 1 : 0))
+        .scaleEffect(fileTargeted ? 1.12 : hover ? 1.05 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: fileTargeted)
+        // Files and folders dragged from Finder onto an agent: attach them and ask what to do.
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            controller.onFilesDropped?(agent, files)
+            return true
+        } isTargeted: { on in
+            fileTargeted = on
+            if on { controller.showLabel(for: agent, orbInWindow: frameInWindow) } else { controller.hideLabel(agent) }
+        }
+        .opacity(dragging ? 0.35 : 1)
+        .background(GeometryReader { g in Color.clear.onAppear { frameInWindow = g.frame(in: .global); controller.orbFrames[agent.id] = frameInWindow }
+            .onChange(of: g.frame(in: .global)) { _, f in frameInWindow = f; controller.orbFrames[agent.id] = f } })
+        .contentShape(Circle())
+        .onHover { h in
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h }
+            if h && !dragging { controller.showLabel(for: agent, orbInWindow: frameInWindow) } else { controller.hideLabel(agent) }
+        }
+        .onTapGesture { controller.hideLabel(agent); controller.onTalk?(agent) }
+        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { _ in dragging = true; controller.hideLabel(agent); controller.orbDragChanged(agent) }
+            .onEnded { _ in dragging = false; controller.orbDragEnded(agent) })
+        .contextMenu {
+            Button("Talk to \(agent.name)") { controller.onTalk?(agent) }
+            Button("Open \(agent.name)'s Chats") { controller.onChat?(agent) }
+            if let s = session, s.isBusy { Button("Stop \(agent.name)") { s.cancel() } }
+            Button("Open \(agent.name)'s Folder (SOUL.md, MEMORY.md)") { Crew.shared.openFolder(agent.id) }
+            if !agent.isChief && !agent.id.hasPrefix("plugin-") {
+                Divider()
+                Button("Remove \(agent.name)") { Crew.shared.remove(agent.id) }
+            }
+        }
+        // The hover label already names the agent; a tooltip on top of it would show the same thing twice.
+        .accessibilityLabel("\(agent.name), \(agent.role)")
+        .accessibilityHint("Click to talk. Drag onto a folder, file, tab or window to hand it over.")
+    }
+}
+
+final class GhostModel: ObservableObject { @Published var grouping = false }
+
+struct GhostOrb: View {
+    let agent: AgentProfile
+    @ObservedObject var model: GhostModel
+    @State private var appear = false
+    var body: some View {
+        ZStack {
+            Circle().fill(RadialGradient(colors: [agent.tint.opacity(0.55), .clear], center: .center, startRadius: 0, endRadius: 52))
+                .frame(width: 110, height: 110).blur(radius: 6)
+            AgentAvatar(agent: agent, phase: .acting, size: 56)
+            Label(model.grouping ? "Add \(agent.name) to group" : agent.name, systemImage: model.grouping ? "plus.circle.fill" : "")
+                .labelStyle(GhostLabelStyle(icon: model.grouping))
+                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Capsule().fill(model.grouping ? Color.black.opacity(0.8) : agent.tint.opacity(0.7)))
+                .overlay(Capsule().strokeBorder(agent.tint.opacity(model.grouping ? 0.9 : 0), lineWidth: 1))
+                .fixedSize()
+                .offset(y: 42)
+        }
+        .frame(width: 120, height: 120)
+        .scaleEffect(appear ? 1 : 0.6)
+        .onAppear { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { appear = true } }
+    }
+}
+
+/// The glowing frame drawn around whatever an orb would land on.
+struct TargetHighlight: View {
+    @ObservedObject var model: HighlightModel
+    var body: some View {
+        let tint = model.agent?.tint ?? DS.accent
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            shape.fill(tint.opacity(0.06))
+            shape.strokeBorder(tint.opacity(0.85), lineWidth: 2)
+            if let t = model.target, let a = model.agent {
+                HStack(spacing: 6) {
+                    Image(systemName: t.symbol).font(.system(size: 11, weight: .semibold))
+                    Text("\(model.label ?? a.name) → \(t.shortLabel)").font(.system(size: 12, weight: .medium)).lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Capsule().fill(Color.black.opacity(0.75)))
+                .overlay(Capsule().strokeBorder(tint.opacity(0.8), lineWidth: 1))
+                .padding(10)
+            }
+        }
+        .opacity(model.visible ? 1 : 0)
+        .scaleEffect(model.visible ? 1 : 1.03)
+    }
+}
+
+/// A one-shot shockwave where an orb lands.
+enum Ripple {
+    @MainActor
+    static func play(at p: NSPoint, tint: NSColor) {
+        let size: CGFloat = 220
+        let panel = PanelFactory.make(HUDPanel.self, root: RippleView(tint: Color(nsColor: tint)), size: NSSize(width: size, height: size))
+        panel.ignoresMouseEvents = true
+        panel.level = .popUpMenu
+        panel.setFrameOrigin(NSPoint(x: p.x - size / 2, y: p.y - size / 2))
+        panel.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { panel.orderOut(nil) }
+    }
+}
+
+struct RippleView: View {
+    var tint: Color
+    @State private var go = false
+    var body: some View {
+        ZStack {
+            ForEach(0..<3) { i in
+                Circle()
+                    .stroke(tint.opacity(0.9 - Double(i) * 0.25), lineWidth: 2.5 - CGFloat(i) * 0.6)
+                    .scaleEffect(go ? 1 : 0.05)
+                    .opacity(go ? 0 : 1)
+                    .animation(.easeOut(duration: 0.7).delay(Double(i) * 0.08), value: go)
+            }
+            Circle().fill(tint.opacity(0.35)).blur(radius: 10).scaleEffect(go ? 0.6 : 0.1).opacity(go ? 0 : 1)
+                .animation(.easeOut(duration: 0.5), value: go)
+        }
+        .frame(width: 220, height: 220)
+        .onAppear { go = true }
+    }
+}

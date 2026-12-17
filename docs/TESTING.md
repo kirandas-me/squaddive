@@ -1,11 +1,11 @@
 # Testing
 
-Friday has three layers of checks. The first two cost nothing; only the end-to-end probes call a model.
+SquadDive has three layers of checks. The first two cost nothing; only the end-to-end probes call a model.
 
 | Layer | Command | Needs | Cost |
 |---|---|---|---|
 | Unit tests | `make test` | Nothing: no permissions, network or keys | Free |
-| On-device checks | `make selftest`, `make prompt-check`, `make hands-probe`, `make cursors-probe`, `make windows-probe` | A built app and its permissions | Free |
+| On-device checks | `make selftest`, `make prompt-check`, `make hands-probe`, `make cursors-probe`, `make windows-probe`, `make drops-probe` | A built app and its permissions | Free |
 | End-to-end probes | `app/scripts/probe.sh --scratch --<name>-probe` | A built app, permissions and an API key | Model calls, billed to your key |
 
 ## Unit tests
@@ -15,7 +15,7 @@ make test                       # all suites
 cd app && ./scripts/test.sh --filter Safety     # one suite
 ```
 
-The tests use [Swift Testing](https://developer.apple.com/documentation/testing) and live in `app/Tests/FridayTests/`:
+The tests use [Swift Testing](https://developer.apple.com/documentation/testing) and live in `app/Tests/SquadDiveTests/`:
 
 | File | What it covers |
 |---|---|
@@ -23,8 +23,12 @@ The tests use [Swift Testing](https://developer.apple.com/documentation/testing)
 | `ParsingTests.swift` | Intervals and times for loops, alarms and tasks; CSV/TSV tables; Markdown blocks; HTTP query strings; skill names |
 | `CursorTests.swift` | When an agent's cursor counts as covered or off screen, and that its label never shows typed text |
 | `AgentTests.swift` | The default crew, routing by name, page names, widget refresh defaults, old channel settings, each agent's tool set, prompts free of secrets, CrewLink, Live mode's instant commands, step streaming, sentence chunking for speech |
+| `WindowTests.swift` | Each agent keeps to its own window, page and tab |
+| `SetupTests.swift` | First-run setup: telling an Anthropic key from an OpenAI one, and never sending text that can't be a key |
+| `UndoTests.swift` | Undoing what a shell command changed, however it names the file, and recording nothing when nothing changed |
+| `BrandTests.swift` | The name as speech recognition writes it, and where the workspace lives |
 
-Agent tests run against a temporary data folder (`FRIDAY_DATA_DIR`), never `~/.friday`.
+Agent tests run against a temporary data folder (`SQUADDIVE_DATA_DIR`), never `~/.squaddive`.
 
 `scripts/test.sh` is a thin wrapper around `swift test`. With only the Command Line Tools installed, it adds the framework
 paths Swift Testing needs; with Xcode, it is the same as `swift test`.
@@ -35,7 +39,7 @@ permissions or other apps belongs in a probe instead. Use `@MainActor` on suites
 
 ## On-device checks
 
-These run the real app (launched with `open`, so it has Friday's own permissions) and print a report. They make no model
+These run the real app (launched with `open`, so it has SquadDive's own permissions) and print a report. They make no model
 calls.
 
 | Command | What it checks |
@@ -45,6 +49,11 @@ calls.
 | `make hands-probe` | Drives TextEdit and Calculator in the background and checks the front app and pointer don't change; checks Live mode's turn-ending rules |
 | `make cursors-probe` | Three agents work in Calculator, Dictionary and Font Book at once: each has its own cursor in the right window, your pointer and front app don't change, and the dashboard shows all three live |
 | `make windows-probe` | Two agents share Chrome in windows that cover each other while the probe plays a user who moves, resizes, closes and browses away in them: clicks and keys land in the right window or not at all. Opens scratch pages in your Chrome and closes them again |
+| `make drops-probe` | Drags agents from the dock onto a real Finder folder, file and window, gathers a group in the basket and drops it, then checks what an agent is told about the screen ("this"). Opens and closes its own sample windows |
+| `app/scripts/probe.sh --key-probe` | The key check in setup: both providers refuse a made-up key and accept the stored one. Free, but uses the network |
+
+With `SQUADDIVE_DROP_LIVE=1` and a scratch data folder, `--drops-probe` also lets the agents answer: three short requests on
+Sonnet, about 60 cents.
 
 `app/scripts/probe.sh` runs any flag the app understands. Pass `--scratch` to use a fresh, empty data folder:
 
@@ -55,7 +64,7 @@ app/scripts/probe.sh --scratch --gateway-probe
 
 ## End-to-end probes
 
-The other `--*-probe` flags in `app/Sources/Friday/App/main.swift` exercise real features end to end: real agents doing real
+The other `--*-probe` flags in `app/Sources/SquadDive/App/main.swift` exercise real features end to end: real agents doing real
 work in real apps. They **call the model and cost money**, so run only the one you need, with `--scratch`:
 
 ```bash
@@ -68,7 +77,7 @@ Each probe's comment at the top of its `App/Probes*.swift` file says what it doe
 ## Screenshots
 
 `make screenshots` puts every surface on screen in each state with sample data, saves crisp PNGs to `docs/ui-shots/`, and
-uses a scratch data folder. Only Friday's own windows are captured, over a plain backdrop, so nothing else on your screen
+uses a scratch data folder. Only SquadDive's own windows are captured, over a plain backdrop, so nothing else on your screen
 ends up in the images. Look at the results before committing them.
 
 ## Before sending a change

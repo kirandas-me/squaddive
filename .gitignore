@@ -25,9 +25,9 @@ spikes/s5-stt/audio/
 .idea/
 .vscode/
 *.swp
-# Logs and local runtime data (agents' memory, goals, backups live in ~/.friday, never in the repo)
+# Logs and local runtime data (agents' memory, goals, backups live in ~/.squaddive, never in the repo)
 *.log
-.friday/
+.squaddive/
 # Large binaries from experiments
 *.aiff
 *.wav

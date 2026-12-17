@@ -1,0 +1,688 @@
+import AppKit
+import PDFKit
+import ScreenCaptureKit
+import SwiftUI
+
+/// `SquadDive --demo-ui`: puts each surface on screen in each state with sample data and saves crisp PNGs of just those
+/// panels to ~/.squaddive/ui-shots/. Used to review the visual design without driving the UI by hand.
+@MainActor
+enum UIDemo {
+    /// `--demo-dash`: the dashboard, the access map, the memory graph and the teach panel, from the real app state.
+    static func dash() async {
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func winShot(_ n: Int?, _ name: String) async {
+            guard let n else { print("no window for \(name)"); return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+            fflush(stdout)
+        }
+        let chat = ChatWindowController.shared
+        chat.go(.dashboard); await wait(3.0)
+        await winShot(chat.windowNumber, "30-dashboard.png")
+        chat.go(.dashboard); await wait(1.0)
+        scrollMain(to: 1.0); await wait(1.2)
+        await winShot(chat.windowNumber, "39-dashboard-bottom.png")
+        chat.go(.settings, settingsTab: .permissions); await wait(2.5)
+        await winShot(chat.windowNumber, "31-access.png")
+        chat.go(.memory); await wait(6.0)
+        await winShot(chat.windowNumber, "32-memory-graph.png")
+        chat.close()
+        let t = Teach.shared
+        t.preview(.watching); await wait(1.0)
+        await winShot(t.panelWindowNumber, "33-teach-watching.png")
+        t.nameDraft = "File weekly receipts"; t.preview(.naming(suggested: "File weekly receipts")); await wait(0.8)
+        await winShot(t.panelWindowNumber, "34-teach-naming.png")
+        t.preview(.saved(routineID: "x", name: "File weekly receipts", steps: 9, inputs: 1)); await wait(0.8)
+        await winShot(t.panelWindowNumber, "35-teach-saved.png")
+        t.hide()
+    }
+
+    /// Scrolls the tallest scroll view in the main window to a fraction of its height (for screenshots).
+    @MainActor static func scrollMain(to fraction: Double) {
+        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 900 })?.contentView else { return }
+        var best: NSScrollView?
+        func walk(_ v: NSView) {
+            if let s = v as? NSScrollView, let d = s.documentView, d.frame.height > (best?.documentView?.frame.height ?? 0), s.frame.width > 600 { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        guard let s = best, let d = s.documentView else { return }
+        let maxY = max(0, d.frame.height - s.contentView.bounds.height)
+        let y = d.isFlipped ? maxY * fraction : maxY * (1 - fraction)
+        s.contentView.scroll(to: NSPoint(x: 0, y: y)); s.reflectScrolledClipView(s.contentView)
+    }
+
+    /// Every main-window page and the floating panels, once in light and once in dark (`--demo-theme`).
+    static func themes() async {
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots/theme", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        let crew = Crew.shared
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func winShot(_ n: Int?, _ name: String) async {
+            guard let n else { print("no window for \(name)"); return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+        }
+        func shot(_ rect: NSRect, _ name: String) async {
+            do { try await capture(rect, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+        }
+        let chat = ChatWindowController.shared
+        let bar = CommandBarController()
+        let hud = HUDController()
+        let dock = DockController()
+        let now = Date()
+        var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
+        var t2 = TaskItem(title: "Call the dentist"); t2.status = .inbox
+        var t3 = TaskItem(title: "Draft Q4 investor update", notes: "Keep it under 300 words.", agentID: "squaddive", priority: .high); t3.status = .running
+        var t4 = TaskItem(title: "Email Jake the renewal summary", agentID: "fred"); t4.status = .needsYou
+        var t5 = TaskItem(title: "Report installed git version", agentID: "atlas"); t5.status = .done; t5.lastResult = "Git 2.50.1 at /usr/bin/git."
+        var t6 = TaskItem(title: "Rename screenshots by date", agentID: "maya"); t6.status = .todo
+        TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6])
+        for mode in ["light", "dark"] {
+            NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            await wait(0.8)
+            for (name, place) in Self.places {
+                chat.go(place); await wait(name == "memory" ? 5 : 1.6)
+                await winShot(chat.windowNumber, "\(mode)-\(name).png")
+            }
+            // A real conversation (read-only) so bubbles, markdown and tool steps show up.
+            if let m = ConversationStore.shared.list(crew.chief.id).first(where: { $0.title.lowercased().contains("briefing") }) ?? ConversationStore.shared.list(crew.chief.id).first {
+                chat.show(agent: crew.chief, conversation: m.id); chat.go(.chat); await wait(2.0)
+                await winShot(chat.windowNumber, "\(mode)-chat.png")
+            }
+
+            bar.show(target: crew.chief); bar.text = "Summarize my unread email"; await wait(1.0)
+            await shot(bar.frame, "\(mode)-panel-commandbar.png")
+            bar.hide()
+
+            dock.snap(to: .right); dock.show(); await wait(1.2)
+            await shot(dock.frame, "\(mode)-panel-dock.png")
+            dock.hide()
+
+            // The HUD skips the agent whose chat is focused, so step off the chief's chat first.
+            chat.go(.dashboard); await wait(0.4)
+            let s = crew.session(for: crew.chief)
+            s.lastCommand = "Prep me for the renewal call"
+            s.steps = [Step(icon: "terminal", title: "~/Documents $ ls -la · 41 ms", state: .ok, ms: 41),
+                       Step(icon: "doc.text", title: "View Pricing_Schedule.xlsx", state: .running)]
+            s.approval = Approval(title: "Send email to Jake", detail: "To: jake@example.com\nSubject: Renewal prep")
+            s.phase = .awaitingApproval; s.hudVisible = true
+            hud.refresh(); await wait(1.4)
+            await shot(hud.frame, "\(mode)-panel-hud.png")
+            s.approval = nil; s.phase = .idle; s.hudVisible = false; hud.refresh()
+
+            // Panels are shot as screen regions so the desktop behind their glass is included.
+            func panelFrame(_ n: Int?) -> NSRect { n.flatMap { NSApp.window(withWindowNumber: $0)?.frame } ?? .zero }
+            let t = Teach.shared
+            t.preview(.watching); await wait(0.8)
+            await shot(panelFrame(t.panelWindowNumber).insetBy(dx: -20, dy: -20), "\(mode)-panel-teach.png")
+            t.nameDraft = "File weekly receipts"; t.preview(.naming(suggested: "File weekly receipts")); await wait(0.8)
+            await shot(panelFrame(t.panelWindowNumber).insetBy(dx: -20, dy: -20), "\(mode)-panel-teach-naming.png")
+            t.hide()
+        }
+        chat.close()
+        print("theme shots in \(dir.path)")
+    }
+
+    /// Every page except Chats, with each tab as its own shot.
+    static var places: [(String, Destination)] {
+        [("dashboard", .init(route: .dashboard)), ("tasks", .init(route: .tasks)), ("memory", .init(route: .memory, memory: .knowledge)),
+         ("people", .init(route: .memory, memory: .people)), ("agents", .init(route: .agents)),
+         ("activity", .init(route: .activity, activity: .runs)), ("files", .init(route: .activity, activity: .files))]
+            + SettingsTab.allCases.map { ($0 == .general ? "settings" : $0.rawValue.lowercased(), .init(route: .settings, settings: $0)) }
+    }
+
+    /// `--demo-gallery` (scratch SQUADDIVE_DATA_DIR only): every page and panel with sample data, in light and dark.
+    /// SQUADDIVE_DEMO_ONLY=dashboard,chat,dock limits it to names containing those words; SQUADDIVE_DEMO_MODES=dark picks modes.
+    static func gallery() async {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SQUADDIVE_DATA_DIR"] != nil else { print("gallery needs a scratch SQUADDIVE_DATA_DIR"); return }
+        let only = (env["SQUADDIVE_DEMO_ONLY"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        let modes = (env["SQUADDIVE_DEMO_MODES"] ?? "light,dark").split(separator: ",").map(String.init)
+        func want(_ name: String) -> Bool { only.isEmpty || only.contains { name.lowercased().contains($0) } }
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots/gallery", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.importsClaudeSkills = false
+        DashboardGreeting.nameOverride = "Alex"
+        let backdrop = showBackdrop()
+        defer { backdrop.close() }
+        Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        Dashboard.shared.load(); Alarms.shared.load(); People.shared.load()
+        seedPersonal()
+        let crew = Crew.shared
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func winShot(_ name: String) async {
+            guard let n = ChatWindowController.shared.windowNumber else { return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name)); print("saved \(name)") } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+            fflush(stdout)
+        }
+        func shot(_ rect: NSRect, _ name: String) async {
+            do { try await capture(rect, to: dir.appendingPathComponent(name)); print("saved \(name)") } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+            fflush(stdout)
+        }
+        let maya = crew.agent(named: "maya") ?? crew.chief
+        let fred = crew.agent(named: "fred") ?? crew.chief
+        let atlas = crew.agent(named: "atlas") ?? crew.chief
+
+        // Sample tasks (in memory only).
+        let now = Date()
+        var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(4 * 86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
+        var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "fred"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
+        var t3 = TaskItem(title: "Call the dentist"); t3.status = .inbox
+        var t4 = TaskItem(title: "Draft Q4 investor update from Notion notes", notes: "Pull metrics from the dashboard, keep it under 300 words.", agentID: "squaddive", priority: .high); t4.status = .running
+        var t5 = TaskItem(title: "Email Jake the renewal summary", agentID: "fred"); t5.status = .needsYou
+        var t6 = TaskItem(title: "Report installed git version", agentID: "atlas"); t6.status = .done; t6.lastResult = "Git 2.50.1 (Apple Git-155) at /usr/bin/git."
+        var t7 = TaskItem(title: "Rename screenshots on Desktop by date", agentID: "maya"); t7.status = .todo
+        TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6, t7])
+        let liveA = crew.subtaskSession(for: crew.chief); liveA.steps = [Step(icon: "puzzlepiece.extension", title: "notion › search · \"Q4 metrics\"", state: .running)]; liveA.phase = .acting
+        TaskBoard.shared.demoLive(t4.id, liveA)
+        let liveB = crew.subtaskSession(for: fred); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Renewal"); liveB.phase = .awaitingApproval
+        TaskBoard.shared.demoLive(t5.id, liveB)
+        liveA.hudVisible = false; liveB.hudVisible = false
+
+        // A sample chat with Maya, with an artifact in the canvas.
+        let chat = ChatWindowController.shared
+        let mayaSession = crew.session(for: maya)
+        mayaSession.startNewConversation()
+        mayaSession.title = "Deal Room pricing review"
+        mayaSession.transcript = [
+            ChatItem(role: .user, text: "Find every pricing term and deadline in the Deal Room and flag conflicts."),
+            ChatItem(role: .assistant, text: "Found **6 pricing terms** and **1 conflict**: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30. Renewal notice is due **60 days** before term end.\n\n- Payment: net-60 vs net-30\n- Price cap: 5% a year\n- Renewal notice: 60 days",
+                     steps: [.init(icon: "terminal", title: "~/Deal_Room $ pdftotext Contract_v2.pdf - | grep -n -i 'net-'", ok: true, ms: 41),
+                             .init(icon: "doc.text", title: "View Pricing_Schedule.xlsx", ok: true, ms: 12),
+                             .init(icon: "rectangle.on.rectangle", title: "Artifact · Deal Room pricing summary", ok: true, ms: 3)],
+                     costUSD: 0.018, seconds: 9.4),
+            ChatItem(role: .user, text: "Draft a note to Jake about the net-60 vs net-30 conflict."),
+        ]
+        let md = "# Deal Room pricing summary\n\n| Term | Source | Value |\n|---|---|---|\n| Payment | Contract_v2.pdf p.4 | net-60 |\n| Payment | Order_Form.pdf p.2 | **net-30** (conflict) |\n| Price cap | Contract_v2.pdf p.5 | 5% / year |\n\n- Renewal notice due **60 days** before term end\n- Recommend aligning on net-45\n"
+
+        let dock = DockController()
+        let bar = CommandBarController()
+        let hud = HUDController()
+        let bubble = DropBubbleController()
+        let target = DropTarget(kind: .folder, title: "Deal_Room", appName: "Finder", bundleID: "com.apple.finder", path: "~/Documents/Deal_Room", frame: .zero)
+
+        for mode in modes {
+            NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            await wait(0.6)
+            for (name, place) in Self.places where want(name) {
+                chat.go(place); await wait(name == "memory" ? 4 : name == "dashboard" ? 2.2 : 1.4)
+                await winShot("\(mode)-\(name).png")
+            }
+            if want("chat") {
+                chat.show(agent: maya); chat.go(.chat)
+                if CanvasModel.shared.items.isEmpty { _ = CanvasModel.shared.createArtifact(title: "Deal Room pricing summary", kind: "markdown", content: md) }
+                chat.canvasVisible = true; await wait(1.8)
+                await winShot("\(mode)-chat-canvas.png")
+                chat.canvasVisible = false; await wait(1.0)
+                await winShot("\(mode)-chat.png")
+                // The same chat mid-turn: finished and running steps, a thought streaming, the composer's working edge.
+                mayaSession.steps = [
+                    Step(icon: "sparkle", title: "Thought for 3s", state: .ok, ms: 3100, kind: .thought,
+                         detail: "Jake owns the renewal. Keep it short: name both documents, the two terms, and propose net-45."),
+                    Step(icon: "doc.text", title: "Read Order_Form.pdf · p.2", state: .ok, ms: 220, kind: .tool, tool: "read_file",
+                         input: "{\n  \"path\": \"~/Deal_Room/Order_Form.pdf\",\n  \"pages\": \"2\"\n}", output: "Payment terms: net-30 from invoice date."),
+                    Step(icon: "envelope", title: "Mail · draft to Jake Moreno", state: .running, kind: .tool, tool: "mail_draft"),
+                ]
+                mayaSession.phase = .acting; await wait(1.6)
+                await winShot("\(mode)-chat-live.png")
+                mayaSession.steps = [Step(icon: "sparkle", title: "Thinking", state: .running, kind: .thought,
+                                          detail: "Comparing the two documents' payment clauses…")]
+                await wait(1.2)
+                await winShot("\(mode)-chat-thinking.png")
+                mayaSession.steps = []; mayaSession.phase = .idle
+            }
+            if want("setup") {
+                for i in 0..<4 {
+                    SetupWindow.shared.show(step: i); await wait(1.0)
+                    if let w = SetupWindow.shared.window {
+                        do { try await captureWindow(w.windowNumber, to: dir.appendingPathComponent("\(mode)-setup-\(i + 1).png")); print("saved \(mode)-setup-\(i + 1).png") }
+                        catch { print("capture setup failed: \(error.localizedDescription)") }
+                    }
+                }
+                SetupWindow.shared.window?.close()
+            }
+            if want("groupchat") {
+                let room = GroupChats.shared.start(members: [maya, atlas, fred], target: GroupTarget(target), request: nil)
+                room.messages += [
+                    GroupMessage(from: "you", kind: .user, text: "Go through the Deal Room and build a pricing comparison sheet."),
+                    GroupMessage(from: "maya", kind: .post, text: "Split: I'll extract the terms. @Fred, current list prices. @Atlas, build pricing.xlsx once we've posted."),
+                    GroupMessage(from: "fred", kind: .post, text: "Found the pricing page: 4 tiers, annual billing."),
+                    GroupMessage(from: "atlas", kind: .reply, text: "Built pricing.xlsx with the net-30/net-60 conflict highlighted."),
+                ]
+                chat.showGroup(room.id); await wait(1.4)
+                await winShot("\(mode)-groupchat.png")
+                GroupChats.shared.delete(room); chat.groupID = nil
+            }
+            chat.go(.dashboard); await wait(0.3)
+            if want("dock") {
+                dock.snap(to: .right); dock.show(); await wait(1.2)
+                await shot(dock.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-dock.png")
+                dock.snap(to: .bottom); await wait(1.0)
+                await shot(dock.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-dock-bottom.png")
+                await wait(0.7)   // a second frame, to check that working agents animate and idle ones hold still
+                await shot(dock.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-dock-bottom-2.png")
+                dock.hide()
+            }
+            if want("commandbar") {
+                bar.show(target: maya); bar.text = "Find every pricing term and deadline in the Deal Room"; await wait(1.0)
+                await shot(bar.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-commandbar.png")
+                bar.target = nil; bar.text = "/"; await wait(0.7)
+                await shot(bar.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-commandbar-slash.png")
+                bar.hide(); await wait(0.3)
+            }
+            if want("bubble") {
+                let m = NSPoint(x: (NSScreen.main?.frame.midX ?? 700) - 200, y: (NSScreen.main?.frame.midY ?? 500) + 100)
+                bubble.open(agent: maya, target: target, at: m); await wait(1.0)
+                await shot(bubble.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-bubble.png")
+                bubble.close(); await wait(0.3)
+            }
+            if want("hud") {
+                let voice = VoiceEngine.shared
+                voice.state = .listening
+                for i in 0..<voice.levels.count { voice.levels[i] = abs(sin(Double(i) / 3)) * 0.6 }
+                voice.level = 0.55
+                let chief = crew.session(for: crew.chief)
+                chief.lastCommand = "Prep me for the renewal call"
+                chief.steps = [Step(icon: "person.2.wave.2", title: "Maya is working on it…", state: .running)]
+                chief.phase = .acting; chief.hudVisible = true
+                let ms = crew.subtaskSession(for: maya)
+                ms.steps = [Step(icon: "terminal", title: "~/Deal_Room $ pdftotext Contract_v2.pdf - | grep -n price · 41 ms", state: .ok, ms: 41),
+                            Step(icon: "doc.text", title: "View Pricing_Schedule.xlsx", state: .running)]
+                ms.phase = .acting; ms.hudVisible = true
+                hud.refresh(); await wait(1.4)
+                await shot(hud.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-hud.png")
+                voice.state = .idle
+                ms.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Renewal prep\n\nHi Jake, notes attached.")
+                ms.phase = .awaitingApproval; await wait(1.0)
+                await shot(hud.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-hud-approval.png")
+                ms.approval = nil; ms.phase = .done; ms.finalText = "Found 6 pricing terms and 1 conflict."
+                chief.phase = .done; chief.finalText = "Renewal prep is ready on your Desktop."; await wait(1.0)
+                await shot(hud.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-hud-done.png")
+                for s in [chief, ms] { s.phase = .idle; s.hudVisible = false }
+                hud.refresh(); await wait(0.3)
+            }
+        }
+        chat.close()
+        print("dir \(dir.path)")
+    }
+
+    static func run() async {
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.importsClaudeSkills = false
+        DashboardGreeting.nameOverride = "Alex"
+        let backdrop = showBackdrop()
+        defer { backdrop.close() }
+        Extensions.shared.reload()
+        Crew.shared.load()
+        let crew = Crew.shared
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func winShot(_ name: String) async {
+            guard let n = ChatWindowController.shared.windowNumber else { return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name)) } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+        }
+        func shot(_ rect: NSRect, _ name: String) async {
+            do { try await capture(rect, to: dir.appendingPathComponent(name)); print("saved \(name)  frame=\(rect)") }
+            catch { print("capture \(name) failed: \(error.localizedDescription)") }
+            fflush(stdout)
+        }
+
+        // Dock (vertical, right edge) and horizontal variant.
+        let dock = DockController()
+        dock.snap(to: .right); dock.show(); await wait(1.2)
+        await shot(dock.frame, "01-dock-vertical.png")
+        if let lf = dock.demoLabel(index: 3) { await wait(0.5); await shot(dock.frame.union(lf), "01b-dock-label.png") }
+        dock.hideLabel(AgentProfile(id: "", name: "", color: "", icon: "", role: ""))
+        dock.snap(to: .bottom); await wait(1.0)
+        await shot(dock.frame, "02-dock-horizontal.png")
+        dock.snap(to: .right); await wait(0.6)
+
+        // Command bar addressed to Maya, then slash suggestions.
+        let bar = CommandBarController()
+        let maya = crew.agent(named: "maya") ?? crew.chief
+        bar.show(target: maya); bar.text = "Find every pricing term and deadline in the Deal Room"; await wait(1.0)
+        await shot(bar.frame, "03-command-bar-agent.png")
+        bar.target = nil; bar.text = "/"; await wait(0.6)
+        await shot(bar.frame, "04-command-bar-slash.png")
+        bar.hide(); await wait(0.3)
+
+        // Drop bubble on a folder.
+        let bubble = DropBubbleController()
+        let target = DropTarget(kind: .folder, title: "Deal_Room", appName: "Finder", bundleID: "com.apple.finder",
+                                path: "~/Documents/Deal_Room", frame: .zero)
+        let m = NSPoint(x: (NSScreen.main?.frame.midX ?? 700) - 200, y: (NSScreen.main?.frame.midY ?? 500) + 100)
+        Ripple.play(at: m, tint: maya.nsTint)
+        bubble.open(agent: maya, target: target, at: m); await wait(1.0)
+        await shot(bubble.frame, "05-drop-bubble.png")
+        bubble.close(); await wait(0.3)
+
+        // Group basket (⇧-drag orbs into it) and the bubble when the basket lands on a folder.
+        let atlasA = crew.agent(named: "atlas") ?? crew.chief
+        let fredA = crew.agent(named: "fred") ?? crew.chief
+        if let bf = dock.demoBasket([maya, atlasA, fredA]) { await wait(1.0); await shot(bf, "05b-group-basket.png") }
+        dock.clearBasket(); await wait(0.3)
+        bubble.open(team: [maya, atlasA, fredA], target: target, at: m); await wait(1.0)
+        await shot(bubble.frame, "05c-group-drop-bubble.png")
+        bubble.close(); await wait(0.3)
+
+        // HUD: voice pill + parallel agents (chief delegating to Maya and Fred), approval, done.
+        let hud = HUDController()
+        let voice = VoiceEngine.shared
+        voice.state = .listening
+        for i in 0..<voice.levels.count { voice.levels[i] = abs(sin(Double(i) / 3)) * 0.6 }
+        voice.level = 0.55
+        let chief = crew.session(for: crew.chief)
+        chief.lastCommand = "Prep me for the Acme renewal call"
+        chief.steps = [Step(icon: "person.2.wave.2", title: "Maya is working on it…", state: .running),
+                       Step(icon: "person.2.wave.2", title: "Fred is working on it…", state: .running)]
+        chief.phase = .acting; chief.hudVisible = true
+        let ms = crew.subtaskSession(for: maya)
+        ms.steps = [Step(icon: "terminal", title: "~/Documents/Deal_Room $ pdftotext Contract_v2.pdf - | grep -i -n price · 41 ms", state: .ok, ms: 41),
+                    Step(icon: "doc.text", title: "View Pricing_Schedule.xlsx", state: .running)]
+        ms.phase = .acting; ms.hudVisible = true
+        let fred = crew.agent(named: "fred") ?? crew.chief
+        let fs = crew.subtaskSession(for: fred)
+        fs.steps = [Step(icon: "eye", title: "Read UI · Google Chrome — window — 212 elements in 61 ms", state: .running)]
+        fs.phase = .acting; fs.hudVisible = true
+        hud.refresh(); await wait(1.4)
+        await shot(hud.frame, "06-hud-voice-and-crew.png")
+        voice.state = .idle
+
+        fs.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Acme renewal prep\n\nHi Jake, notes attached: 6 pricing terms, 1 conflict in Contract_v2.pdf (net-60 vs net-30).")
+        fs.phase = .awaitingApproval; await wait(1.0)
+        await shot(hud.frame, "07-hud-approval.png")
+        fs.approval = nil; fs.phase = .done; fs.finalText = "Pulled Acme's latest pricing page into ~/Desktop/acme_pricing.csv (24 rows)."
+        ms.phase = .done; ms.finalText = "Found 6 pricing terms and 1 conflict: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30."
+        chief.goal = AgentSession.Goal(objective: "Prep me for the Acme renewal call", progress: ["Criteria: pricing summary, open risks, last 3 email threads"])
+        chief.phase = .acting; chief.steps.append(Step(icon: "envelope", title: "AppleScript · tell application \"Mail\" · 120 ms", state: .running))
+        await wait(1.2)
+        await shot(hud.frame, "08-hud-results-and-goal.png")
+
+        // Target highlight around a fake window-sized region.
+        let hl = HighlightModel(); hl.agent = maya
+        hl.target = DropTarget(kind: .folder, title: "Deal_Room", appName: "Finder", bundleID: "com.apple.finder", path: "~/Documents/Deal_Room", frame: .zero)
+        hl.visible = true
+        let hp = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: hl), size: NSSize(width: 420, height: 260))
+        hp.setFrameOrigin(NSPoint(x: 200, y: 200)); hp.orderFrontRegardless(); await wait(1.0)
+        await shot(hp.frame, "09-target-highlight.png")
+        hp.orderOut(nil)
+
+        // Tasks with sample data (in memory only — your real board is untouched).
+        let now = Date()
+        var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/, Installers/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(4 * 86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
+        var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "fred"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
+        var t3 = TaskItem(title: "Call the dentist"); t3.status = .inbox
+        var t4 = TaskItem(title: "Draft Q4 investor update from Notion notes", notes: "Pull metrics from the dashboard, keep it under 300 words.", agentID: "squaddive", priority: .high); t4.status = .running
+        var t5 = TaskItem(title: "Email Jake the Acme renewal summary", agentID: "fred"); t5.status = .needsYou
+        var t6 = TaskItem(title: "Report installed git version", agentID: "atlas"); t6.status = .done; t6.lastResult = "Git 2.50.1 (Apple Git-155) at /usr/bin/git."
+        var t7 = TaskItem(title: "Rename screenshots on Desktop by date", agentID: "maya"); t7.status = .todo
+        var t8 = TaskItem(title: "Check free disk space", agentID: "atlas"); t8.recurrence = .init(everyMinutes: 120); t8.nextRun = now.addingTimeInterval(3000); t8.status = .scheduled
+        TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6, t7, t8])
+        let liveA = crew.subtaskSession(for: crew.chief); liveA.steps = [Step(icon: "puzzlepiece.extension", title: "notion › search · \"Q4 metrics\"", state: .running)]; liveA.phase = .acting
+        TaskBoard.shared.demoLive(t4.id, liveA)
+        let liveB = crew.subtaskSession(for: fred); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Acme renewal"); liveB.phase = .awaitingApproval
+        TaskBoard.shared.demoLive(t5.id, liveB)
+        liveA.hudVisible = false; liveB.hudVisible = false
+
+        // Chat window with a sample conversation and the canvas showing an artifact and a PDF.
+        let chat = ChatWindowController.shared
+        let mayaSession = crew.session(for: maya)
+        mayaSession.startNewConversation()
+        mayaSession.title = "Deal Room pricing review"
+        let pdfURL = Brand.dataDir.appendingPathComponent("demo-contract.pdf")
+        let img = NSImage(size: NSSize(width: 612, height: 792), flipped: false, drawingHandler: { r in
+            NSColor.white.setFill(); r.fill()
+            let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.black]
+            ("Master Services Agreement" as NSString).draw(at: NSPoint(x: 60, y: 700), withAttributes: a)
+            let b: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.darkGray]
+            ("4.2 Payment terms: net-60 from invoice date.\n4.3 Annual price increase capped at 5%.\n7.1 Renewal notice due 60 days before term end." as NSString)
+                .draw(in: NSRect(x: 60, y: 560, width: 500, height: 120), withAttributes: b)
+            return true
+        })
+        if let page = PDFPage(image: img) {
+            let doc = PDFDocument(); doc.insert(page, at: 0); doc.write(to: pdfURL)
+        }
+        mayaSession.transcript = [
+            ChatItem(role: .user, text: "Find every pricing term and deadline in the Deal Room and flag conflicts.", attachments: [pdfURL.path]),
+            ChatItem(role: .assistant, text: "Found **6 pricing terms** and **1 conflict**: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30. Renewal notice is due **60 days** before term end. Summary: ~/.squaddive/artifacts-demo.md",
+                     steps: [.init(icon: "terminal", title: "~/Deal_Room $ pdftotext Contract_v2.pdf - | grep -n -i 'net-'", ok: true, ms: 41),
+                             .init(icon: "doc.text", title: "View Pricing_Schedule.xlsx", ok: true, ms: 12),
+                             .init(icon: "rectangle.on.rectangle", title: "Artifact · Deal Room pricing summary", ok: true, ms: 3)],
+                     costUSD: 0.018, seconds: 9.4),
+            ChatItem(role: .user, text: "Draft a note to Jake about the net-60 vs net-30 conflict."),
+        ]
+        let md = "# Deal Room pricing summary\n\n| Term | Source | Value |\n|---|---|---|\n| Payment | Contract_v2.pdf p.4 | net-60 |\n| Payment | Order_Form.pdf p.2 | **net-30** (conflict) |\n| Price cap | Contract_v2.pdf p.5 | 5% / year |\n\n- Renewal notice due **60 days** before term end\n- Recommend aligning on net-45\n"
+        try? md.write(to: Brand.dataDir.appendingPathComponent("artifacts-demo.md"), atomically: true, encoding: .utf8)
+        chat.show(agent: maya)
+        CanvasModel.shared.open(pdfURL.path)
+        _ = CanvasModel.shared.createArtifact(title: "Deal Room pricing summary", kind: "markdown", content: md)
+        await wait(2.0)
+        await winShot("13-chat-and-canvas.png")
+        // The chat's files in the canvas (shown in place of an empty canvas), then the header with the canvas hidden.
+        let arts = Brand.dataDir.appendingPathComponent("artifacts", isDirectory: true)
+        for (name, body) in [("pricing-comparison.csv", "term,contract,order form\npayment,net-60,net-30\n"),
+                             ("note-to-jake.md", "Hi Jake, the contract says net-60 but the order form says net-30.\n")] {
+            try? body.write(to: arts.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        for p in ((try? FileManager.default.contentsOfDirectory(atPath: arts.path)) ?? []).map({ arts.appendingPathComponent($0).path }) {
+            FileHistory.shared.note(p, created: true, agent: maya, conversationID: mayaSession.conversationID, chatTitle: mayaSession.title)
+        }
+        CanvasModel.shared.items.removeAll(); await wait(1.2)
+        await winShot("13c-canvas-files.png")
+        chat.canvasVisible = false; await wait(1.0)
+        await winShot("13d-chat-canvas-hidden.png")
+        chat.canvasVisible = true
+        // A group chat (sample messages, deleted afterwards).
+        let room = GroupChats.shared.start(members: [maya, atlasA, fredA], target: GroupTarget(target), request: nil)
+        room.messages += [
+            GroupMessage(from: "you", kind: .user, text: "Go through the Deal Room: pull every pricing term, check the vendor's site for current list prices, and build a comparison sheet."),
+            GroupMessage(from: "maya", kind: .post, text: "Split: I'll extract the terms from the PDFs. @Fred, current list prices from the vendor site. @Atlas, build pricing.xlsx once we've posted our numbers."),
+            GroupMessage(from: "fred", kind: .post, text: "Found the pricing page: 4 tiers, annual billing. Posting the table in a minute."),
+            GroupMessage(from: "maya", kind: .reply, text: "Extracted **6 pricing terms** from 3 PDFs. One conflict: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30."),
+            GroupMessage(from: "atlas", kind: .reply, text: "Built pricing.xlsx: contract terms next to current list prices, with the net-30/net-60 conflict highlighted."),
+        ]
+        chat.canvasVisible = false
+        chat.showGroup(room.id); await wait(1.6)
+        await winShot("13b-group-chat.png")
+        GroupChats.shared.delete(room); chat.groupID = nil
+        // The same window's other sections.
+        chat.go(.tasks); await wait(1.4)
+        await winShot("12-tasks.png")
+        chat.go(.memory); await wait(1.0)
+        await winShot("14-memory.png")
+        chat.go(.agents); await wait(1.0)
+        await winShot("10-agents.png")
+        for (i, t) in [SettingsTab.extensions, .usage, .channels, .vault].enumerated() {
+            chat.go(.settings, settingsTab: t); await wait(t == .extensions ? 3 : 1)
+            await winShot("\(15 + i)-\(t.rawValue.lowercased()).png")
+        }
+        // Personal layer — seeded only into a scratch data folder, never the user's real one.
+        if ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil {
+            Dashboard.shared.load(); Alarms.shared.load(); People.shared.load()
+            chat.go(.dashboard); await wait(1.2)
+            await winShot("19-dashboard-empty.png")
+            seedPersonal()
+            chat.go(Destination(route: .memory, memory: .people)); await wait(1.0)
+            await winShot("20-people.png")
+            chat.go(.dashboard); await wait(2.5)
+            await winShot("19-dashboard.png")
+            chat.go(Destination(route: .memory, memory: .knowledge)); await wait(3.0)
+            await winShot("21-memory-graph.png")
+        }
+        chat.go(.settings, settingsTab: .general); await wait(1.0)
+        await winShot("11-settings.png")
+        chat.go(.chat)
+        chat.close()
+        print("dir \(dir.path)")
+    }
+
+    /// `SquadDive --demo-trust` (scratch SQUADDIVE_DATA_DIR only): approval card with an action preview, the Activity page, Personality settings.
+    static func trust() async {
+        guard ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("needs SQUADDIVE_DATA_DIR"); return }
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Extensions.shared.reload(); Crew.shared.load()
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("squaddive-demo-\(UUID().uuidString.prefix(4))").path
+        try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
+        for (n, kb) in [("export-1.csv", 340), ("export-2.csv", 512), ("notes.md", 4)] {
+            try? String(repeating: "x", count: kb * 1024).write(toFile: tmp + "/" + n, atomically: true, encoding: .utf8)
+        }
+        let hud = HUDController()
+        let s = Crew.shared.session(for: Crew.shared.chief)
+        s.lastCommand = "Clean up the old exports"
+        s.steps = [Step(icon: "magnifyingglass", title: "Found 2 exports older than 30 days", state: .ok, ms: 18)]
+        s.hudVisible = true
+        let cmd = "rm \(tmp)/export-*.csv"
+        s.approval = Approval(title: "Run a command that deletes files", detail: cmd, preview: ActionPreview.shellPreview(cmd, cwd: tmp))
+        s.phase = .awaitingApproval
+        hud.refresh(); await wait(1.4)
+        do { try await capture(hud.frame, to: dir.appendingPathComponent("30-approval-preview.png")) } catch { print("hud: \(error)") }
+        try? "line one\nline two\nthe price is 40\nline four\n".write(toFile: tmp + "/notes.md", atomically: true, encoding: .utf8)
+        s.approval = Approval(title: "Edit a file outside your projects", detail: tmp + "/notes.md",
+                              preview: ActionPreview.editPreview(["command": "str_replace", "path": tmp + "/notes.md", "old_str": "the price is 40", "new_str": "the price is 45 (updated)"]))
+        await wait(1.0)
+        do { try await capture(hud.frame, to: dir.appendingPathComponent("31-approval-diff.png")) } catch { print("hud: \(error)") }
+        s.approval = nil; s.phase = .idle; s.hudVisible = false; hud.refresh()
+
+        let a = Audit.shared
+        let runs: [(String, [(String, String, String, Bool)], String)] = [
+            ("Clean up the old exports", [("bash", "find ~/Downloads -name 'export-*.csv' -mtime +30", "Found 2 files", true),
+                                          ("approval", "Approved: Run a command that deletes files", "", true),
+                                          ("bash", "rm ~/Downloads/export-*.csv", "Removed 2 files (852 KB)", true)], "Removed **2 old exports** (852 KB) from Downloads."),
+            ("Reply to Dana about Thursday", [("search_personal", "Dana Thursday", "3 results", true),
+                                              ("blocked", "Sending to a new recipient needs approval", "", false)], "Drafted the reply — waiting for your OK to send."),
+        ]
+        for (cmd, acts, result) in runs.reversed() {
+            let id = "u-demo\(UUID().uuidString.prefix(4).lowercased())"
+            a.log(.init(run: id, agent: "SquadDive", agentID: Crew.shared.chief.id, kind: "start", title: cmd))
+            for (tool, input, out, ok) in acts {
+                let kind = tool == "approval" ? "approval" : tool == "blocked" ? "blocked" : "tool"
+                a.log(.init(run: id, agent: "SquadDive", agentID: Crew.shared.chief.id, kind: kind, title: kind == "tool" ? out : input,
+                            tool: kind == "tool" ? tool : "bash", input: kind == "tool" ? input : nil, output: out, ok: ok, ms: kind == "tool" ? 40 : nil))
+            }
+            a.log(.init(run: id, agent: "SquadDive", agentID: Crew.shared.chief.id, kind: "end", title: "Finished", output: result, ok: true))
+        }
+        let chat = ChatWindowController.shared
+        chat.show(agent: Crew.shared.chief)
+        AuditPage.demoOpenNewest = true
+        chat.go(Destination(route: .activity, activity: .runs)); await wait(1.6)
+        if let n = chat.windowNumber { try? await captureWindow(n, to: dir.appendingPathComponent("32-audit.png")) }
+        chat.go(.settings); await wait(1.2)
+        if let n = chat.windowNumber { try? await captureWindow(n, to: dir.appendingPathComponent("33-settings-personality.png")) }
+        chat.close()
+        try? FileManager.default.removeItem(atPath: tmp)
+        print("dir \(dir.path)")
+    }
+
+    static func seedPersonal() {
+        let d = Dashboard.shared
+        let iso = ISO8601DateFormatter()
+        func at(_ h: Double) -> String { iso.string(from: Date().addingTimeInterval(h * 3600)) }
+        func add(_ title: String, _ kind: String, _ size: String, _ icon: String, _ data: Any, prompt: String? = nil, every: Int = 3600) {
+            let w = d.add(DashWidget(id: "", title: title, kind: kind, size: size, icon: icon, owner: "squaddive", data: Dashboard.json(data)))
+            d.update(w.id) { x in
+                x.lastRefresh = Date().addingTimeInterval(-420)
+                if let prompt { x.source = DashSource(type: "agent", prompt: prompt, every: every) }
+            }
+        }
+        add("Upcoming meetings", "events", "l", "calendar", ["items": [
+            ["title": "Design review · Northwind", "start": at(0.6), "end": at(1.3), "location": "Zoom", "badge": "prep ready",
+             "note": "Arjun and Mei. Last time you agreed to cut the onboarding to 3 steps; bring the new funnel numbers (+18% activation)."],
+            ["title": "1:1 with Sam", "start": at(3), "location": "Blue Bottle, Hayes Valley", "note": "Sam asked about the Q1 hiring plan — draft is in ~/.squaddive/prep/sam.md"],
+            ["title": "Dinner with Priya", "start": at(26), "location": "Tartine, Mission District", "note": "Her birthday is March 12 — she mentioned wanting a film camera."],
+        ]], prompt: "meetings")
+        add("Weather", "weather", "m", "cloud.sun", ["location": "San Francisco", "place": "San Francisco, US",
+            "current": ["temperature_2m": 24.6, "apparent_temperature": 25.1, "weather_code": 2, "wind_speed_10m": 9, "relative_humidity_2m": 61],
+            "daily": ["time": (0..<5).map { MemoryStore.dayFormatter.string(from: Date().addingTimeInterval(Double($0) * 86400)) },
+                      "weather_code": [2, 61, 3, 0, 1], "temperature_2m_max": [28, 26, 27, 29, 29], "temperature_2m_min": [18, 18, 17, 18, 19]]])
+        add("BLR → SFO fares (Mar 14–28)", "metric", "m", "chart.line.downtrend.xyaxis",
+            ["value": "₹71,240", "label": "Cheapest round trip", "delta": "-9%", "trend": [84200, 82100, 80900, 79300, 78400, 77950, 74600, 71240],
+             "note": "Air India via DEL · 22h 40m · checked 7 min ago"], prompt: "fares", every: 21600)
+        add("Water", "counter", "s", "drop.fill", ["value": 5, "goal": 8, "unit": "glasses", "label": "today", "reset": "daily", "day": MemoryStore.dayFormatter.string(from: Date())])
+        add("To-do", "checklist", "s", "checklist", ["items": [["text": "Renew passport", "done": true], ["text": "Book SFO hotel", "done": false], ["text": "Send Q1 plan to Sam", "done": false]]])
+        add("Upcoming flights", "events", "m", "airplane", ["items": [
+            ["title": "BLR → SFO · AI 175", "start": at(24 * 98), "location": "T2 · seat 14A", "badge": "on time", "note": "Booking ref KX7P2Q"]]], prompt: "flights")
+        add("Trip hotels", "list", "m", "bed.double", ["items": [
+            ["title": "Hotel Zephyr, SFO", "subtitle": "Not booked yet · Mar 14–20", "detail": "$219/night · 4.4★ · 8 min to the office", "badge": "not booked"],
+            ["title": "The Hoxton, SF", "subtitle": "$245/night · 4.6★", "detail": "Closer to Hayes Valley meetings", "badge": "option"]]], prompt: "hotels")
+        add("Food ideas", "list", "m", "fork.knife", ["items": [
+            ["title": "Ghee roast masala dosa", "subtitle": "Rameshwaram Cafe · ₹180 · 25 min", "icon": "takeoutbag.and.cup.and.straw"],
+            ["title": "Mini tiffin + filter coffee", "subtitle": "CTR · ₹150 · 30 min", "icon": "cup.and.saucer"],
+            ["title": "Paneer kathi roll", "subtitle": "Rolls Mania · ₹210 · 20 min", "icon": "takeoutbag.and.cup.and.straw"]]], prompt: "food", every: 10800)
+        add("Social", "list", "m", "bell.badge", ["items": [
+            ["title": "Mei replied to your thread", "badge": "X", "time": at(-0.3)],
+            ["title": "3 people viewed your profile", "badge": "LinkedIn", "time": at(-2)],
+            ["title": "Arjun tagged you in a photo", "badge": "Instagram", "time": at(-5)]]], prompt: "social")
+        add("Reminders", "reminders", "m", "alarm", [:])
+        Alarms.shared.add(Alarm(title: "Stand-up", due: Date().addingTimeInterval(3600 * 15), repeatRule: "weekdays"))
+        Alarms.shared.add(Alarm(title: "Leave for the airport", kind: "alarm", due: Date().addingTimeInterval(3600 * 24 * 97.8)))
+
+        let ps = People.shared
+        ps.upsert(Person(name: "Priya", relation: "sister", details: "Lives in Portland, works at a design studio. Vegetarian, loves film photography.", aliases: ["Pri"], birthday: "03-12"))
+        ps.upsert(Person(name: "Arjun", relation: "college friend", details: "Product designer in Berlin. Big football fan."))
+        ps.upsert(Person(name: "Amma", relation: "mother", details: "Calls on Sundays. Prefers voice notes over texts.", birthday: "08-02"))
+        ps.upsert(Person(name: "Sam Lee", relation: "manager", details: "Weekly 1:1 on Tuesdays. Cares about hiring and metrics."))
+
+        let mem = MemoryStore.shared
+        let me = AgentProfile(id: "squaddive", name: "SquadDive", color: "#fff", icon: "x", role: "")
+        _ = mem.upsert(entities: [["name": "Northwind", "type": "org", "summary": "The user's company"], ["name": "Onboarding v3", "type": "project", "summary": "3-step onboarding redesign"],
+                                  ["name": "Dosa", "type": "preference", "summary": "Favourite breakfast"], ["name": "SFO trip", "type": "trip", "summary": "Mar 14–28, San Francisco"]],
+                       relations: [["from": "user", "relation": "works at", "to": "Northwind", "exclusive": true], ["from": "Arjun", "relation": "works on", "to": "Onboarding v3"],
+                                   ["from": "user", "relation": "likes", "to": "Dosa"], ["from": "Priya", "relation": "lives in", "to": "Pune", "exclusive": true],
+                                   ["from": "Priya", "relation": "is sister of", "to": "user"], ["from": "Sam Lee", "relation": "manages", "to": "user"],
+                                   ["from": "user", "relation": "flying to", "to": "SFO trip"], ["from": "Arjun", "relation": "lives in", "to": "Berlin", "exclusive": true],
+                                   ["from": "Onboarding v3", "relation": "part of", "to": "Northwind"], ["from": "Mei", "relation": "works at", "to": "Northwind"]], by: me)
+        _ = mem.upsert(entities: [], relations: [["from": "Priya", "relation": "lives in", "to": "Hyderabad", "exclusive": true], ["from": "Priya", "relation": "works at", "to": "Flipkart"]], by: me)
+    }
+
+    /// Captures one window by itself (works even when other windows cover it).
+    /// A plain gradient behind the floating panels while they're photographed, in place of the real desktop.
+    static func showBackdrop(_ colors: [Color] = [Color(white: 0.16), Color(white: 0.07)]) -> NSWindow {
+        let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let w = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        w.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+        w.isReleasedWhenClosed = false
+        w.ignoresMouseEvents = true
+        w.contentView = NSHostingView(rootView: LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+        w.orderFrontRegardless()
+        return w
+    }
+
+    static func captureWindow(_ number: Int, to url: URL) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let w = content.windows.first(where: { $0.windowID == CGWindowID(number) }) else { print("window not found"); return }
+        let filter = SCContentFilter(desktopIndependentWindow: w)
+        let cfg = SCStreamConfiguration()
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        cfg.width = Int(w.frame.width * scale); cfg.height = Int(w.frame.height * scale)
+        cfg.showsCursor = false
+        let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        try NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: url)
+        print("saved \(url.lastPathComponent)")
+    }
+
+    private static func capture(_ rect: NSRect, to url: URL) async throws {
+        let screen = NSScreen.screens.first { $0.frame.intersects(rect) } ?? NSScreen.main!
+        let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+        // Only this process's windows (panels plus the neutral backdrop): nothing else on the screen ends up in docs images.
+        // By window, not by app: an app filter matches the bundle ID, so it would include the user's own running SquadDive.
+        let mine = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, including: mine)
+        let r = rect.insetBy(dx: -12, dy: -12).intersection(screen.frame)
+        let local = CGRect(x: r.minX - screen.frame.minX, y: screen.frame.maxY - r.maxY, width: r.width, height: r.height)
+        let cfg = SCStreamConfiguration()
+        cfg.sourceRect = local
+        cfg.width = Int(local.width * screen.backingScaleFactor)
+        cfg.height = Int(local.height * screen.backingScaleFactor)
+        cfg.showsCursor = false
+        let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+        try png?.write(to: url)
+    }
+}

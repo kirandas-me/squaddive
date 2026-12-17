@@ -53,7 +53,7 @@ Docs 01–03 describe about seven products, and each one has a funded, focused c
 **Implication:** no single feature on that list is worth paying for on its own. The thing worth paying for is **the combination plus the interaction model plus persistence**: agents that live on your desktop and in your folders, working without being asked.
 
 ### 3.3 Trust and permissions
-- To work fully, Friday needs roughly **7–9 permission grants**: Accessibility, Microphone, System Audio, Automation (per app), Files & Folders, Calendar, Contacts, a browser extension, and possibly Full Disk Access. Each grant is a point where users drop off. Prosumer Mac apps that need Accessibility commonly lose a large share of new users at that single step.
+- To work fully, SquadDive needs roughly **7–9 permission grants**: Accessibility, Microphone, System Audio, Automation (per app), Files & Folders, Calendar, Contacts, a browser extension, and possibly Full Disk Access. Each grant is a point where users drop off. Prosumer Mac apps that need Accessibility commonly lose a large share of new users at that single step.
 - The spec has an agent that listens all the time, reads your screen, and **writes and runs its own code**. That is exactly the profile security teams block. It also lands just after OpenClaw's widely reported malicious-skill incidents, so reviewers and IT departments will be primed to distrust it.
 - **This mostly rules out employer-paid seats at first.** The first customers are individuals buying for themselves.
 
@@ -65,15 +65,15 @@ Docs 01–03 describe about seven products, and each one has a funded, focused c
 
 ### 3.5 Unit economics (see doc 04 §2.6)
 - A heavy user on an Opus-only brain costs ~$240/month in API spend. On a Sonnet-default brain it's ~$120/month.
-- With BYOK that cost lands on the user's own API bill. Users get sticker shock and then attribute the cost to Friday.
+- With BYOK that cost lands on the user's own API bill. Users get sticker shock and then attribute the cost to SquadDive.
 - With a managed plan at $20/month, heavy users lose you money unless you meter usage.
 - Either way you need **visible cost controls** and a **cheap default model mix**.
 
 ### 3.6 Platform risk
-Apple is moving toward exactly this space (App Intents, on-screen awareness, Siri AI). Apple will win the "simple assistant" tier for free. Friday has to live above that tier: cross-app, multi-step, persistent, model-agnostic, and power-user oriented. Apple is structurally slow at exactly that kind of product.
+Apple is moving toward exactly this space (App Intents, on-screen awareness, Siri AI). Apple will win the "simple assistant" tier for free. SquadDive has to live above that tier: cross-app, multi-step, persistent, model-agnostic, and power-user oriented. Apple is structurally slow at exactly that kind of product.
 
 ### 3.7 Smaller notes
-- "Friday" and the Iron Man reference work in a demo and are a liability in a trademark dispute (Marvel/Disney). There are also existing products called Friday.
+- "SquadDive" and the Iron Man reference work in a demo and are a liability in a trademark dispute (Marvel/Disney). There are also existing products called SquadDive.
 - "Zero-fluff personality" is good. Make sure the *errors* are just as crisp ("Couldn't read 3 scanned PDFs, OCR quality too low, listed them here") rather than going vague.
 - The 45-second demo is excellent. Make sure **nothing in it is faked**, because the AI-agent space has been burned by staged demos and commenters will check.
 
@@ -81,7 +81,7 @@ Apple is moving toward exactly this space (App Intents, on-screen awareness, Sir
 
 ## 4. Who would pay, and how likely
 
-| Segment | Pain Friday solves | Likely to try (from demo) | Likely to pay after 2 weeks* | Price tolerance | Notes |
+| Segment | Pain SquadDive solves | Likely to try (from demo) | Likely to pay after 2 weeks* | Price tolerance | Notes |
 |---|---|---|---|---|---|
 | **Indie founders / solo operators** (sales calls, contracts, receipts, research) | Admin drag across files, calls, and follow-ups | High | **Medium (best segment)** | $15–30/mo | Already pay for Granola, Wispr, Raycast, and ChatGPT/Claude; buy tools that save hours |
 | **Freelancers & consultants** (invoices, client folders, call notes) | Living folders for invoices, receipts, and contracts; post-call follow-ups | High | Medium | $10–20/mo | Very price-sensitive; strong pull toward lifetime licences |
