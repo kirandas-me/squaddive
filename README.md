@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/kiran-firedrill/friday/actions/workflows/ci.yml"><img src="https://github.com/kiran-firedrill/friday/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kiran-firedrill/squaddive/actions/workflows/ci.yml"><img src="https://github.com/kiran-firedrill/squaddive/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Swift-6-black?logo=swift&logoColor=white" alt="Swift 6">
@@ -43,13 +43,13 @@ with both you can pick a model for each agent.
 macOS 14 or later on Apple silicon.
 
 <p>
-  <a href="https://github.com/kiran-firedrill/friday/releases/latest/download/SquadDive.dmg"><img src="https://img.shields.io/badge/Download-SquadDive%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download SquadDive for macOS (DMG)"></a>
+  <a href="https://github.com/kiran-firedrill/squaddive/releases/latest/download/SquadDive.dmg"><img src="https://img.shields.io/badge/Download-SquadDive%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download SquadDive for macOS (DMG)"></a>
 </p>
 
 Or one line in Terminal. It checks the download's SHA-256 before it installs anything, and needs no sudo:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kiran-firedrill/friday/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kiran-firedrill/squaddive/main/install.sh | sh
 ```
 
 **First open of the DMG.** SquadDive isn't signed with an Apple Developer ID yet, so macOS blocks the first open:
@@ -70,7 +70,7 @@ time you use your voice it downloads its speech model, about 0.5 GB, once.
 You need the Command Line Tools (`xcode-select --install`), not Xcode.
 
 ```bash
-git clone https://github.com/kiran-firedrill/friday.git squaddive && cd squaddive
+git clone https://github.com/kiran-firedrill/squaddive.git squaddive && cd squaddive
 make app                      # builds app/build/SquadDive.app, about 3 minutes the first time
 make run                      # opens it
 ```

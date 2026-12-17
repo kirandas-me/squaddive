@@ -20,7 +20,7 @@ enum Inbound {
     /// squaddive://run?text=…&token=…&agent=…  ·  squaddive://open  ·  squaddive://ask?text=… (pre-fills the command bar)
     @MainActor
     static func handle(url: URL, bar: CommandBarController?) {
-        guard let scheme = url.scheme?.lowercased(), ["squaddive", "friday"].contains(scheme) else { return }
+        guard url.scheme?.lowercased() == "squaddive" else { return }
         let q = HTTPServer.parseQuery(url.query ?? "")
         let text = (q["text"] ?? q["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let agent = q["agent"].flatMap { Crew.shared.agent(named: $0) }

@@ -162,7 +162,7 @@ final class Settings: ObservableObject {
     }
 
     /// Reads the key from the environment or a .env file — no Keychain prompt.
-    private func keyFromEnvironment(_ names: [String] = ["SQUADDIVE_ANTHROPIC_KEY", "FRIDAY_ANTHROPIC_KEY", "ANTHROPIC_API_KEY"]) -> (String, String)? {
+    private func keyFromEnvironment(_ names: [String] = ["SQUADDIVE_ANTHROPIC_KEY", "ANTHROPIC_API_KEY"]) -> (String, String)? {
         let env = ProcessInfo.processInfo.environment
         for name in names {
             if let v = env[name]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { return (v, "$\(name)") }
@@ -196,7 +196,7 @@ final class Settings: ObservableObject {
         DispatchQueue.main.async { self.keySource = "Keychain" }
         // An item created by another tool (e.g. `security add-generic-password`) makes macOS ask on every read.
         // Re-saving it from SquadDive makes SquadDive the owner, so later reads are silent (the signature is stable).
-        if !d.bool(forKey: "keyOwnedBySquadDive") && !d.bool(forKey: "keyOwnedByFriday") {
+        if !d.bool(forKey: "keyOwnedBySquadDive") {
             if saveAPIKey(key) { d.set(true, forKey: "keyOwnedBySquadDive") }
         }
         return key
@@ -250,7 +250,7 @@ final class Settings: ObservableObject {
 
     // MARK: OpenAI key (same rules: environment / .env first, then the Keychain)
 
-    private static let openAINames = ["SQUADDIVE_OPENAI_KEY", "FRIDAY_OPENAI_KEY", "OPENAI_API_KEY"]
+    private static let openAINames = ["SQUADDIVE_OPENAI_KEY", "OPENAI_API_KEY"]
     private var cachedOpenAIKey: String?
     @Published private(set) var openAIKeySource = ""
 

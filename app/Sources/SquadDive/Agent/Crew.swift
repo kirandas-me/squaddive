@@ -31,15 +31,6 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     /// Shell sandbox level for this agent (nil = the global setting).
     var sandbox: String? = nil
 
-    // IDs link tasks, chats, memory and permissions. Only update the former built-in
-    // display name and heading in memory. Never rewrite a user's custom identity.
-    mutating func adoptCurrentBrand() {
-        guard isChief, id == "friday", name == "Friday" else { return }
-        name = Brand.appName
-        let heading = "# Friday \u{2014} Chief of Staff"
-        if soul.hasPrefix(heading) { soul = "# SquadDive, Chief of Staff" + soul.dropFirst(heading.count) }
-    }
-
     enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone, sandbox }
 
     init(id: String, name: String, aliases: [String] = [], color: String, icon: String, role: String,
@@ -113,7 +104,6 @@ final class Crew: ObservableObject {
                   var a = try? JSONDecoder().decode(AgentProfile.self, from: data) else { continue }
             a.soul = (try? String(contentsOf: folder.appendingPathComponent("SOUL.md"), encoding: .utf8)) ?? ""
             a.memory = (try? String(contentsOf: folder.appendingPathComponent("MEMORY.md"), encoding: .utf8)) ?? ""
-            a.adoptCurrentBrand()
             loaded.append(a)
         }
         // Plugins can ship agents too.

@@ -417,7 +417,7 @@ final class Gateway: ObservableObject {
     private func webhook(_ name: String, _ req: HTTPServer.Request) async -> HTTPServer.Response {
         guard let i = webhooks.firstIndex(where: { $0.name == name }) else { return .text("No such webhook", status: 404) }
         let w = webhooks[i]
-        let given = req.query["token"] ?? (req.headers["x-squaddive-token"] ?? req.headers["x-friday-token"]) ?? req.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "")
+        let given = req.query["token"] ?? req.headers["x-squaddive-token"] ?? req.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "")
         guard let given, Self.constantTimeEqual(given, w.token) else { return .text("Bad token", status: 401) }
         let body = String(decoding: req.body.prefix(200_000), as: UTF8.self)
         webhooks[i].hits += 1; webhooks[i].lastHit = Date(); persist()

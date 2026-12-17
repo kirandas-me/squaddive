@@ -26,7 +26,7 @@ The tests use [Swift Testing](https://developer.apple.com/documentation/testing)
 | `WindowTests.swift` | Each agent keeps to its own window, page and tab |
 | `SetupTests.swift` | First-run setup: telling an Anthropic key from an OpenAI one, and never sending text that can't be a key |
 | `UndoTests.swift` | Undoing what a shell command changed, however it names the file, and recording nothing when nothing changed |
-| `BrandTests.swift` | The name as speech recognition writes it, and that older `~/.friday` workspaces and agents keep working |
+| `BrandTests.swift` | The name as speech recognition writes it, and where the workspace lives |
 
 Agent tests run against a temporary data folder (`SQUADDIVE_DATA_DIR`), never `~/.squaddive`.
 

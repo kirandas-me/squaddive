@@ -446,7 +446,7 @@ final class Dashboard: ObservableObject {
     // MARK: HTTP API  (/api/…, bearer token from ~/.squaddive/dashboard.json)
 
     func api(_ parts: [String], _ req: HTTPServer.Request) async -> HTTPServer.Response {
-        let given = req.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "") ?? (req.headers["x-squaddive-token"] ?? req.headers["x-friday-token"]) ?? req.query["token"]
+        let given = req.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "") ?? req.headers["x-squaddive-token"] ?? req.query["token"]
         guard let given, !apiToken.isEmpty, Gateway.constantTimeEqual(given, apiToken) else { return .json(["error": "unauthorized"], status: 401) }
         let body = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] ?? [:]
         switch (req.method, parts.first, parts.count) {

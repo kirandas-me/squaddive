@@ -47,7 +47,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSUIElement</key><true/>
   <key>SquadDiveProjectDir</key><string>__PROJECT_DIR__</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>SquadDive</string><key>CFBundleURLSchemes</key><array><string>squaddive</string><string>friday</string></array></dict></array>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>SquadDive</string><key>CFBundleURLSchemes</key><array><string>squaddive</string></array></dict></array>
   <key>NSAppleEventsUsageDescription</key><string>SquadDive controls apps on your behalf when you ask it to.</string>
   <key>NSMicrophoneUsageDescription</key><string>SquadDive listens while you hold the push-to-talk key, or for its wake word when you turn that on.</string>
   <key>NSCameraUsageDescription</key><string>SquadDive uses the camera only when something you asked for needs it.</string>
@@ -57,14 +57,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 
 # Prefer the stable local identity so macOS keeps Accessibility / Screen Recording / Keychain grants across rebuilds.
-SQUADDIVE_SIGN_ID="${SQUADDIVE_SIGN_ID:-${FRIDAY_SIGN_ID:-}}"
+SQUADDIVE_SIGN_ID="${SQUADDIVE_SIGN_ID:-}"
 if [[ -z "$SQUADDIVE_SIGN_ID" ]]; then
-  for identity in "SquadDive Local Dev" "Friday Local Dev"; do
-    if security find-identity -p codesigning 2>/dev/null | grep -Fq "\"$identity\""; then
-      SQUADDIVE_SIGN_ID="$identity"
-      break
-    fi
-  done
+  # "SquadDive Local Dev" (docs/SETUP.md) first, else a local identity made before the rename.
+  local_ids="$(security find-identity -p codesigning 2>/dev/null | grep -o '"[^"]* Local Dev"' | tr -d '"' || true)"
+  if print -r -- "$local_ids" | grep -qx 'SquadDive Local Dev'; then SQUADDIVE_SIGN_ID="SquadDive Local Dev"
+  else SQUADDIVE_SIGN_ID="${local_ids%%$'\n'*}"; fi
 fi
 # Let the app find the project's .env (API key) even when launched from Finder.
 PROJECT_DIR="$(cd "$ROOT/.." && pwd)"

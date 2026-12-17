@@ -28,7 +28,6 @@ spikes/s5-stt/audio/
 # Logs and local runtime data (agents' memory, goals, backups live in ~/.squaddive, never in the repo)
 *.log
 .squaddive/
-.friday/
 # Large binaries from experiments
 *.aiff
 *.wav
