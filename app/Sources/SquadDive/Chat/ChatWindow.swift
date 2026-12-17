@@ -256,7 +256,7 @@ struct ChatSidebar: View {
                             SidebarNavItem(route: r, badge: r == .tasks ? board.openCount : 0, controller: controller)
                         }
 
-                        SectionLabel("Crew")
+                        SectionLabel("Squad")
                         ForEach(crew.agents) { a in CrewRow(agent: a, controller: controller) }
                         if !rooms.rooms.isEmpty {
                             SectionLabel("Groups")

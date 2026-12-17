@@ -158,7 +158,7 @@ struct GeneralTab: View {
                     Text(voice.modelsReady ? "On-device speech model ready (Parakeet v3)" : "Preparing on-device speech model (first launch downloads it)…")
                 }
                 .font(.system(size: 12.5))
-                Toggle("Show the crew dock — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
+                Toggle("Show the agent dock — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
                 MacDockToggle()
                 AgentCursorToggle()
                 Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))
@@ -224,7 +224,7 @@ struct CrewTab: View {
                          "paintbrush.fill", "music.note", "cart.fill", "dollarsign.circle.fill", "brain.head.profile", "hammer.fill", "camera.fill"]
 
     var body: some View {
-        SettingsSection(title: "Your crew") {
+        SettingsSection(title: "Your squad") {
             VStack(spacing: 10) {
                 ForEach(crew.agents) { a in AgentRow(agent: a) }
             }
@@ -311,7 +311,7 @@ struct AgentRow: View {
                 Image(systemName: agent.privateMemory ? "lock.fill" : "lock.open")
             }
             .buttonStyle(.icon(28, active: agent.privateMemory))
-            .help(agent.privateMemory ? "Private memory: other agents can't see this agent's logs or knowledge" : "Shared memory: the crew can recall this agent's work")
+            .help(agent.privateMemory ? "Private memory: other agents can't see this agent's logs or knowledge" : "Shared memory: the rest of your squad can recall this agent's work")
             .disabled(agent.id.hasPrefix("plugin-"))
             Button { showOptions = true } label: { Image(systemName: "slider.horizontal.3") }
                 .buttonStyle(.icon(28))
@@ -418,7 +418,7 @@ struct ExtensionsTab: View {
                     }
                     .disabled(pluginSource.isEmpty || installing)
                 }
-                Hint("Claude Code plugin layout: skills/, agents/*.md (they join your crew), .mcp.json. Only install plugins you trust — they run code on your Mac.")
+                Hint("Claude Code plugin layout: skills/, agents/*.md (they join your squad), .mcp.json. Only install plugins you trust — they run code on your Mac.")
             }
         }
     }

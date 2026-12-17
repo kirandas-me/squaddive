@@ -37,7 +37,7 @@ comment saying what it is for.
 - **Safety rules are code.** New actions that send, delete, pay or write outside safe places must be classified in
   `Agent/Policy.swift`, with a test in `Tests/SquadDiveTests/SafetyTests.swift`.
 - **UI follows the theme.** Use `Palette` in `UI/Theme.swift`: one accent for interaction and live work, amber only for
-  "needs you", red only for failure, agent colours only as small marks, glow only for live states. Give icon-only buttons
+  "needs you", red only for failure, agent colors only as small marks, glow only for live states. Give icon-only buttons
   an accessibility label.
 - **Names live in `App/Brand.swift`.** Don't hard-code the app name, bundle id or `~/.squaddive`.
 - **Never log secrets.** Pass anything that might contain one through `Vault.shared.redact`.

@@ -160,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(withTitle: "Ask \(Brand.appName)…", action: #selector(openBar), keyEquivalent: "").target = self
         m.addItem(withTitle: LiveMode.shared.isOn ? "Stop Live Mode" : "Go Live", action: #selector(toggleLive), keyEquivalent: "").target = self
         m.addItem(withTitle: "Tasks", action: #selector(openBoard), keyEquivalent: "").target = self
-        m.addItem(withTitle: dock.isVisible ? "Hide Crew Dock" : "Show Crew Dock", action: #selector(toggleDock), keyEquivalent: "").target = self
+        m.addItem(withTitle: dock.isVisible ? "Hide Agent Dock" : "Show Agent Dock", action: #selector(toggleDock), keyEquivalent: "").target = self
         return m
     }
 
@@ -200,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let liveItem = menu.addItem(withTitle: "Go Live — always listening  (⌃⌥L)", action: #selector(toggleLive), keyEquivalent: "")
         liveItem.target = self; liveItem.tag = 4248
         menu.addItem(withTitle: "Tasks  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
-        let dockItem = menu.addItem(withTitle: "Show Crew Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "")
+        let dockItem = menu.addItem(withTitle: "Show Agent Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "")
         dockItem.target = self
         dockItem.tag = 4243
         let capItem = menu.addItem(withTitle: "Hide from Screen Sharing  (⌃⌥H)", action: #selector(toggleCapture), keyEquivalent: "")

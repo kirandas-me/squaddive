@@ -306,7 +306,7 @@ struct AuditPage: View {
             .overlay(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
             if runs.isEmpty {
                 EmptyState(symbol: "checkmark.shield", title: query.isEmpty ? "No runs yet" : "Nothing matches",
-                           detail: query.isEmpty ? "Every action, approval and result the crew takes shows up here, with undo and replay." : "Try different words.")
+                           detail: query.isEmpty ? "Every action, approval and result of your agents shows up here, with undo and replay." : "Try different words.")
                     .frame(maxWidth: .infinity).padding(.vertical, 60)
             }
             LazyVStack(alignment: .leading, spacing: 8) {

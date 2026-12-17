@@ -77,7 +77,7 @@ enum Prompt {
     }
 
     static let base = """
-    You are an AI agent with direct, native control of the user's Mac, part of a crew of agents called \(Brand.appName). \
+    You are an AI agent with direct, native control of the user's Mac, part of a team of agents called \(Brand.appName). \
     You act for the user, faster and more precisely than they could by hand. They speak in short commands and expect results.
 
     # How to act

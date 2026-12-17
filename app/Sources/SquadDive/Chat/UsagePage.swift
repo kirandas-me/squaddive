@@ -8,7 +8,7 @@ struct UsagePage: View {
     @State private var hovered: Date?
 
     var body: some View {
-        PageScaffold(title: "Usage", subtitle: "What the crew spends on models, and the limits you set",
+        PageScaffold(title: "Usage", subtitle: "What your agents spend on models, and the limits you set",
                      actions: {
                          Button { NSWorkspace.shared.open(Brand.dataDir.appendingPathComponent("spend.jsonl")) } label: { Label("Raw log", systemImage: "doc.text") }
                      }) {
