@@ -12,8 +12,13 @@ mkdir -p "$OUT"
 SQUADDIVE_DIST=1 SQUADDIVE_APP_OUT="$STAGE/SquadDive.app" "$ROOT/scripts/build-app.sh" release
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$STAGE/SquadDive.app/Contents/Info.plist")"
 
-# Nothing from the Mac it was built on may travel with it.
-if grep -rqa "$HOME" "$STAGE/SquadDive.app"; then echo "error: the app contains a path from this Mac ($HOME)"; exit 1; fi
+# Nothing from the Mac it was built on may travel with it: not this checkout's path, not the user's home folder.
+# On GitHub the home folder is /Users/runner, which prebuilt third-party libraries already contain, so CI checks the checkout only.
+LEAKS=("${ROOT:A:h}")
+[[ -z "${CI:-}" ]] && LEAKS+=("$HOME")
+for p in "${LEAKS[@]}"; do
+  if grep -rqaF "$p" "$STAGE/SquadDive.app"; then echo "error: the app contains a path from this Mac ($p)"; grep -rlaF "$p" "$STAGE/SquadDive.app"; exit 1; fi
+done
 if grep -rqaE 'sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20}|sk-proj-[A-Za-z0-9_-]{20}' "$STAGE/SquadDive.app"; then echo "error: the app contains something that looks like an API key"; exit 1; fi
 codesign --verify --deep --strict "$STAGE/SquadDive.app"
 
