@@ -1,0 +1,98 @@
+name: Release
+
+# Builds SquadDive.dmg and SHA256SUMS on GitHub.
+# - A pushed tag (v0.1.0) or a manual run puts them on a draft release. Nobody sees a draft until you publish it on GitHub.
+# - A pull request that touches the build or release scripts only builds the DMG and keeps it as a workflow artifact.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - app/scripts/build-app.sh
+      - app/scripts/dmg.sh
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dmg:
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift --version
+
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' app/scripts/build-app.sh)"
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but app/scripts/build-app.sh says VERSION=\"$VERSION\". Make them match."
+            exit 1
+          fi
+
+      # A stable signing identity keeps macOS permissions (Accessibility, Screen Recording) across updates.
+      # Without the two secrets the app is signed ad hoc, and macOS asks for those permissions again after each update.
+      - name: Signing identity
+        if: github.event_name != 'pull_request'
+        env:
+          P12: ${{ secrets.SQUADDIVE_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.SQUADDIVE_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then
+            echo "::warning::No SQUADDIVE_SIGNING_P12 secret, so the app is signed ad hoc. macOS will ask for permissions again after each update."
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASSWORD="$(uuidgen)"
+          security create-keychain -p "$KC_PASSWORD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASSWORD" "$KC"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASSWORD" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID="$(security find-identity -p codesigning "$KC" | awk -F'"' '/"/ { print $2; exit }')"
+          if [ -z "$ID" ]; then echo "::error::SQUADDIVE_SIGNING_P12 has no code signing identity in it."; exit 1; fi
+          echo "Signing as $ID"
+          echo "SQUADDIVE_SIGN_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Build the DMG
+        if: github.event_name == 'pull_request'
+        run: app/scripts/dmg.sh
+
+      - name: Build the DMG and put it on a draft release
+        if: github.event_name != 'pull_request'
+        run: app/scripts/dmg.sh --draft
+
+      - name: Check the download
+        run: |
+          cd app/build/dist
+          shasum -a 256 -c SHA256SUMS
+          MOUNT="$(mktemp -d)"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" SquadDive.dmg
+          codesign --verify --deep --strict "$MOUNT/SquadDive.app"
+          codesign -dv "$MOUNT/SquadDive.app" 2>&1 | grep -E '^(Identifier|Authority|Signature)=' || true
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$MOUNT/SquadDive.app/Contents/Info.plist"
+          hdiutil detach -quiet "$MOUNT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SquadDive-dmg
+          path: |
+            app/build/dist/SquadDive.dmg
+            app/build/dist/SHA256SUMS
+          retention-days: 14
