@@ -85,7 +85,8 @@ final class LiveMode: ObservableObject {
         guard state == .off || { if case .failed = state { return true }; return false }() else { return }
         let feedFile = ProcessInfo.processInfo.environment["SQUADDIVE_LIVE_FEED"].flatMap { $0.isEmpty ? nil : $0 }
         guard VoiceEngine.hasUsableInput() || feedFile != nil else { fail("No microphone found — connect or select one in System Settings › Sound › Input."); return }
-        switch AVCaptureDeviceAuth.status {
+        // A fed-in recording never opens the microphone, so it needs no microphone permission.
+        switch feedFile != nil ? .granted : AVCaptureDeviceAuth.status {
         case .denied: fail("Allow the Microphone for SquadDive in System Settings › Privacy & Security › Microphone."); return
         case .undetermined:
             AVCaptureDeviceAuth.request { ok in Task { @MainActor in ok ? self.start() : self.fail("Microphone access was declined.") } }
