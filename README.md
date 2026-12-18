@@ -27,6 +27,13 @@ Open-source AI agents for macOS.</p>
   <a href="docs/">Docs</a>
 </p>
 
+<p align="center">
+  <img src="docs/media/voice-two-cursors.gif" alt="A spoken request in Live mode: SquadDive types into Dictionary and clicks through Calculator while Atlas finds a font in Font Book, each with its own labeled cursor." width="860"><br>
+  <sub>One spoken request in Live mode, a real run sped up 1.4×: SquadDive looks up a word and clicks 23 × 47 into Calculator
+  while Atlas finds Avenir in Font Book, each with its own labeled cursor. The voice is a macOS <code>say</code> clip fed
+  into Live mode; the white background only hides the rest of the screen.</sub>
+</p>
+
 Tell your Mac what you need. Create a team of AI agents that work in parallel across your apps, each with its own labeled
 cursor, so you can see who is working where. Hold Right Option to talk, or turn on Live mode and they act as you speak.
 
