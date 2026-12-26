@@ -6,11 +6,13 @@ extension Probes {
     /// and the OpenAI-compatible route (the one Gemini, OpenRouter, LM Studio and custom servers use) and back.
     /// Needs a tool-capable model and `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`; run with a scratch SQUADDIVE_DATA_DIR.
     /// `--models-probe plan` checks the user's ChatGPT plan instead, with one short agent task (it counts toward the plan).
+    /// `--models-probe claude` checks that a chat goes on after its instructions and tools changed (a few cents).
     @MainActor static func models() async {
         print("— Other models —")
         func check(_ ok: Bool, _ what: String) { print("\(ok ? "✓" : "✗") \(what)"); fflush(stdout) }
         Crew.shared.load()
         if CommandLine.arguments.last == "plan" { await planAgent(check); return }
+        if CommandLine.arguments.last == "claude" { await changedChat(check); return }
         guard let found = await ModelCatalog.findLocal() else { print("· no local model server answers: skipping"); return }
         check(true, "found \(found.provider.label) with \(ModelCatalog.name(found.model))")
         let c = ModelCatalog.shared
@@ -84,5 +86,28 @@ extension Probes {
         check(session.lastModel == m && session.costUSD == 0 && used.cost == 0 && used.input + used.cacheRead > 0 && used.byModel[m] == 0,
               "\(used.input + used.cacheRead) tokens in, \(used.output) out, counted at $0 under \(used.byModel.keys.joined(separator: ", "))")
         await CodexPlanClient.shared.shutdown()
+    }
+
+    /// Claude ties what it thought to the instructions and tools it had. One chat per current model, whose setup changes in between.
+    @MainActor private static func changedChat(_ check: (Bool, String) -> Void) async {
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let client = AnthropicClient()
+            func tool(_ name: String) -> [String: Any] { ["name": name, "description": "Looks something up.", "input_schema": ["type": "object", "properties": ["q": ["type": "string"]]]] }
+            var messages: [[String: Any]] = [["role": "user", "content": "How many whole numbers from 1 to 5000 are divisible by 3 or 7, not divisible by 5, and have an odd digit sum? Give only the number."]]
+            func ask(_ system: String, _ tools: [[String: Any]]) async throws -> String {
+                let r = try await client.stream(["model": model, "max_tokens": 12000, "system": system, "tools": tools, "output_config": ["effort": "high"], "messages": messages]) { _ in }
+                let content = r["content"] as? [[String: Any]] ?? []
+                messages.append(["role": "assistant", "content": content])
+                return content.compactMap { $0["text"] as? String }.joined()
+            }
+            do {
+                let first = try await ask("You are a careful assistant.", [tool("lookup")])
+                let thought = (messages.last?["content"] as? [[String: Any]] ?? []).contains { $0["type"] as? String == "thinking" }
+                check(!first.isEmpty && thought, "\(model) thinks and answers: \(first.suffix(60))")
+                messages.append(["role": "user", "content": "Repeat that number, nothing else."])
+                let second = try await ask("You are a careful, brief assistant.", [tool("lookup"), tool("calendar")])
+                check(!second.isEmpty && first.contains(second.trimmingCharacters(in: CharacterSet(charactersIn: "* .\n"))), "\(model) goes on after its instructions and tools changed\(client.dropsStaleThinking ? " (older thinking left out)" : ""): \(second.prefix(40))")
+            } catch { check(false, "\(model): \(error.localizedDescription)") }
+        }
     }
 }
