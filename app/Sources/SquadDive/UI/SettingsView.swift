@@ -78,13 +78,14 @@ struct GeneralTab: View {
                 Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in \(Brand.dataPath)/.env. With both keys, every agent and chat can use either provider's models."
                      : "Using the OpenAI key from \(settings.openAIKeySource == "Keychain" ? "the Keychain" : (settings.openAIKeySource as NSString).abbreviatingWithTildeInPath).")
                     .font(.system(size: 11)).foregroundStyle(DS.ink2)
+                OtherModels()
                 Button("Run setup again") { SetupWindow.shared.show() }
                 Picker("Default model", selection: $settings.model) { ModelOptions() }
                 HStack {
                     Text("Effort")
                     PillTabs(selection: $settings.effort, options: [("low", "Low — fastest"), ("medium", "Medium"), ("high", "High — most careful")])
                 }
-                Hint("Each agent can override the model on the Agents page, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider has no key runs on the same tier from the other provider.")
+                Hint("Each agent can override the model on the Agents page, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider isn't set up runs on the same tier from the one you use.")
             }
         }
         SettingsSection(title: "Google account") { GoogleAccountSettings() }
@@ -543,12 +544,12 @@ struct AgentOptions: View {
     }
 }
 
-/// Picker rows for every usable model, grouped by provider (one group when only one provider has a key).
+/// Picker rows for every usable model, grouped by provider (one group when only one is ready).
 struct ModelOptions: View {
     var short = false
     var body: some View {
         let models = Settings.models
-        let groups: [Settings.Provider] = [.anthropic, .openai].filter { p in models.contains { Settings.provider(of: $0.id) == p } }
+        let groups = Settings.Provider.allCases.filter { p in models.contains { Settings.provider(of: $0.id) == p } }
         ForEach(groups, id: \.rawValue) { p in
             Section(groups.count > 1 ? p.label : "") {
                 ForEach(models.filter { Settings.provider(of: $0.id) == p }, id: \.id) { m in

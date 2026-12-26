@@ -11,10 +11,12 @@ enum KeyCheck {
         case failed(String)
     }
 
-    /// Anthropic keys start with "sk-ant-"; OpenAI's with "sk-".
+    /// Anthropic keys start with "sk-ant-", OpenRouter's with "sk-or-", OpenAI's with "sk-", and Google's with "AIza".
     static func provider(of key: String) -> Settings.Provider? {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if k.hasPrefix("sk-ant-") { return .anthropic }
+        if k.hasPrefix("sk-or-") { return .openrouter }
+        if k.hasPrefix("AIza") { return .gemini }
         return k.hasPrefix("sk-") ? .openai : nil
     }
 
@@ -96,6 +98,8 @@ struct SetupView: View {
     @State private var key = ""
     @State private var checking = false
     @State private var note: (text: String, good: Bool)?
+    /// A model server found running on this Mac.
+    @State private var local: (provider: Settings.Provider, model: ModelCatalog.Model)?
 
     private var titles: [(String, String)] {
         [("Give \(Brand.appName) a brain", "Paste a key from Anthropic or OpenAI. One is enough, and you can add the other any time."),
@@ -167,6 +171,7 @@ struct SetupView: View {
                     .font(.system(size: 12)).foregroundStyle(note.good ? DS.green : DS.amber).fixedSize(horizontal: false, vertical: true)
             }
             Hint("Your key is stored in this Mac's Keychain and is sent only to the provider it belongs to. You pay that provider for what your agents use; \(Brand.appName) itself is free.")
+            otherModels
             if Self.needsMove {
                 Label("Drag \(Brand.appName) into your Applications folder and open it from there, so macOS remembers its permissions.", systemImage: "folder")
                     .font(.system(size: 12)).foregroundStyle(DS.amber).fixedSize(horizontal: false, vertical: true)
@@ -199,6 +204,7 @@ struct SetupView: View {
             note = ("That doesn't look like a key. Anthropic keys start with sk-ant-, OpenAI keys with sk-.", false); return
         }
         checking = true; note = nil
+        if p.isOther { connect(p, key: k); return }
         Task {
             let r = await KeyCheck.run(k, for: p)
             checking = false
@@ -213,6 +219,38 @@ struct SetupView: View {
             case .failed(let why): note = (why, false)
             }
         }
+    }
+
+    /// Gemini, OpenRouter or a local server: checked and listed by the catalog, then used if nothing else is set up.
+    private func connect(_ p: Settings.Provider, key k: String = "") {
+        checking = true; note = nil
+        Task {
+            let first = !settings.hasAnyKey
+            switch await ModelCatalog.shared.connect(p, typedKey: k) {
+            case .success(let text):
+                if first { settings.model = ModelCatalog.shared.pick(0, p, preferred: settings.model) }
+                key = ""; note = ("\(p.label): \(text)", true)
+            case .failure(let f): note = (f.message, false)
+            }
+            checking = false
+        }
+    }
+
+    /// One line for everyone who wants neither Claude nor OpenAI.
+    private var otherModels: some View {
+        HStack(spacing: 8) {
+            if let local, !settings.hasKey(for: local.provider) {
+                Hint("\(local.provider.label) is running on this Mac with \(ModelCatalog.name(local.model)). It's free and private, and weaker than Claude or OpenAI\(local.model.tools == false ? ". This model can chat but can't use your Mac." : ".")")
+                Spacer(minLength: 0)
+                Button("Use it") { connect(local.provider) }.buttonStyle(.pill(.secondary, small: true)).disabled(checking)
+            } else {
+                Hint("Prefer Gemini, OpenRouter or a model on this Mac? Add it in Settings.")
+                Spacer(minLength: 0)
+                Button("Open Settings") { SetupWindow.shared.window?.close(); ChatWindowController.shared.go(.settings, settingsTab: .general) }
+                    .buttonStyle(.pill(.quiet, small: true))
+            }
+        }
+        .task { local = await ModelCatalog.findLocal() }
     }
 
     // MARK: 2 · Permissions
