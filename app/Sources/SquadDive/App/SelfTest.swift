@@ -93,7 +93,7 @@ enum SelfTest {
         for (tool, input) in cases {
             let ask = Policy.check(tool: tool, input: input, trust: .askFirst)
             let auto = Policy.check(tool: tool, input: input, trust: .autonomous)
-            func f(_ d: Policy.Decision) -> String { switch d { case .allow: "allow"; case .ask: "ASK"; case .deny: "DENY" } }
+            func f(_ d: Policy.Decision) -> String { switch d { case .allow: "allow"; case .ask: "ASK"; case .deny: "DENY"; case .dryRun: "DRY" } }
             line("policy \(tool) \((input["command"] ?? input["script"] ?? input["_label"] ?? input["path"]).map { "\($0)" }?.prefix(48) ?? "") → askFirst=\(f(ask)) autonomous=\(f(auto))")
         }
     }

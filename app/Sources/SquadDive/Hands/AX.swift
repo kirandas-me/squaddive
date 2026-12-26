@@ -202,6 +202,15 @@ enum AX {
     /// The id the latest snapshot gave an element, if it listed it.
     static func registryID(of el: AXUIElement) -> Int? { registry.first { CFEqual($0.value.el, el) }?.key }
 
+    /// Presses a control. An app that opens a dialog or starts working on the press answers late or not at all, though
+    /// the press has arrived, so no answer counts as pressed: pressing again could send or buy something twice.
+    static func press(_ el: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(el, 2)
+        defer { AXUIElementSetMessagingTimeout(el, 0) }
+        let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
+        return err == .success || err == .cannotComplete
+    }
+
     static func act(id: Int, action: String, value: String?) -> String {
         guard let el = registry[id]?.el else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
         if OffLimits.isPrompt(pid: pid(of: el)) { return "Error: \(OffLimits.promptError)." }
@@ -215,7 +224,7 @@ enum AX {
         AgentCursor.show(shown, at: center(of: el), pid: pid(of: el), label: AXCursorLabel.of(el))
         let err: AXError
         switch action {
-        case "press": err = AXUIElementPerformAction(el, kAXPressAction as CFString)
+        case "press": err = press(el) ? .success : .actionUnsupported
         case "show_menu": err = AXUIElementPerformAction(el, kAXShowMenuAction as CFString)
         case "confirm": err = AXUIElementPerformAction(el, kAXConfirmAction as CFString)
         case "raise": err = AXUIElementPerformAction(el, kAXRaiseAction as CFString)

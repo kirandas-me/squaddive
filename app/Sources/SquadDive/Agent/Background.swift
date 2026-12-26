@@ -45,6 +45,9 @@ final class SubagentHub {
         let id = "sa-" + UUID().uuidString.prefix(5).lowercased()
         let c = Child(id: id, name: name, brief: brief, session: session, parent: parent,
                       parentConversation: parent?.conversationID ?? "")
+        // A dry run's helpers change nothing either.
+        if parent?.trust == .dryRun { session.inheritsDryRun = true }
+        if let parent { SendOnce.helper(session.id.uuidString, of: parent.id.uuidString) }
         children.append(c)
         children = children.filter { $0.status == "running" || Date().timeIntervalSince($0.started) < 6 * 3600 }
         Task { @MainActor in

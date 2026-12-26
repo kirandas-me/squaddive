@@ -204,11 +204,12 @@ final class AgentBrowser {
 
     /// Acts on an element from the last read. Clicks and typing use real input events (trusted by pages).
     func act(id: Int, action: String, value: String?) async -> (String, Bool) {
-        if action == "click" || action == "type" {
-            let (rect, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; e.scrollIntoView({block:'center'}); var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
+        if action == "click" || action == "type" || action == "locate" {
+            let (rect, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(action == "locate" ? "" : "e.scrollIntoView({block:'center'});") var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
             guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 4 else { return (rect, false) }
-            AgentCursors.shared.ownBrowser(Hand.current, action == "type" ? .type : .click, at: CGPoint(x: pt[0], y: pt[1]),
-                                           viewport: CGSize(width: pt[2], height: pt[3]), label: Browser.cursorLabel(id))
+            AgentCursors.shared.ownBrowser(Hand.current, action == "locate" ? .point : action == "type" ? .type : .click, at: CGPoint(x: pt[0], y: pt[1]),
+                                           viewport: CGSize(width: pt[2], height: pt[3]), label: action == "locate" ? value ?? "" : Browser.cursorLabel(id))
+            if action == "locate" { return ("found", true) }
             do {
                 let c = try await current()
                 if action == "click" {

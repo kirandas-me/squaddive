@@ -267,6 +267,8 @@ enum Browser {
         case "focus": body = "e.focus(); return 'focused';"
         case "press_enter": body = "e.focus(); ['keydown','keypress','keyup'].forEach(function(t){e.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));}); if(e.form&&e.form.requestSubmit){e.form.requestSubmit();} return 'pressed enter';"
         case "submit": body = "var f=e.form||e.closest('form'); if(!f) return 'JS error: not in a form'; f.requestSubmit?f.requestSubmit():f.submit(); return 'submitted';"
+        // Only finds it, for the cursor of a dry run.
+        case "locate": body = "return 'found';"
         case "scroll_to": body = "e.scrollIntoView({block:'center'}); return 'scrolled';"
         default: return nil
         }
@@ -287,8 +289,8 @@ enum Browser {
             let xy = parts[1].split(separator: ",").compactMap { Double($0) }
             let pid = UserApps.running(bundleID: t.bundleID)?.processIdentifier
             if xy.count == 2 {
-                AgentCursor.show(action == "fill" ? .type : action == "scroll_to" ? .scroll("down") : action == "press_enter" ? .key("return") : .click,
-                                 at: CGPoint(x: xy[0], y: xy[1]), pid: pid, label: cursorLabel(id))
+                AgentCursor.show(action == "locate" ? .point : action == "fill" ? .type : action == "scroll_to" ? .scroll("down") : action == "press_enter" ? .key("return") : .click,
+                                 at: CGPoint(x: xy[0], y: xy[1]), pid: pid, label: action == "locate" ? value ?? "" : cursorLabel(id))
             }
         }
         return (parts[0], ok)

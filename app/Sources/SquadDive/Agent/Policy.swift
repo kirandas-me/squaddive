@@ -4,8 +4,9 @@ import ApplicationServices
 /// Deterministic, out-of-band safety gate. The model never decides whether its own action is allowed.
 /// - Hard-deny: a short list that holds in every trust mode (credentials, system security, wiping disks).
 /// - Ask: irreversible or outward actions, only in `askFirst` mode. One keystroke approves.
+/// - Dry run: only what is known to read runs (see `DryRun`); for the rest, what it would have done.
 enum Policy {
-    enum Decision { case allow, ask(String), deny(String) }
+    enum Decision { case allow, ask(String), deny(String), dryRun(String) }
 
     private static let riskyWords = [
         "send", "delete", "remove", "erase", "trash", "pay", "buy", "purchase", "order", "checkout", "submit", "post",
@@ -40,11 +41,18 @@ enum Policy {
 
     @MainActor
     static func check(tool: String, input: [String: Any], trust: TrustMode) -> Decision {
+        guard trust == .dryRun else { return gate(tool: tool, input: input, trust: trust) }
+        if case .deny(let why) = gate(tool: tool, input: input, trust: .autonomous) { return .deny(why) }
+        return DryRun.readsOnly(tool, input) ? .allow : .dryRun(DryRun.wouldHave(tool, input))
+    }
+
+    @MainActor
+    private static func gate(tool: String, input: [String: Any], trust: TrustMode) -> Decision {
         // A task's pre-check script later runs unattended, so it is gated now like a shell command (and always shown).
         if tool == "create_task" || tool == "update_task", let script = input["check_script"] as? String, !script.isEmpty {
-            switch check(tool: "bash", input: ["command": script], trust: trust) {
+            switch gate(tool: "bash", input: ["command": script], trust: trust) {
             case .deny(let why): return .deny(why)
-            case .ask, .allow: return trust == .autonomous ? .allow : .ask("Save a pre-check script that runs on every scheduled run")
+            default: return trust == .autonomous ? .allow : .ask("Save a pre-check script that runs on every scheduled run")
             }
         }
         switch tool {

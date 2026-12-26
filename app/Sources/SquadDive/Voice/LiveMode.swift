@@ -258,10 +258,11 @@ final class LiveMode: ObservableObject {
             return
         }
         // A plain direct command (scroll, a key, switch tab, open an app) runs at once, with no model call.
-        if !session.isBusy, let steps = LiveInstant.steps(for: text) {
+        if !session.isBusy, session.trust != .dryRun, let steps = LiveInstant.steps(for: text) {
             let t0 = Date()
             Task { @MainActor in
                 let run = Act.Run(app: nil, appName: nil)
+                KeyboardGuard.begin()
                 for step in steps { if !(await Act.perform(step, run)) { break } }
                 timing.instant = true
                 timing.actMs = Int(Date().timeIntervalSince(t.speechEnd) * 1000)

@@ -212,7 +212,7 @@ enum SeenScreen {
         })
     }
 
-    static func looked() { seen[HeldWindows.hand] = now() }
+    static func looked() { seen[HeldWindows.hand] = now(); KeyboardGuard.looked() }
     /// After an agent's own action, whatever changes next may be its doing.
     static func acted() { seen[HeldWindows.hand] = nil }
 

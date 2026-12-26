@@ -216,6 +216,8 @@ enum Tools {
         var content: Any          // String or [[String: Any]] content blocks
         var isError = false
         var summary: String       // one line for the activity feed
+        /// Whether what it did changed anything visible, when that's known (see `StillGuard`).
+        var changed: Bool?
     }
 
     /// Adds a human label to inputs whose target is only known at run time (used by the policy gate and the UI).
