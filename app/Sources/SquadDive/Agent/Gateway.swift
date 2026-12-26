@@ -566,7 +566,7 @@ final class HTTPServer: @unchecked Sendable {
                               query: query, headers: headers, body: Data(body.prefix(length)))
             Task {
                 let r = await self.handler(req)
-                let reason = [200: "OK", 202: "Accepted", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found"][r.status] ?? "OK"
+                let reason = [200: "OK", 201: "Created", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found"][r.status] ?? "OK"
                 var out = Data("HTTP/1.1 \(r.status) \(reason)\r\nContent-Type: \(r.type)\r\nContent-Length: \(r.body.count)\r\nConnection: close\r\n\r\n".utf8)
                 out.append(r.body)
                 c.send(content: out, completion: .contentProcessed { _ in c.cancel() })

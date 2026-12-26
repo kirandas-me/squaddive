@@ -29,6 +29,11 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--serve") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await Headless.serve() }
+        app.run()
+    }
     if args.contains("--browser-probe") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

@@ -30,6 +30,28 @@ enum Headless {
         out("ledger after: \(RunLedger.shared.entries.count) entries")
     }
 
+    /// `SquadDive --serve`: the squad and the local API without windows, Dock icon, shortcuts or microphone, until it's
+    /// stopped. With its own SQUADDIVE_DATA_DIR and a port in that folder's gateway.json it runs beside the app.
+    static func serve() async -> Never {
+        try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
+        Extensions.shared.reload()
+        Crew.shared.load()
+        MCPHub.shared.sync()
+        UndoJournal.shared.start()
+        MemoryStore.shared.start()
+        Dashboard.shared.load()
+        Takeover.shared.install()
+        Gateway.shared.load()
+        Gateway.shared.startServer()
+        print("\(Brand.appName) \(Brand.version): \(Gateway.shared.serverStatus)"); fflush(stdout)
+        if !Gateway.shared.serverStatus.hasPrefix("Listening") { exit(1) }
+        while true {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            // There is no window to ask in.
+            for s in Crew.shared.sessions where s.phase == .awaitingApproval { s.resolveApproval(ProcessInfo.processInfo.environment["SQUADDIVE_HEADLESS_APPROVE"] == "1") }
+        }
+    }
+
     static func run(_ command: String, goal: Bool) async {
         func out(_ s: String) { print(s); fflush(stdout) }
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)

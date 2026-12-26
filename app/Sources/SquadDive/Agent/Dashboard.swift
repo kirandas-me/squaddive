@@ -485,7 +485,8 @@ final class Dashboard: ObservableObject {
         case ("GET", "kinds", 1):
             return .json(["kinds": Self.kinds, "recipes": Self.recipes.map { ["id": $0.id, "title": $0.title, "kind": $0.kind] }])
         default:
-            return .json(["error": "unknown endpoint", "endpoints": ["GET/POST /api/widgets", "GET/PATCH/DELETE /api/widgets/<id>", "POST /api/widgets/<id>/data", "POST /api/widgets/<id>/refresh", "GET/POST /api/reminders", "POST /api/notify", "POST /api/ask", "GET /api/kinds"]], status: 404)
+            if let r = await Outside.shared.api(parts, method: req.method, body: body, headers: req.headers, query: req.query) { return r }
+            return .json(["error": "unknown endpoint", "endpoints": Outside.endpoints + ["GET/POST /api/widgets", "GET/PATCH/DELETE /api/widgets/<id>", "POST /api/widgets/<id>/data", "POST /api/widgets/<id>/refresh", "GET/POST /api/reminders", "POST /api/notify", "POST /api/ask", "GET /api/kinds"]], status: 404)
         }
     }
 

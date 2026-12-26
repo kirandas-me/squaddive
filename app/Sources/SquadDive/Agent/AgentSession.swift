@@ -289,6 +289,31 @@ final class AgentSession: ObservableObject, Identifiable {
         if isBusy { finalText = "Stopped."; setPhase(.failed) }
     }
 
+    /// One `act` call of an agent outside the app (see `Outside`), through the same gate, guards and log as the crew's own.
+    /// The run stays open between calls, so what it does is one run in Activity, with one Stop.
+    func actOutside(_ input: [String: Any], title: String, origin: String) async -> [String: Any] {
+        if !isBusy {
+            steps = []; finalText = ""; note = ""; liveText = ""; offers = []; repeats = [:]
+            self.origin = origin; lastCommand = title; startedAt = Date()
+            undoGroupID = "u-" + UUID().uuidString.prefix(8).lowercased(); canUndo = false
+            CrewLink.shared.began(self, task: title)
+            audit("start", title: title)
+        }
+        var result: [String: Any] = [:]
+        let call = Task { result = await self.execute(["id": UUID().uuidString, "name": "act", "input": input], invalidJSON: false, exec: ExecState()) }
+        task = call
+        await call.value
+        if isBusy { setPhase(.thinking) }
+        return result
+    }
+
+    func endOutside() {
+        guard isBusy else { return }
+        let n = steps.filter { $0.kind == .tool }.count
+        finalText = "\(n) action\(n == 1 ? "" : "s")."
+        setPhase(.done)
+    }
+
     /// A short confirmation shown as a finished pill (e.g. "Scheduled every 30m …").
     func showNotice(_ message: String) {
         guard !isBusy else { return }
@@ -780,7 +805,7 @@ final class AgentSession: ObservableObject, Identifiable {
     /// Every run, action, approval and refusal goes to the on-disk audit log (Activity page).
     func audit(_ kind: String, title: String, tool: String? = nil, input: String? = nil, output: String? = nil, ok: Bool = true, ms: Int? = nil) {
         guard let gid = undoGroupID else { return }
-        Audit.shared.log(.init(run: gid, agent: agent.name + (isSubtask ? " (helper)" : ""), agentID: agent.id, kind: kind, title: String(title.prefix(300)),
+        Audit.shared.log(.init(run: gid, agent: agent.name + (agent.isOutside ? " (outside)" : isSubtask ? " (helper)" : ""), agentID: agent.id, kind: kind, title: String(title.prefix(300)),
                                tool: tool, input: input, output: output, ok: ok, ms: ms, origin: origin.isEmpty ? nil : origin))
     }
 

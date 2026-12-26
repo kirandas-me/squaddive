@@ -12,6 +12,8 @@ struct Hand: Sendable, Equatable {
     let color: String
 
     @TaskLocal static var current: Hand?
+
+    var isOutside: Bool { agentID.hasPrefix(AgentProfile.outsidePrefix) }
 }
 
 extension AgentSession {
