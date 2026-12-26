@@ -249,13 +249,13 @@ enum Browser {
         }
     }
 
-    static func actScript(id: Int, action: String, value: String?) -> String? {
+    static func actScript(id: Int, action: String, value: String?, fromVault: Bool = false) -> String? {
         let v = (value ?? "").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'").replacingOccurrences(of: "\n", with: "\\n")
         let body: String
         switch action {
         case "click": body = "e.scrollIntoView({block:'center'}); e.click(); return 'clicked';"
         case "fill":
-            body = """
+            body = (fromVault ? "" : "if(e.type==='password') return 'JS error: \(OffLimits.passwordError)';") + """
             e.scrollIntoView({block:'center'}); e.focus();
             if(e.isContentEditable){e.innerText='\(v)';}else{var p=Object.getPrototypeOf(e);var d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set){d.set.call(e,'\(v)');}else{e.value='\(v)';}}
             e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return 'filled';
@@ -273,8 +273,8 @@ enum Browser {
         return "var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(body)"
     }
 
-    static func act(_ t: Target, id: Int, action: String, value: String?) -> (String, Bool) {
-        guard let code = actScript(id: id, action: action, value: value) else { return ("Error: unknown action \(action)", false) }
+    static func act(_ t: Target, id: Int, action: String, value: String?, fromVault: Bool = false) -> (String, Bool) {
+        guard let code = actScript(id: id, action: action, value: value, fromVault: fromVault) else { return ("Error: unknown action \(action)", false) }
         // The script also reports where the element ended up on screen, for the agent's cursor.
         let sep = "\u{241E}"
         let scale = NSScreen.main?.backingScaleFactor ?? 2

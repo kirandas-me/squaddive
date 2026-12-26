@@ -196,7 +196,7 @@ final class Vault: ObservableObject {
             guard let t = Browser.target(browser) else { return ("No supported browser is running.", false) }
             let (host, _) = Browser.js(t, "return location.host")
             guard siteAllowed(e, host: host, app: t.name) else { return ("Refused: \(e.name) may only be filled on \(e.sites.joined(separator: ", ")), not \(host).", false) }
-            let (out, ok) = Browser.act(t, id: browserID, action: "fill", value: secret)
+            let (out, ok) = Browser.act(t, id: browserID, action: "fill", value: secret, fromVault: true)
             if ok { markUsed(e.name) }
             return (ok ? "Filled \(e.name) (\(field)) into [\(browserID)] on \(host)." : redact(out), ok)
         }
@@ -205,6 +205,7 @@ final class Vault: ObservableObject {
             guard let el = AX.element(id: axID) else { return ("Element [\(axID)] not found — take a fresh ax_snapshot.", false) }
             // What counts is the window the field is in, not the one the user has in front.
             let pid = AX.pid(of: el), owner = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+            if OffLimits.isPrompt(pid: pid) { return ("Refused: \(OffLimits.promptError).", false) }
             let win: AXUIElement? = AX.attr(el, kAXWindowAttribute)
             let page = win.flatMap { AppWindows.id(of: $0) }.flatMap { id in pid.flatMap { AppWindows.page(id, pid: $0) } }
             let site = page.flatMap { URL(string: $0)?.host }

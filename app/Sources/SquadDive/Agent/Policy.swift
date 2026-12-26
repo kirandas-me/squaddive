@@ -20,7 +20,11 @@ enum Policy {
         #"rm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+(/|~|\$HOME)(\s|/?$|/\*)"#,
         #"diskutil\s+(erase|zero|secureErase|partitionDisk|eraseVolume)"#,
         #":\(\)\s*\{"#, // fork bomb
+        scriptedPrompt,
     ]
+
+    /// Scripting the processes that show macOS permission and password prompts (see `OffLimits`).
+    private static let scriptedPrompt = #"process(es)?(\.byName)?[\s\[(]*\\?["'](UserNotificationCenter|CoreServicesUIAgent|SecurityAgent|universalAccessAuthWarn|coreautha)\\?["']"#
 
     private static let readOnlyCommands: Set<String> = [
         "ls", "cat", "head", "tail", "wc", "find", "mdfind", "mdls", "grep", "rg", "egrep", "awk", "sed", "sort", "uniq",
@@ -72,6 +76,9 @@ enum Policy {
             let s = (input["script"] as? String ?? "").lowercased()
             if s.contains("administrator privileges") || s.contains("keychain") || s.contains("password") {
                 return .deny("Blocked: scripts that request admin rights or touch passwords must be run by you.")
+            }
+            if s.range(of: scriptedPrompt, options: [.regularExpression, .caseInsensitive]) != nil {
+                return .deny("Blocked: only you can answer macOS permission prompts.")
             }
             if trust == .autonomous { return .allow }
             if s.contains("do shell script") { return .ask("Run AppleScript with shell command") }

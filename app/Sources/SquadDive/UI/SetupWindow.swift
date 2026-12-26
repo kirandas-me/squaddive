@@ -99,7 +99,7 @@ struct SetupView: View {
 
     private var titles: [(String, String)] {
         [("Give \(Brand.appName) a brain", "Paste a key from Anthropic or OpenAI. One is enough, and you can add the other any time."),
-         ("Let it use your Mac", "macOS asks you for each of these. \(Brand.appName) works with what you allow."),
+         ("Let it use your Mac", "Each one is your choice. \(Brand.appName) works with what you allow."),
          ("Meet your squad", "They work side by side, and you can drag them onto things. Add or make more any time."),
          ("You're set", "Four things to try first.")]
     }

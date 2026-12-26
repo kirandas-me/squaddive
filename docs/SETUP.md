@@ -94,12 +94,16 @@ open the right pane of System Settings.
 
 | Permission | What it's for | Needed for |
 |---|---|---|
-| Accessibility | Reading app UI and sending clicks and keystrokes | Almost everything that works in apps |
+| Accessibility (called Device Control and Data Access on macOS 27.0 to 27.2, and System & App Protection Override from 27.3) | Reading app UI and sending clicks and keystrokes | Almost everything that works in apps |
 | Screen Recording | Pictures of app windows when the UI can't be read as text | Vision fallback, background hands |
 | Automation (per app) | AppleScript control of apps like Finder, Mail and your browser | Scripting apps |
 | Microphone | Push-to-talk, "Hey SquadDive" and Live mode. Speech is recognized on the Mac, so macOS Speech Recognition isn't needed | Voice |
 | Full Disk Access (optional) | Reading Messages and other protected folders | iMessage channel, personal index |
 | Contacts, Calendars, Reminders (optional) | Names, events and reminders | Personal features |
+
+On macOS 27.3 and later there is no prompt for the first one: in **System Settings › Privacy & Security › System & App
+Protection Override**, click **+**, choose SquadDive, then **Override System Protections**. **Choose Apps** also works, but
+then agents can only work in the apps you picked.
 
 If a permission seems stuck after a rebuild, see [Troubleshooting](#troubleshooting).
 

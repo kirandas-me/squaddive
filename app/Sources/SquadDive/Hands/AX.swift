@@ -37,7 +37,7 @@ enum AX {
         if let el: AXUIElement = attr(app, kAXFocusedUIElementAttribute) {
             let role: String? = attr(el, kAXRoleAttribute)
             let subrole: String? = attr(el, kAXSubroleAttribute)
-            if role != "AXSecureTextField", subrole != "AXSecureTextField",
+            if !OffLimits.isPassword(role: role, subrole: subrole),
                let sel: String = attr(el, kAXSelectedTextAttribute), !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 f.selection = String(sel.prefix(4000))
             }
@@ -77,7 +77,7 @@ enum AX {
     }
 
     static func snapshot(appQuery: String?, options o: SnapshotOptions) -> String {
-        guard AXIsProcessTrusted() else { return "Error: Accessibility permission not granted to SquadDive." }
+        guard AXIsProcessTrusted() else { return "Error: \(ControlPermission.name()) permission not granted to SquadDive." }
         guard let running = app(named: appQuery) else { return "Error: no running app matches '\(appQuery ?? "")'." }
         let t0 = Date()
         let appEl = AXUIElementCreateApplication(running.processIdentifier)
@@ -204,7 +204,7 @@ enum AX {
 
     static func act(id: Int, action: String, value: String?) -> String {
         guard let el = registry[id]?.el else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
-        let role: String = attr(el, kAXRoleAttribute) ?? ""
+        if OffLimits.isPrompt(pid: pid(of: el)) { return "Error: \(OffLimits.promptError)." }
         let shown: HandAction = switch action {
         case "set_value", "insert_text": .type
         case "show_menu": .rightClick
@@ -223,13 +223,13 @@ enum AX {
         case "decrement": err = AXUIElementPerformAction(el, kAXDecrementAction as CFString)
         case "focus": err = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         case "set_value":
-            if role == "AXSecureTextField" { return "Denied: SquadDive never types into password fields. Ask the user to enter it." }
+            if OffLimits.isPassword(el) { return "Error: \(OffLimits.passwordError)." }
             err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, (value ?? "") as CFString)
         case "select":
             err = AXUIElementSetAttributeValue(el, kAXSelectedAttribute as CFString, kCFBooleanTrue)
         case "insert_text":
             // Types at the cursor (or over the selection) without replacing the rest — and without the app in front.
-            if role == "AXSecureTextField" { return "Denied: SquadDive never types into password fields. Ask the user to enter it." }
+            if OffLimits.isPassword(el) { return "Error: \(OffLimits.passwordError)." }
             _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             err = AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, (value ?? "") as CFString)
             if err != .success, let pid = pid(of: el) {
@@ -317,7 +317,7 @@ enum AX {
 
     /// Picks a menu bar item by its title path, e.g. ["File", "Export…"]. Fast and exact.
     static func pickMenu(appQuery: String?, path: [String]) -> String {
-        guard AXIsProcessTrusted() else { return "Error: Accessibility permission not granted to SquadDive." }
+        guard AXIsProcessTrusted() else { return "Error: \(ControlPermission.name()) permission not granted to SquadDive." }
         guard let running = app(named: appQuery) else { return "Error: no running app matches '\(appQuery ?? "")'." }
         AgentCursor.show(.menu(path.joined(separator: " › ")), pid: running.processIdentifier)
         let appEl = AXUIElementCreateApplication(running.processIdentifier)

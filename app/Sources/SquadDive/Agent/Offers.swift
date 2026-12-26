@@ -30,7 +30,7 @@ enum Offers {
     static let panes: [String: (title: String, url: String)] = [
         "contacts": ("Contacts", "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts"),
         "automation": ("Automation", "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"),
-        "accessibility": ("Accessibility", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+        "accessibility": (ControlPermission.name(), "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
         "screen": ("Screen Recording", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
         "microphone": ("Microphone", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"),
         "camera": ("Camera", "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"),

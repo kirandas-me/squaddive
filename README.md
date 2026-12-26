@@ -75,7 +75,7 @@ Once is enough, and the one-line installer skips it.
 
 **Setup takes a minute.** SquadDive asks for an [Anthropic](https://console.anthropic.com/settings/keys) or
 [OpenAI](https://platform.openai.com/api-keys) key (saved in your Keychain), shows the two Mac permissions it needs
-(Accessibility and Screen Recording), offers three agents to join your squad, and asks how much it may do without checking with you. The first
+(Accessibility, which macOS 27.3 calls System & App Protection Override, and Screen Recording), offers three agents to join your squad, and asks how much it may do without checking with you. The first
 time you use your voice it downloads its speech model, about 0.5 GB, once.
 
 <details>
@@ -250,17 +250,17 @@ couldn't find it there.
 | | **SquadDive** | [OpenAI Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) | [Grok Bot](https://grok.com/product/bot) | [Freefall](https://github.com/walidboulanouar/freefall) |
 |---|---|---|---|---|
 | Open source | Yes, MIT | No | No | Yes, MIT |
-| Works on | Your Mac, in your own apps | Your Mac | Its own cloud computer | Your Mac |
+| Works on | Your Mac, in your own apps | Your Mac or Windows PC | Its own cloud computer | Your Mac |
 | Models | Claude and OpenAI | OpenAI | Not stated | Any, including local ones |
 | What you pay | Your own API use | ChatGPT Pro or Business Premium | A paid plan | Your own API use |
-| Several agents at once | Yes, each with its own cursor and window | Not stated | Yes, each on its own cloud computer | Not stated |
+| Several agents at once | Yes, each with its own cursor and window | Not stated | Yes, each on its own cloud computer | [One acts at a time](https://github.com/walidboulanouar/freefall/blob/main/docs/release-notes/v0.3.0.md) |
 | Agent group chat | Give a group one task and follow their conversation | Not stated | Not stated | Not stated |
 | Drop agents and groups on a file, folder or window | Yes | Not stated | Not stated | Not stated |
 | Speech recognition | On your Mac | Not stated | Not stated | Cloud by default, on-device optional |
 | Undo file changes | Yes, a whole run at a time | Not stated | Not stated | Not stated |
-| Runs on | macOS 14+, Apple silicon | macOS 26+ | macOS, iOS, Slack, Teams | macOS 14+, Apple silicon; Windows and Linux in preview |
+| Runs on | macOS 14+, Apple silicon | macOS 26+, Windows | macOS, iOS, Slack, Teams | macOS 14+, Apple silicon; Windows and Linux in preview |
 
-Want local models or Windows? Freefall is a good pick. Want agents that run while your Mac is off? That's Grok Bot. Want several
+Want local models, Linux or published benchmarks? Freefall is a good pick. Want agents that run while your Mac is off? That's Grok Bot. Want several
 agents working in your own apps next to you, in the open? That's SquadDive. If you came from HeyClicky or Clicky: same idea of an AI by
 your cursor, but SquadDive is open source and there are several of them.
 
@@ -274,11 +274,11 @@ SquadDive is built for autonomy, with a few guard rails that hold in every mode:
   or writes outside safe places waits for your OK (⌥↩ approves, ⌥Esc stops).
 - **A deterministic policy gate** ([Policy.swift](app/Sources/SquadDive/Agent/Policy.swift)) decides what needs approval; the
   model never judges its own actions. A short hard-deny list (reading credential stores, `sudo`, turning off system
-  security) applies even to autonomous agents.
+  security, answering macOS permission prompts) applies even to autonomous agents.
 - **A sandbox on every shell command.** A Seatbelt profile blocks reading the Keychain, browser cookies and Messages, and
   writing LaunchAgents or `~/.ssh`. The strict level also confines writes to the working folder and blocks the network.
 - **A vault for secrets.** Passwords and keys live in the Keychain. Agents can fill them into fields or pass them to commands
-  as `$VAULT_NAME`, but never see the values.
+  as `$VAULT_NAME`, but never see the values. Typing anything else into a password field is refused.
 - **An audit log** of every action, approval and result, with undo and replay.
 
 Undo covers files: the ones an agent edits, moves, deletes or names in a command, and the folder when it runs a known bulk

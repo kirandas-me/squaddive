@@ -9,7 +9,7 @@ import SwiftUI
 final class AccessModel: ObservableObject {
     static let shared = AccessModel()
 
-    enum State: Equatable { case granted, missing, notAsked, notRunning }
+    enum State: Equatable { case granted, limited, missing, notAsked, notRunning }
 
     struct Permission: Identifiable {
         let id: String
@@ -62,9 +62,13 @@ final class AccessModel: ObservableObject {
         case .notDetermined: .notAsked
         default: .missing
         }
+        let control: State = switch ControlPermission.scope { case .all: .granted; case .someApps: .limited; case .none: .missing }
+        let controlWhy = control == .limited
+            ? "Only the apps you chose are allowed, so agents can't work in the others. For every app, turn on Control Your Entire Mac and All Apps."
+            : ["Read and operate any app's interface, in the background.", control == .missing ? ControlPermission.steps() : nil].compactMap { $0 }.joined(separator: " ")
         permissions = [
-            Permission(id: "ax", name: "Accessibility", symbol: "accessibility", why: "Read and operate any app's interface, in the background",
-                       state: AXIsProcessTrusted() ? .granted : .missing, pane: "Privacy_Accessibility"),
+            Permission(id: "ax", name: ControlPermission.name(), symbol: "accessibility", why: controlWhy,
+                       state: control, pane: "Privacy_Accessibility"),
             Permission(id: "screen", name: "Screen & System Audio Recording", symbol: "rectangle.dashed.badge.record",
                        why: "See windows, even covered ones, when an interface can't be read",
                        state: CGPreflightScreenCaptureAccess() ? .granted : .missing, pane: "Privacy_ScreenCapture"),
@@ -93,8 +97,7 @@ final class AccessModel: ObservableObject {
     func grant(_ p: Permission) {
         switch p.id {
         case "ax":
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
+            ControlPermission.request()
         case "screen": _ = CGRequestScreenCaptureAccess()
         case "mic" where p.state == .notAsked:
             AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in AccessModel.shared.refreshPermissions() } }
@@ -206,7 +209,7 @@ struct AccessMapView: View {
                         iconTile(p.symbol, tint: p.state == .granted ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).font(.system(size: 13, weight: .medium))
-                            Text(p.why).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
+                            Text(p.why).font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
                         if p.state == .granted {

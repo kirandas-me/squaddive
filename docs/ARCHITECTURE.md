@@ -78,6 +78,8 @@ The guard rails are code, not prompts, and the model never decides whether its o
     or shell writes outside safe places. Shell commands are parsed: command substitutions, pipes into `xargs`, wrappers
     like `env` and `command`, and redirects are all checked, so a write can't hide inside a read-only-looking command.
   - Everything else runs.
+- **`Hands/OffLimits.swift`: left to the user.** Clicks and keys never go to the windows macOS shows for permission and
+  password prompts, and text typed by an agent never goes into a password field. Only the vault fills those.
 - **`Agent/Trust.swift`: approvals you can judge.** An approval card shows what an action will really do: the files a
   command would delete or overwrite, the diff of an edit, and where on screen a click lands.
 - **`Hands/Sandbox.swift`: Seatbelt.** Agent shell commands run under `sandbox-exec`. The *guarded* level blocks reading

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import SquadDive
 
@@ -110,5 +110,42 @@ struct SafetyTests {
     ])
     func notSecret(_ s: String) {
         #expect(!WorldState.looksSecret(s))
+    }
+
+    @Test("macOS permission and password prompts are left to the user in every mode", arguments: [
+        "com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.accessibility.universalAccessAuthWarn",
+        "com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent",
+    ])
+    func systemPromptsAreOffLimits(_ host: String) {
+        #expect(OffLimits.isPrompt(bundleID: host))
+    }
+
+    @Test func ordinaryAppsAreNotPrompts() {
+        #expect(!OffLimits.isPrompt(bundleID: "com.apple.systempreferences"))
+        #expect(!OffLimits.isPrompt(bundleID: "com.apple.TextEdit"))
+        #expect(!OffLimits.isPrompt(bundleID: nil))
+    }
+
+    @Test("Scripts can't press a prompt's buttons either")
+    func scriptedPromptsAreDenied() {
+        let script = #"tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1"#
+        #expect(decide("run_applescript", ["script": script], .autonomous) == "deny")
+        #expect(decide("bash", ["command": "osascript -e '\(script)'"], .autonomous) == "deny")
+        #expect(decide("bash", ["command": "osascript -l JavaScript -e 'Application(\"System Events\").processes.byName(\"SecurityAgent\")'"], .autonomous) == "deny")
+        // Code that only uses the notification framework is nobody's prompt.
+        #expect(decide("bash", ["command": "grep -r 'UNUserNotificationCenter.current()' Sources"], .autonomous) == "allow")
+        #expect(decide("run_applescript", ["script": #"tell application "System Events" to tell process "Notes" to click button 1 of window 1"#], .autonomous) == "allow")
+    }
+
+    /// AppKit reports password fields as text fields with a subrole, which is what the guard has to recognise.
+    @Test func realPasswordFieldsAreRecognised() {
+        let secure = NSSecureTextField().cell, plain = NSTextField().cell
+        #expect(OffLimits.isPassword(role: secure?.accessibilityRole()?.rawValue, subrole: secure?.accessibilitySubrole()?.rawValue))
+        #expect(!OffLimits.isPassword(role: plain?.accessibilityRole()?.rawValue, subrole: plain?.accessibilitySubrole()?.rawValue))
+    }
+
+    @Test func onlyTheVaultFillsWebPasswordFields() {
+        #expect(Browser.actScript(id: 1, action: "fill", value: "x")?.contains("e.type==='password'") == true)
+        #expect(Browser.actScript(id: 1, action: "fill", value: "x", fromVault: true)?.contains("e.type==='password'") == false)
     }
 }

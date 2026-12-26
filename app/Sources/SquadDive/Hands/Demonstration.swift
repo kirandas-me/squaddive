@@ -44,7 +44,7 @@ final class Demonstration: ObservableObject {
     func start(name: String = "", goal: String = "") -> String {
         guard !recording else { return "Already watching (\(steps.count) steps so far)." }
         guard AXIsProcessTrusted() else {
-            return "Error: \(Brand.appName) needs Accessibility permission to watch what you do — System Settings › Privacy & Security › Accessibility."
+            return "Error: \(Brand.appName) needs a permission to watch what you do: System Settings › Privacy & Security › \(ControlPermission.name())."
         }
         self.name = name; self.goal = goal
         steps = []; typing = nil; shots = 0; started = Date(); recording = true

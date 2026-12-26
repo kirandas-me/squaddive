@@ -302,7 +302,7 @@ final class Routines: ObservableObject {
     struct RunResult { var ok: Bool; var log: [String]; var failedAt: Int?; var usedScreen: Int; var background: Int }
 
     func run(_ r: Routine, inputs: [String: String] = [:]) async -> RunResult {
-        guard AXIsProcessTrusted() else { return .init(ok: false, log: ["\(Brand.appName) needs Accessibility permission to run routines."], failedAt: 0, usedScreen: 0, background: 0) }
+        guard AXIsProcessTrusted() else { return .init(ok: false, log: ["\(Brand.appName) needs the \(ControlPermission.name()) permission to run routines."], failedAt: 0, usedScreen: 0, background: 0) }
         running = r.id
         defer { running = nil; progress = nil }
         let userFront = NSWorkspace.shared.frontmostApplication
@@ -392,7 +392,7 @@ final class Routines: ObservableObject {
                 if let el {
                     lastTarget = el
                     let role: String = AX.attr(el, kAXRoleAttribute) ?? "", sub: String = AX.attr(el, kAXSubroleAttribute) ?? ""
-                    if role == "AXSecureTextField" || sub == "AXSecureTextField" { return fail(i, "That's a password field — \(Brand.appName) never types passwords.") }
+                    if OffLimits.isPassword(role: role, subrole: sub) { return fail(i, "That's a password field — \(Brand.appName) never types passwords.") }
                     AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                     let before: String = AX.attr(el, kAXValueAttribute) ?? ""
                     if AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFString) == .success,

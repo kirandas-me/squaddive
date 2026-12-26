@@ -384,7 +384,7 @@ enum Act {
                     else if let p = f.point, let e = await click(at: p, button: .left, count: 1, flags: [], run) { return e }
                     try? await Task.sleep(nanoseconds: 40_000_000)
                 }
-                await typeText(text, run)
+                if let e = await typeText(text, run) { return e }
                 run.notes.append("typed \(text.count) characters")
                 return nil
             }
@@ -398,6 +398,7 @@ enum Act {
             return nil
         }
         if let d = s["drag"] as? [Any], d.count == 2, let a = point(d[0], run), let b = point(d[1], run) {
+            if !run.background, OffLimits.isPrompt(at: a) { return OffLimits.promptError }
             return await withKeyboard(run) { await landing(at: a, run) { drag(from: a, to: b, flags: flags, run) } }
         }
         if let target = s["open"] as? String { return open(target, run) }
@@ -409,6 +410,7 @@ enum Act {
     }
 
     private static func pressKey(_ combo: String, times: Int, _ run: Run) async -> String? {
+        if let e = OffLimits.keyboardError(pid: run.pid, text: combo.count == 1) { return e }
         AgentCursor.show(.key(combo), pid: run.pid)
         for _ in 0..<max(1, min(times, 100)) {
             // Keys about two frames apart, so an app that animates after each one doesn't drop the next.
@@ -417,7 +419,7 @@ enum Act {
             defer { Input.lastKey = Date() }
             guard Input.press(combo: combo, toPid: run.pid) else {
                 // A lone character the key table doesn't name is typed as itself.
-                if combo.count == 1 { await typeText(combo, run); continue }
+                if combo.count == 1 { if let e = await typeText(combo, run) { return e }; continue }
                 return "unknown key '\(combo)'"
             }
         }
@@ -480,7 +482,10 @@ enum Act {
     }
 
     private static func click(at p: CGPoint, button: CGMouseButton, count: Int, flags: CGEventFlags, label: String = "", _ run: Run) async -> String? {
-        guard let pid = run.pid else { Input.click(at: p, button: button, count: count, flags: flags, label: label); return nil }
+        guard let pid = run.pid else {
+            if OffLimits.isPrompt(at: p) { return OffLimits.promptError }
+            Input.click(at: p, button: button, count: count, flags: flags, label: label); return nil
+        }
         let shown: HandAction = button == .right ? .rightClick : count > 1 ? .doubleClick : .click
         // A window that isn't in front ignores most first clicks, so a single click on a control goes through
         // accessibility: press a button, focus a field, open a context menu.
@@ -610,14 +615,15 @@ enum Act {
 
     /// Types into the focused element. In the background, keystrokes go to the app's process; when the field didn't
     /// take them (some apps only read keys in their key window), the text is inserted through accessibility instead.
-    private static func typeText(_ text: String, _ run: Run) async {
+    /// Returns why nothing was typed.
+    private static func typeText(_ text: String, _ run: Run) async -> String? {
+        if let e = OffLimits.keyboardError(pid: run.pid, text: true) { return e }
         AgentCursor.show(.type, pid: run.pid)
-        guard let pid = run.pid else { Input.type(text); return }
+        guard let pid = run.pid else { Input.type(text); return nil }
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.4)
         let field: AXUIElement? = AX.attr(appEl, kAXFocusedUIElementAttribute)
         let role: String? = field.flatMap { AX.attr($0, kAXRoleAttribute) }
-        if role == "AXSecureTextField" { Input.type(text, toPid: pid); return }
         let before: String? = field.flatMap { AX.attr($0, kAXValueAttribute) }
         let caret = field.flatMap(selection)
         // One character per event: apps that read keys themselves (calculators, games, terminals) take only the
@@ -629,16 +635,17 @@ enum Act {
             else if ch == "\t" { Input.press(combo: "Tab", toPid: pid) }
             else { Input.type(String(ch), toPid: pid) }
         }
-        guard let field, let before, ElementFinder.textRoles.contains(role ?? "") else { return }
+        guard let field, let before, ElementFinder.textRoles.contains(role ?? "") else { return nil }
         // Typing over a selected word with the same word leaves the value as it was, so the caret counts too. A busy app
         // can take a while to read its keys; inserting before it does would enter the text twice.
         for _ in 0..<15 {
             try? await Task.sleep(nanoseconds: 40_000_000)
-            if (AX.attr(field, kAXValueAttribute) as String?) != before || selection(field) != caret { return }
+            if (AX.attr(field, kAXValueAttribute) as String?) != before || selection(field) != caret { return nil }
         }
         if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
             run.notes.append("inserted the text through accessibility")
         }
+        return nil
     }
 
     private static func selection(_ el: AXUIElement) -> NSRange? {
@@ -975,7 +982,6 @@ enum ElementFinder {
             guard seen < 3000, depth < 45, Date().timeIntervalSince(t0) < 0.8 else { return }
             seen += 1
             let role: String = AX.attr(el, kAXRoleAttribute) ?? ""
-            if role == "AXSecureTextField" { return }
             if interactive.contains(role) {
                 let parts: [String?] = [AX.attr(el, kAXTitleAttribute), AX.attr(el, kAXDescriptionAttribute),
                                         role == "AXStaticText" || role == "AXHeading" || !textRoles.contains(role) ? AX.attr(el, kAXValueAttribute) as String? : nil,
