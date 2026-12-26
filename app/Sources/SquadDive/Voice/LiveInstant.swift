@@ -63,8 +63,9 @@ enum LiveInstant {
             bar.orderOut(nil)
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
-        guard WorldState.shared.reactivateUserApp() else { return nil }
         let me = ProcessInfo.processInfo.processIdentifier
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == me else { return nil }
+        _ = WorldState.shared.reactivateUserApp()
         for _ in 0..<60 where NSWorkspace.shared.frontmostApplication?.processIdentifier == me { try? await Task.sleep(nanoseconds: 10_000_000) }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier != me else {
             return "Couldn't get back to \(WorldState.shared.lastUserApp?.localizedName ?? "your app"). Click it and try again."
@@ -244,5 +245,55 @@ enum LiveInstant {
         withoutTail(withoutLead(s.trimmingCharacters(in: .whitespacesAndNewlines))).lowercased()
             .replacingOccurrences(of: #"[^\p{L}\p{N} ]"#, with: " ", options: .regularExpression)
             .split(separator: " ").joined(separator: " ")
+    }
+
+    // MARK: Timing
+
+    /// How long commands take, with no model, no network and nothing sent to the user's apps: from the words to the
+    /// steps, and from the words until the resulting events reach SquadDive's own process. Speech isn't included.
+    static func benchmark(runs: Int = 40) async -> String {
+        func row(_ name: String, _ ms: [Double]) -> String {
+            guard !ms.isEmpty else { return name + "nothing measured" }
+            let s = ms.sorted()
+            func at(_ q: Double) -> Double { s[min(s.count - 1, Int((Double(s.count) * q).rounded(.up)) - 1)] }
+            return name + String(format: "median %.2f ms, p95 %.2f ms, slowest %.2f ms (%d runs)", at(0.5), at(0.95), s[s.count - 1], s.count)
+        }
+        func ms(since t: UInt64) -> Double { Double(DispatchTime.now().uptimeNanoseconds - t) / 1_000_000 }
+
+        _ = command(for: "open calculator", spoken: true)      // the first one reads the installed apps
+        var out: [String] = []
+        for said in ["Scroll down.", "Next tab.", "Press command shift T.", "Type hello there.", "Open Calculator.", "Open example.com.",
+                     "Summarize the document in front and send it to Sam."] {
+            var took: [Double] = []
+            for _ in 0..<runs {
+                let t = DispatchTime.now().uptimeNanoseconds
+                _ = command(for: said, spoken: true)
+                took.append(ms(since: t))
+            }
+            out.append(row("understand  “\(said)”  ", took))
+        }
+
+        var arrived: UInt64?
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in
+            if arrived == nil { arrived = DispatchTime.now().uptimeNanoseconds }
+            return nil
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        for said in ["Next tab.", "Type hello there."] {
+            var took: [Double] = [], problem: String?
+            for _ in 0..<runs {
+                arrived = nil
+                let t = DispatchTime.now().uptimeNanoseconds
+                guard let c = command(for: said, spoken: true) else { break }
+                let run = Act.Run(app: .current, appName: Brand.appName)
+                for step in c.steps { _ = await Act.perform(step, run) }
+                problem = problem ?? run.failed
+                for _ in 0..<500 where arrived == nil { try? await Task.sleep(nanoseconds: 1_000_000) }
+                if let a = arrived { took.append(Double(a - t) / 1_000_000) }
+                try? await Task.sleep(nanoseconds: UInt64(Input.keyGap * 2_000_000_000))
+            }
+            out.append(row("to the event  “\(said)”  ", took) + (problem.map { " · \($0)" } ?? ""))
+        }
+        return out.joined(separator: "\n")
     }
 }

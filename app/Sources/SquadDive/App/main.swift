@@ -185,6 +185,14 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if args.contains("--bench-instant") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            print(await LiveInstant.benchmark())
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
     if let i = args.firstIndex(of: "--transcribe"), i + 1 < args.count {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
