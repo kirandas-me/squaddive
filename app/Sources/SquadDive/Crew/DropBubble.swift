@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The glass bubble that appears where an orb lands: "Maya → Deal_Room — what should I do?" with smart suggestions.
+/// The box that opens where agents land: who, on what, and one question.
 @MainActor
 final class DropBubbleController: ObservableObject {
     @Published var agent: AgentProfile?
@@ -13,12 +13,24 @@ final class DropBubbleController: ObservableObject {
     var onRun: ((AgentProfile, DropTarget, String) -> Void)?
     var onRunGroup: (([AgentProfile], DropTarget, String) -> Void)?
     var isGroup: Bool { team.count > 1 }
+    /// The dock, which the box opens next to and never under.
+    var beside: () -> NSRect? = { nil }
     private var panel: KeyPanel!
+    private let clickAway = ClickAway()
 
     init() {
         panel = PanelFactory.make(KeyPanel.self, root: DropBubbleView(controller: self), size: NSSize(width: 460, height: 220))
-        panel.level = .floating
+        panel.level = .statusBar
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(s) }
+    }
+
+    /// Moves `box` off the dock, towards the middle of the screen.
+    static func clear(_ box: NSRect, of dock: NSRect, in screen: NSRect) -> NSRect {
+        guard box.intersects(dock) else { return box }
+        var b = box
+        if dock.height > dock.width { b.origin.x = dock.midX > screen.midX ? dock.minX - b.width : dock.maxX }
+        else { b.origin.y = dock.midY < screen.midY ? dock.maxY : dock.minY - b.height }
+        return b
     }
 
     var isOpen: Bool { visible }
@@ -35,14 +47,18 @@ final class DropBubbleController: ObservableObject {
         let size = panel.frame.size
         let screen = NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main!
         let vf = screen.visibleFrame
-        let x = min(max(p.x - 40, vf.minX + 8), vf.maxX - size.width - 8)
+        let x = min(max(p.x - 60, vf.minX + 8), vf.maxX - size.width - 8)
         let y = min(max(p.y - size.height - 24, vf.minY + 8), vf.maxY - size.height - 8)
-        panel.setFrame(PanelFactory.clamp(NSRect(origin: NSPoint(x: x, y: y), size: size)), display: true)
+        let box = NSRect(origin: NSPoint(x: x, y: y), size: size)
+        panel.setFrame(PanelFactory.clamp(beside().map { Self.clear(box, of: $0, in: vf) } ?? box), display: true)
         panel.makeKeyAndOrderFront(nil)
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { visible = true }
+        withAnimation(Motion.arrive) { visible = true }
+        // A click elsewhere closes it, unless something is already typed.
+        clickAway.watch(panel) { [weak self] in if self?.text.isEmpty == true { self?.close() } }
     }
 
     func close() {
+        clickAway.stop()
         withAnimation(.easeIn(duration: 0.15)) { visible = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in if self?.visible == false { self?.panel.orderOut(nil) } }
     }
@@ -69,50 +85,63 @@ struct DropBubbleView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let tint = controller.agent?.tint ?? DS.accent
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if let a = controller.agent, let t = controller.target {
-                HStack(spacing: 10) {
-                    if controller.isGroup { AvatarStack(members: controller.team, size: 24) }
-                    else { SquadDiveOrb(phase: .idle, size: 26, tint: tint, colored: true) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            Text(controller.isGroup ? GroupChats.list(controller.team.map(\.name)) : a.name).foregroundStyle(.primary)
-                            Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink2)
-                            Image(systemName: t.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink)
-                            Text(t.shortLabel).foregroundStyle(.primary).lineLimit(1)
-                        }
-                        .font(.system(size: 13, weight: .medium))
-                        Text(t.kind == .web ? (t.url ?? "") : t.kind == .dropped ? t.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") : (t.path ?? t.appName))
-                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 8) {
+                    AvatarStack(members: controller.isGroup ? controller.team : [a], size: 22)
+                    Text(controller.isGroup ? GroupChats.list(controller.team.map(\.name)) : a.name).text(.bodyMedium).layoutPriority(1)
+                    HStack(spacing: 5) {
+                        Image(systemName: t.symbol).font(.system(size: 11, weight: .medium))
+                        Text(t.shortLabel).font(.system(size: 13)).truncationMode(.middle)
                     }
-                    Spacer()
-                    Button { controller.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink2) }.help("Close")
-                        .buttonStyle(.plain)
+                    .foregroundStyle(DS.ink2).help(where: t)
+                    Spacer(minLength: 0)
+                    Button { controller.close() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.icon(24)).help("Close").accessibilityLabel("Close")
                 }
-                HStack {
-                    TextField(controller.isGroup ? "What should the group do here?" : "What should \(a.name) do here?", text: $controller.text)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 16, weight: .light))
-                        .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.leading, 18).padding(.trailing, 12).padding(.top, 13)
+
+                HStack(alignment: .center, spacing: 10) {
+                    TextField("", text: $controller.text, axis: .vertical)
+                        .textFieldStyle(.plain).font(.system(size: 18)).tracking(-0.2).foregroundStyle(DS.ink)
+                        .lineLimit(1...5)
                         .focused($focused)
                         .onSubmit { controller.submit() }
                         .onExitCommand { controller.close() }
-                    Keycap(text: "↩")
+                        // Drawn here because macOS fades its own placeholder until it can't be read in dark mode.
+                        .overlay(alignment: .leading) {
+                            if controller.text.isEmpty {
+                                Text(controller.isGroup ? "What should they do?" : "What should \(a.name) do?")
+                                    .font(.system(size: 18)).tracking(-0.2).foregroundStyle(DS.ink3).allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityLabel(controller.isGroup ? "What should they do?" : "What should \(a.name) do?")
+                    let empty = controller.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    Group {
+                        if empty {
+                            HStack(spacing: 5) { Image(systemName: "mic").font(.system(size: 11)); Text("Hold right ⌥") }
+                                .font(.system(size: 11.5)).foregroundStyle(DS.ink3).fixedSize()
+                        } else {
+                            Button { controller.submit() } label: { SendDisc(symbol: "arrow.up", enabled: true) }
+                                .buttonStyle(.plain).help("Send (↩)").accessibilityLabel("Send")
+                        }
+                    }
+                    .frame(height: 28).transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    .animation(Motion.snap, value: empty)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.well))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(focused ? 0.28 : 0.12), lineWidth: 0.8))
-                FlowChips(items: t.suggestions(for: a), tint: tint) { controller.submit($0) }
-                Text(controller.isGroup ? "They'll work on it together in a group chat · or hold Right ⌥ and say it" : "or hold Right ⌥ and say it")
-                    .font(.system(size: 10.5)).foregroundStyle(DS.ink3)
+                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 14)
+
+                Hairline()
+                VStack(spacing: 0) {
+                    ForEach(t.suggestions(for: a).prefix(3), id: \.self) { s in SuggestionRow(text: s) { controller.submit(s) } }
+                }
+                .padding(7)
             }
         }
-        .padding(16)
-        .frame(width: 460)
-        .glass(shape, tint: tint)
-        .scaleEffect(controller.visible ? 1 : 0.85, anchor: .topLeading)
+        .frame(width: 440)
+        .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .scaleEffect(controller.visible ? 1 : 0.94, anchor: .topLeading)
         .opacity(controller.visible ? 1 : 0)
         .padding(20)
         .fixedSize()
@@ -121,28 +150,36 @@ struct DropBubbleView: View {
     }
 }
 
-/// Wrapping row of suggestion chips.
-struct FlowChips: View {
-    var items: [String]
-    var tint: Color
-    var onTap: (String) -> Void
-    var body: some View {
-        FlowLayout(spacing: 6) {
-            ForEach(items, id: \.self) { s in
-                Button { onTap(s) } label: {
-                    Text(s)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(DS.ink)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
-                        .overlay(Capsule().strokeBorder(DS.lineStrong, lineWidth: 0.7))
-                }
-                .buttonStyle(.plain)
-            }
-        }
+private extension View {
+    /// The full place, for when the short name isn't enough.
+    func help(where t: DropTarget) -> some View {
+        help(t.kind == .web ? (t.url ?? t.title) : t.kind == .dropped ? t.paths.joined(separator: "\n") : (t.path ?? t.title))
     }
 }
 
+/// One thing they could do here. The arrow shows on hover.
+private struct SuggestionRow: View {
+    let text: String
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(text).font(.system(size: 13)).foregroundStyle(hover ? DS.ink : DS.ink2)
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .medium)).foregroundStyle(DS.ink3).opacity(hover ? 1 : 0)
+            }
+            .padding(.horizontal, 11).frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.ink.opacity(hover ? 0.055 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
+    }
+}
+
+/// Lays views out in rows, wrapping when a row is full.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

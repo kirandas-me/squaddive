@@ -5,6 +5,7 @@
 #
 # It downloads the latest release from GitHub, checks it against that release's SHA256SUMS, and copies SquadDive.app into
 # Applications. No sudo. Run it again to update; your settings and agents' memory (~/.squaddive) are left alone.
+# SQUADDIVE_INSTALL_DIR picks another folder.
 set -eu
 
 BASE="${SQUADDIVE_INSTALL_FROM:-https://github.com/kiran-firedrill/squaddive/releases/latest/download}"
@@ -16,7 +17,10 @@ main() {
   [ "$(uname -s)" = Darwin ] || fail "SquadDive runs on macOS only."
   [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "SquadDive needs a Mac with Apple silicon (M1 or newer)."
   [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || fail "SquadDive needs macOS 14 or newer. This Mac has $(sw_vers -productVersion)."
-  if [ ! -w "$DIR" ]; then DIR="$HOME/Applications"; mkdir -p "$DIR"; fi
+  if [ -n "${SQUADDIVE_INSTALL_DIR:-}" ]; then
+    mkdir -p "$DIR" || true
+    [ -w "$DIR" ] || fail "can't write to $DIR."
+  elif [ ! -w "$DIR" ]; then DIR="$HOME/Applications"; mkdir -p "$DIR"; fi
 
   TMP="$(mktemp -d)"
   MNT="$TMP/mount"
@@ -30,11 +34,12 @@ main() {
   echo "Checksum matches."
 
   hdiutil attach "$TMP/SquadDive.dmg" -nobrowse -readonly -quiet -mountpoint "$MNT"
+  rm -rf "${DIR:?}/.SquadDive.new.app"   # left by an install that was cut off
   ditto "$MNT/SquadDive.app" "$DIR/.SquadDive.new.app"
   codesign --verify --deep --strict "$DIR/.SquadDive.new.app" || { rm -rf "${DIR:?}/.SquadDive.new.app"; fail "the app's signature is broken."; }
 
   # Quit a running copy from this folder, then swap the new one in.
-  pkill -f "^$DIR/SquadDive.app/Contents/MacOS/SquadDive" 2>/dev/null && sleep 2 || true
+  if pkill -f "^$DIR/SquadDive.app/Contents/MacOS/SquadDive" 2>/dev/null; then sleep 2; fi
   rm -rf "${DIR:?}/SquadDive.app"
   mv "$DIR/.SquadDive.new.app" "$DIR/SquadDive.app"
 

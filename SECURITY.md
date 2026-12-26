@@ -31,6 +31,18 @@ Anything that gets past SquadDive's guard rails, for example:
 - Attacks that need an already-compromised Mac or user account.
 - Model mistakes that don't cross a guard rail.
 
+## Official downloads
+
+SquadDive is only published on this repository's [Releases page](https://github.com/kiran-firedrill/squaddive/releases) and through
+`install.sh`, which downloads from there. A copy from anywhere else isn't ours: please report it.
+
+Each release has a `SHA256SUMS` file, a list of everything inside the app (`SquadDive.spdx.json`), and signed proof of which commit
+and workflow built it:
+
+```bash
+gh attestation verify SquadDive.dmg --repo kiran-firedrill/squaddive
+```
+
 ## Supported versions
 
-SquadDive is pre-1.0. Fixes go into the latest version on the main branch.
+SquadDive is pre-1.0. Fixes go into the latest release and the main branch.

@@ -195,7 +195,7 @@ extension Probes {
               "and back on GPT-6 Luna, Claude's tool calls replay as OpenAI function calls: \(r4.prefix(80))")
     }
 
-    private static func redSquarePNG() -> String {
+    static func redSquarePNG() -> String {
         let img = NSImage(size: NSSize(width: 64, height: 64))
         img.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 64, height: 64).fill(); img.unlockFocus()
         guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) else { return "" }

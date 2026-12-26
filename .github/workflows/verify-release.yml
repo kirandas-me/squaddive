@@ -1,0 +1,81 @@
+name: Verify release
+
+# After you publish a release: downloads it the way a user does, without signing in, and checks and installs it.
+# If this is red, people are getting something broken. docs/RELEASING.md says how to take a release back.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A published release to check again, like v0.1.0
+        required: true
+
+permissions:
+  contents: read
+  attestations: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      WEB: ${{ github.server_url }}/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      - name: Anyone can download it
+        run: |
+          mkdir "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          for f in SquadDive.dmg SquadDive.spdx.json SHA256SUMS; do
+            if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -O "$WEB/releases/download/$TAG/$f"; then
+              echo "::error::$WEB/releases/download/$TAG/$f doesn't download. Is the repository public?"
+              exit 1
+            fi
+          done
+
+      - name: The checksums match
+        run: cd "$RUNNER_TEMP/dist" && shasum -a 256 -c SHA256SUMS
+
+      - name: This repository's release workflow built it from the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          HOW=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+               --source-digest "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" --deny-self-hosted-runners)
+          for f in SquadDive.dmg SquadDive.spdx.json SHA256SUMS; do
+            if ! gh attestation verify "$f" "${HOW[@]}"; then
+              echo "::error::$f has no valid attestation. If the draft was built while the repository was private, build it again."
+              exit 1
+            fi
+          done
+          gh attestation verify SquadDive.dmg "${HOW[@]}" --predicate-type https://spdx.dev/Document/v2.3
+
+      - name: The one-line installer from the README works
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SQUADDIVE_INSTALL_QUIET: 1
+        run: |
+          LATEST="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [ "$TAG" != "$LATEST" ]; then
+            echo "::notice::$TAG isn't the latest release ($LATEST is), so the installer is pointed at it."
+            export SQUADDIVE_INSTALL_FROM="$WEB/releases/download/$TAG"
+          fi
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh" | sh
+
+      - name: The installed app runs
+        run: app/scripts/smoke.sh --app /Applications/SquadDive.app
+
+      - name: What to do
+        if: failure()
+        run: echo "::error title=$TAG is published but broken::See 'Take a release back' in docs/RELEASING.md."

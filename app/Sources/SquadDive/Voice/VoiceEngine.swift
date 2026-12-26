@@ -35,6 +35,8 @@ final class VoiceEngine: ObservableObject {
     private var asr: AsrManager?
     private var loadTask: Task<Void, Never>?
     private var startedAt = Date()
+    /// Bumped by `cancel`, so words still being transcribed are thrown away.
+    private var turn = 0
 
     var isActive: Bool { state == .listening || state == .transcribing }
 
@@ -107,6 +109,13 @@ final class VoiceEngine: ObservableObject {
         state = .listening
     }
 
+    /// Closes whatever is showing: stops listening, drops words still being transcribed, clears an error. Nothing is sent.
+    func cancel() {
+        turn += 1
+        if state == .listening { stop(submit: false) }
+        state = .idle
+    }
+
     func stop(submit: Bool) {
         guard state == .listening else { return }
         engine.inputNode.removeTap(onBus: 0)
@@ -118,15 +127,17 @@ final class VoiceEngine: ObservableObject {
         guard submit, duration >= 0.35, !samples.isEmpty else { state = .idle; return }
         guard peak > 0.004 else { fail("Didn't hear anything — check the input device (\(deviceName)).", autoClear: true); return }
         state = .transcribing
-        let rate = sampleRate
+        let rate = sampleRate, mine = turn
         Task {
             do {
                 let text = try await self.transcribe(samples, rate: rate)
+                guard mine == self.turn else { return }
                 self.lastTranscript = text
                 if text.isEmpty { self.fail("Didn't catch that.", autoClear: true); return }
                 self.state = .idle
                 self.onTranscript?(text)
             } catch {
+                guard mine == self.turn else { return }
                 self.fail("Transcription failed: \(error.localizedDescription)")
             }
         }

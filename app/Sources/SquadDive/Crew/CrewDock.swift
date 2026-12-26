@@ -82,18 +82,19 @@ final class DockController: ObservableObject {
 
     private var screen: NSScreen { NSScreen.screens.first { $0.frame.contains(panel.frame.center) } ?? NSScreen.main ?? NSScreen.screens[0] }
 
+    /// What the dock's content needs. The panel's own size lags behind it while a move is animating.
+    private var contentSize: NSSize?
+
     func contentSizeChanged(_ size: CGSize) {
         guard size.width > 10 else { return }
-        var f = panel.frame
-        f.size = NSSize(width: ceil(size.width), height: ceil(size.height))
-        panel.setFrame(f, display: true)
+        contentSize = NSSize(width: ceil(size.width), height: ceil(size.height))
         place(animated: false)
     }
 
     /// Positions the panel for the current edge/anchor, honoring auto-hide (leaving a 7 pt sliver on screen).
     func place(animated: Bool) {
         let vf = screen.visibleFrame, sf = screen.frame
-        let s = panel.frame.size
+        let s = contentSize ?? panel.frame.size
         var o = NSPoint.zero
         let sliver: CGFloat = 7
         let tucked = autoHide && collapsed && edge != .floating
@@ -116,7 +117,8 @@ final class DockController: ObservableObject {
                 panel.animator().setFrame(target, display: true)
             }
         } else {
-            panel.setFrame(target, display: true)
+            // Through the animator, so a move still under way ends here instead of finishing at the old size.
+            NSAnimationContext.runAnimationGroup { $0.duration = 0; panel.animator().setFrame(target, display: true) }
         }
     }
 
@@ -223,7 +225,7 @@ final class DockController: ObservableObject {
     /// Puts the label beside the orb on the side facing into the screen, clamped to the visible area.
     private func placeLabel(size: CGSize) {
         guard let lp = labelPanel, labelOrb.width > 0, size.width > 1 else { return }
-        let orb = labelOrb, gap: CGFloat = 8
+        let orb = labelOrb, gap: CGFloat = 0      // the label carries its own margin
         var origin: NSPoint
         switch edge {
         case .right: origin = NSPoint(x: orb.minX - size.width - gap, y: orb.midY - size.height / 2)
@@ -262,16 +264,12 @@ final class DockController: ObservableObject {
         let m = pointer()
         if draggingAgent?.id != agent.id {
             draggingAgent = agent
-            ghost = PanelFactory.make(HUDPanel.self, root: GhostOrb(agent: agent, model: ghostModel), size: NSSize(width: 120, height: 120))
-            ghost?.ignoresMouseEvents = true
-            ghost?.level = .popUpMenu
-            ghost?.orderFrontRegardless()
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            lift([agent])
         }
-        ghost?.setFrameOrigin(NSPoint(x: m.x - 60, y: m.y - 60))
+        carry(to: m)
         // Holding ⇧ (or hovering the basket) puts the agent in the group basket instead of on a target.
         let grouping = shiftHeld() || overBasket(m)
-        if ghostModel.grouping != grouping { withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { ghostModel.grouping = grouping } }
+        if ghostModel.grouping != grouping { withAnimation(Motion.snap) { ghostModel.grouping = grouping } }
         guard Date().timeIntervalSince(lastProbe) > 0.06 else { return }
         lastProbe = Date()
         let overDock = panel.frame.insetBy(dx: -8, dy: -8).contains(m)
@@ -313,12 +311,29 @@ final class DockController: ObservableObject {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.3
                 g.animator().alphaValue = 0
-                g.animator().setFrameOrigin(NSPoint(x: panel.frame.midX - 60, y: panel.frame.midY - 60))
+                g.animator().setFrameOrigin(NSPoint(x: panel.frame.midX - g.frame.width / 2, y: panel.frame.midY - g.frame.height / 2))
             }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
         }
     }
 
-    func showHighlight(_ t: DropTarget?, agent: AgentProfile, label: String? = nil) {
+    /// Picks agents up: their faces under the pointer, with one label that says who they are and what they're over.
+    func lift(_ members: [AgentProfile]) {
+        ghostModel.target = nil; ghostModel.grouping = false
+        let g = PanelFactory.make(HUDPanel.self, root: Carried(members: members, model: ghostModel), size: Carried.size)
+        g.ignoresMouseEvents = true
+        g.level = .popUpMenu
+        g.orderFrontRegardless()
+        ghost = g
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    func carry(to m: NSPoint) { ghost?.setFrameOrigin(NSPoint(x: m.x - Carried.size.width / 2, y: m.y - Carried.size.height / 2)) }
+
+    /// Test hook: takes the carried agents off the screen.
+    func dropGhost() { ghost?.orderOut(nil); ghost = nil; ghostModel.target = nil; ghostModel.grouping = false }
+
+    func showHighlight(_ t: DropTarget?, agent: AgentProfile) {
+        withAnimation(Motion.snap) { ghostModel.target = t }
         guard let t else {
             withAnimation(.easeOut(duration: 0.15)) { highlightModel.visible = false }
             let h = highlight
@@ -332,12 +347,11 @@ final class DockController: ObservableObject {
         }
         let r = t.frame.cocoaRect.insetBy(dx: -6, dy: -6)
         highlight?.setFrame(r, display: true)
-        highlightModel.agent = agent
-        highlightModel.label = label
-        highlightModel.target = t
+        highlightModel.tint = basket.count > 1 && draggingAgent == nil ? DS.accent : agent.face
+        highlightModel.radius = min(r.width, r.height) < 160 ? 12 : 16
         highlight?.orderFrontRegardless()
         ghost?.orderFrontRegardless()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { highlightModel.visible = true }
+        withAnimation(Motion.snap) { highlightModel.visible = true }
     }
 }
 
@@ -349,31 +363,24 @@ final class DockLabelModel: ObservableObject {
 struct DockLabelView: View {
     @ObservedObject var model: DockLabelModel
     var body: some View {
-        let tint = model.agent?.tint ?? DS.accent
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
-                Circle().fill(tint).frame(width: 6, height: 6)
-                Text(model.agent?.name ?? "").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
-            }
-            Text(model.agent?.role ?? "").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65))
-                .lineLimit(4).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            Text("Click to talk · drag onto anything · ⇧-drag to group").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.45))
+        VStack(alignment: .leading, spacing: 3) {
+            Text(model.agent?.name ?? "").text(.bodyMedium)
+            Text(model.agent?.role ?? "").font(.system(size: 11.5)).foregroundStyle(DS.ink2)
+                .lineLimit(3).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text("Click to talk, drag to hand over, ⇧-drag to group").font(.system(size: 10.5)).foregroundStyle(DS.ink3).padding(.top, 3)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.78)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.lineStrong, lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
-        .padding(6)
+        .padding(.horizontal, 13).padding(.vertical, 10)
+        .glass(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(14)
         .fixedSize()
         .opacity(model.visible ? 1 : 0)
-        .scaleEffect(model.visible ? 1 : 0.92)
+        .scaleEffect(model.visible ? 1 : 0.96)
     }
 }
 
 final class HighlightModel: ObservableObject {
-    @Published var agent: AgentProfile?
-    @Published var label: String?
-    @Published var target: DropTarget?
+    @Published var tint: Color = DS.accent
+    @Published var radius: CGFloat = 16
     @Published var visible = false
 }
 
@@ -432,7 +439,7 @@ struct DockView: View {
         .padding(controller.vertical ? EdgeInsets(top: 12, leading: 9, bottom: 12, trailing: 9) : EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12))
         .glass(shape, tint: DS.accent)
         // The beam and its halo appear only while an agent works, so an idle dock costs no animation frames.
-        .overlay(BorderBeam(shape: shape, intensity: crew.busySessions.isEmpty ? 0 : 0.9, speed: 0.35, glow: true))
+        .overlay(BorderBeam(shape: shape, intensity: crew.busySessions.isEmpty ? 0 : 0.55, speed: 0.3))
         .shadow(color: DS.accent.opacity(crew.busySessions.isEmpty ? 0 : 0.22), radius: 8)
         .padding(18)
         .onHover { h in hovering = h; controller.hoverChanged(h) }
@@ -517,13 +524,6 @@ struct DockOrb: View {
         let busy = session?.isBusy ?? false
         ZStack {
             AgentAvatar(agent: agent, phase: busy ? phase : .idle, size: 40, orbMotion: true)
-            Image(systemName: agent.icon)
-                .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(DS.ink2)
-                .frame(width: 17, height: 17)
-                .background(Circle().fill(DS.tile))
-                .overlay(Circle().strokeBorder(DS.line, lineWidth: 1))
-                .offset(x: 15, y: 15)
             if phase == .awaitingApproval {
                 Circle().fill(DS.amber).frame(width: 9, height: 9)
                     .overlay(Circle().strokeBorder(DS.tile, lineWidth: 1.5))
@@ -531,6 +531,17 @@ struct DockOrb: View {
             }
         }
         .frame(width: 48, height: 48)
+        .overlay(alignment: .bottomTrailing) {
+            if busy, hover, !dragging {
+                Button { session?.cancel() } label: {
+                    Image(systemName: "stop.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(DS.page)
+                        .frame(width: 20, height: 20).background(Circle().fill(DS.ink)).overlay(Circle().strokeBorder(DS.tile, lineWidth: 2).padding(-1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain).help("Stop \(agent.name)").accessibilityLabel("Stop \(agent.name)")
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
+        }
         .overlay(Circle().strokeBorder(DS.accent, lineWidth: 2).padding(-3).opacity(fileTargeted ? 1 : 0))
         .scaleEffect(fileTargeted ? 1.12 : hover ? 1.05 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: fileTargeted)
@@ -572,88 +583,86 @@ struct DockOrb: View {
     }
 }
 
-final class GhostModel: ObservableObject { @Published var grouping = false }
+final class GhostModel: ObservableObject {
+    @Published var grouping = false
+    @Published var target: DropTarget?
+}
 
-struct GhostOrb: View {
-    let agent: AgentProfile
+/// What travels with the pointer while agents are dragged: their faces, and one label under them. The label is the same
+/// pill their cursors wear. It says who they are, then what they're over, so nothing else on screen needs a caption.
+struct Carried: View {
+    static let size = NSSize(width: 320, height: 150)
+    let members: [AgentProfile]
     @ObservedObject var model: GhostModel
-    @State private var appear = false
+    @State private var up = false
+
+    private var label: (symbol: String?, text: String) {
+        if model.grouping { return ("plus", members.count == 1 ? "Add \(members[0].name)" : "Add to group") }
+        if let t = model.target { return (t.symbol, t.shortLabel) }
+        return (nil, members.count <= 3 ? members.map(\.name).joined(separator: ", ") : "\(members.count) agents")
+    }
+
     var body: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [agent.tint.opacity(0.55), .clear], center: .center, startRadius: 0, endRadius: 52))
-                .frame(width: 110, height: 110).blur(radius: 6)
-            AgentAvatar(agent: agent, phase: .acting, size: 56)
-            Label(model.grouping ? "Add \(agent.name) to group" : agent.name, systemImage: model.grouping ? "plus.circle.fill" : "")
-                .labelStyle(GhostLabelStyle(icon: model.grouping))
-                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Capsule().fill(model.grouping ? Color.black.opacity(0.8) : agent.tint.opacity(0.7)))
-                .overlay(Capsule().strokeBorder(agent.tint.opacity(model.grouping ? 0.9 : 0), lineWidth: 1))
+        let team = members.count > 1
+        AvatarStack(members: members, size: team ? 42 : 48, surface: .white)
+            .overlay { if !team { Circle().strokeBorder(.white, lineWidth: 2.5).padding(-2.5) } }
+            .shadow(color: .black.opacity(up ? 0.28 : 0), radius: 12, y: 8)
+            .scaleEffect(up ? 1 : 0.8)
+            .overlay(alignment: .bottom) {
+                HStack(spacing: 5) {
+                    if let s = label.symbol { Image(systemName: s).font(.system(size: 10.5, weight: .semibold)) }
+                    Text(label.text).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(Capsule(style: .continuous).fill(team ? DS.accent : members[0].face))
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+                .frame(maxWidth: 260)
                 .fixedSize()
-                .offset(y: 42)
-        }
-        .frame(width: 120, height: 120)
-        .scaleEffect(appear ? 1 : 0.6)
-        .onAppear { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { appear = true } }
+                .contentTransition(.opacity)
+                .offset(y: 34)
+                .opacity(up ? 1 : 0)
+            }
+            .frame(width: Self.size.width, height: Self.size.height)
+            .onAppear { withAnimation(Motion.arrive) { up = true } }
     }
 }
 
-/// The glowing frame drawn around whatever an orb would land on.
+/// A calm outline around whatever the agents would land on.
 struct TargetHighlight: View {
     @ObservedObject var model: HighlightModel
     var body: some View {
-        let tint = model.agent?.tint ?? DS.accent
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        ZStack(alignment: .topLeading) {
-            shape.fill(tint.opacity(0.06))
-            shape.strokeBorder(tint.opacity(0.85), lineWidth: 2)
-            if let t = model.target, let a = model.agent {
-                HStack(spacing: 6) {
-                    Image(systemName: t.symbol).font(.system(size: 11, weight: .semibold))
-                    Text("\(model.label ?? a.name) → \(t.shortLabel)").font(.system(size: 12, weight: .medium)).lineLimit(1)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Capsule().fill(Color.black.opacity(0.75)))
-                .overlay(Capsule().strokeBorder(tint.opacity(0.8), lineWidth: 1))
-                .padding(10)
-            }
-        }
-        .opacity(model.visible ? 1 : 0)
-        .scaleEffect(model.visible ? 1 : 1.03)
+        let shape = RoundedRectangle(cornerRadius: model.radius, style: .continuous)
+        shape.fill(model.tint.opacity(0.10))
+            .overlay(shape.strokeBorder(.white.opacity(0.9), lineWidth: 4.5))
+            .overlay(shape.inset(by: 1).strokeBorder(model.tint, lineWidth: 2.5))
+            .opacity(model.visible ? 1 : 0)
+            .scaleEffect(model.visible ? 1 : 0.985)
     }
 }
 
-/// A one-shot shockwave where an orb lands.
+/// One soft ring where agents land.
 enum Ripple {
     @MainActor
     static func play(at p: NSPoint, tint: NSColor) {
-        let size: CGFloat = 220
-        let panel = PanelFactory.make(HUDPanel.self, root: RippleView(tint: Color(nsColor: tint)), size: NSSize(width: size, height: size))
+        let size: CGFloat = 140
+        let panel = PanelFactory.make(HUDPanel.self, root: RippleView(tint: Color(nsColor: tint.carryingWhite), size: size), size: NSSize(width: size, height: size))
         panel.ignoresMouseEvents = true
         panel.level = .popUpMenu
         panel.setFrameOrigin(NSPoint(x: p.x - size / 2, y: p.y - size / 2))
         panel.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { panel.orderOut(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { panel.orderOut(nil) }
     }
 }
 
 struct RippleView: View {
     var tint: Color
+    var size: CGFloat
     @State private var go = false
     var body: some View {
-        ZStack {
-            ForEach(0..<3) { i in
-                Circle()
-                    .stroke(tint.opacity(0.9 - Double(i) * 0.25), lineWidth: 2.5 - CGFloat(i) * 0.6)
-                    .scaleEffect(go ? 1 : 0.05)
-                    .opacity(go ? 0 : 1)
-                    .animation(.easeOut(duration: 0.7).delay(Double(i) * 0.08), value: go)
-            }
-            Circle().fill(tint.opacity(0.35)).blur(radius: 10).scaleEffect(go ? 0.6 : 0.1).opacity(go ? 0 : 1)
-                .animation(.easeOut(duration: 0.5), value: go)
-        }
-        .frame(width: 220, height: 220)
-        .onAppear { go = true }
+        Circle().fill(tint.opacity(0.16)).overlay(Circle().strokeBorder(tint, lineWidth: 2))
+            .scaleEffect(go ? 1 : 0.2).opacity(go ? 0 : 1)
+            .frame(width: size, height: size)
+            .onAppear { withAnimation(.easeOut(duration: 0.5)) { go = true } }
     }
 }

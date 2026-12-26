@@ -289,7 +289,7 @@ final class AgentCursors: NSObject, ObservableObject {
         init(hand: Hand, start: CGPoint) {
             self.hand = hand
             pos = start
-            model = CursorModel(name: hand.name, tint: Color(hex: hand.color) ?? Palette.cyan, darkText: Self.isLight(hand.color))
+            model = CursorModel(name: hand.name, tint: Color(nsColor: NSColor(Color(hex: hand.color) ?? Palette.cyan).carryingWhite))
             panel = PanelFactory.make(HUDPanel.self, root: CursorView(m: model), size: Self.size)
             panel.ignoresMouseEvents = true
             panel.level = .popUpMenu
@@ -367,11 +367,6 @@ final class AgentCursors: NSObject, ObservableObject {
                 if model.up != up { model.up = up }
             }
             panel.setFrameOrigin(NSPoint(x: p.x - Self.size.width / 2, y: p.y - Self.size.height / 2))
-        }
-
-        private static func isLight(_ hex: String) -> Bool {
-            guard let c = Color(hex: hex).flatMap({ NSColor($0).usingColorSpace(.sRGB) }) else { return true }
-            return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.58
         }
     }
 }
@@ -454,7 +449,6 @@ enum Caret {
 final class CursorModel: ObservableObject {
     let name: String
     let tint: Color
-    let darkText: Bool
     @Published var text = ""
     @Published var symbol = "cursorarrow"
     @Published var appName = ""
@@ -467,7 +461,7 @@ final class CursorModel: ObservableObject {
     @Published var left = false
     @Published var up = false
 
-    init(name: String, tint: Color, darkText: Bool) { self.name = name; self.tint = tint; self.darkText = darkText }
+    init(name: String, tint: Color) { self.name = name; self.tint = tint }
 
     func arrive(_ a: HandAction, text t: String) {
         if a != .point || !t.isEmpty { text = t; symbol = a.symbol }
@@ -513,7 +507,7 @@ struct CursorView: View {
 struct CursorPill: View {
     @ObservedObject var m: CursorModel
 
-    private var ink: Color { m.darkText ? Color.black.opacity(0.82) : .white }
+    private let ink = Color.white
     private var note: (symbol: String, text: String)? {
         if m.needsYou { return ("hand.raised.fill", "needs your OK") }
         if m.finished { return ("checkmark", "done") }
@@ -540,10 +534,7 @@ struct CursorPill: View {
         .padding(.horizontal, 9).padding(.vertical, 4.5)
         .background {
             Capsule(style: .continuous).fill(m.tint.opacity(m.covered ? 0.8 : 1))
-                .overlay(Capsule(style: .continuous).fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)))
-                .overlay(Capsule(style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 0.8))
-                .shadow(color: m.tint.opacity(m.covered ? 0.15 : 0.5), radius: 9, y: 2)
-                .shadow(color: .black.opacity(0.18), radius: 3, y: 1.5)
+                .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
         }
         .fixedSize()
         .animation(.spring(response: 0.3, dampingFraction: 0.82), value: note?.text)

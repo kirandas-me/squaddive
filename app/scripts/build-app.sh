@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Builds SquadDive.app from the SwiftPM package (no Xcode needed).
 # Signing: uses $SQUADDIVE_SIGN_ID if set (a stable identity keeps macOS permissions across rebuilds), else ad-hoc.
+# A Developer ID identity also turns on the hardened runtime, which notarization needs. SQUADDIVE_HARDENED=1 does that for any
+# identity, to try it out.
 set -euo pipefail
 ROOT="${0:A:h}/.."
 cd "$ROOT"
@@ -12,6 +14,11 @@ VERSION="0.1.0"
 DIST="${SQUADDIVE_DIST:-}"
 BUILD=(-c "$CONFIG")
 [[ -n "$DIST" ]] && BUILD+=(--scratch-path /private/tmp/squaddive-dist-build)
+# The build number macOS compares: how many commits led here, so it rises with every change and is the same on every machine.
+BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+if [[ -n "$DIST" && "$(git rev-parse --is-shallow-repository 2>/dev/null)" != false ]]; then
+  echo "error: a build other people download needs the whole git history for its build number (git fetch --unshallow)"; exit 1
+fi
 
 # A failed compile must stop here, or the previous binary would be packaged as if it were new.
 set +e
@@ -43,7 +50,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key><string>SquadDive</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>__VERSION__</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>__BUILD_NUMBER__</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>SquadDiveProjectDir</key><string>__PROJECT_DIR__</string>
@@ -70,8 +77,13 @@ fi
 # Let the app find the project's .env (API key) even when launched from Finder.
 PROJECT_DIR="$(cd "$ROOT/.." && pwd)"
 [[ -n "$DIST" ]] && PROJECT_DIR=""
-/usr/bin/sed -i '' -e "s|__PROJECT_DIR__|$PROJECT_DIR|" -e "s|__VERSION__|$VERSION|" "$APP/Contents/Info.plist"
+/usr/bin/sed -i '' -e "s|__PROJECT_DIR__|$PROJECT_DIR|" -e "s|__VERSION__|$VERSION|" -e "s|__BUILD_NUMBER__|$BUILD_NUMBER|" "$APP/Contents/Info.plist"
 
 SIGN_ID="${SQUADDIVE_SIGN_ID:--}"
-codesign --force --deep --sign "$SIGN_ID" --identifier com.agentos.shell "$APP" >/dev/null
-echo "Built $APP (signed: $SIGN_ID)"
+SIGN=(--force --deep --sign "$SIGN_ID" --identifier com.agentos.shell)
+if [[ "$SIGN_ID" == "Developer ID Application:"* || -n "${SQUADDIVE_HARDENED:-}" ]]; then
+  SIGN+=(--options runtime --entitlements "$ROOT/scripts/SquadDive.entitlements")
+  [[ "$SIGN_ID" == - ]] || SIGN+=(--timestamp)
+fi
+codesign "${SIGN[@]}" "$APP" >/dev/null
+echo "Built $APP $VERSION ($BUILD_NUMBER) (signed: $SIGN_ID)"
