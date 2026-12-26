@@ -73,10 +73,13 @@ enum LiveInstant {
         return nil
     }
 
-    private static func explain(_ error: String) -> String {
+    static func explain(_ error: String) -> String {
         switch error {
         case OffLimits.promptError: return "That's a macOS prompt. Only you can answer it."
         case OffLimits.passwordError: return "That's a password field, so nothing was typed."
+        case PrivateApps.coveredError: return "That window belongs to an app you keep private, so nothing was done."
+        case let e where e.hasPrefix("the user keeps "):
+            return "You keep \(e.dropFirst("the user keeps ".count).components(separatedBy: " private").first ?? "that app") private, so nothing was done. Change that in Settings › Access."
         default: return error.prefix(1).uppercased() + error.dropFirst() + "."
         }
     }
