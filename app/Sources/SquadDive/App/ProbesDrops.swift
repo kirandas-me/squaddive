@@ -9,14 +9,14 @@ extension Probes {
     /// The probe plays the user's hand, so the real pointer never moves. No model calls, unless SQUADDIVE_DROP_LIVE=1: then
     /// the agents also do what the bubble says (three short requests on Sonnet) and their answers are checked.
     /// SQUADDIVE_DROP_FRAMES=<folder> also records it (only SquadDive's panels, the sample window and a plain backdrop).
-    /// With `--record-drops-only`, stop after the two Finder examples and skip live requests.
+    /// With `--record-drops-only`, stop after the two Finder examples, before the ones that open TextEdit.
     @MainActor static func drops() async {
         NSApp.setActivationPolicy(.accessory)
         guard AXIsProcessTrusted() else { check(false, "Accessibility is allowed"); return }
         let env = ProcessInfo.processInfo.environment, fm = FileManager.default
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
         let recordOnly = CommandLine.arguments.contains("--record-drops-only")
-        let live = !recordOnly && env["SQUADDIVE_DROP_LIVE"] == "1"
+        let live = env["SQUADDIVE_DROP_LIVE"] == "1"
         if recordOnly && (env["SQUADDIVE_DATA_DIR"]?.isEmpty != false || env["SQUADDIVE_DROP_FRAMES"]?.isEmpty != false) {
             check(false, "recording needs an isolated data folder and a frame directory")
             return
