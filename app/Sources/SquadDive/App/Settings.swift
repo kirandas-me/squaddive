@@ -21,11 +21,10 @@ final class Settings: ObservableObject {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
-    enum Provider: String { case anthropic, openai
-        var label: String { self == .anthropic ? "Anthropic" : "OpenAI" }
-    }
+    /// Details of the ones after OpenAI are in `ModelCatalog`.
+    enum Provider: String, CaseIterable { case anthropic, openai, gemini, openrouter, ollama, lmstudio, custom }
 
-    /// Every model SquadDive can run, both providers. Pickers show only the ones whose provider has a key (`models`).
+    /// Claude and OpenAI models. The other providers' models come from their servers (`ModelCatalog`).
     static let allModels: [(id: String, label: String)] = [
         ("claude-opus-5-5", "Claude Opus 5.5 — smartest"),
         ("claude-sonnet-5-5", "Claude Sonnet 5.5 — faster, cheaper"),
@@ -38,54 +37,85 @@ final class Settings: ObservableObject {
 
     static func provider(of model: String) -> Provider {
         let m = model.lowercased()
+        // "ollama/qwen2.5": the provider is written in front.
+        if let slash = m.firstIndex(of: "/"), let p = Provider(rawValue: String(m[..<slash])), p.isOther { return p }
         if m.hasPrefix("gpt") || m.hasPrefix("o1") || m.hasPrefix("o3") || m.hasPrefix("o4") || m.hasPrefix("chatgpt") || m.hasPrefix("openai/") { return .openai }
         return .anthropic
     }
 
-    /// Models whose provider has a key (all of them when no key is set yet, so the picker is never empty).
+    /// Models whose provider is ready (Claude's and OpenAI's when none is, so the picker is never empty).
     static var models: [(id: String, label: String)] {
-        let s = Settings.shared
-        let have = Set([s.hasAPIKey ? Provider.anthropic : nil, s.hasOpenAIKey ? Provider.openai : nil].compactMap { $0 })
-        let list = allModels.filter { have.contains(provider(of: $0.id)) }
+        let s = Settings.shared, catalog = ModelCatalog.shared
+        var list = allModels.filter { s.hasKey(for: provider(of: $0.id)) }
+        for p in Provider.others where s.hasKey(for: p) {
+            var rows = catalog.rows(p)
+            // The model in use stays in the list even if it was hidden or its server hasn't been read yet.
+            if provider(of: s.model) == p, !rows.contains(where: { $0.id == s.model }) { rows.insert((s.model, catalog.name(s.model)), at: 0) }
+            list += rows
+        }
         return list.isEmpty ? allModels : list
     }
 
     /// Picker label without the tagline.
     static func shortLabel(_ id: String) -> String {
-        allModels.first { $0.id == id }?.label.components(separatedBy: " —").first ?? id
+        if provider(of: id).isOther { return ModelCatalog.shared.name(id) }
+        return allModels.first { $0.id == id }?.label.components(separatedBy: " —").first ?? id
     }
 
-    /// The provider to use when a call doesn't name one: the default model's, if it has a key.
-    var preferredProvider: Provider {
-        let p = Self.provider(of: model)
-        if hasKey(for: p) { return p }
-        return hasKey(for: .anthropic) ? .anthropic : (hasKey(for: .openai) ? .openai : p)
+    /// The provider to use when a call doesn't name one: the default model's, if it is ready.
+    var preferredProvider: Provider { Self.preferred(model, ready: hasKey) }
+
+    static func preferred(_ model: String, ready: (Provider) -> Bool) -> Provider {
+        let p = provider(of: model)
+        return ready(p) ? p : Provider.allCases.first(where: ready) ?? p
     }
 
-    /// Maps a model id (or the aliases "cheap" / "balanced" / "smart") to one that can run with the keys present.
-    /// A model whose provider has no key becomes the same tier on the other provider.
-    func resolve(_ id: String) -> String {
-        let tierOf: (String) -> Int = { m in
-            let m = m.lowercased()
-            if m == "cheap" || m.contains("haiku") || m.contains("luna") || m.contains("nano") || m.contains("mini") { return 2 }
-            if m == "balanced" || m.contains("sonnet") || m.contains("sol") || m.contains("terra") { return 1 }
-            return 0
+    /// 0 = smart, 1 = balanced, 2 = cheap.
+    static func tier(of id: String) -> Int {
+        let m = ModelCatalog.bare(id).lowercased().replacingOccurrences(of: "gemini", with: "")
+        if ["cheap", "haiku", "luna", "nano", "mini", "lite", "helium"].contains(where: m.contains) { return 2 }
+        return ["balanced", "sonnet", "sol", "terra", "neon", "flash"].contains(where: m.contains) ? 1 : 0
+    }
+
+    /// Maps a model id (or the aliases "cheap" / "balanced" / "smart") to one that can run with the providers that are ready.
+    /// A model whose provider isn't becomes the same tier on the user's own provider.
+    func resolve(_ id: String) -> String { Self.resolve(id, preferred: model, ready: hasKey, catalog: .shared) }
+
+    static func resolve(_ id: String, preferred: String, ready: (Provider) -> Bool, catalog: ModelCatalog) -> String {
+        let alias = ["cheap", "balanced", "smart"].contains(id)
+        if !alias, ready(provider(of: id)) { return id }
+        let p = Self.preferred(preferred, ready: ready)
+        guard alias || ready(p) else { return id }
+        switch p {
+        case .anthropic: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"][tier(of: id)]
+        case .openai: return ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"][tier(of: id)]
+        default: return (alias || p != .openrouter ? nil : catalog.onOpenRouter(id)) ?? catalog.pick(tier(of: id), p, preferred: preferred)
         }
-        let table: [Provider: [String]] = [.anthropic: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-                                           .openai: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]]
-        if ["cheap", "balanced", "smart"].contains(id) { return table[preferredProvider]![tierOf(id)] }
-        let p = Self.provider(of: id)
-        if hasKey(for: p) { return id }
-        let other: Provider = p == .anthropic ? .openai : .anthropic
-        return hasKey(for: other) ? table[other]![tierOf(id)] : id
     }
 
-    func hasKey(for p: Provider) -> Bool { p == .anthropic ? hasAPIKey : hasOpenAIKey }
-    func key(for p: Provider) -> String? { p == .anthropic ? apiKey : openAIKey }
+    /// Whether a provider can be used: it has a key, or it is the user's own server and was set up here (or is named by the default model).
+    func hasKey(for p: Provider) -> Bool {
+        switch p {
+        case .anthropic: return hasAPIKey
+        case .openai: return hasOpenAIKey
+        case .gemini, .openrouter: return hasOtherKey(p)
+        case .ollama, .lmstudio: return ModelCatalog.shared.isConnected(p) || Self.provider(of: model) == p
+        case .custom: return ModelCatalog.shared.isConnected(p)
+        }
+    }
+    /// nil when the provider can't be used; empty for the user's own server when it needs none.
+    func key(for p: Provider) -> String? {
+        switch p {
+        case .anthropic: return apiKey
+        case .openai: return openAIKey
+        case .gemini, .openrouter: return otherKey(p)
+        case .ollama, .lmstudio, .custom: return hasKey(for: p) ? otherKey(p) ?? "" : nil
+        }
+    }
     /// The key for whatever provider `model` resolves to.
     func key(forModel model: String) -> String? { key(for: Self.provider(of: resolve(model))) }
-    /// True when at least one provider has a key.
-    var hasAnyKey: Bool { hasAPIKey || hasOpenAIKey }
+    /// True when at least one provider can be used.
+    var hasAnyKey: Bool { Provider.allCases.contains(where: hasKey) }
 
     @Published var model: String { didSet { d.set(model, forKey: "model") } }
     @Published var effort: String { didSet { d.set(effort, forKey: "effort") } }
@@ -114,6 +144,7 @@ final class Settings: ObservableObject {
 
     /// Next model to try when one is overloaded or rate-limited.
     static func fallback(after model: String) -> String? {
+        if provider(of: model).isOther { return ModelCatalog.shared.fallback(after: model) }
         if provider(of: model) == .openai {
             if model.contains("astra") { return "gpt-6.2-sol" }
             if model.contains("sol") { return "gpt-6.1-terra" }
@@ -295,5 +326,69 @@ final class Settings: ObservableObject {
         if ok { cachedOpenAIKey = trimmed }
         objectWillChange.send()
         return ok
+    }
+
+    // MARK: Other providers' keys (same rules)
+
+    /// Keychain lookups already made: the key, "" for one that exists but wasn't read, nil for none.
+    private var otherKeys: [Provider: String?] = [:]
+    private let otherLock = NSLock()
+
+    private func item(_ p: Provider) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Brand.keychainService,
+         kSecAttrAccount as String: "\(p.rawValue)-api-key"]
+    }
+
+    /// Where the key in use came from, for Settings ("" = there is none).
+    func keySource(for p: Provider) -> String {
+        if let (_, src) = keyFromEnvironment(p.keyNames) { return src }
+        return hasOtherKey(p) ? "Keychain" : ""
+    }
+
+    private func hasOtherKey(_ p: Provider) -> Bool {
+        if keyFromEnvironment(p.keyNames) != nil { return true }
+        return otherLock.withLock {
+            if let known = otherKeys[p] { return known != nil }
+            var q = item(p); q[kSecReturnAttributes as String] = true
+            var out: AnyObject?
+            let there = SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
+            otherKeys[p] = .some(there ? "" : nil)
+            return there
+        }
+    }
+
+    private func otherKey(_ p: Provider) -> String? {
+        if let (k, _) = keyFromEnvironment(p.keyNames) { return k }
+        guard hasOtherKey(p) else { return nil }
+        return otherLock.withLock {
+            if let k = otherKeys[p] ?? nil, !k.isEmpty { return k }
+            let k = readKeychain(account: "\(p.rawValue)-api-key")
+            if let k { otherKeys[p] = .some(k) }
+            return k
+        }
+    }
+
+    @discardableResult
+    func saveKey(_ key: String, for p: Provider) -> Bool {
+        if p == .anthropic { return saveAPIKey(key) }
+        if p == .openai { return saveOpenAIKey(key) }
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        SecItemDelete(item(p) as CFDictionary)
+        var add = item(p)
+        add[kSecValueData as String] = Data(trimmed.utf8)
+        add[kSecAttrLabel as String] = "\(Brand.appName) — \(p.label) API key"
+        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return false }
+        otherLock.withLock { otherKeys[p] = .some(trimmed) }
+        DispatchQueue.main.async { self.objectWillChange.send() }
+        return true
+    }
+
+    /// Only for the providers in `ModelCatalog`; a key in the environment or a .env file is the user's to remove.
+    func removeKey(for p: Provider) {
+        guard p.isOther else { return }
+        SecItemDelete(item(p) as CFDictionary)
+        otherLock.withLock { otherKeys[p] = .some(nil) }
+        DispatchQueue.main.async { self.objectWillChange.send() }
     }
 }

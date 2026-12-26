@@ -74,7 +74,7 @@ extension Probes {
         // 3. Resolution and pricing.
         check(Settings.provider(of: "gpt-6.2-sol") == .openai && Settings.provider(of: "claude-opus-5-5") == .anthropic, "provider from model id")
         check(Settings.fallback(after: "gpt-6.3-astra") == "gpt-6.2-sol" && Settings.fallback(after: "gpt-6-luna") == nil, "OpenAI fallback chain Astra → Sol → Terra → Luna")
-        check(Spend.prices("gpt-6.3-astra").0 == 8 && Spend.prices("gpt-6-luna").1 == 0.5, "OpenAI prices")
+        check(Spend.prices("gpt-6.3-astra")?.0 == 8 && Spend.prices("gpt-6-luna")?.1 == 0.5, "OpenAI prices")
         let hasA = s.hasAPIKey, hasO = s.hasOpenAIKey
         line("· keys: Anthropic \(hasA ? "yes" : "no"), OpenAI \(hasO ? "yes" : "no")")
         if hasA && !hasO {

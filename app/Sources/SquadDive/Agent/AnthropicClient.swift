@@ -3,11 +3,14 @@ import os
 
 /// Messages API client over raw HTTPS (Swift has no official Anthropic SDK), with SSE streaming.
 /// Content blocks are rebuilt verbatim from the stream (incl. thinking signatures) so they can be echoed back unchanged.
-/// This is also the one entry point for every model call: OpenAI models are routed to `OpenAIClient`, which speaks
-/// the same request/reply shape. Model ids are resolved against the keys present (see `Settings.resolve`).
+/// This is also the one entry point for every model call: OpenAI models are routed to `OpenAIClient` and the other providers'
+/// to `CompatibleClient`, which speak the same request/reply shape. Model ids are resolved against the keys present (see `Settings.resolve`).
 final class AnthropicClient: @unchecked Sendable {
     struct APIError: Error, LocalizedError {
+        /// Status of an error whose message is already a full sentence for the user, and that trying again won't fix.
+        static let plain = -1
         let status: Int; let message: String
+        var retryAfter: Double?
         var errorDescription: String? { status > 0 ? "API \(status): \(message)" : message }
         var retryable: Bool { status == 429 || status == 529 || status >= 500 || status == 0 || message.contains("overloaded") }
     }
@@ -19,6 +22,8 @@ final class AnthropicClient: @unchecked Sendable {
         case serverTool(name: String)
         /// The server began summarizing older context (compaction).
         case compacting
+        /// Something the user should know about how this model is being used.
+        case notice(String)
         /// A content block finished streaming. For tool_use blocks, `input` is parsed; `invalidJSON` flags a bad input.
         case blockDone(block: [String: Any], invalidJSON: Bool)
         /// The next piece of a tool call's input JSON, as it streams.
@@ -50,20 +55,28 @@ final class AnthropicClient: @unchecked Sendable {
     private(set) var useCompaction = true
     private(set) var useToolClearing = true
     private let openai = OpenAIClient()
+    private let compatible = CompatibleClient()
 
-    /// Resolves the model and finds the provider's key. Returns the OpenAI key when the call goes to OpenAI.
-    private func route(_ body: inout [String: Any], apiKey: String?) throws -> (openAIKey: String?, anthropicKey: String) {
+    private enum Route { case anthropic(key: String), openai(key: String), compatible(key: String) }
+
+    /// Resolves the model and finds which client runs it, with the provider's key.
+    private func route(_ body: inout [String: Any], apiKey: String?) throws -> Route {
         let s = Settings.shared
         let model = s.resolve(body["model"] as? String ?? s.model)
         body["model"] = model
-        if Settings.provider(of: model) == .openai {
+        let p = Settings.provider(of: model)
+        if p == .openai {
             guard let k = s.openAIKey else { throw APIError(status: 401, message: "No OpenAI API key. Add one in Settings › Brain.") }
-            return (k, "")
+            return .openai(key: k)
+        }
+        if p.isOther {
+            guard let k = s.key(for: p) else { throw APIError(status: APIError.plain, message: "\(p.label) isn't set up. Add it in Settings › General › Brain.") }
+            return .compatible(key: k)
         }
         guard let k = (apiKey?.isEmpty == false ? apiKey : nil) ?? s.apiKey else {
             throw APIError(status: 401, message: "No Anthropic API key. Add one in Settings › Brain.")
         }
-        return (nil, k)
+        return .anthropic(key: k)
     }
 
     /// The API refuses `is_error` on a result that carries a picture, and a failed `act` step sends one so the agent
@@ -81,10 +94,10 @@ final class AnthropicClient: @unchecked Sendable {
         }
     }
 
-    /// History written by an OpenAI model, made valid for Claude: encrypted OpenAI reasoning is dropped, and its
+    /// History written by another provider's model, made valid for Claude: encrypted OpenAI reasoning is dropped, and its
     /// tool calls (which Claude never issued) become plain text, with their results, so nothing is lost.
     static func forClaude(_ messages: [[String: Any]]) -> [[String: Any]] {
-        guard messages.contains(where: { m in (m["content"] as? [[String: Any]] ?? []).contains { $0["_p"] != nil || $0["type"] as? String == "openai_reasoning" } })
+        guard messages.contains(where: { m in (m["content"] as? [[String: Any]])?.isEmpty == true || (m["content"] as? [[String: Any]] ?? []).contains { $0["_p"] != nil || $0["type"] as? String == "openai_reasoning" } })
         else { return messages }
         var foreign: [String: String] = [:]
         var out: [[String: Any]] = []
@@ -183,9 +196,12 @@ final class AnthropicClient: @unchecked Sendable {
     /// Returns the complete message (content, stop_reason, usage) once the stream ends.
     func stream(_ body: [String: Any], apiKey: String? = nil, onEvent: @escaping @MainActor (Event) -> Void) async throws -> [String: Any] {
         var body = body
-        let keys = try route(&body, apiKey: apiKey)
-        if let k = keys.openAIKey { return try await openai.stream(body, apiKey: k, onEvent: onEvent) }
-        let apiKey = keys.anthropicKey
+        let key: String
+        switch try route(&body, apiKey: apiKey) {
+        case .openai(let k): return try await openai.stream(body, apiKey: k, onEvent: onEvent)
+        case .compatible(let k): return try await compatible.stream(body, key: k, onEvent: onEvent)
+        case .anthropic(let k): key = k
+        }
         var attempt = 0
         // Test hook: SQUADDIVE_TEST_OVERLOAD=<model> makes that model answer 529 (exercises the fallback chain).
         if let m = ProcessInfo.processInfo.environment["SQUADDIVE_TEST_OVERLOAD"], m == body["model"] as? String {
@@ -193,7 +209,7 @@ final class AnthropicClient: @unchecked Sendable {
         }
         while true {
             attempt += 1
-            let req = try request(body, apiKey: apiKey, stream: true)
+            let req = try request(body, apiKey: key, stream: true)
             var emittedAny = false
             do {
                 let (bytes, resp) = try await session.bytes(for: req)
@@ -316,9 +332,12 @@ final class AnthropicClient: @unchecked Sendable {
     /// One non-streaming request (used for max_tokens: 0 cache keep-alives). No retries.
     func send(_ body: [String: Any], apiKey: String? = nil) async throws -> [String: Any] {
         var body = body
-        let keys = try route(&body, apiKey: apiKey)
-        if let k = keys.openAIKey { return try await openai.send(body, apiKey: k) }
-        let req = try request(body, apiKey: keys.anthropicKey, stream: false)
+        let req: URLRequest
+        switch try route(&body, apiKey: apiKey) {
+        case .openai(let k): return try await openai.send(body, apiKey: k)
+        case .compatible(let k): return try await compatible.stream(body, key: k) { _ in }
+        case .anthropic(let k): req = try request(body, apiKey: k, stream: false)
+        }
         let (data, resp) = try await session.data(for: req)
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0

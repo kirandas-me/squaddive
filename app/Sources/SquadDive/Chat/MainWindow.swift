@@ -132,12 +132,12 @@ struct SidebarFooter: View {
             }
             Spacer(minLength: 4)
             Button { controller.go(.settings, settingsTab: .usage) } label: {
-                Text(String(format: "$%.2f", spend.today)).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                Text(String(format: "$%.2f", spend.today) + (spend.unpricedToday > 0 ? "+" : "")).font(.system(size: 11, weight: .medium)).monospacedDigit()
                     .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? DS.red : DS.ink2)
                     .padding(.horizontal, 7).frame(height: 22)
                     .background(Capsule().fill(DS.ink.opacity(0.05)))
             }
-            .buttonStyle(.plain).help("Spent today — open Usage")
+            .buttonStyle(.plain).help(spend.unpricedToday > 0 ? "Spent today, plus \(spend.unpricedToday) calls to models with an unknown price — open Usage" : "Spent today — open Usage")
             let waiting = gateway.pending.count   // people asking to pair on a channel
             Button { controller.go(.settings, settingsTab: waiting > 0 ? .channels : nil) } label: { Image(systemName: "gearshape") }
                 .buttonStyle(.icon(26, active: controller.route == .settings))
@@ -151,6 +151,7 @@ struct SidebarFooter: View {
 
     static func modelName(_ id: String) -> String {
         if Settings.allModels.contains(where: { $0.id == id }) { return Settings.shortLabel(id).replacingOccurrences(of: "Claude ", with: "") }
+        if Settings.provider(of: id).isOther { return ModelCatalog.shared.name(id) }
         if Settings.provider(of: id) == .openai { return id.replacingOccurrences(of: "gpt", with: "GPT") }
         return id.replacingOccurrences(of: "claude-", with: "").split(separator: "-").enumerated()
             .map { $0.offset == 0 ? $0.element.capitalized : String($0.element) }.joined(separator: " ")
