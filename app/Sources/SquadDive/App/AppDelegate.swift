@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var approvalKey: UInt32?
     private var cancelKey: UInt32?
+    private var voiceKey: UInt32?
+    private var voiceWatch: AnyCancellable?
     private var bag = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -54,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         GroupChats.shared.onShow = { g in ChatWindowController.shared.showGroup(g.id) }
         dock = DockController()
+        bubble.beside = { [weak self] in self?.dock.frame }
         AgentCursors.shared.homeOf = { [weak self] in self?.dock.orbCenter($0) }
         dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
         dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
@@ -102,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A new Mac is asked for the microphone in setup, with the switch for this next to it, not out of nowhere.
         if !SetupWindow.isDue { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() } }
         ptt.install()
+        voiceWatch = VoiceEngine.shared.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.crewChanged() }
         VoiceEngine.shared.onTranscript = { [weak self] text in
             guard let self else { return }
             if ChatWindowController.shared.isKey {
@@ -177,9 +181,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if let k = approvalKey { Hotkeys.shared.unregister(k); approvalKey = nil }
 
-        if !crew.busySessions.isEmpty {
+        // While it's listening, Esc alone throws the words away (⌥⎋ too, for when ⌥ is held to talk).
+        let listening = VoiceEngine.shared.isActive
+        if listening {
+            if voiceKey == nil { voiceKey = Hotkeys.shared.register(keyCode: kVK_Escape, modifiers: 0) { VoiceEngine.shared.cancel() } }
+        } else if let k = voiceKey { Hotkeys.shared.unregister(k); voiceKey = nil }
+
+        if !crew.busySessions.isEmpty || listening {
             if cancelKey == nil {
                 cancelKey = Hotkeys.shared.register(keyCode: kVK_Escape, modifiers: Int(optionKey)) {
+                    if VoiceEngine.shared.isActive { VoiceEngine.shared.cancel(); return }
                     if let s = Crew.shared.oldestAwaitingApproval { s.resolveApproval(false) }
                     else { Crew.shared.busySessions.last?.cancel() }
                 }

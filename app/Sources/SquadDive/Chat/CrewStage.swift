@@ -79,66 +79,67 @@ private struct StageCard: View {
     let wide: Bool
     @ObservedObject private var cursors = AgentCursors.shared
     @ObservedObject private var eyes = LiveEyes.shared
-    @State private var hover = false
 
     private var tint: Color { session.phase == .awaitingApproval ? DS.amber : session.agent.tint }
     private var step: Step? { session.steps.last { $0.kind != .text } }
+    /// Its app is on the card. Without one the steps are, so the footer names the task instead of repeating them.
+    private var watching: Bool { cursors.places[session.id.uuidString] != nil && eyes.pictures[session.id.uuidString] != nil }
 
     var body: some View {
         let key = session.id.uuidString
         let place = cursors.places[key]
-        VStack(spacing: 0) {
+        // The live view fills the card; who it is, what they're doing and Stop float over it.
+        ZStack(alignment: .bottom) {
             ZStack {
                 StageLight(tint: tint)
                 if let place, let img = eyes.pictures[key] {
-                    LiveWindow(image: img, area: eyes.areas[key] ?? place.frame, place: place, tint: session.agent.tint, name: session.agent.name)
-                        .padding(.top, 20).padding(.horizontal, 26)
+                    LiveWindow(image: img, area: eyes.areas[key] ?? place.frame, place: place, tint: session.agent.face, name: session.agent.name)
+                        .padding(.top, 20).padding(.horizontal, 22).padding(.bottom, 58)
                         .transition(.opacity.combined(with: .offset(y: 10)))
                 } else {
-                    ThoughtStream(session: session, tint: tint).transition(.opacity)
+                    ThoughtStream(session: session, tint: tint).padding(.bottom, 58).transition(.opacity)
                 }
             }
-            .frame(height: wide ? 300 : 216)
+            .frame(height: wide ? 350 : 268)
             .clipped()
-            footer
+            footer.padding(8)
         }
         .background(DS.board)
         .clipShape(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous))
-        .overlay(BorderBeam(shape: RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous), colors: [tint, .white, tint], intensity: 0.75, speed: 0.22))
         .overlay(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
         .contentShape(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous))
         .onTapGesture { ChatWindowController.shared.show(agent: session.agent, conversation: session.conversationID) }
-        .onHover { hover = $0 }
         .animation(Motion.arrive, value: eyes.pictures[key] != nil)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(session.agent.name) is working: \(step?.title ?? "")")
     }
 
     private var footer: some View {
         HStack(spacing: 11) {
-            AgentAvatar(agent: session.agent, phase: session.phase, size: 32, orbMotion: true)
+            AgentAvatar(agent: session.agent, phase: session.phase, size: 30, orbMotion: true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(session.agent.name).text(.headline)
                     if let app = cursors.places[session.id.uuidString]?.appName, !app.isEmpty { Text("in \(app)").text(.caption, DS.ink3) }
                 }
-                Text(session.phase == .awaitingApproval ? (session.approval?.title ?? "Waiting for your OK") : (step?.title ?? "Thinking"))
+                Text(session.phase == .awaitingApproval ? (session.approval?.title ?? "Waiting for your OK") : watching ? (step?.title ?? "Thinking") : session.title.isEmpty ? "Working" : session.title)
                     .text(.caption, session.phase == .awaitingApproval ? DS.amber : DS.ink2).lineLimit(1)
                     .contentTransition(.opacity).animation(Motion.soft, value: step?.title)
             }
             Spacer(minLength: 8)
             if session.phase == .awaitingApproval {
                 Button("Review") { ChatWindowController.shared.show(agent: session.agent, conversation: session.conversationID) }.buttonStyle(.pill(.primary, small: true))
-            } else if hover {
-                Button("Stop") { session.cancel() }.buttonStyle(.pill(.secondary, small: true)).help("Stop \(session.agent.name)").transition(.opacity)
             } else {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    Text(Self.clock(session.elapsed)).font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text(Self.clock(session.elapsed)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }
+            Button { session.cancel() } label: { Image(systemName: "stop.fill") }
+                .buttonStyle(.icon(28)).help("Stop \(session.agent.name)").accessibilityLabel("Stop \(session.agent.name)")
         }
-        .padding(.horizontal, 14).frame(height: 62)
-        .animation(Motion.snap, value: hover)
+        .padding(.leading, 12).padding(.trailing, 9).frame(height: 54)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DS.tile).shadow(color: .black.opacity(0.12), radius: 8, y: 2))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
     }
 
     static func clock(_ t: TimeInterval) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
@@ -198,7 +199,7 @@ private struct LiveWindow: View {
                                 Image(systemName: place.action.symbol).font(.system(size: 8.5, weight: .bold))
                                 Text(place.text).font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
                             }
-                            .foregroundStyle(.black.opacity(0.8))
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 7).padding(.vertical, 3)
                             .background(Capsule().fill(tint))
                             // Near the right edge the label sits on the other side of the pointer.
@@ -286,6 +287,7 @@ private struct StageFootnote: View {
     @ObservedObject var hands = HandsStats.shared
     @ObservedObject var undo = UndoJournal.shared
     @ObservedObject var access = AccessModel.shared
+    @ObservedObject var crew = Crew.shared
     @State private var note = ""
 
     var body: some View {
@@ -307,6 +309,9 @@ private struct StageFootnote: View {
                 .help("Open Permissions")
             }
             Spacer(minLength: 0)
+            if crew.busySessions.count > 1 {
+                Button { crew.busySessions.forEach { $0.cancel() } } label: { Label("Stop all", systemImage: "stop.fill") }.help("Stop every agent")
+            }
         }
         .buttonStyle(.plain)
         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink3)

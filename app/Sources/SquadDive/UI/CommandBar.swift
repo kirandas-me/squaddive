@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class CommandBarController: ObservableObject {
     private var panel: KeyPanel!
+    private let clickAway = ClickAway()
     @Published var text = ""
     @Published var visible = false
     /// When set, the command goes to this agent; otherwise it is routed by name ("Maya, …") or to the chief.
@@ -38,11 +39,13 @@ final class CommandBarController: ObservableObject {
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { visible = true }
+        clickAway.watch(panel) { [weak self] in self?.hide() }      // what was typed is still there next time
         NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.16; panel.animator().alphaValue = 1 }
     }
 
     func hide() {
         guard visible else { return }
+        clickAway.stop()
         withAnimation(.easeIn(duration: 0.14)) { visible = false }
         NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.14; panel.animator().alphaValue = 0 },
                                              completionHandler: { [weak self] in

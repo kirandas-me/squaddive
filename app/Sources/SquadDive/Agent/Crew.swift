@@ -62,6 +62,8 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
 
     var tint: Color { Color(hex: color) ?? Palette.cyan }
     var nsTint: NSColor { NSColor(tint) }
+    /// The agent's colour deep enough to carry white: avatars, drag labels, drop outlines.
+    var face: Color { Color(nsColor: nsTint.carryingWhite) }
 }
 
 extension Color {

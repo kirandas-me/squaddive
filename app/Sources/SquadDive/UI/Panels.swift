@@ -62,6 +62,24 @@ enum PanelFactory {
     }
 }
 
+/// Calls back when the user clicks anywhere outside a panel, so boxes that float over their work close the way menus do.
+@MainActor
+final class ClickAway {
+    private var monitors: [Any] = []
+
+    func watch(_ panel: NSPanel, _ away: @escaping @MainActor () -> Void) {
+        stop()
+        let kinds: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: { _ in Task { @MainActor in away() } }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: kinds, handler: { [weak panel] e in
+            if e.window !== panel { Task { @MainActor in away() } }
+            return e
+        }) { monitors.append(m) }
+    }
+
+    func stop() { monitors.forEach(NSEvent.removeMonitor); monitors = [] }
+}
+
 @MainActor
 protocol SizeReporting: AnyObject { var onSizeChange: ((CGSize) -> Void)? { get set } }
 
