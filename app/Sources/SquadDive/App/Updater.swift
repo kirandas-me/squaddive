@@ -161,7 +161,8 @@ private struct UpdateCard: View {
             switch updater.phase {
             case .available(let r):
                 if !r.notes.isEmpty {
-                    let notes = MarkdownView(text: r.notes, fontSize: 11.5)
+                    let quiet = r.notes.replacingOccurrences(of: #"(?m)^#{1,6} +(.+)$"#, with: "**$1**", options: .regularExpression)   // headings would outsize the title
+                    let notes = MarkdownView(text: quiet, fontSize: 11.5).foregroundStyle(DS.ink)
                     ViewThatFits(in: .vertical) { notes; ScrollView { notes } }.frame(maxHeight: 190)
                 }
                 buttons { Button("Later") { updater.dismiss() }.buttonStyle(.pill(.secondary, small: true))
