@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GroupChats.shared.load()
         GoogleAccount.shared.restoreIfNeeded()
         MCPHub.shared.sync()
+        Task.detached { await ModelCatalog.shared.refreshAll() }
         UndoJournal.shared.start()
         Routines.shared.load()
         Task { await FileHistory.shared.backfillIfNeeded() }

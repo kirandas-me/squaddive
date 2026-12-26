@@ -201,7 +201,7 @@ final class Extensions: ObservableObject {
                 }
                 out.append(AgentProfile(id: "plugin-\(raw)", name: display, color: palette[(pi + out.count) % palette.count],
                                         icon: "puzzlepiece.extension.fill", role: fm["description"] ?? "Plugin agent from \(p.name)",
-                                        model: fm["model"].flatMap { $0.hasPrefix("claude-") || Settings.provider(of: $0) == .openai ? $0 : nil }, soul: body))
+                                        model: fm["model"].flatMap { $0.hasPrefix("claude-") || Settings.provider(of: $0) != .anthropic ? $0 : nil }, soul: body))
             }
         }
         return out

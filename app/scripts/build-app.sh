@@ -55,6 +55,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSUIElement</key><true/>
   <key>SquadDiveProjectDir</key><string>__PROJECT_DIR__</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSLocalNetworkUsageDescription</key><string>SquadDive talks to a model server on your network when you add one in Settings.</string>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>SquadDive</string><key>CFBundleURLSchemes</key><array><string>squaddive</string></array></dict></array>
   <key>NSAppleEventsUsageDescription</key><string>SquadDive controls apps on your behalf when you ask it to.</string>
   <key>NSMicrophoneUsageDescription</key><string>SquadDive listens while you hold the push-to-talk key, or for its wake word when you turn that on.</string>

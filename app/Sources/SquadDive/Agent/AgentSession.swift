@@ -530,7 +530,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 completeLocally(command, answer: local, note: "No API key — answered by the on-device model")
                 return
             }
-            finalText = "Add an Anthropic or OpenAI API key in Settings (menu bar ◉ › Settings… › Brain)."
+            finalText = "Add an Anthropic or OpenAI API key, or connect another model, in Settings (menu bar ◉ › Settings… › Brain)."
             setPhase(.failed); return
         }
         let settings = Settings.shared
@@ -647,6 +647,8 @@ final class AgentSession: ObservableObject, Identifiable {
                         self.addStep(icon: name == "web_fetch" ? "doc.richtext" : "magnifyingglass", title: name == "web_fetch" ? "Reading a web page" : "Searching the web", state: .ok)
                     case .compacting:
                         self.addStep(icon: "rectangle.compress.vertical", title: "Compacting older context", state: .ok)
+                    case .notice(let text):
+                        self.addStep(icon: "info.circle", title: text, state: .ok)
                     case .toolInputDelta(let id, let json):
                         guard let a = exec.acts[id] else { return }
                         for step in a.parser.feed(json) { a.feed.yield(step) }
@@ -703,7 +705,8 @@ final class AgentSession: ObservableObject, Identifiable {
                     messages.append(["role": "assistant", "content": [["type": "text", "text": local]]])
                     setPhase(.done); finishTurn(); return
                 }
-                finalText = "Couldn't reach \(Settings.provider(of: model).label) — \(error.localizedDescription)"
+                let plain = error is CodexPlanClient.PlanError || (error as? AnthropicClient.APIError)?.status == AnthropicClient.APIError.plain
+                finalText = plain ? error.localizedDescription : "Couldn't reach \(Settings.provider(of: model).label) — \(error.localizedDescription)"
                 setPhase(.failed); return
             }
             // Let queued stream events land, then wait for every tool that started mid-stream.

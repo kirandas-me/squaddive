@@ -695,10 +695,9 @@ struct ModelEffortMenu: View {
             Section("Model for this chat") {
                 Button { session.modelOverride = nil } label: { check(session.modelOverride == nil, "Default (\(SidebarFooter.modelName(session.agent.model ?? Settings.shared.model)))") }
                 let models = Settings.models
-                let both = Set(models.map { Settings.provider(of: $0.id) }).count > 1
-                ForEach(models, id: \.id) { m in
+                ForEach(Array(models.enumerated()), id: \.element.id) { i, m in
                     Button { session.modelOverride = m.id } label: { check(session.modelOverride == m.id, m.label) }
-                    if both, m.id == models.last(where: { Settings.provider(of: $0.id) == .anthropic })?.id { Divider() }
+                    if i + 1 < models.count, Settings.provider(of: models[i + 1].id) != Settings.provider(of: m.id) { Divider() }
                 }
             }
             Section("Effort") {

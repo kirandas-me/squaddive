@@ -171,12 +171,14 @@ final class LiveMode: ObservableObject {
         let s = Crew.shared.session(for: Crew.shared.chief)
         guard isOn || state == .loading else { s.liveProfile = nil; return }
         let main = s.modelOverride ?? Crew.shared.chief.model ?? Settings.shared.model
-        let openAI = Settings.provider(of: main) == .openai
+        let p = Settings.provider(of: main), openAI = p == .openai
+        // Other providers: the balanced and cheap picks of the same one. A local server keeps its one model.
+        func other(_ tier: Int) -> String { ModelCatalog.shared.pick(tier, p, preferred: main) }
         let model: String
         switch speed {
         case .smart: model = main
-        case .fast: model = openAI ? "gpt-6.1-terra" : "claude-sonnet-5-5"
-        case .fastest: model = openAI ? "gpt-6-luna" : "claude-haiku-5-5"
+        case .fast: model = p.isOther ? other(1) : openAI ? "gpt-6.1-terra" : "claude-sonnet-5-5"
+        case .fastest: model = p.isOther ? other(2) : openAI ? "gpt-6-luna" : "claude-haiku-5-5"
         }
         // Use the fast model only when there's a key for it; otherwise stay on the main one.
         let usable = Settings.shared.key(forModel: model) != nil ? model : main

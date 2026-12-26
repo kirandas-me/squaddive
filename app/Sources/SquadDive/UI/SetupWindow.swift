@@ -11,10 +11,12 @@ enum KeyCheck {
         case failed(String)
     }
 
-    /// Anthropic keys start with "sk-ant-"; OpenAI's with "sk-".
+    /// Anthropic keys start with "sk-ant-", OpenRouter's with "sk-or-", OpenAI's with "sk-", and Google's with "AIza".
     static func provider(of key: String) -> Settings.Provider? {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if k.hasPrefix("sk-ant-") { return .anthropic }
+        if k.hasPrefix("sk-or-") { return .openrouter }
+        if k.hasPrefix("AIza") { return .gemini }
         return k.hasPrefix("sk-") ? .openai : nil
     }
 
@@ -96,6 +98,9 @@ struct SetupView: View {
     @State private var key = ""
     @State private var checking = false
     @State private var note: (text: String, good: Bool)?
+    @State private var triedPlan = false
+    /// A model server found running on this Mac.
+    @State private var local: (provider: Settings.Provider, model: ModelCatalog.Model)?
 
     private var titles: [(String, String)] {
         [("Give \(Brand.appName) a brain", "Paste a key from Anthropic or OpenAI. One is enough, and you can add the other any time."),
@@ -154,7 +159,7 @@ struct SetupView: View {
     private var keyStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                provider(.anthropic, "Claude", "Opus, Sonnet and Haiku 5.5", "https://platform.claude.com/settings/keys")
+                provider(.anthropic, "Claude", "Opus 5.6, Sonnet 5.6 and Haiku 5.5", "https://platform.claude.com/settings/keys")
                 provider(.openai, "OpenAI", "GPT-6 Astra, Sol, Terra and Luna", "https://platform.openai.com/api-keys")
             }
             HStack(spacing: 8) {
@@ -167,6 +172,8 @@ struct SetupView: View {
                     .font(.system(size: 12)).foregroundStyle(note.good ? DS.green : DS.amber).fixedSize(horizontal: false, vertical: true)
             }
             Hint("Your key is stored in this Mac's Keychain and is sent only to the provider it belongs to. You pay that provider for what your agents use; \(Brand.appName) itself is free.")
+            plan
+            otherModels
             Hint("No key yet? Plain commands work without one: press ⌥Space or hold Right ⌥, then \u{201C}scroll down\u{201D}, \u{201C}next tab\u{201D} or \u{201C}open Safari\u{201D}.")
             if Self.needsMove {
                 Label("Drag \(Brand.appName) into your Applications folder and open it from there, so macOS remembers its permissions.", systemImage: "folder")
@@ -200,6 +207,7 @@ struct SetupView: View {
             note = ("That doesn't look like a key. Anthropic keys start with sk-ant-, OpenAI keys with sk-.", false); return
         }
         checking = true; note = nil
+        if p.isOther { connect(p, key: k); return }
         Task {
             let r = await KeyCheck.run(k, for: p)
             checking = false
@@ -214,6 +222,49 @@ struct SetupView: View {
             case .failed(let why): note = (why, false)
             }
         }
+    }
+
+    /// The ChatGPT plan, Gemini, OpenRouter or a local server: checked and listed by the catalog. A "Use it" button makes it
+    /// the default model; a pasted key only does when nothing else is set up.
+    private func connect(_ p: Settings.Provider, key k: String = "") {
+        checking = true; note = nil
+        Task {
+            let first = k.isEmpty || !settings.hasAnyKey
+            switch await ModelCatalog.shared.connect(p, typedKey: k) {
+            case .success(let text):
+                if first { settings.model = ModelCatalog.shared.pick(0, p, preferred: settings.model) }
+                key = ""; note = ("\(p.label): \(text)", true)
+            case .failure(let f): note = (f.message, false)
+            }
+            checking = false
+        }
+    }
+
+    /// The ChatGPT plan, through the Codex CLI. Codex is started only by the button.
+    private var plan: some View {
+        HStack(spacing: 8) {
+            let ready = settings.hasKey(for: .chatgpt)
+            Hint(ready ? "Your ChatGPT plan is connected." : "Have a ChatGPT plan? Use it through OpenAI's Codex CLI, without an API key.")
+            Spacer(minLength: 0)
+            if !ready { Button(triedPlan ? "Check again" : "Use it") { triedPlan = true; connect(.chatgpt) }.buttonStyle(.pill(.secondary, small: true)).disabled(checking) }
+        }
+    }
+
+    /// One line for everyone who wants neither Claude nor OpenAI.
+    private var otherModels: some View {
+        HStack(spacing: 8) {
+            if let local, !settings.hasKey(for: local.provider) {
+                Hint("\(local.provider.label) is running on this Mac with \(ModelCatalog.name(local.model)). It's free and private, and weaker than Claude or OpenAI\(local.model.tools == false ? ". This model can chat but can't use your Mac." : ".")")
+                Spacer(minLength: 0)
+                Button("Use it") { connect(local.provider) }.buttonStyle(.pill(.secondary, small: true)).disabled(checking)
+            } else {
+                Hint("Prefer Gemini, OpenRouter or a model on this Mac? Add it in Settings.")
+                Spacer(minLength: 0)
+                Button("Open Settings") { SetupWindow.shared.window?.close(); ChatWindowController.shared.go(.settings, settingsTab: .general) }
+                    .buttonStyle(.pill(.quiet, small: true))
+            }
+        }
+        .task { local = await ModelCatalog.findLocal() }
     }
 
     // MARK: 2 · Permissions
