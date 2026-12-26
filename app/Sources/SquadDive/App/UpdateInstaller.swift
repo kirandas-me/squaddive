@@ -191,7 +191,7 @@ enum UpdateInstaller {
         }
         guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", new.path]) else { throw Failure("The update's signature is broken, so nothing was installed.") }
         guard Signature.of(app).kind == .adHoc || Signature.isSameSigner(new, as: app) else {
-            throw Failure("The update is signed by someone else than this copy of \(Brand.appName), so nothing was installed. You can still install it yourself from the download page.")
+            throw Failure("The update has a different signer than this copy of \(Brand.appName), so nothing was installed. You can still install it yourself from the download page.")
         }
     }
 
