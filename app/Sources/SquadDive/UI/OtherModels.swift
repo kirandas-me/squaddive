@@ -28,7 +28,7 @@ struct OtherModels: View {
                 Picker("Other models", selection: $provider) {
                     ForEach(Settings.Provider.others, id: \.self) { p in Text(p == .custom ? "Your server (OpenAI-compatible)" : p.label).tag(p) }
                 }
-                .labelsHidden().frame(width: 230)
+                .pill()
                 if ready { Chip(text: "Ready", dot: DS.green) }
                 Spacer()
                 if let link = provider.keyLink { Link(provider == .chatgpt ? "Get Codex ↗" : "Get a key ↗", destination: URL(string: link)!).font(.system(size: 12, weight: .medium)).tint(DS.accent) }

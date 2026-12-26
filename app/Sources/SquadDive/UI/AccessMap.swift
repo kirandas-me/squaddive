@@ -220,7 +220,7 @@ struct AccessMapView: View {
                         if p.state == .granted {
                             stateBadge("Allowed", Color(nsColor: .systemGreen))
                         } else {
-                            Button(p.state == .notAsked ? "Allow…" : "Open Settings…") { model.grant(p) }.controlSize(.small)
+                            Button(p.state == .notAsked ? "Allow…" : "Open Settings…") { model.grant(p) }.buttonStyle(.pill(.secondary, small: true))
                         }
                     }
                     .padding(.vertical, 9)
@@ -241,7 +241,7 @@ struct AccessMapView: View {
                                 copied = false
                             }
                         }
-                        .controlSize(.small)
+                        .buttonStyle(.pill(.secondary, small: true))
                     }
                     .padding(.top, 10)
                 }
@@ -296,7 +296,7 @@ struct AccessMapView: View {
                     ForEach(builtIn) { privateTile($0, removable: false) }
                     ForEach(own) { privateTile($0, removable: true) }
                 }
-                Button("Add app…", action: addPrivate).controlSize(.small)
+                Button("Add app…", action: addPrivate).buttonStyle(.pill(.secondary, small: true))
             }
         }
     }

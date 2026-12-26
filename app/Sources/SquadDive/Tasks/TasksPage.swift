@@ -335,7 +335,7 @@ struct TaskComposer: View {
                 if when == 1 { DatePicker("", selection: $at).labelsHidden() }
                 if when == 2 {
                     Picker("", selection: $repeatKind) { Text("Every…").tag(0); Text("Daily").tag(1); Text("Weekdays").tag(2) }
-                        .labelsHidden().frame(width: 100)
+                        .pill()
                     if repeatKind == 0 {
                         Stepper(value: $everyMinutes, in: 5...1440, step: everyMinutes < 60 ? 5 : 30) {
                             Text(everyMinutes % 60 == 0 ? "\(everyMinutes / 60)h" : "\(everyMinutes)m").font(.system(size: 12, design: .monospaced))

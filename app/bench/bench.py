@@ -53,7 +53,8 @@ class Squad:
             t = self.call(f"tasks/{task}?wait=60")
             if t["status"] != "working":
                 return t
-        return self.call(f"tasks/{task}/stop", {})
+        self.call(f"tasks/{task}/stop", {})
+        return {"status": "out of time"}
 
     def cost(self):
         """Dollars, input and output tokens so far; dollars are None when a model's price isn't known."""
@@ -226,7 +227,7 @@ def main():
                         before, t = squad.cost(), time.time()
                         end = squad.wait(squad.start(text))
                         took, after = time.time() - t, squad.cost()
-                        ok = bool(check())
+                        ok = end["status"] != "out of time" and bool(check())
                         cost = None if after[0] is None else after[0] - before[0]
                         rows.append({"task": name, "ok": ok, "seconds": round(took, 1), "cost": cost, "calls": after[1] - before[1]})
                         note = "" if ok else f"   {end['status']}: {str(end.get('result') or '')[:160]!r}"

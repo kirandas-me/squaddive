@@ -127,7 +127,7 @@ struct ChannelsPage: View {
                             Picker("", selection: Binding(get: { c.agentID ?? "" }, set: { var x = c; x.agentID = $0.isEmpty ? nil : $0; g.update(x) })) {
                                 Text("Chief answers").tag("")
                                 ForEach(crew.agents.filter { !$0.isChief }) { Text($0.name).tag($0.id) }
-                            }.labelsHidden().frame(width: 150)
+                            }.pill()
                             Button(role: .destructive) { g.remove(c) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this contact")
                         }
                         .padding(.vertical, 6)
@@ -165,7 +165,7 @@ struct ChannelsPage: View {
                     Picker("", selection: $hookAgent) {
                         Text("Chief").tag("")
                         ForEach(crew.agents.filter { !$0.isChief }) { Text($0.name).tag($0.id) }
-                    }.labelsHidden().frame(width: 120)
+                    }.pill()
                     TextField("what to do with it (optional)", text: $hookInstructions).textFieldStyle(.tile)
                     Toggle("Wake agent", isOn: $hookRuns).toggleStyle(.checkbox)
                     Button("Add") {

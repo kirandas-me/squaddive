@@ -40,13 +40,14 @@ enum DS {
                                      dark: NSColor(white: 1, alpha: 0.075))
     static let lineStrong = Color.adaptive(light: NSColor(white: 0, alpha: 0.13), dark: NSColor(white: 1, alpha: 0.13))
 
-    /// Ink: primary text, labels, and the quiet third tone.
+    /// Ink: primary text, labels, and the quiet third tone. The quiet two are see-through, so they keep their contrast on
+    /// glass whatever colour comes through it.
     static let ink = Color.adaptive(light: NSColor(srgbRed: 0.067, green: 0.067, blue: 0.075, alpha: 1),
                                     dark: NSColor(srgbRed: 0.957, green: 0.957, blue: 0.949, alpha: 1))
-    static let ink2 = Color.adaptive(light: NSColor(srgbRed: 0.427, green: 0.427, blue: 0.443, alpha: 1),
-                                     dark: NSColor(srgbRed: 0.604, green: 0.604, blue: 0.620, alpha: 1))
-    static let ink3 = Color.adaptive(light: NSColor(srgbRed: 0.627, green: 0.627, blue: 0.639, alpha: 1),
-                                     dark: NSColor(srgbRed: 0.400, green: 0.400, blue: 0.416, alpha: 1))
+    static let ink2 = Color.adaptive(light: NSColor(srgbRed: 0.02, green: 0.02, blue: 0.05, alpha: 0.60),
+                                     dark: NSColor(srgbRed: 0.98, green: 0.98, blue: 1, alpha: 0.60))
+    static let ink3 = Color.adaptive(light: NSColor(srgbRed: 0.02, green: 0.02, blue: 0.05, alpha: 0.42),
+                                     dark: NSColor(srgbRed: 0.98, green: 0.98, blue: 1, alpha: 0.42))
 
     /// The one accent.
     static let accent = Color(nsColor: accentNS)
@@ -480,6 +481,19 @@ extension SectionHeader where Accessory == EmptyView {
 }
 
 // MARK: Search field
+
+extension Picker {
+    /// A choice from a menu, drawn as one of our pills instead of the system's grey pop-up button.
+    func pill(_ label: String = "") -> some View {
+        HStack(spacing: 10) {
+            if !label.isEmpty { Text(label) }
+            self.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).font(.system(size: 12.5, weight: .medium)).tint(DS.ink).fixedSize()
+                .padding(.leading, 6).padding(.trailing, 4).frame(height: 28)
+                .background(Capsule(style: .continuous).fill(DS.tile))
+                .overlay(Capsule(style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+        }
+    }
+}
 
 private struct SearchSurface: ViewModifier {
     var onGlass: Bool, focused: Bool

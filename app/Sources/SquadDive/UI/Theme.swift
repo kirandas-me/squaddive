@@ -46,7 +46,7 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        let body = solid ? 0.98 : weight == .clear ? (dark ? 0.26 : 0.24) : (dark ? 0.55 : 0.60)
+        let body = solid ? 0.98 : weight == .clear ? (dark ? 0.26 : 0.24) : (dark ? 0.68 : 0.60)
         let base = content.background(shape.fill((dark ? Color(white: 0.09) : .white).opacity(body)))
         // The shadow fits in the panel's own margin (16 pt); a longer one is cut off square.
         Group {

@@ -150,7 +150,7 @@ struct BasketView: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(team.count > 3 ? "\(team.count) agents" : team.map(\.name).joined(separator: ", ")).text(.bodyMedium)
-                    Text(team.count < 2 ? "⇧-drag another one here" : "Drag onto anything").font(.system(size: 11)).foregroundStyle(DS.ink3)
+                    Text(team.count < 2 ? "⇧-drag another one here" : "Drag onto anything").font(.system(size: 11)).foregroundStyle(DS.ink2)
                 }
                 .lineLimit(1)
             }

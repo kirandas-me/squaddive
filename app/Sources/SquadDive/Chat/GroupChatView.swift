@@ -205,12 +205,7 @@ struct GroupRow: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if active {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-            } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
-        }
+        .background { SidebarPick(on: active, hover: hover) }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { controller.showGroup(room.id) }

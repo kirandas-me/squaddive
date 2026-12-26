@@ -81,7 +81,7 @@ struct GeneralTab: View {
                     .font(.system(size: 11)).foregroundStyle(DS.ink2)
                 OtherModels()
                 Button("Run setup again") { SetupWindow.shared.show() }
-                Picker("Default model", selection: $settings.model) { ModelOptions() }
+                Picker("Default model", selection: $settings.model) { ModelOptions() }.pill("Default model")
                 HStack {
                     Text("Effort")
                     PillTabs(selection: $settings.effort, options: [("low", "Low — fastest"), ("medium", "Medium"), ("high", "High — most careful")])
@@ -101,7 +101,7 @@ struct GeneralTab: View {
                      ? "Sending, deleting, purchase-like clicks, state-changing shell commands and edits outside your home folder wait for ⌥↩. Everything else runs instantly."
                      : "Everything runs instantly. Still blocked: sudo, reading the Keychain, and disabling system security. Passwords go through the Vault.")
                 Picker("Shell sandbox", selection: $settings.sandbox) { ForEach(Sandbox.Level.allCases) { Text($0.label).tag($0) } }
-                    .frame(maxWidth: 520)
+                    .pill("Shell sandbox")
                 Hint("Enforced by macOS (Seatbelt) on every command an agent runs and everything it starts. Guarded blocks reading Keychains, cookies and saved browser logins, and writing login items, ~/.ssh or agents' SOUL.md. Each agent can override this.")
                 Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
                 Toggle("Web search and web fetch (hosted by the model's provider)", isOn: $settings.webSearch)
@@ -111,7 +111,7 @@ struct GeneralTab: View {
                 Picker("Keep long chats' prompt cache warm while you're away", selection: $settings.keepWarmMinutes) {
                     Text("Off").tag(0); Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60)
                 }
-                .frame(maxWidth: 460)
+                .pill("Keep long chats' prompt cache warm while you're away")
             }
         }
         SettingsSection(title: "Proactive") {
@@ -121,12 +121,12 @@ struct GeneralTab: View {
                     Picker("Every", selection: $beat.minutes) {
                         Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60); Text("2 hours").tag(120); Text("4 hours").tag(240)
                     }
-                    .frame(width: 180)
+                    .pill("Every")
                     Picker("Model", selection: $beat.model) {
                         Text("Cheap (Haiku / Luna)").tag("cheap"); Text("Balanced (Sonnet / Sol)").tag("balanced"); Text("Chief's model").tag("")
                         if !["cheap", "balanced", ""].contains(beat.model) { Text(SidebarFooter.modelName(beat.model)).tag(beat.model) }
                     }
-                    .frame(width: 220)
+                    .pill("Model")
                 }
                 .disabled(!beat.enabled)
                 if beat.enabled { Hint("Quiet from \(beat.quiet.first ?? 23):00 to \(beat.quiet.last ?? 7):00. During quiet hours, once a day, each agent reflects on its work and improves its own SOUL.md and skills (backed up, see the agent's history folder).\(beat.lastResult.isEmpty ? "" : " Last check: \(beat.lastResult.prefix(120))")") }
@@ -200,7 +200,7 @@ struct GeneralTab: View {
                                 Text(v.replacingOccurrences(of: "en_us_", with: "US · ").replacingOccurrences(of: "en_gb_", with: "UK · ")).tag(v)
                             }
                         }
-                        .frame(width: 240)
+                        .pill("Voice")
                         Button("Preview") { speaker.say("Hi, I'm \(Brand.appName). Sorted 14 receipts and flagged a duplicate charge of $212.40.") }
                             .disabled(!speaker.neuralReady)
                     }
@@ -258,14 +258,14 @@ struct CrewTab: View {
                     TextField("Name (e.g. Nova)", text: $name).textFieldStyle(.tile).frame(width: 180)
                     ColorPicker("", selection: $color).labelsHidden()
                     Picker("", selection: $icon) { ForEach(icons, id: \.self) { Label($0, systemImage: $0).labelStyle(.iconOnly).tag($0) } }
-                        .labelsHidden().frame(width: 70)
+                        .pill()
                 }
                 TextField("Role — what they're great at (e.g. inbox triage and email replies)", text: $role).textFieldStyle(.tile)
                 Picker("Model", selection: $hireModel) {
                     Text("Default model (\(SidebarFooter.modelName(Settings.shared.model)))").tag("")
                     ModelOptions()
                 }
-                .frame(maxWidth: 420)
+                .pill("Model")
                 HStack {
                     Button("Create") {
                         let ns = NSColor(color).usingColorSpace(.sRGB)
@@ -310,7 +310,7 @@ struct AgentRow: View {
                 ModelOptions(short: true)
                 if !model.isEmpty, !Settings.models.contains(where: { $0.id == model }) { Text(SidebarFooter.modelName(model)).tag(model) }
             }
-            .labelsHidden().frame(width: 170)
+            .pill()
             .onChange(of: model) { _, v in var a = agent; a.model = v.isEmpty ? nil : v; Crew.shared.save(a); Crew.shared.load() }
             .disabled(agent.id.hasPrefix("plugin-"))
             Button { Crew.shared.setPrivateMemory(agent.id, !agent.privateMemory) } label: {
@@ -577,7 +577,7 @@ struct SpeechLanguagePicker: View {
                 Text(SpeechLanguage.name(l)).tag(l.rawValue)
             }
         }
-        .frame(width: 280)
+        .pill("Speech language")
         Hint(hint)
     }
 
@@ -601,7 +601,7 @@ struct LiveModeSettings: View {
             Picker("Live speed", selection: Binding(get: { live.speed }, set: { live.speed = $0 })) {
                 ForEach(LiveMode.Speed.allCases) { s in Text("\(s.label) — \(s.detail)").tag(s) }
             }
-            .pickerStyle(.menu).fixedSize()
+            .pill("Live speed")
             Hint("Speech is transcribed on this Mac as you talk. Each pause hands your words to \(Brand.appName) right away; keep talking to steer it. Moving your mouse or typing pauses its clicks until you stop.")
             if let t = live.lastTiming {
                 Hint(String(format: "Last turn: end of speech detected in %d ms, text ready %d ms later%@", t.endMs, t.textMs,
