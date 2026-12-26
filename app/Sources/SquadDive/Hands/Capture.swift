@@ -65,8 +65,9 @@ final class ScreenRecorder: NSObject, ObservableObject {
             let front = await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier }
             let w: SCWindow? = window.flatMap { q in windows.first { matches($0, q) } }
                 ?? app.flatMap { q in windows.first { matches($0, q) } }
-                ?? windows.first { $0.owningApplication?.processID == front } ?? windows.first
-            guard let w else { throw err("No window found\(window.map { " matching “\($0)”" } ?? "")") }
+                // Only without a name: a picture of some other window would pass for the one asked for.
+                ?? (window ?? app == nil ? windows.first { $0.owningApplication?.processID == front } ?? windows.first : nil)
+            guard let w else { throw err("No window found\((window ?? app).map { " matching “\($0)”" } ?? "")") }
             let d = content.displays.first { $0.frame.intersects(w.frame) } ?? content.displays.first
             return Target(filter: Sight.window(w), size: w.frame.size, scale: d.map(scaleOf) ?? 2,
                           label: "\(w.owningApplication?.applicationName ?? "Window")\(w.title.map { $0.isEmpty ? "" : " — \($0)" } ?? "")")

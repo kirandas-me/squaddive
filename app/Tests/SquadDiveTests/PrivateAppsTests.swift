@@ -49,19 +49,30 @@ struct PrivateAppsTests {
         #expect(PrivateApps.refusal(script: "ls -la") == nil)
     }
 
+    /// However a script gets to run: the shell tool, a widget, a watch, a hook or a task's check.
+    @Test func everyShellRunnerRefuses() async {
+        let r = await Shell.run("open -b com.apple.keychainaccess.none; screencapture -h")
+        #expect(r.exitCode == -1 && r.output.hasPrefix("Not run"))
+        #expect(await TaskBoard.runCheck("screencapture -h").0.hasPrefix("check not run"))
+        #expect(await Shell.run("echo fine").output.contains("fine"))
+    }
+
     @Test func aPrivateWindowOnlyCountsWhereItIsOnTop() {
         func w(_ pid: pid_t, _ r: CGRect, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
             [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,
              kCGWindowBounds as String: ["X": r.minX, "Y": r.minY, "Width": r.width, "Height": r.height] as [String: CGFloat]]
         }
         let full = CGRect(x: 0, y: 0, width: 1000, height: 800), small = CGRect(x: 100, y: 100, width: 300, height: 300)
-        func covers(_ p: CGPoint, _ info: [[String: Any]]) -> Bool { PrivateApps.covers(p, in: info, display: full.size) { $0 == 7 } }
+        func covers(_ p: CGPoint, _ info: [[String: Any]], under: pid_t? = nil) -> Bool { PrivateApps.covers(p, in: info, hidden: { $0 == 7 }, under: { under }) }
         let inside = CGPoint(x: 200, y: 200)
         #expect(covers(inside, [w(7, small), w(5, full)]))
-        #expect(covers(inside, [w(3, full, layer: 20), w(7, small), w(5, full)]))       // the Dock's overlay is in front of everything
+        #expect(covers(inside, [w(3, full, layer: 20), w(7, small), w(5, full)], under: 7))       // the Dock's overlay is in front of everything
+        // The pointer has a window of its own, right where the click goes.
+        #expect(covers(inside, [w(1, CGRect(x: 195, y: 195, width: 28, height: 40), layer: 2_147_483_630), w(7, small)], under: 7))
+        #expect(covers(inside, [w(5, small, layer: 3), w(7, small)]))
         #expect(covers(inside, [w(5, small, alpha: 0), w(7, small)]))
         #expect(!covers(inside, [w(5, small), w(7, small)]))
-        #expect(!covers(inside, [w(5, small, layer: 3), w(7, small)]))
+        #expect(!covers(inside, [w(5, small, layer: 101), w(7, small)], under: 5))       // another app's menu is open over it
         #expect(!covers(CGPoint(x: 600, y: 600), [w(7, small), w(5, full)]))
     }
 

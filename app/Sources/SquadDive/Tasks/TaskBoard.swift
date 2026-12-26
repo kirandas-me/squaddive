@@ -333,7 +333,8 @@ final class TaskBoard: ObservableObject {
 
     /// Runs a task's pre-check script (zsh, 60 s limit). Returns its output and whether the agent should run.
     nonisolated static func runCheck(_ script: String) async -> (String, Bool) {
-        await withCheckedContinuation { cont in
+        if let why = PrivateApps.refusal(script: script) { return ("check not run: \(why)", true) }
+        return await withCheckedContinuation { cont in
             DispatchQueue.global().async {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/bin/zsh")

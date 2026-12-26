@@ -111,20 +111,29 @@ enum PrivateApps {
     }
 
     /// Whether a private window is what a real click at `p` would land on. `info` runs front to back.
-    static func covers(_ p: CGPoint, in info: [[String: Any]], display: CGSize, hidden: (pid_t) -> Bool) -> Bool {
+    static func covers(_ p: CGPoint, in info: [[String: Any]], hidden: (pid_t) -> Bool, under: () -> pid_t?) -> Bool {
+        var above: Set<pid_t> = []
         for w in info {
             guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(), let r = AppWindows.rect(w), r.contains(p),
                   w[kCGWindowAlpha as String] as? Double ?? 1 > 0.05 else { continue }
-            if hidden(pid) { return true }
-            // The Dock and other overlays span the screen without being in the way.
-            if w[kCGWindowLayer as String] as? Int ?? 0 == 0 || r.width < display.width || r.height < display.height { return false }
+            // A menu or panel over it takes the click; the pointer's own window, the Dock's and other overlays let it through.
+            // Only the system knows which, and without an answer the private window counts.
+            if hidden(pid) { return above.isEmpty || !(under().map(above.contains) ?? false) }
+            if w[kCGWindowLayer as String] as? Int ?? 0 == 0 { return false }
+            above.insert(pid)
         }
         return false
     }
 
     static func covers(_ p: CGPoint) -> Bool {
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return covers(p, in: info, display: CGDisplayBounds(CGMainDisplayID()).size) { hides(pid: $0) }
+        return covers(p, in: info, hidden: { hides(pid: $0) }, under: {
+            let system = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(system, 0.4)
+            var el: AXUIElement?, pid: pid_t = 0
+            guard AXUIElementCopyElementAtPosition(system, Float(p.x), Float(p.y), &el) == .success, let el, AXUIElementGetPid(el, &pid) == .success else { return nil }
+            return pid
+        })
     }
 
     // MARK: Scripts and commands

@@ -6,7 +6,9 @@ enum Shell {
     /// Runs a command with the user's login shell environment. Output is capped so it can't flood the model's context.
     static func run(_ command: String, timeout: TimeInterval = 60, cwd: String? = nil,
                     env: [String: String] = [:], sandbox: Sandbox.Level = .off) async -> Result {
-        await withCheckedContinuation { cont in
+        // Widgets, watches and hooks run scripts too, not only the shell tool.
+        if let why = PrivateApps.refusal(script: command) { return Result(exitCode: -1, output: "Not run: \(why).", ms: 0, timedOut: false) }
+        return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let t0 = Date()
                 let p = Process()
