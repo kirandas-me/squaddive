@@ -5,7 +5,8 @@ import SwiftUI
 
 /// Screenshots and screen recordings agents take on their own — to show you something, file a bug with evidence,
 /// keep a record of what they did, or capture a window for a document. Full resolution, saved as files
-/// (PNG / MP4) in ~/Pictures/SquadDive unless a path is given. SquadDive's own windows are always left out.
+/// (PNG / MP4) in ~/Pictures/SquadDive unless a path is given. SquadDive's own windows and the apps the
+/// user keeps private are always left out.
 @MainActor
 final class ScreenRecorder: NSObject, ObservableObject {
     static let shared = ScreenRecorder()
@@ -17,6 +18,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private var stream: SCStream?
     private var output: AnyObject?            // SCRecordingOutput (macOS 15+)
     private var autoStop: Task<Void, Never>?
+    private var follow: Task<Void, Never>?   // keeps private apps out while it runs
     private var finished: CheckedContinuation<Void, Never>?
     private var failure: String?
 
@@ -42,14 +44,13 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     // MARK: Targets
 
-    struct Target { let filter: SCContentFilter; let size: CGSize; let scale: CGFloat; let label: String }
+    struct Target { let filter: Sight.Filter; let size: CGSize; let scale: CGFloat; let label: String }
 
     /// target: "screen" (default: the display with the frontmost window), "window" (front window, or one whose title or
     /// app matches `window`), "app" (every window of `app`), or "region" (x,y,w,h in points on the main display).
     nonisolated static func target(_ kind: String, app: String?, window: String?, display: Int?) async throws -> Target {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await Sight.content()
         let me = ProcessInfo.processInfo.processIdentifier
-        let mine = content.applications.filter { $0.processID == me }
         func scaleOf(_ d: SCDisplay) -> CGFloat {
             CGFloat(CGDisplayCopyDisplayMode(d.displayID).map { CGFloat($0.pixelWidth) / CGFloat(max(1, $0.width)) } ?? 2)
         }
@@ -67,14 +68,14 @@ final class ScreenRecorder: NSObject, ObservableObject {
                 ?? windows.first { $0.owningApplication?.processID == front } ?? windows.first
             guard let w else { throw err("No window found\(window.map { " matching “\($0)”" } ?? "")") }
             let d = content.displays.first { $0.frame.intersects(w.frame) } ?? content.displays.first
-            return Target(filter: SCContentFilter(desktopIndependentWindow: w), size: w.frame.size, scale: d.map(scaleOf) ?? 2,
+            return Target(filter: Sight.window(w), size: w.frame.size, scale: d.map(scaleOf) ?? 2,
                           label: "\(w.owningApplication?.applicationName ?? "Window")\(w.title.map { $0.isEmpty ? "" : " — \($0)" } ?? "")")
         case "app":
             guard let q = app ?? window else { throw err("Say which app") }
-            guard let a = content.applications.first(where: { $0.applicationName.lowercased().contains(q.lowercased()) || $0.bundleIdentifier.lowercased() == q.lowercased() }),
+            guard let a = content.apps.first(where: { $0.applicationName.lowercased().contains(q.lowercased()) || $0.bundleIdentifier.lowercased() == q.lowercased() }),
                   let w = windows.first(where: { $0.owningApplication?.processID == a.processID }) else { throw err("“\(q)” has no window on screen") }
             let d = content.displays.first { $0.frame.intersects(w.frame) } ?? content.displays[0]
-            return Target(filter: SCContentFilter(display: d, including: [a], exceptingWindows: []), size: d.frame.size, scale: scaleOf(d), label: a.applicationName)
+            return Target(filter: Sight.app(a, on: d), size: d.frame.size, scale: scaleOf(d), label: a.applicationName)
         default:
             var d = content.displays.first { $0.displayID == CGMainDisplayID() } ?? content.displays.first
             if let i = display, content.displays.indices.contains(i) { d = content.displays[i] }
@@ -82,7 +83,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
                 d = content.displays.first { $0.frame.intersects(fw.frame) } ?? d
             }
             guard let d else { throw err("No display found") }
-            return Target(filter: SCContentFilter(display: d, excludingApplications: mine, exceptingWindows: []), size: d.frame.size, scale: scaleOf(d),
+            return Target(filter: Sight.screen(d, content), size: d.frame.size, scale: scaleOf(d),
                           label: content.displays.count > 1 ? "Display \((content.displays.firstIndex(of: d) ?? 0) + 1)" : "Screen")
         }
     }
@@ -100,7 +101,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
         cfg.width = Int(size.width * t.scale); cfg.height = Int(size.height * t.scale)
         cfg.showsCursor = false
         cfg.ignoreShadowsSingleWindow = false
-        let cg = try await SCScreenshotManager.captureImage(contentFilter: t.filter, configuration: cfg)
+        let cg = try await Sight.picture(t.filter, cfg)
         let rep = NSBitmapImageRep(cgImage: cg)
         let url = resolve(path, default: "\(Brand.appName) \(stamp())", ext: "png")
         let jpg = ["jpg", "jpeg"].contains(url.pathExtension.lowercased())
@@ -138,10 +139,15 @@ final class ScreenRecorder: NSObject, ObservableObject {
             rc.outputFileType = url.pathExtension.lowercased() == "mov" ? .mov : .mp4
             rc.videoCodecType = .h264
             let out = SCRecordingOutput(configuration: rc, delegate: self)
-            let st = SCStream(filter: t.filter, configuration: cfg, delegate: nil)
+            let st = Sight.stream(t.filter, cfg)
             try st.addRecordingOutput(out)
             try await st.startCapture()
             stream = st; output = out; file = url; label = t.label; started = Date(); recording = true; failure = nil
+            follow = Task { [weak self] in
+                await Sight.follow(st, t.filter)
+                guard !Task.isCancelled else { return }
+                _ = await self?.stop()
+            }
             if let seconds, seconds > 0 {
                 autoStop = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(min(seconds, 3600) * 1e9))
@@ -159,6 +165,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
     func stop() async -> String {
         guard recording, let st = stream else { return "Not recording." }
         autoStop?.cancel(); autoStop = nil
+        follow?.cancel(); follow = nil
         let secs = Int(Date().timeIntervalSince(started ?? Date()))
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             finished = c
@@ -185,7 +192,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     static let toolDefinition: [String: Any] = [
         "name": "screen_capture",
-        "description": "Capture what is on screen as files: a screenshot (full-resolution PNG) or a screen recording (MP4, optionally with system audio and microphone). Use it whenever seeing or keeping a visual record helps the task — your judgement, no need to be asked. Targets: a display, a window, an app's windows, or a region. SquadDive's own windows are excluded. Saved to ~/Pictures/\(Brand.appName) unless path is set; look=true also returns the screenshot for you to inspect. Recordings run until stop_recording or for `seconds`.",
+        "description": "Capture what is on screen as files: a screenshot (full-resolution PNG) or a screen recording (MP4, optionally with system audio and microphone). Use it whenever seeing or keeping a visual record helps the task — your judgement, no need to be asked. Targets: a display, a window, an app's windows, or a region. SquadDive's own windows and apps the user keeps private are left out. Saved to ~/Pictures/\(Brand.appName) unless path is set; look=true also returns the screenshot for you to inspect. Recordings run until stop_recording or for `seconds`.",
         "input_schema": ["type": "object", "properties": [
             "action": ["type": "string", "enum": ["screenshot", "start_recording", "stop_recording", "status"]],
             "target": ["type": "string", "enum": ["screen", "window", "app", "region"], "description": "default screen (the display you're working on)"],

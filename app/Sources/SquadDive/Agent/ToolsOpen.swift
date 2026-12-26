@@ -10,6 +10,7 @@ extension Tools {
         let appURL: URL? = withApp.flatMap { name in
             ws.urlForApplication(withBundleIdentifier: name) ?? findApp(named: name)
         }
+        if let why = PrivateApps.refusal(app: appURL) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
 
         if let url = URL(string: target), let scheme = url.scheme, scheme.count > 1, !target.hasPrefix("/") {
@@ -26,6 +27,7 @@ extension Tools {
             return Outcome(content: "Activated \(running.localizedName ?? target)", summary: "Switch to \(running.localizedName ?? target)")
         }
         if let url = ws.urlForApplication(withBundleIdentifier: target) ?? findApp(named: target) {
+            if let why = PrivateApps.refusal(app: url) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
             ws.openApplication(at: url, configuration: UserApps.opening(url, activates: true))
             launchedAppURL = url
             return Outcome(content: "Launched \(url.deletingPathExtension().lastPathComponent)", summary: "Launch \(url.deletingPathExtension().lastPathComponent)")

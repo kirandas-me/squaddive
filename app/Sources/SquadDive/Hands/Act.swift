@@ -91,7 +91,7 @@ enum Act {
 
     static func makeRun(appName: String?, window: String? = nil) -> Run? {
         guard let n = Self.appName(appName) else { return Run(app: nil, appName: nil) }
-        guard let a = runningApp(n) else { return nil }
+        guard let a = runningApp(n), PrivateApps.refusal(a) == nil else { return nil }
         return Run(app: a, appName: a.localizedName ?? n, window: window)
     }
 
@@ -118,6 +118,7 @@ enum Act {
             if let n = appName, runningApp(n) == nil {
                 // Not running yet: launch it without bringing it forward, then work in it.
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: n) ?? Tools.findApp(named: n) {
+                    if let why = PrivateApps.refusal(app: url) { return Tools.Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
                     _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: UserApps.opening(url, activates: false))
                     for _ in 0..<40 where runningApp(n) == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                     try? await Task.sleep(nanoseconds: 600_000_000)
@@ -379,7 +380,7 @@ enum Act {
         if let text = s["type"] as? String {
             return await withKeyboard(run) {
                 if let into = s["into"] {
-                    guard let f = locate(into, run) else { return "couldn't find \(describe(into))" }
+                    guard let f = locate(into, run) else { return missing(into, run) }
                     if let el = f.element { await focus(el, run: run, center: f.point) }
                     else if let p = f.point, let e = await click(at: p, button: .left, count: 1, flags: [], run) { return e }
                     try? await Task.sleep(nanoseconds: 40_000_000)
@@ -394,11 +395,12 @@ enum Act {
         }
         if let dir = s["scroll"] as? String {
             let at = s["at"].flatMap { locate($0, run)?.point }
+            if !run.background, let e = OffLimits.pointError(at: at ?? Input.cursor) { return e }
             scroll(dir, amount: s["amount"] as? Int ?? 5, at: at, run)
             return nil
         }
         if let d = s["drag"] as? [Any], d.count == 2, let a = point(d[0], run), let b = point(d[1], run) {
-            if !run.background, OffLimits.isPrompt(at: a) { return OffLimits.promptError }
+            if !run.background, let e = OffLimits.pointError(at: a) { return e }
             return await withKeyboard(run) { await landing(at: a, run) { drag(from: a, to: b, flags: flags, run) } }
         }
         if let target = s["open"] as? String { return open(target, run) }
@@ -426,6 +428,10 @@ enum Act {
         return nil
     }
 
+    private static func missing(_ v: Any, _ run: Run) -> String {
+        run.pid == nil && v is String ? OffLimits.appError(pid: frontPID()) ?? "couldn't find \(describe(v))" : "couldn't find \(describe(v))"
+    }
+
     private static func describe(_ v: Any) -> String { (v as? String).map { "“\($0)”" } ?? "\(v)" }
 
     // MARK: Targets
@@ -436,7 +442,7 @@ enum Act {
     static func locate(_ v: Any, _ run: Run) -> Found? {
         if let p = point(v, run) { return Found(point: p, element: nil, label: "", role: "") }
         guard let q = v as? String, !q.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        guard let pid = run.pid ?? frontPID() else { return nil }
+        guard let pid = run.pid ?? frontPID(), OffLimits.appError(pid: pid) == nil else { return nil }
         return ElementFinder.find(q, pid: pid, window: run.window)
     }
 
@@ -463,7 +469,7 @@ enum Act {
     // MARK: Hands
 
     private static func click(_ target: Any, button: CGMouseButton, count: Int, flags: CGEventFlags, _ run: Run) async -> String? {
-        guard let f = locate(target, run) else { return "couldn't find \(describe(target))" }
+        guard let f = locate(target, run) else { return missing(target, run) }
         // A named button in a background app: press it directly, which works even when its window is covered.
         if run.background, button == .left, count == 1, flags.isEmpty, let el = f.element, ElementFinder.pressable.contains(f.role),
            AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
@@ -483,7 +489,7 @@ enum Act {
 
     private static func click(at p: CGPoint, button: CGMouseButton, count: Int, flags: CGEventFlags, label: String = "", _ run: Run) async -> String? {
         guard let pid = run.pid else {
-            if OffLimits.isPrompt(at: p) { return OffLimits.promptError }
+            if let e = OffLimits.pointError(at: p) { return e }
             Input.click(at: p, button: button, count: count, flags: flags, label: label); return nil
         }
         let shown: HandAction = button == .right ? .rightClick : count > 1 ? .doubleClick : .click
@@ -655,6 +661,7 @@ enum Act {
     }
 
     private static func open(_ target: String, _ run: Run) -> String? {
+        if let why = PrivateApps.opening(target) { return why }
         let ws = NSWorkspace.shared
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = !run.background
         let appURL = run.app?.bundleURL
@@ -675,6 +682,7 @@ enum Act {
         guard let url = ws.urlForApplication(withBundleIdentifier: target) ?? Tools.findApp(named: target) else {
             return "couldn't find an app, file or URL named '\(target)'"
         }
+        if let why = PrivateApps.refusal(app: url) { return why }
         ws.openApplication(at: url, configuration: UserApps.opening(url, activates: !run.background))
         return nil
     }
@@ -744,7 +752,7 @@ enum Act {
             guard let wid = run.window else {
                 throw NSError(domain: "SquadDive", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(run.appName ?? "the app") has no open window; open or create one first"])
             }
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await Sight.content(desktop: false, onScreenOnly: false)
             guard let w = content.windows.first(where: { $0.windowID == wid }) else {
                 throw NSError(domain: "SquadDive", code: 3, userInfo: [NSLocalizedDescriptionKey: "its window isn't capturable"])
             }
@@ -793,22 +801,21 @@ enum Act {
     }
 
     /// A tiny picture of the screen or a window, to tell whether anything changed.
-    private static func sample(_ filter: SCContentFilter) async -> [UInt8]? {
+    private static func sample(_ filter: Sight.Filter) async -> [UInt8]? {
         let cfg = SCStreamConfiguration()
         cfg.width = 160; cfg.height = 100; cfg.showsCursor = false
-        return (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)).flatMap(grid)
+        return (try? await Sight.picture(filter, cfg)).flatMap(grid)
     }
 
-    private static func tinyFilter(pid: pid_t?, window: CGWindowID?) async -> SCContentFilter? {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: pid == nil) else { return nil }
+    private static func tinyFilter(pid: pid_t?, window: CGWindowID?) async -> Sight.Filter? {
+        guard let content = try? await Sight.content(onScreenOnly: pid == nil) else { return nil }
         if let pid {
             guard let wid = window ?? AppWindows.list(pid: pid).first?.id,
                   let w = content.windows.first(where: { $0.windowID == wid }) else { return nil }
-            return SCContentFilter(desktopIndependentWindow: w)
+            return Sight.window(w)
         }
         guard let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { return nil }
-        let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        return SCContentFilter(display: d, excludingApplications: me, exceptingWindows: [])
+        return Sight.screen(d, content)
     }
 
     static let gridW = 96, gridH = 60
@@ -838,7 +845,7 @@ enum Act {
         guard let p = point(target, run) else { return "" }
         if let pid = run.pid {
             guard let el = element(at: p, pid: pid, window: HeldWindows.get(pid)?.id) else { return "" }
-            return [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute), AX.attr(el, kAXValueAttribute) as String?]
+            return [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute), OffLimits.value(of: el)]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         }
         return Policy.labelAt(p)

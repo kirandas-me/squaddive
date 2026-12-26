@@ -225,8 +225,8 @@ enum Policy {
         guard AXIsProcessTrusted() else { return "" }
         let sys = AXUIElementCreateSystemWide()
         var el: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let el else { return "" }
-        let parts: [String?] = [AX.attr(el, kAXTitleAttribute), AX.attr(el, kAXDescriptionAttribute), AX.attr(el, kAXValueAttribute) as String?]
+        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let el, !PrivateApps.hides(pid: AX.pid(of: el)) else { return "" }
+        let parts: [String?] = [AX.attr(el, kAXTitleAttribute), AX.attr(el, kAXDescriptionAttribute), OffLimits.value(of: el)]
         return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ").prefix(80).description
     }
 }

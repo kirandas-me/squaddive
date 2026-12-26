@@ -112,6 +112,10 @@ final class Demonstration: ObservableObject {
     private func appActivated(_ app: NSRunningApplication?) {
         guard recording, let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         flushTyping()
+        if PrivateApps.hides(app.bundleIdentifier) {
+            if steps.last?.kind != "private" { steps.append(Step(t: t, kind: "private", app: "", window: "")) }
+            return
+        }
         let name = app.localizedName ?? app.bundleIdentifier ?? "?"
         if steps.last?.kind == "app", steps.last?.app == name { return }
         var st = Step(t: t, kind: "app", app: name, window: AX.focusedWindowTitle(pid: app.processIdentifier) ?? "", url: WorldState.shared.browserURL(for: app))
@@ -120,7 +124,8 @@ final class Demonstration: ObservableObject {
     }
 
     func handle(type: NSEvent.EventType, mouse: NSPoint, flags: NSEvent.ModifierFlags, chars: String, raw: String, keyCode: UInt16) {
-        guard recording, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        guard recording, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              !PrivateApps.hides(front.bundleIdentifier) else { return }
         let app = front.localizedName ?? "?"
         let window = AX.focusedWindowTitle(pid: front.processIdentifier) ?? ""
         switch type {
@@ -129,6 +134,8 @@ final class Demonstration: ObservableObject {
             // AppKit's mouse location is bottom-left based; AX wants top-left.
             let h = NSScreen.screens.first?.frame.height ?? 0
             let p = CGPoint(x: mouse.x, y: h - mouse.y)
+            // A private app's menu bar panel, or a prompt, can be clicked while another app is in front.
+            guard OffLimits.pointError(at: p) == nil else { return }
             let el = Self.describeElement(at: p)
             guard !el.hasPrefix("[\(Brand.appName)]") else { return }
             var s = Step(t: t, kind: type == .rightMouseDown ? "right-click" : "click", app: app, window: window, element: el, point: [Double(p.x), Double(p.y)],
@@ -216,7 +223,7 @@ final class Demonstration: ObservableObject {
             for a in [kAXTitleAttribute, kAXDescriptionAttribute, "AXLabel", kAXHelpAttribute, kAXPlaceholderValueAttribute] {
                 if let s: String = AX.attr(e, a as String), !s.trimmingCharacters(in: .whitespaces).isEmpty { return String(s.prefix(80)) }
             }
-            if let s: String = AX.attr(e, kAXValueAttribute as String), !s.isEmpty, s.count < 80 { return s }
+            if let s = OffLimits.value(of: e), !s.isEmpty, s.count < 80 { return s }
             return ""
         }
         let role: String = AX.attr(el, kAXRoleAttribute as String) ?? "?"
@@ -244,7 +251,7 @@ final class Demonstration: ObservableObject {
         for a in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
             if let s: String = AX.attr(f, a as String), !s.isEmpty { name = s; break }
         }
-        return ("\(role)\(name.isEmpty ? "" : " “\(name.prefix(60))”")", sub == "AXSecureTextField")
+        return ("\(role)\(name.isEmpty ? "" : " “\(name.prefix(60))”")", OffLimits.isPassword(role: role, subrole: sub) || PrivateApps.hides(pid: AX.pid(of: f)))
     }
 
     // MARK: Screenshots
@@ -255,14 +262,13 @@ final class Demonstration: ObservableObject {
         let file = String(format: "step-%03d.jpg", steps.count + 1)
         let url = folder.appendingPathComponent(file)
         Task.detached {
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+            guard let content = try? await Sight.content(),
                   let d = content.displays.first(where: { $0.frame.contains(p) }) ?? content.displays.first else { return }
-            let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
             let cfg = SCStreamConfiguration()
             let scale = min(1, 1280 / max(d.frame.width, d.frame.height))
             cfg.width = Int(d.frame.width * scale); cfg.height = Int(d.frame.height * scale)
             cfg.showsCursor = true
-            guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, excludingApplications: me, exceptingWindows: []), configuration: cfg),
+            guard let cg = try? await Sight.picture(Sight.screen(d, content), cfg),
                   let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
             try? jpg.write(to: url)
         }
@@ -283,6 +289,7 @@ final class Demonstration: ObservableObject {
             case "type": line += "Typed “\(s.text)” into \(s.element.isEmpty ? "the focused field" : s.element) in \(s.app)"
             case "key": line += "Pressed \(s.text) in \(s.app)"
             case "scroll": line += "Scrolled in \(s.app)"
+            case "private": line += "Used an app they keep private (not recorded)"
             default: line += s.kind
             }
             if let u = s.url { line += " · URL \(u)" }

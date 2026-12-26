@@ -12,7 +12,16 @@ enum AX {
 
     // MARK: Lookup
 
+    /// The app a tool asks for (the user's own without a name), unless the user keeps it private.
     static func app(named query: String?) -> NSRunningApplication? {
+        let a = lookup(query)
+        return PrivateApps.refusal(a) == nil ? a : nil
+    }
+
+    /// Why `app(named:)` found nothing.
+    static func missing(_ query: String?) -> String { PrivateApps.refusal(lookup(query)) ?? "no running app matches '\(query ?? "")'" }
+
+    static func lookup(_ query: String?) -> NSRunningApplication? {
         guard let q = query?.trimmingCharacters(in: .whitespaces), !q.isEmpty else { return WorldState.shared.lastUserApp }
         let apps = UserApps.running.filter { $0.activationPolicy != .prohibited }
         return apps.first { $0.bundleIdentifier?.caseInsensitiveCompare(q) == .orderedSame }
@@ -52,7 +61,7 @@ enum AX {
             guard total < maxText, seen < 400, depth < 40 else { return }
             seen += 1
             let role: String? = attr(el, kAXRoleAttribute)
-            if role == "AXSecureTextField" { return }
+            if OffLimits.isPassword(role: role, subrole: attr(el, kAXSubroleAttribute)) { return }
             if role == "AXStaticText" || role == "AXTextArea" || role == "AXHeading" || role == "AXLink" {
                 let v: String? = attr(el, kAXValueAttribute) ?? attr(el, kAXTitleAttribute) ?? attr(el, kAXDescriptionAttribute)
                 if let v, case let t = v.trimmingCharacters(in: .whitespacesAndNewlines), t.count > 1, out.last != t {
@@ -78,7 +87,7 @@ enum AX {
 
     static func snapshot(appQuery: String?, options o: SnapshotOptions) -> String {
         guard AXIsProcessTrusted() else { return "Error: \(ControlPermission.name()) permission not granted to SquadDive." }
-        guard let running = app(named: appQuery) else { return "Error: no running app matches '\(appQuery ?? "")'." }
+        guard let running = app(named: appQuery) else { return "Error: \(missing(appQuery))." }
         let t0 = Date()
         let appEl = AXUIElementCreateApplication(running.processIdentifier)
         AXUIElementSetMessagingTimeout(appEl, 1.0)
@@ -131,7 +140,7 @@ enum AX {
             let title: String? = attr(el, kAXTitleAttribute)
             let desc: String? = attr(el, kAXDescriptionAttribute)
             let help: String? = role == "AXButton" ? attr(el, kAXHelpAttribute) : nil
-            let value = valueString(el)
+            let value = OffLimits.isPassword(role: role, subrole: sub) ? nil : valueString(el)
             let placeholder: String? = attr(el, kAXPlaceholderValueAttribute)
             let enabled: Bool = attr(el, kAXEnabledAttribute) ?? true
             let focused: Bool = attr(el, kAXFocusedAttribute) ?? false
@@ -204,7 +213,7 @@ enum AX {
 
     static func act(id: Int, action: String, value: String?) -> String {
         guard let el = registry[id]?.el else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
-        if OffLimits.isPrompt(pid: pid(of: el)) { return "Error: \(OffLimits.promptError)." }
+        if let why = OffLimits.appError(pid: pid(of: el)) { return "Error: \(why)." }
         let shown: HandAction = switch action {
         case "set_value", "insert_text": .type
         case "show_menu": .rightClick
@@ -318,7 +327,7 @@ enum AX {
     /// Picks a menu bar item by its title path, e.g. ["File", "Export…"]. Fast and exact.
     static func pickMenu(appQuery: String?, path: [String]) -> String {
         guard AXIsProcessTrusted() else { return "Error: \(ControlPermission.name()) permission not granted to SquadDive." }
-        guard let running = app(named: appQuery) else { return "Error: no running app matches '\(appQuery ?? "")'." }
+        guard let running = app(named: appQuery) else { return "Error: \(missing(appQuery))." }
         AgentCursor.show(.menu(path.joined(separator: " › ")), pid: running.processIdentifier)
         let appEl = AXUIElementCreateApplication(running.processIdentifier)
         AXUIElementSetMessagingTimeout(appEl, 1.0)

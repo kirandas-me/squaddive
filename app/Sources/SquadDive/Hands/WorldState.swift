@@ -43,29 +43,37 @@ final class WorldState {
         // to the agent, and the app behind SquadDive is only background; from the command bar or voice it's what they're on.
         let inSquadDiveChat = testInSquadDiveChat ?? (NSApp.isActive && ChatWindowController.shared.isKey)
         if inSquadDiveChat { lines.append("user_is_in: SquadDive's chat window (the app below is behind it, not necessarily what they mean)") }
-        if let app = lastUserApp {
-            lines.append("\(inSquadDiveChat ? "app_behind_squaddive" : "frontmost_app"): \(app.localizedName ?? "?") (\(app.bundleIdentifier ?? "?"))")
-            if AXIsProcessTrusted(), let title = AX.focusedWindowTitle(pid: app.processIdentifier) {
-                lines.append("window_title: \(title)")
-            }
-            if let url = browserURL(for: app) { lines.append("browser_url: \(url)") }
-            // What "this" means: selection first, then the open document, then what's visible in the window.
-            if AXIsProcessTrusted(), ScreenAwareness.enabled {
-                let f = AX.focus(pid: app.processIdentifier)
-                if let s = f.selection, !Self.looksSecret(s) { lines.append("selected_text: \(s.replacingOccurrences(of: "\n", with: " ⏎ "))") }
-                if let d = f.document { lines.append("open_document: \(d)") }
-                if let v = f.visibleText, !Self.looksSecret(v) { lines.append("visible_in_window: \(v.replacingOccurrences(of: "\n", with: " "))") }
-            }
-        }
+        let hidden = PrivateApps.hides(lastUserApp?.bundleIdentifier)
+        if let app = lastUserApp { lines += describe(app, key: inSquadDiveChat ? "app_behind_squaddive" : "frontmost_app") }
         let running = UserApps.running
-            .filter { $0.activationPolicy == .regular }
+            .filter { $0.activationPolicy == .regular && !PrivateApps.hides($0.bundleIdentifier) }
             .compactMap(\.localizedName)
         lines.append("running_apps: \(running.joined(separator: ", "))")
-        if let clip = Self.safeClipboard() {
+        // Something copied in a private app is as private as the app.
+        if !hidden, let clip = Self.safeClipboard() {
             lines.append("clipboard: \(clip.prefix(300).replacingOccurrences(of: "\n", with: " ⏎ "))")
         }
         lines.append("home: \(NSHomeDirectory())")
         return lines.joined(separator: "\n")
+    }
+
+    /// The app the user is in: its name, window, selection, document and visible text. Of one they keep private, nothing.
+    func describe(_ app: NSRunningApplication, key: String) -> [String] {
+        if OffLimits.isPrompt(bundleID: app.bundleIdentifier) { return ["\(key): a macOS prompt only the user can answer"] }
+        if PrivateApps.isPrivate(app.bundleIdentifier) { return ["\(key): one the user keeps private, so nothing about it is shared"] }
+        var lines = ["\(key): \(app.localizedName ?? "?") (\(app.bundleIdentifier ?? "?"))"]
+        if AXIsProcessTrusted(), let title = AX.focusedWindowTitle(pid: app.processIdentifier) {
+            lines.append("window_title: \(title)")
+        }
+        if let url = browserURL(for: app) { lines.append("browser_url: \(url)") }
+        // What "this" means: selection first, then the open document, then what's visible in the window.
+        if AXIsProcessTrusted(), ScreenAwareness.enabled {
+            let f = AX.focus(pid: app.processIdentifier)
+            if let s = f.selection, !Self.looksSecret(s) { lines.append("selected_text: \(s.replacingOccurrences(of: "\n", with: " ⏎ "))") }
+            if let d = f.document { lines.append("open_document: \(d)") }
+            if let v = f.visibleText, !Self.looksSecret(v) { lines.append("visible_in_window: \(v.replacingOccurrences(of: "\n", with: " "))") }
+        }
+        return lines
     }
 
     /// Clipboard text, unless it is (or looks like) a secret. Password managers mark copies as concealed/transient;

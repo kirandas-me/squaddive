@@ -16,13 +16,13 @@ enum BackgroundHands {
 
     static func seeWindow(_ input: [String: Any]) async -> Tools.Outcome {
         guard let q = input["app"] as? String, let app = AX.app(named: q) else {
-            return Tools.Outcome(content: "Error: no running app matches '\(input["app"] as? String ?? "")'.", isError: true, summary: "No such app")
+            return Tools.Outcome(content: "Error: \(AX.missing(input["app"] as? String)).", isError: true, summary: "No such app")
         }
         guard CGPreflightScreenCaptureAccess() else {
             return Tools.Outcome(content: "Error: Screen Recording permission isn't granted to \(Brand.appName). The user can grant it in System Settings → Privacy & Security → Screen & System Audio Recording.", isError: true, summary: "Needs Screen Recording")
         }
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await Sight.content(desktop: false, onScreenOnly: false)
             let pid = app.processIdentifier, all = AppWindows.open(pid: pid), held = HeldWindows.get(pid)
             let want = (input["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let pick = want.map { AppWindows.match($0, in: all, prefer: held?.id) } ?? (all.first { $0.id == held?.id } ?? all.first)

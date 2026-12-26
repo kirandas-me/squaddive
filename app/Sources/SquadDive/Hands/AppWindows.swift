@@ -208,7 +208,9 @@ enum SeenScreen {
         return Seen(front: Act.frontPID(), windows: info.compactMap { w in
             guard w[kCGWindowLayer as String] as? Int == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
                   let id = w[kCGWindowNumber as String] as? CGWindowID, let r = AppWindows.rect(w), w[kCGWindowAlpha as String] as? Double ?? 1 > 0.05 else { return nil }
-            return Window(id: id, pid: pid, app: w[kCGWindowOwnerName as String] as? String ?? "", title: w[kCGWindowName as String] as? String ?? "", frame: r)
+            let hidden = PrivateApps.hides(pid: pid)
+            return Window(id: id, pid: pid, app: hidden ? "a private app" : w[kCGWindowOwnerName as String] as? String ?? "",
+                          title: hidden ? "" : w[kCGWindowName as String] as? String ?? "", frame: r)
         })
     }
 
