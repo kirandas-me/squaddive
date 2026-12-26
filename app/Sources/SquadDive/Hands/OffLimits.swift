@@ -38,6 +38,38 @@ enum OffLimits {
         isPrompt(pid: pid) ? promptError : pid.flatMap { PrivateApps.refusal(NSRunningApplication(processIdentifier: $0)) }
     }
 
+    // MARK: Agents outside the app
+
+    /// In SquadDive's own windows, or with its approval shortcut, an outside agent could approve its own actions.
+    nonisolated static let ownError = "that is \(Brand.appName) itself, which only the user operates. Continue another way, or ask them"
+
+    nonisolated static func outsideError(bundleID: String?) -> String? {
+        Hand.current?.isOutside == true && bundleID?.lowercased() == Brand.bundleID ? ownError : nil
+    }
+
+    /// The same for a step on the user's screen.
+    static func outsideError(step s: [String: Any], _ run: Act.Run) -> String? {
+        guard Hand.current?.isOutside == true else { return nil }
+        if let k = s["key"] as? String, isApprovalKey(k) { return ownError }
+        if (s["key"] != nil || s["type"] != nil && s["into"] == nil) && NSApp.isActive { return ownError }
+        let targets = [s["click"], s["double_click"], s["right_click"], s["into"], s["at"]].compactMap { $0 } + (s["drag"] as? [Any] ?? [])
+        return targets.contains { Act.locate($0, run)?.point.map(isOwn(at:)) ?? false } ? ownError : nil
+    }
+
+    /// ⌥↩ approves and ⌥⎋ declines, wherever the keyboard is.
+    nonisolated static func isApprovalKey(_ combo: String) -> Bool {
+        let parts = Set(combo.lowercased().split(whereSeparator: { "+- ".contains($0) }).map(String.init))
+        return !parts.isDisjoint(with: ["alt", "option", "opt", "⌥"]) && !parts.isDisjoint(with: ["return", "enter", "escape", "esc", "kp_enter"])
+    }
+
+    /// Whether a real click at `p` would land on a window of ours. The cursors we draw let clicks through and don't count.
+    private static func isOwn(at p: CGPoint) -> Bool {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        return NSApp.window(withWindowNumber: NSWindow.windowNumber(at: NSPoint(x: p.x, y: top - p.y), belowWindowWithWindowNumber: 0)) != nil
+    }
+
+    // MARK: Passwords
+
     /// Password fields are text fields with a subrole of their own.
     nonisolated static func isPassword(role: String?, subrole: String?) -> Bool { role == "AXSecureTextField" || subrole == "AXSecureTextField" }
 

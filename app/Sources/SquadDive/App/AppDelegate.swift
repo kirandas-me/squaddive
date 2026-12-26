@@ -144,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let t = ProcessInfo.processInfo.environment["SQUADDIVE_TEST_RUN"], !t.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
         }
+        Updater.shared.start()
         if SetupWindow.isDue { SetupWindow.shared.show() }
     }
 
@@ -231,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "New Conversation", action: #selector(newConversation), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "SquadDive Website", action: #selector(openWebsite), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit \(Brand.appName)", action: #selector(quit), keyEquivalent: "q").target = self
@@ -285,6 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func newConversation() { Crew.shared.session(for: Crew.shared.chief).reset(); bar.show() }
     @objc private func openWebsite() { NSWorkspace.shared.open(Brand.website) }
+    @objc private func checkForUpdates() { Updater.shared.check() }
     @objc private func openSettings() { ChatWindowController.shared.go(.settings) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

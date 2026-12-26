@@ -463,6 +463,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
         }
         submenu(Brand.appName, [
             item("About \(Brand.appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp),
+            item("Check for Updates…", #selector(checkForUpdates)),
             .separator(),
             item("Settings…", #selector(openSettings), ","),
             .separator(),
@@ -514,6 +515,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
     @objc func openActivity() { controller?.go(.activity) }
     @objc func openDashboard() { controller?.go(.dashboard) }
     @objc func openSettings() { controller?.go(.settings) }
+    @objc func checkForUpdates() { Updater.shared.check() }
     @objc func toggleSidebar() { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller?.sidebarVisible.toggle() } }
     @objc func toggleCanvas() {
         controller?.go(.chat)

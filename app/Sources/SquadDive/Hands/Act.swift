@@ -136,6 +136,7 @@ enum Act {
         guard let run else {
             return Tools.Outcome(content: "Error: no app named '\(appName ?? "")' is running or installed.", isError: true, summary: "No such app")
         }
+        if let why = OffLimits.outsideError(bundleID: run.app?.bundleIdentifier) { return Tools.Outcome(content: "Error: \(why).", isError: true, summary: "Left \(Brand.appName) to you") }
         let steps = (input["steps"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
         if run.failed == nil, !run.stopped {
             for step in steps.dropFirst(run.done) {
@@ -263,6 +264,7 @@ enum Act {
     private static func ready(_ s: [String: Any], _ run: Run) -> String? {
         guard let pid = run.pid else {
             // On the user's own screen, the first action has to find things where the agent saw them.
+            if let why = OffLimits.outsideError(step: s, run) { return why }
             guard run.done == 0 else { return nil }
             if s["type"] != nil && s["into"] == nil || s["key"] != nil { return SeenScreen.changed(at: nil) }
             let target = s["click"] ?? s["double_click"] ?? s["right_click"] ?? s["into"] ?? s["at"] ?? (s["drag"] as? [Any])?.first
@@ -967,7 +969,7 @@ enum ElementFinder {
         return pick
     }
 
-    private static func candidates(pid: pid_t, window: CGWindowID?) -> [Candidate] {
+    static func candidates(pid: pid_t, window: CGWindowID?) -> [Candidate] {
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.5)
         _ = AX.enableWebAccessibility(pid: pid)

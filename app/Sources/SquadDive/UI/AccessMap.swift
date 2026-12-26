@@ -186,6 +186,7 @@ struct AccessMapView: View {
     @ObservedObject var stats = HandsStats.shared
     @State private var own = PrivateApps.own
     @State private var builtIn = PrivateApps.installedBuiltIn
+    @State private var copied = false
     var compact = false
 
     var body: some View {
@@ -224,6 +225,25 @@ struct AccessMapView: View {
                     }
                     .padding(.vertical, 9)
                     if i < model.permissions.count - 1 { Divider().opacity(0.4).padding(.leading, 44) }
+                }
+                if !compact {
+                    Divider().opacity(0.4)
+                    HStack(spacing: 12) {
+                        Hint("Something not working? Copy a report of what is ready on this Mac, with nothing personal in it.")
+                        Spacer(minLength: 8)
+                        Button(copied ? "Copied" : "Copy diagnostics") {
+                            Task {
+                                let report = await Doctor.report().text
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(report, forType: .string)
+                                copied = true
+                                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                                copied = false
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 10)
                 }
             }
         }

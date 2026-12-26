@@ -5,6 +5,8 @@ enum Brand {
     static let website = URL(string: "https://squaddive.com")!
     // This is also the signing identifier. Keep existing Keychain items and preferences accessible.
     static let bundleID = "com.agentos.shell"
+    /// The version in the app's Info.plist (0 when run outside an app, as in tests).
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     static let keychainService = ProcessInfo.processInfo.environment["SQUADDIVE_KEYCHAIN"] ?? bundleID
     static let keychainAccount = "anthropic-api-key"
     static let openAIKeychainAccount = "openai-api-key"

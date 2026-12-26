@@ -6,6 +6,7 @@ import AppKit
 signal(SIGPIPE, SIG_IGN)
 
 if CommandLine.arguments.contains("--mcp") { MCPServer.run() }
+if CommandLine.arguments.contains("--doctor") { Doctor.answerForItself() }
 if CommandLine.arguments.dropFirst().first == ScriptRunner.flag { MainActor.assumeIsolated { ScriptRunner.serve(CommandLine.arguments.dropFirst(2).first) } }
 
 MainActor.assumeIsolated {
@@ -27,6 +28,21 @@ MainActor.assumeIsolated {
             await Headless.run(args[(i + 1)...].joined(separator: " "), goal: goal)
             exit(0)
         }
+        app.run()
+    }
+    if args.contains("--doctor") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in await Doctor.main(json: args.contains("--json")) }
+        app.run()
+    }
+    if args.contains("--update-probe") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await Headless.updateProbe() }
+        app.run()
+    }
+    if args.contains("--serve") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await Headless.serve() }
         app.run()
     }
     if args.contains("--browser-probe") {

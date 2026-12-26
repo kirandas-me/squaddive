@@ -60,6 +60,7 @@ struct GeneralTab: View {
                 PillTabs(selection: $settings.appearance, options: [("system", "System"), ("light", "Light"), ("dark", "Dark")])
             }
         }
+        SettingsSection(title: "Updates") { VStack(alignment: .leading, spacing: 8) { UpdateSettings() } }
         SettingsSection(title: "Brain") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {

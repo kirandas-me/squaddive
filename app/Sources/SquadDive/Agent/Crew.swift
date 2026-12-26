@@ -204,6 +204,9 @@ final class Crew: ObservableObject {
         return s
     }
 
+    /// Puts back a session that left the crew when it went quiet and is being used again.
+    func rejoin(_ s: AgentSession) { if !sessions.contains(where: { $0 === s }) { sessions.append(s) } }
+
     /// Takes a sub-task's session off the crew before it has run.
     func dropSubtask(_ s: AgentSession) { sessions.removeAll { $0 === s && s.isSubtask } }
 
