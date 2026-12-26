@@ -277,7 +277,29 @@ enum UIDemo {
                 let m = NSPoint(x: (NSScreen.main?.frame.midX ?? 700) - 200, y: (NSScreen.main?.frame.midY ?? 500) + 100)
                 bubble.open(agent: maya, target: target, at: m); await wait(1.0)
                 await shot(bubble.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-bubble.png")
+                bubble.text = "Compare these and flag what conflicts"
+                bubble.open(team: [maya, atlas, fred], target: target, at: m); bubble.text = "Compare these and flag what conflicts"; await wait(0.8)
+                await shot(bubble.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-bubble-group.png")
                 bubble.close(); await wait(0.3)
+            }
+            if want("group") {
+                dock.snap(to: .right); dock.show(); await wait(0.6)
+                dock.demoBasket([maya, atlas, fred]); await wait(1.0)
+                if let f = dock.basketPanel?.frame { await shot(f, "\(mode)-panel-group.png") }
+                dock.clearBasket(); await wait(0.3); dock.hide()
+            }
+            if want("drag") {
+                let hl = HighlightModel(); hl.visible = true
+                let hp = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: hl), size: NSSize(width: 460, height: 280))
+                hp.setFrameOrigin(NSPoint(x: 300, y: 300))
+                for (name, team, place, group) in [("one", [maya], nil, false), ("over", [maya], target, false), ("add", [atlas], nil, true), ("team", [maya, atlas, fred], target, false)] as [(String, [AgentProfile], DropTarget?, Bool)] {
+                    hl.tint = team.count > 1 ? DS.accent : team[0].face
+                    if place != nil { hp.orderFrontRegardless() } else { hp.orderOut(nil) }
+                    dock.lift(team); dock.ghostModel.target = place; dock.ghostModel.grouping = group; dock.carry(to: hp.frame.center); await wait(0.8)
+                    await shot(hp.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-drag-\(name).png")
+                    dock.dropGhost()
+                }
+                hp.orderOut(nil)
             }
             if want("hud") {
                 let voice = VoiceEngine.shared
@@ -362,7 +384,8 @@ enum UIDemo {
         // Group basket (⇧-drag orbs into it) and the bubble when the basket lands on a folder.
         let atlasA = crew.agent(named: "atlas") ?? crew.chief
         let fredA = crew.agent(named: "fred") ?? crew.chief
-        if let bf = dock.demoBasket([maya, atlasA, fredA]) { await wait(1.0); await shot(bf, "05b-group-basket.png") }
+        dock.demoBasket([maya, atlasA, fredA]); await wait(1.0)
+        if let bf = dock.basketPanel?.frame { await shot(bf, "05b-group-basket.png") }
         dock.clearBasket(); await wait(0.3)
         bubble.open(team: [maya, atlasA, fredA], target: target, at: m); await wait(1.0)
         await shot(bubble.frame, "05c-group-drop-bubble.png")
@@ -402,13 +425,12 @@ enum UIDemo {
         await shot(hud.frame, "08-hud-results-and-goal.png")
 
         // Target highlight around a fake window-sized region.
-        let hl = HighlightModel(); hl.agent = maya
-        hl.target = DropTarget(kind: .folder, title: "Deal_Room", appName: "Finder", bundleID: "com.apple.finder", path: "~/Documents/Deal_Room", frame: .zero)
-        hl.visible = true
+        let hl = HighlightModel(); hl.tint = maya.face; hl.visible = true
         let hp = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: hl), size: NSSize(width: 420, height: 260))
-        hp.setFrameOrigin(NSPoint(x: 200, y: 200)); hp.orderFrontRegardless(); await wait(1.0)
-        await shot(hp.frame, "09-target-highlight.png")
-        hp.orderOut(nil)
+        hp.setFrameOrigin(NSPoint(x: 200, y: 200)); hp.orderFrontRegardless()
+        dock.lift([maya]); dock.ghostModel.target = target; dock.carry(to: hp.frame.center); await wait(1.0)
+        await shot(hp.frame.insetBy(dx: -12, dy: -12), "09-target-highlight.png")
+        hp.orderOut(nil); dock.dropGhost()
 
         // Tasks with sample data (in memory only — your real board is untouched).
         let now = Date()

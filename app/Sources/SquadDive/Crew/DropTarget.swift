@@ -92,13 +92,15 @@ enum TargetDetector {
     static func target(at p: CGPoint, excludingPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> DropTarget? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
         for w in list {
-            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != excludingPID,
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat],
                   let layer = w[kCGWindowLayer as String] as? Int else { continue }
             let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
             guard rect.contains(p), rect.width > 40, rect.height > 30 else { continue }
             let alpha = w[kCGWindowAlpha as String] as? CGFloat ?? 1
             if alpha < 0.05 { continue }
+            // SquadDive's floating panels are see-through to a drop. One of its windows isn't: what's behind it can't be meant.
+            if pid == excludingPID { if layer <= 0 { return nil } else { continue } }
             let owner = w[kCGWindowOwnerName as String] as? String ?? ""
             let wid = w[kCGWindowNumber as String] as? CGWindowID ?? 0
             let app = NSRunningApplication(processIdentifier: pid)

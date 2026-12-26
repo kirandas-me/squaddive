@@ -266,10 +266,10 @@ struct RecordingPill: View {
                 Text("Recording \(r.label) · \(secs / 60):\(String(format: "%02d", secs % 60))")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1)
             }
-            Button { Task { _ = await r.stop() } } label: { Image(systemName: "stop.fill").font(.system(size: 10)) }
-                .buttonStyle(.plain).foregroundStyle(DS.ink).help("Stop recording")
+            Button { Task { _ = await r.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
+                .buttonStyle(.pill(.secondary, small: true)).help("Stop recording")
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
         .glass(Capsule(), tint: DS.red)
     }
 }

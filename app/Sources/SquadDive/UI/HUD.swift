@@ -19,6 +19,7 @@ final class HUDController: ObservableObject {
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
         // Show/hide the panel whenever anything visible changes.
         Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange, LiveMode.shared.objectWillChange, BackgroundMode.shared.objectWillChange, ScreenRecorder.shared.objectWillChange, Demonstration.shared.objectWillChange)
+            .merge(with: Speaker.shared.$speaking.removeDuplicates().map { _ in () })
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &bag)
@@ -28,7 +29,7 @@ final class HUDController: ObservableObject {
     var frame: NSRect { panel.frame }
 
     var hasContent: Bool {
-        LiveMode.shared.isOn || VoiceEngine.shared.isActive || WakeWord.shared.isHeard || ScreenRecorder.shared.recording || Self.voiceError != nil || !Self.shownSessions.isEmpty
+        LiveMode.shared.isOn || VoiceEngine.shared.isActive || WakeWord.shared.isHeard || ScreenRecorder.shared.recording || Speaker.shared.speaking || Self.voiceError != nil || !Self.shownSessions.isEmpty
     }
 
     /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
@@ -92,8 +93,10 @@ struct HUDStackView: View {
     @ObservedObject var recorder = ScreenRecorder.shared
     @ObservedObject var demo = Demonstration.shared
     @ObservedObject var live = LiveMode.shared
+    @ObservedObject var speaker = Speaker.shared
 
     var body: some View {
+        let shown = crew.sessions.filter { controller.visibleIDs.contains($0.id) }
         VStack(spacing: 10) {
             if live.isOn {
                 LivePill(live: live, session: crew.session(for: crew.chief))
@@ -110,17 +113,20 @@ struct HUDStackView: View {
                 VoicePill(voice: voice)
                     .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
             }
-            ForEach(crew.sessions.filter { controller.visibleIDs.contains($0.id) }) { s in
+            if speaker.speaking, !live.isOn, !voice.isActive { SpeakingPill(speaker: speaker).transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top))) }
+            ForEach(shown) { s in
                 SessionPill(session: s, onOpen: { if let g = s.groupID { controller.onOpenGroup?(g) } else { controller.onOpenBar?(s.agent) } })
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .top)),
                                             removal: .opacity.combined(with: .scale(scale: 0.95, anchor: .top))))
             }
+            if shown.count > 1 { AllPill(sessions: shown).transition(.opacity) }
         }
         .padding(.horizontal, 26).padding(.top, 6).padding(.bottom, 30)
         .fixedSize()                     // measure the natural height so the panel can grow to fit every pill
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: controller.visibleIDs)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: voice.isActive)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: live.isOn)
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: speaker.speaking)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: wake.isHeard)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: recorder.recording)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: demo.recording)
@@ -184,7 +190,6 @@ struct LivePill: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(width: 500)
         .glass(shape, tint: DS.accent)
-        .overlay(BorderBeam(shape: shape, intensity: live.state == .listening ? 0.75 : 0.4, speed: 1.2))
     }
 
     private var status: String {
@@ -231,7 +236,6 @@ struct WakePill: View {
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(width: 440)
         .glass(shape, tint: DS.accent)
-        .overlay(BorderBeam(shape: shape, intensity: 0.8, speed: 0.9))
     }
 }
 
@@ -245,8 +249,8 @@ struct VoicePill: View {
             VStack(alignment: .leading, spacing: 3) {
                 switch voice.state {
                 case .listening:
-                    Text("Listening").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
+                    Text("Listening").text(.bodyMedium)
+                    Text("Release ⌥ to send").font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
                 case .transcribing:
                     ShimmerText(text: voice.modelsReady ? "Transcribing…" : "Loading speech model (first time only)…",
                                 font: .system(size: 13, weight: .medium))
@@ -257,12 +261,18 @@ struct VoicePill: View {
                 }
             }
             Spacer(minLength: 8)
-            if voice.state == .listening { Waveform(levels: voice.levels, height: 24) }
+            if voice.state == .listening { Waveform(levels: voice.levels, height: 24).frame(maxWidth: 190).clipped() }
+            HStack(spacing: 4) {
+                CloseX { voice.cancel() }.help(voice.isActive ? "Cancel (Esc). Nothing is sent." : "Dismiss")
+                if voice.state == .listening {
+                    Button { voice.stop(submit: true) } label: { SendDisc(symbol: "arrow.up", enabled: true) }
+                        .buttonStyle(.plain).help("Send").accessibilityLabel("Send")
+                }
+            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(width: 440)
+        .padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 9)
+        .frame(width: 460)
         .glass(shape, tint: DS.accent)
-        .overlay(BorderBeam(shape: shape, intensity: voice.state == .listening ? 0.5 + voice.level * 0.5 : 0.4, speed: 0.9))
     }
 }
 
@@ -308,11 +318,8 @@ struct SessionPill: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(width: isExpanded ? 540 : 460, alignment: .leading)
         .glass(shape, tint: tint)
-        .overlay(BorderBeam(shape: shape,
-                            colors: session.phase == .awaitingApproval ? [DS.amber, .white, DS.amber] : [DS.accent, .white, DS.accent],
-                            intensity: session.isBusy ? 1 : 0, speed: session.phase == .awaitingApproval ? 0.9 : 0.6))
         .onHover { h in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { session.hudHovering = h } }
-        .onTapGesture { if isResult { onOpen() } }
+        .onTapGesture { onOpen() }
         .contextMenu {
             if session.isBusy { Button("Stop") { session.cancel() } }
             Button("Dismiss") { session.dismissHUD() }
@@ -329,7 +336,7 @@ struct SessionPill: View {
             AgentAvatar(agent: session.agent, phase: session.phase, size: 24, colored: false)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    AgentMark(agent: session.agent)
+                    Text(session.agent.name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink2)
                     if session.goal != nil { Tag(text: "GOAL", color: DS.ink2) }
                     if !session.origin.isEmpty { Tag(text: session.origin, color: DS.ink2) }
                     else if session.isSubtask { Tag(text: "DELEGATED", color: DS.ink2) }
@@ -339,7 +346,6 @@ struct SessionPill: View {
                         Label(session.phase == .done ? "Done" : "Stopped", systemImage: session.phase == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(DS.ink)
-                            .symbolRenderingMode(.palette)
                             .labelStyle(TintedIconLabel(color: session.phase == .done ? DS.green : DS.red))
                     } else {
                         ShimmerText(text: currentLine, font: .system(size: 13, weight: .medium), active: session.isBusy)
@@ -348,13 +354,14 @@ struct SessionPill: View {
             }
             Spacer(minLength: 6)
             if session.isBusy {
-                Button { session.cancel() } label: { Image(systemName: "stop.fill").font(.system(size: 9, weight: .semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink2).help("Stop (⌥⎋)").accessibilityLabel("Stop")
-                TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                    Text(String(format: "%.1fs", session.elapsed))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink2)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(String(format: "%d:%02d", Int(session.elapsed) / 60, Int(session.elapsed) % 60))
+                        .font(.system(size: 11.5).monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
                 }
-                Keycap(text: "⌥⎋")
+                // A clock that ticks during another animation would crossfade over Stop.
+                .transaction { $0.animation = nil }
+                Button { session.cancel() } label: { Label("Stop", systemImage: "stop.fill") }
+                    .buttonStyle(.pill(.secondary, small: true)).help("Stop (⌥⎋)")
             } else if session.costUSD > 0 {
                 Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3)
             }
@@ -454,23 +461,51 @@ struct Tag: View {
 struct TintedIconLabel: LabelStyle {
     var color: Color
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) { configuration.icon.foregroundStyle(color); configuration.title }
+        HStack(spacing: 5) { configuration.icon.symbolRenderingMode(.palette).foregroundStyle(.white, color); configuration.title }
     }
 }
 
-/// The small round ✕ used to dismiss overlays.
+/// The round ✕ used to dismiss overlays. The whole 28-point circle takes the click.
 struct CloseX: View {
     var action: () -> Void
-    @State private var hover = false
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(hover ? 0.95 : 0.55))
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(Color.primary.opacity(hover ? 0.18 : 0.08)))
+        Button(action: action) { Image(systemName: "xmark") }
+            .buttonStyle(.icon(28))
+            .accessibilityLabel("Close")
+    }
+}
+
+/// Everything on screen at once: stop it all, or clear it all away.
+private struct AllPill: View {
+    let sessions: [AgentSession]
+    var body: some View { TimelineView(.periodic(from: .now, by: 0.5)) { _ in pill } }
+
+    @ViewBuilder private var pill: some View {
+        let busy = sessions.filter(\.isBusy)
+        HStack(spacing: 4) {
+            if !busy.isEmpty {
+                Text("\(busy.count) working").font(.system(size: 11.5)).foregroundStyle(DS.ink2).padding(.leading, 8).padding(.trailing, 4)
+                Button("Stop all") { busy.forEach { $0.cancel() } }.buttonStyle(.pill(.quiet, small: true))
+                Hairline(vertical: true).frame(height: 14)
+            }
+            Button(busy.isEmpty ? "Clear all" : "Hide all") { sessions.filter { $0.approval == nil }.forEach { $0.dismissHUD() } }
+                .buttonStyle(.pill(.quiet, small: true)).help(busy.isEmpty ? "Clear these results" : "Hide these. The work goes on.")
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .accessibilityLabel("Close")
+        .padding(4)
+        .glass(Capsule(style: .continuous))
+    }
+}
+
+/// Shown while a reply is read aloud, so it can be hushed.
+private struct SpeakingPill: View {
+    @ObservedObject var speaker: Speaker
+    var body: some View {
+        HStack(spacing: 10) {
+            Waveform(levels: Array(speaker.levels.suffix(12)), height: 16)
+            Text("Speaking").text(.bodyMedium)
+            CloseX { speaker.stop() }.help("Stop speaking")
+        }
+        .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 5)
+        .glass(Capsule(style: .continuous))
     }
 }

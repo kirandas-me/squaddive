@@ -55,6 +55,7 @@ extension Probes {
         let dock = DockController(), bubble = DropBubbleController()
         var hand = NSPoint(x: vf.midX, y: vf.midY), shift = false
         dock.pointer = { hand }; dock.shiftHeld = { shift }
+        bubble.beside = { dock.frame }
         var dropped: (who: [String], target: DropTarget)?
         dock.onDrop = { a, t, p in dropped = ([a.name], t); bubble.open(agent: a, target: t, at: p) }
         dock.onGroupDrop = { m, t, p in dropped = (m.map(\.name), t); bubble.open(team: m, target: t, at: p) }
