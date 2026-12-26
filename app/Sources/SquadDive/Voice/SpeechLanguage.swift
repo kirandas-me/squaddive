@@ -21,7 +21,10 @@ enum SpeechLanguage {
     static func heard(_ text: String) { if let l = detect(text) { heard = l } }
 
     /// The language of a sentence to say out loud, or nil when it's too short to tell.
-    static func ofReply(_ text: String) -> String? { detect(text, expecting: picked?.rawValue ?? heard) }
+    static func ofReply(_ text: String) -> String? { detect(text, expecting: expected) }
+
+    /// The language the user most likely speaks next.
+    static var expected: String { picked?.rawValue ?? heard ?? "en" }
 
     /// A language code ("fr"), or nil when unsure. Leans to English, which short texts full of names and commands are
     /// easily mistaken for something else in.
