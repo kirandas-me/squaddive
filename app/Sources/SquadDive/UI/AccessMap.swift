@@ -118,6 +118,7 @@ final class AccessModel: ObservableObject {
         let me = Bundle.main.bundleIdentifier
         let apps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && $0.bundleIdentifier != nil && $0.bundleIdentifier != me && Self.isScriptable($0)
+                && !PrivateApps.hides($0.bundleIdentifier)
         }
         let probes: [(String, String, NSImage?)] = apps.map { ($0.bundleIdentifier!, $0.localizedName ?? $0.bundleIdentifier!, $0.icon) }
         let results = await Task.detached(priority: .utility) { () -> [(String, State)] in
@@ -183,6 +184,8 @@ struct AccessMapView: View {
     @ObservedObject var mcp = MCPHub.shared
     @ObservedObject var vault = Vault.shared
     @ObservedObject var stats = HandsStats.shared
+    @State private var own = PrivateApps.own
+    @State private var builtIn = PrivateApps.installedBuiltIn
     var compact = false
 
     var body: some View {
@@ -192,6 +195,7 @@ struct AccessMapView: View {
                 sandboxCard
                 accountsCard
             }
+            privateCard
             automationCard
             if !compact { footprintCard }
         }
@@ -261,6 +265,46 @@ struct AccessMapView: View {
                     .font(.system(size: 11)).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var privateCard: some View {
+        card("Private apps", symbol: "eye.slash", trailing: "Password managers are always private") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Agents can't see these apps or work in them. They're left out of every picture and recording.")
+                    .font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                    ForEach(builtIn) { privateTile($0, removable: false) }
+                    ForEach(own) { privateTile($0, removable: true) }
+                }
+                Button("Add app…", action: addPrivate).controlSize(.small)
+            }
+        }
+    }
+
+    private func privateTile(_ a: PrivateApps.App, removable: Bool) -> some View {
+        HStack(spacing: 9) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: a.path)).resizable().frame(width: 24, height: 24)
+            Text(a.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 2)
+            if removable {
+                Button { PrivateApps.remove(a.id); own = PrivateApps.own } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .medium)) }
+                    .buttonStyle(.borderless).help("Let agents use \(a.name) again").accessibilityLabel("Remove \(a.name)")
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.board))
+    }
+
+    private func addPrivate() {
+        let p = NSOpenPanel()
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        p.allowedContentTypes = [.application]
+        p.allowsMultipleSelection = true
+        p.prompt = "Make private"
+        guard p.runModal() == .OK else { return }
+        let problems = p.urls.compactMap(PrivateApps.add)
+        own = PrivateApps.own
+        if let first = problems.first { Activity.shared.post(title: "Couldn't add an app", body: first) }
     }
 
     private var automationCard: some View {

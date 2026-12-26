@@ -47,11 +47,14 @@ enum UserApps {
     }
 }
 
-/// Sends scripts meant for the user's browser to the user's browser, whatever the script calls it.
+/// Sends scripts meant for the user's browser to the user's browser, whatever the script calls it, and keeps every script
+/// away from private apps, however it found them.
 @MainActor
 enum ScriptRouting {
     nonisolated(unsafe) private static var original: OSASendUPP?
     nonisolated(unsafe) private static var originalRef: UnsafeMutableRawPointer?
+    /// Why the script that just ran was kept from an app.
+    static var refused: String?
 
     /// AppleScript whose events to the hidden browser are redirected.
     static let appleScript: OSALanguageInstance? = {
@@ -80,11 +83,13 @@ enum ScriptRouting {
         }
     }
 
-    /// nil: leave the event alone. 0: the user's own copy isn't running. Otherwise the process to send it to.
+    /// nil: leave the event alone. 0: don't send it (a private app, or the user's own copy isn't running). Otherwise the process to send it to.
     private static func redirect(_ event: UnsafePointer<AppleEvent>) -> pid_t? {
         var pid: pid_t = 0, type: DescType = 0, size = 0
         guard AEGetAttributePtr(event, AEKeyword(keyAddressAttr), typeKernelProcessID, &type, &pid, MemoryLayout<pid_t>.size, &size) == noErr,
-              let app = NSRunningApplication(processIdentifier: pid), UserApps.isAgentBrowser(app), let id = app.bundleIdentifier else { return nil }
+              let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+        if let why = PrivateApps.refusal(app) { refused = why; return 0 }
+        guard UserApps.isAgentBrowser(app), let id = app.bundleIdentifier else { return nil }
         return UserApps.running(bundleID: id)?.processIdentifier ?? 0
     }
 }

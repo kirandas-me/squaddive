@@ -8,11 +8,11 @@ import ScreenCaptureKit
 enum WindowPicture {
     struct Shot { let image: CGImage; /* screen points, top-left origin */ let area: CGRect; var scale: CGFloat { CGFloat(image.width) / max(area.width, 1) } }
 
-    static func take(_ w: SCWindow, in content: SCShareableContent, maxEdge: CGFloat) async throws -> Shot {
+    static func take(_ w: SCWindow, in content: Sight.Content, maxEdge: CGFloat) async throws -> Shot {
         let cfg = SCStreamConfiguration()
         cfg.showsCursor = false
-        func size(_ area: CGRect, _ f: SCContentFilter) {
-            let s = min(CGFloat(f.pointPixelScale), maxEdge / max(area.width, area.height, 1))
+        func size(_ area: CGRect, _ f: Sight.Filter) {
+            let s = min(f.scale, maxEdge / max(area.width, area.height, 1))
             cfg.width = max(1, Int((area.width * s).rounded())); cfg.height = max(1, Int((area.height * s).rounded()))
         }
         // On screen: the window and whatever its app has open over it, cut out of the display (covered or not).
@@ -21,16 +21,16 @@ enum WindowPicture {
             let over = attached(to: w.windowID, pid: pid, in: info)
             let windows = [w] + content.windows.filter { over.contains($0.windowID) }
             let area = windows.reduce(w.frame) { $0.union($1.frame) }.intersection(d.frame)
-            let filter = SCContentFilter(display: d, including: windows)
+            let filter = Sight.windows(windows, on: d)
             size(area, filter)
             cfg.sourceRect = area.offsetBy(dx: -d.frame.minX, dy: -d.frame.minY)
-            return Shot(image: try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg), area: area)
+            return Shot(image: try await Sight.picture(filter, cfg), area: area)
         }
         // On another Space, or partly off the display: the window alone.
-        let filter = SCContentFilter(desktopIndependentWindow: w)
+        let filter = Sight.window(w)
         size(w.frame, filter)
         if #available(macOS 14.2, *) { cfg.includeChildWindows = false }
-        return Shot(image: try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg), area: w.frame)
+        return Shot(image: try await Sight.picture(filter, cfg), area: w.frame)
     }
 
     /// The same app's windows lying over `window`: pop-overs, menus, sheets. Another titled window is its own document,

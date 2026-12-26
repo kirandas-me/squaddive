@@ -105,6 +105,7 @@ enum TargetDetector {
             let wid = w[kCGWindowNumber as String] as? CGWindowID ?? 0
             let app = NSRunningApplication(processIdentifier: pid)
             let bundle = app?.bundleIdentifier ?? ""
+            if PrivateApps.hides(bundle) { return nil }
 
             // Finder's desktop lives on a negative layer; normal windows are layer 0. Skip menus, HUDs, the Dock.
             if bundle == "com.apple.finder", layer < 0 {

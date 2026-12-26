@@ -51,7 +51,11 @@ enum Sandbox {
           (subpath "/Library/LaunchAgents")
           (subpath "/Library/LaunchDaemons")
           (subpath \(q(home + "/.ssh")))
+          (literal \(q(PrivateApps.file.path)))
           (regex #"^\(data)/agents/[^/]+/SOUL\\.md$"))
+        ; apps the user keeps private: no pictures around `Sight`, no scripting them, no starting their programs
+        (deny process-exec (literal "/usr/sbin/screencapture"))
+        \(PrivateApps.all.map { "(deny process-exec (subpath \(q($0.path))))\n(deny appleevent-send (appleevent-destination \(q($0.id))))" }.joined(separator: "\n"))
         """
         if level == .strict {
             p += """
@@ -63,7 +67,7 @@ enum Sandbox {
               (subpath "/private/var/folders")
               (subpath \(q(data)))
               (regex #"^/dev/"))
-            (deny file-write* (literal \(q(data + "/vault.json"))) (regex #"^\(data)/agents/[^/]+/SOUL\\.md$"))
+            (deny file-write* (literal \(q(data + "/vault.json"))) (literal \(q(PrivateApps.file.path))) (regex #"^\(data)/agents/[^/]+/SOUL\\.md$"))
             (deny network-outbound)
             (allow network-outbound (remote unix-socket) (remote ip "localhost:*"))
             """

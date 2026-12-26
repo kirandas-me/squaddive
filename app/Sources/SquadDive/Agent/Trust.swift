@@ -136,17 +136,16 @@ enum ActionPreview {
 
     /// A crop of the screen around the click target with a ring on the exact point.
     static func clickShot(at p: CGPoint) async -> Data? {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+        guard let content = try? await Sight.content(),
               let d = content.displays.first(where: { $0.frame.contains(p) }) ?? content.displays.first else { return nil }
-        let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
         let w: CGFloat = 420, h: CGFloat = 240
         let local = CGPoint(x: p.x - d.frame.minX, y: p.y - d.frame.minY)
         let rect = CGRect(x: max(0, min(d.frame.width - w, local.x - w / 2)), y: max(0, min(d.frame.height - h, local.y - h / 2)), width: w, height: h)
         let cfg = SCStreamConfiguration()
-        let filter = SCContentFilter(display: d, excludingApplications: me, exceptingWindows: [])
-        let scale = CGFloat(filter.pointPixelScale)
+        let filter = Sight.screen(d, content)
+        let scale = filter.scale
         cfg.sourceRect = rect; cfg.width = Int(w * scale); cfg.height = Int(h * scale); cfg.showsCursor = false
-        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else { return nil }
+        guard let cg = try? await Sight.picture(filter, cfg) else { return nil }
         let img = NSImage(size: NSSize(width: w, height: h))
         img.lockFocus()
         NSImage(cgImage: cg, size: NSSize(width: w, height: h)).draw(in: NSRect(x: 0, y: 0, width: w, height: h))

@@ -17,8 +17,10 @@ enum ScriptRunner {
             ? OSAScript(source: source, from: nil, languageInstance: ScriptRouting.appleScript!, using: [])
             : OSAScript(source: source, language: lang)
         var err: NSDictionary?
+        ScriptRouting.refused = nil
         let desc = script.executeAndReturnError(&err)
         let ms = Int(Date().timeIntervalSince(t0) * 1000)
+        if let why = ScriptRouting.refused { return Result(ok: false, output: "Stopped: \(why).", ms: ms) }
         if let err {
             let msg = (err[OSAScriptErrorMessageKey] as? String) ?? (err[OSAScriptErrorBriefMessageKey] as? String) ?? "\(err)"
             let num = err[OSAScriptErrorNumberKey].map { " (\($0))" } ?? ""
@@ -35,6 +37,7 @@ enum ScriptRunner {
     /// When macOS first has to ask the user about an app in it, that wait is short: the user may be away, and the agent
     /// can usually do the same in the app itself.
     static func runApart(_ source: String, language: Language, timeout: TimeInterval = 120) async -> Result {
+        if let why = PrivateApps.refusal(script: source) { return Result(ok: false, output: "Not run: \(why).", ms: 0) }
         let asking = await Task.detached { apps(in: source).filter(needsAsking) }.value
         guard asking.isEmpty else {
             let r = await spawn(source, language: language, timeout: min(timeout, 15))

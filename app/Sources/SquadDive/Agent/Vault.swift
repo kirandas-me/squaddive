@@ -205,7 +205,7 @@ final class Vault: ObservableObject {
             guard let el = AX.element(id: axID) else { return ("Element [\(axID)] not found — take a fresh ax_snapshot.", false) }
             // What counts is the window the field is in, not the one the user has in front.
             let pid = AX.pid(of: el), owner = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
-            if OffLimits.isPrompt(pid: pid) { return ("Refused: \(OffLimits.promptError).", false) }
+            if let why = OffLimits.appError(pid: pid) { return ("Refused: \(why).", false) }
             let win: AXUIElement? = AX.attr(el, kAXWindowAttribute)
             let page = win.flatMap { AppWindows.id(of: $0) }.flatMap { id in pid.flatMap { AppWindows.page(id, pid: $0) } }
             let site = page.flatMap { URL(string: $0)?.host }
@@ -227,7 +227,9 @@ final class Vault: ObservableObject {
             markUsed(e.name)
             return ("Filled \(e.name) (\(field)) into [\(axID)].", true)
         }
+        // Built-in password managers stay open to this: unlocking one is a fill like any other, and nothing is read back.
         let app = WorldState.shared.lastUserApp
+        if PrivateApps.isOwn(app?.bundleIdentifier) { return ("Refused: \(PrivateApps.error(app?.localizedName)).", false) }
         let host = app.flatMap { WorldState.shared.browserURL(for: $0) }.flatMap { URL(string: $0)?.host }
         guard siteAllowed(e, host: host, app: app?.localizedName) else {
             return ("Refused: \(e.name) may only be filled in \(e.sites.joined(separator: ", ")), not \(host ?? app?.localizedName ?? "this app").", false)

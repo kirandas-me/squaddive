@@ -25,11 +25,11 @@ extension Tools {
             SeenScreen.acted()
         }
         let presses = aims && name != "scroll" || name == "left_mouse_down"
-        if presses, OffLimits.isPrompt(at: pt(name == "left_click_drag" ? "start_coordinate" : "coordinate") ?? Input.cursor) {
-            return Outcome(content: "Error: \(OffLimits.promptError).", isError: true, summary: "Left a macOS prompt to you")
+        if presses || name == "scroll", let why = OffLimits.pointError(at: pt(name == "left_click_drag" ? "start_coordinate" : "coordinate") ?? Input.cursor) {
+            return Outcome(content: "Error: \(why).", isError: true, summary: why == OffLimits.promptError ? "Left a macOS prompt to you" : "Left a private window alone")
         }
         if types, let why = OffLimits.keyboardError(text: name == "type" || (input["keys"] as? [String])?.contains { $0.count == 1 } == true) {
-            return Outcome(content: "Error: \(why).", isError: true, summary: why == OffLimits.promptError ? "Left a macOS prompt to you" : "Left a password field to you")
+            return Outcome(content: "Error: \(why).", isError: true, summary: why == OffLimits.promptError ? "Left a macOS prompt to you" : why == OffLimits.passwordError ? "Left a password field to you" : "Left a private app alone")
         }
         switch name {
         case "screenshot", "zoom":

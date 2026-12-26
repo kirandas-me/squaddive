@@ -7,7 +7,8 @@ enum OffLimits {
     /// The system processes that show those prompts.
     nonisolated static let promptHosts: Set<String> = [
         "com.apple.usernotificationcenter", "com.apple.coreservices.uiagent", "com.apple.accessibility.universalaccessauthwarn",
-        "com.apple.securityagent", "com.apple.localauthentication.uiagent",
+        "com.apple.securityagent", "com.apple.localauthentication.uiagent", "com.apple.tcc.authorizationpromptservice", "com.apple.netauthagent",
+        "com.apple.autofillpanelservice", "com.apple.security.keychain-circle-notification", "com.apple.platformsso.platformssouiagent",
     ]
 
     nonisolated static let promptError = "that is a macOS permission or password prompt, and only the user can answer it. Tell them what it asks and wait, or continue another way"
@@ -29,8 +30,19 @@ enum OffLimits {
         }
     }
 
+    /// Why nothing may be pressed at `p`: a macOS prompt or a window the user keeps private is there.
+    static func pointError(at p: CGPoint) -> String? { isPrompt(at: p) ? promptError : PrivateApps.covers(p) ? PrivateApps.coveredError : nil }
+
+    /// The same for an element or app.
+    static func appError(pid: pid_t?) -> String? {
+        isPrompt(pid: pid) ? promptError : pid.flatMap { PrivateApps.refusal(NSRunningApplication(processIdentifier: $0)) }
+    }
+
     /// Password fields are text fields with a subrole of their own.
     nonisolated static func isPassword(role: String?, subrole: String?) -> Bool { role == "AXSecureTextField" || subrole == "AXSecureTextField" }
+
+    /// What an element holds, unless it's a password: that is never read.
+    static func value(of el: AXUIElement) -> String? { isPassword(el) ? nil : AX.attr(el, kAXValueAttribute) }
 
     static func isPassword(_ el: AXUIElement) -> Bool {
         isPassword(role: AX.attr(el, kAXRoleAttribute), subrole: AX.attr(el, kAXSubroleAttribute))
@@ -39,12 +51,12 @@ enum OffLimits {
     /// Why typed text or keys mustn't go to whatever has the keyboard: in the app `pid`, or anywhere when nil.
     static func keyboardError(pid: pid_t? = nil, text: Bool) -> String? {
         let target = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if isPrompt(pid: target) { return promptError }
+        if let e = appError(pid: target) { return e }
         // The screen-wide lookup knows about prompts that aren't the front app, but often doesn't answer; the app does.
         for root in [pid == nil ? AXUIElementCreateSystemWide() : nil, target.map(AXUIElementCreateApplication)].compactMap({ $0 }) {
             AXUIElementSetMessagingTimeout(root, 0.4)
             guard let el: AXUIElement = AX.attr(root, kAXFocusedUIElementAttribute) else { continue }
-            if isPrompt(pid: AX.pid(of: el)) { return promptError }
+            if let e = appError(pid: AX.pid(of: el)) { return e }
             if text, isPassword(el) { return passwordError }
         }
         return nil

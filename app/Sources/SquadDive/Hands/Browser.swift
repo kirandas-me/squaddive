@@ -17,14 +17,14 @@ enum Browser {
     private static var nextID = 1
 
     static func target(_ hint: String?) -> Target? {
-        let running = UserApps.running
+        let running = UserApps.running.filter { PrivateApps.refusal($0) == nil }
         if let h = hint?.lowercased(), !h.isEmpty {
             if h.contains("safari"), running.contains(where: { $0.bundleIdentifier == "com.apple.Safari" }) { return Target(bundleID: "com.apple.Safari", name: "Safari", safari: true) }
             if let (b, n) = chromium.first(where: { $0.value.lowercased().contains(h) || h.contains($0.value.lowercased().components(separatedBy: " ").first!) }),
                running.contains(where: { $0.bundleIdentifier == b }) { return Target(bundleID: b, name: n, safari: false) }
         }
         // Prefer the browser the user was last in, else any running browser.
-        if let last = WorldState.shared.lastUserApp?.bundleIdentifier {
+        if let last = WorldState.shared.lastUserApp?.bundleIdentifier, !PrivateApps.isPrivate(last) {
             if last == "com.apple.Safari" { return Target(bundleID: last, name: "Safari", safari: true) }
             if let n = chromium[last] { return Target(bundleID: last, name: n, safari: false) }
         }
@@ -210,20 +210,48 @@ enum Browser {
     static func readScript(maxChars: Int) -> String {
         let from = nextID; nextID += 220
         return """
+        \(isPassword)
         var vis=function(e){var r=e.getBoundingClientRect();var s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
         var sel='a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true],summary';
         var els=Array.prototype.slice.call(document.querySelectorAll(sel)).filter(vis).slice(0,220);
         var lines=[];
         els.forEach(function(e,i){var id=i+\(from);e.setAttribute('data-squaddive-id',id);
           var tag=e.tagName.toLowerCase();var type=e.getAttribute('type')||'';
-          var label=(e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||e.getAttribute('name')||'').replace(/\\s+/g,' ').trim().slice(0,80);
+          var secret=pw(e);
+          var label=(e.innerText||(secret?'':e.value)||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||e.getAttribute('name')||'').replace(/\\s+/g,' ').trim().slice(0,80);
           var extra='';if(tag==='a')extra=' → '+(e.getAttribute('href')||'').slice(0,90);
-          if(tag==='input'||tag==='textarea'){extra=' value="'+(e.value||'').slice(0,40)+'"'+(e.checked?' checked':'');}
+          if(secret)extra=e.value?' (password, filled in)':' (password, empty)';
+          else if(tag==='input'||tag==='textarea'){extra=' value="'+(e.value||'').slice(0,40)+'"'+(e.checked?' checked':'');}
           if(tag==='select'){extra=' options: '+Array.prototype.slice.call(e.options).slice(0,8).map(function(o){return o.text;}).join(' | ');}
           lines.push('['+id+'] '+tag+(type?'('+type+')':'')+' "'+label+'"'+extra);});
         var main=document.querySelector('main,article,[role=main]')||document.body;
         var text=(main.innerText||'').replace(/\\n{3,}/g,'\\n\\n').slice(0,\(maxChars));
         return 'TITLE: '+document.title+'\\nURL: '+location.href+'\\n\\n--- TEXT ---\\n'+text+'\\n\\n--- ELEMENTS ---\\n'+lines.join('\\n');
+        """
+    }
+
+    /// Whether an input holds a password. One seen as a password field stays one when the page's "show" button turns it
+    /// into plain text.
+    static let isPassword = """
+    var pw=function(e){if(e.tagName!=='INPUT')return false;
+      if(e.type==='password')e.setAttribute('data-squaddive-secret','');
+      return e.hasAttribute('data-squaddive-secret')||/(current|new)-password/.test(e.getAttribute('autocomplete')||'');};
+    """
+
+    /// An agent's own JavaScript, with the page's passwords taken out of what it returns. Code that disguises one first
+    /// (spells it backwards, encodes it) still gets it through.
+    static func withoutPasswords(_ code: String, awaits: Bool) -> String {
+        """
+        \(isPassword)
+        var __values=function(){var out=[],docs=[document];
+          Array.prototype.forEach.call(document.querySelectorAll('iframe'),function(f){try{if(f.contentDocument)docs.push(f.contentDocument);}catch(x){}});
+          docs.forEach(function(d){Array.prototype.forEach.call(d.querySelectorAll('input'),function(e){if(pw(e)&&e.value.length>3)out.push(e.value);});});return out;};
+        var __seen=__values(),__out,__err;
+        try{__out=\(awaits ? "await (async " : "(")function(){\(code)\n})();if(typeof __out!=='string')__out=JSON.stringify(__out);}catch(e){__err=String(e&&e.message||e);}
+        var __s=__err===undefined?__out:__err;
+        if(__s!==undefined)__seen.concat(__values()).forEach(function(v){[v,JSON.stringify(v).slice(1,-1)].forEach(function(x){__s=__s.split(x).join('[password hidden]');});});
+        if(__err!==undefined)throw new Error(__s);
+        return __s;
         """
     }
 
@@ -360,7 +388,7 @@ extension Tools {
             return Outcome(content: out, isError: !ok, summary: "\(input["action"] as? String ?? "") \(Browser.lastLabels[id]?.prefix(40) ?? "[\(id)]")")
         case "browser_js":
             let was = HeldTabs.get(t.bundleID)?.url
-            var (out, ok) = Browser.js(t, input["code"] as? String ?? "")
+            var (out, ok) = Browser.js(t, Browser.withoutPasswords(input["code"] as? String ?? "", awaits: false))
             if let was, let now = HeldTabs.get(t.bundleID)?.url, !AppWindows.samePage(was, now) { out += "\n(Your tab has moved from \(AppWindows.shortPage(was)) to \(AppWindows.shortPage(now)).)" }
             return Outcome(content: out.count > 30_000 ? String(out.prefix(30_000)) + "…(truncated)" : out, isError: !ok, summary: "JS in \(t.name)")
         default:
@@ -389,7 +417,7 @@ extension Tools {
             let (out, ok) = await b.act(id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
             return Outcome(content: out, isError: !ok, summary: "\(input["action"] as? String ?? "") \(Browser.lastLabels[id]?.prefix(40) ?? "[\(id)]")")
         case "browser_js":
-            let (out, ok) = await b.js(input["code"] as? String ?? "")
+            let (out, ok) = await b.js(Browser.withoutPasswords(input["code"] as? String ?? "", awaits: true))
             return Outcome(content: out.count > 30_000 ? String(out.prefix(30_000)) + "…(truncated)" : out, isError: !ok, summary: "JS in agent browser")
         case "browser_screenshot":
             let (data, err) = await b.screenshot(fullPage: input["full_page"] as? Bool == true)

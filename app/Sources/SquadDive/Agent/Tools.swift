@@ -240,6 +240,7 @@ enum Tools {
 
     @MainActor
     static func run(_ name: String, _ input: [String: Any], ctx: ToolContext) async -> Outcome {
+        if let why = PrivateApps.refusal(tool: name, input: input) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
         switch name {
         case "bash": return await runBash(input, ctx: ctx)
         case "str_replace_based_edit_tool":
@@ -270,7 +271,7 @@ enum Tools {
             let label = input["_label"] as? String ?? ""
             // Remember what a field held before SquadDive changes it, so Rewind can put it back.
             var before: (AXUIElement, String)?
-            if action == "set_value" || action == "insert_text", let el = AX.element(id: id), let v: String = AX.attr(el, kAXValueAttribute) { before = (el, v) }
+            if action == "set_value" || action == "insert_text", let el = AX.element(id: id), let v = OffLimits.value(of: el) { before = (el, v) }
             let out = AX.act(id: id, action: action, value: input["value"] as? String)
             let ok = !(out.hasPrefix("Error") || out.hasPrefix("Denied"))
             if ok, let (el, old) = before {

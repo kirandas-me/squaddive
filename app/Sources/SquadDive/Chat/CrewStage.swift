@@ -56,7 +56,7 @@ final class LiveEyes: ObservableObject {
 
     private func look(_ places: [String: AgentCursors.Place]) async {
         let wanted = places.filter { !$0.value.ownBrowser && $0.value.windowID != nil }
-        if !wanted.isEmpty, let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) {
+        if !wanted.isEmpty, let content = try? await Sight.content(desktop: false, onScreenOnly: false) {
             for (key, p) in wanted {
                 guard let w = content.windows.first(where: { $0.windowID == p.windowID }) else { continue }
                 if let shot = try? await WindowPicture.take(w, in: content, maxEdge: 1400) {

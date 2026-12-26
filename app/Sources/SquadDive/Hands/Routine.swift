@@ -334,6 +334,9 @@ final class Routines: ObservableObject {
         for (i, s) in r.steps.enumerated() {
             if Task.isCancelled { return fail(i, "Stopped.") }
             progress = (i + 1, r.steps.count, s.summary)
+            if let why = PrivateApps.refusal(app(s.app)) ?? s.app.flatMap(PrivateApps.named).map({ PrivateApps.error($0.name) }) ?? (s.kind == "open" ? s.text.map(fill).flatMap(PrivateApps.opening) : nil) {
+                return fail(i, why)
+            }
             switch s.kind {
             case "app":
                 guard let b = s.app else { continue }
