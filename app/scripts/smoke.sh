@@ -51,7 +51,7 @@ check_app() {
   ok "version $want, build $(plist CFBundleVersion)"
   # install.sh, the Info.plist and the program itself must agree on the oldest macOS.
   built="$(otool -l "$BIN" | awk '$1 == "minos" { print $2; exit }')"
-  [ "$(plist LSMinimumSystemVersion)" = "$min.0" ] && [ "$built" = "$min.0" ] ||
+  [ "$(plist LSMinimumSystemVersion) $built" = "$min.0 $min.0" ] ||
     fail "install.sh asks for macOS $min, Info.plist for $(plist LSMinimumSystemVersion), and the program was built for $built"
   [ "$(lipo -archs "$BIN")" = arm64 ] || fail "expected an arm64 program, got $(lipo -archs "$BIN")"
   ok "arm64, macOS $min or newer"

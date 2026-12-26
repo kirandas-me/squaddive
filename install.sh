@@ -18,7 +18,8 @@ main() {
   [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "SquadDive needs a Mac with Apple silicon (M1 or newer)."
   [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || fail "SquadDive needs macOS 14 or newer. This Mac has $(sw_vers -productVersion)."
   if [ -n "${SQUADDIVE_INSTALL_DIR:-}" ]; then
-    mkdir -p "$DIR" && [ -w "$DIR" ] || fail "can't write to $DIR."
+    mkdir -p "$DIR" || true
+    [ -w "$DIR" ] || fail "can't write to $DIR."
   elif [ ! -w "$DIR" ]; then DIR="$HOME/Applications"; mkdir -p "$DIR"; fi
 
   TMP="$(mktemp -d)"
@@ -38,7 +39,7 @@ main() {
   codesign --verify --deep --strict "$DIR/.SquadDive.new.app" || { rm -rf "${DIR:?}/.SquadDive.new.app"; fail "the app's signature is broken."; }
 
   # Quit a running copy from this folder, then swap the new one in.
-  pkill -f "^$DIR/SquadDive.app/Contents/MacOS/SquadDive" 2>/dev/null && sleep 2 || true
+  if pkill -f "^$DIR/SquadDive.app/Contents/MacOS/SquadDive" 2>/dev/null; then sleep 2; fi
   rm -rf "${DIR:?}/SquadDive.app"
   mv "$DIR/.SquadDive.new.app" "$DIR/SquadDive.app"
 
