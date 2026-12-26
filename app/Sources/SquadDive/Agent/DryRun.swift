@@ -173,6 +173,7 @@ enum DryRun {
         case "run_applescript": return "run a script: \(short(s("script")))"
         case "ax_act":
             let text = short(s("value"), 60)
+            if action == "press" { return "pressed\(named.isEmpty ? " element \(input["id"] ?? "")" : named)" }
             return "used \(action.replacingOccurrences(of: "_", with: " ")) on\(named.isEmpty ? " element \(input["id"] ?? "")" : named)\(text.isEmpty ? "" : " with “\(text)”")"
         case "browser_act":
             let text = short(s("value"), 60)
@@ -200,7 +201,9 @@ enum DryRun {
 
     /// Shows the agent's cursor at what a tool other than `act` would have touched.
     static func point(_ tool: String, _ input: [String: Any]) async {
-        let label = "would have " + wouldHave(tool, input)
+        let name = (input["_label"] as? String ?? "").prefix(40)
+        let verb = (tool.hasSuffix("_act") ? input["action"] as? String ?? "" : tool).replacingOccurrences(of: "left_click", with: "click").replacingOccurrences(of: "_", with: " ")
+        let label = "would \(verb)\(name.isEmpty ? "" : " “\(name)”")"
         switch tool {
         case "ax_act":
             guard let id = input["id"] as? Int, let el = AX.element(id: id) else { return }

@@ -244,7 +244,7 @@ enum Act {
     private static func rehearse(_ s: [String: Any], _ run: Run) async -> Bool {
         if s["wait"] != nil { run.done += 1; return true }
         if run.done == 0, let e = ready(s, run) { run.failed = e; return false }
-        let verbs = [("click", "clicked"), ("double_click", "double-clicked"), ("right_click", "right-clicked")]
+        let verbs = [("click", "clicked", "click"), ("double_click", "double-clicked", "double-click"), ("right_click", "right-clicked", "right-click")]
         let target = verbs.lazy.compactMap { s[$0.0] }.first ?? s["into"] ?? s["at"] ?? (s["drag"] as? [Any])?.first
         let found = target.flatMap { locate($0, run) }
         if let target, found == nil, run.done == 0 { run.failed = "couldn't find \(describe(target))"; return false }
@@ -252,16 +252,17 @@ enum Act {
         if name.isEmpty, let target { name = target is [Any] ? label(of: target, appName: run.appName) : target as? String ?? "" }
         let on = name.isEmpty ? target.map { "\($0)" } ?? "" : "“\(name.prefix(40))”"
         let short = { (t: String) in "“\(t.replacingOccurrences(of: "\n", with: " ").prefix(60))”" }
-        let what: String
-        if let v = verbs.first(where: { s[$0.0] != nil }) { what = "\(v.1) \(on)" }
-        else if let t = s["type"] as? String { what = "typed \(short(t))\(target == nil ? "" : " into \(on)")" }
-        else if let k = s["key"] as? String { what = "pressed \(k)\((s["repeat"] as? Int).map { " \($0) times" } ?? "")" }
-        else if let d = s["scroll"] as? String { what = "scrolled \(d)" }
-        else if s["drag"] != nil { what = "dragged from \(on)" }
-        else if let o = s["open"] as? String { what = "opened \(short(o))" }
+        // The cursor's note leaves out what would be typed, like all of its notes.
+        let what: String, note: String
+        if let v = verbs.first(where: { s[$0.0] != nil }) { (what, note) = ("\(v.1) \(on)", name.isEmpty ? v.2 : "\(v.2) \(on)") }
+        else if let t = s["type"] as? String { (what, note) = ("typed \(short(t))\(target == nil ? "" : " into \(on)")", "type here") }
+        else if let k = s["key"] as? String { (what, note) = ("pressed \(k)\((s["repeat"] as? Int).map { " \($0) times" } ?? "")", "press \(HandAction.pretty(k))") }
+        else if let d = s["scroll"] as? String { (what, note) = ("scrolled \(d)", "scroll \(d)") }
+        else if s["drag"] != nil { (what, note) = ("dragged from \(on)", "drag from here") }
+        else if let o = s["open"] as? String { (what, note) = ("opened \(short(o))", "open \(short(o))") }
         else { run.failed = "a step needs one of click, double_click, right_click, type, key, scroll, drag, open or wait"; return false }
         run.notes.append(what + (target != nil && found == nil ? " (not there yet)" : ""))
-        AgentCursor.show(.point, at: found?.point, pid: run.pid, label: "would have " + what)
+        AgentCursor.show(.point, at: found?.point, pid: run.pid, label: "would " + note)
         // Long enough to see the cursor arrive before it goes on to the next one.
         if found?.point != nil { try? await Task.sleep(nanoseconds: 450_000_000) }
         run.done += 1
@@ -271,7 +272,7 @@ enum Act {
     // MARK: The right window
 
     /// Settles which window the run works in: the one it names, else the one this agent is already in, else the front one.
-    private static func take(_ run: Run) -> String? {
+    static func take(_ run: Run) -> String? {
         guard let pid = run.pid, run.window == nil else { return nil }
         let all = AppWindows.open(pid: pid), held = HeldWindows.get(pid), app = run.appName ?? "the app"
         run.known = Set(all.map(\.id))

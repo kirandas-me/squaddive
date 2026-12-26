@@ -987,6 +987,11 @@ final class AgentSession: ObservableObject, Identifiable {
         return await execute(block, invalidJSON: false, exec: exec)
     }
 
+    /// Runs any other tool call the way a model turn does: policy, dry run, guards and all (for probes; no model call).
+    func replay(_ name: String, _ input: [String: Any]) async -> [String: Any] {
+        await execute(["type": "tool_use", "id": "toolu_replay_" + UUID().uuidString.prefix(6), "name": name, "input": input], invalidJSON: false, exec: ExecState())
+    }
+
     /// Starts running an `act` call's steps as the model writes them, after any tool before it in this turn.
     private func beginActStream(id: String, exec: ExecState) {
         let a = ActStream()
@@ -1407,6 +1412,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "type": return "keyboard"
         case "key", "hold_key", "press_keys": return "command"
         case "act": return "cursorarrow.rays"
+        case "point_at": return "hand.point.up.left"
         case "scroll": return "scroll"
         default: return "cursorarrow.click.2"
         }
@@ -1425,6 +1431,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "str_replace_based_edit_tool": return "\((input["command"] as? String ?? "edit").capitalized) \(((input["path"] as? String) ?? "") as NSString).lastPathComponent)"
         case "screenshot": return "Looking at the screen…"
         case "act": return "Working in \((input["app"] as? String).flatMap { $0 == "screen" ? nil : $0 } ?? "the screen")…"
+        case "point_at": return "Pointing at \((input["target"] as? String).map { "“\($0.prefix(50))”" } ?? "it")…"
         case "see_window": return "Looking at \(input["app"] as? String ?? "a window")…"
         case "wait_for", "subagents": return waitingTitle(tool, input, for: working) ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
         default: return tool.replacingOccurrences(of: "_", with: " ").capitalized

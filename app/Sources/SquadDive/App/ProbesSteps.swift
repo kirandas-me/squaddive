@@ -27,7 +27,7 @@ extension Probes {
             await bench.front()
             guard bench.app.isActive else { check(false, "the test window came to the front"); return }
             let long = String(repeating: "abcdefghij", count: 120)
-            var r = await act([["type": "one\n"], ["type": "two"], ["key": "return"]], ["app": "screen"])
+            var r = await act([["type": "one\n"], ["type": "two"], ["key": "return"]], ["app": "screen"])      // right after the switch
             await pause(0.3)
             check(r.ok && bench.state.messages == ["one", "two"], "typing and Return on the screen work (\(bench.state.summary)) \(r.text)")
             // Another window takes the front while the text is going in.
@@ -44,6 +44,8 @@ extension Probes {
             r = await act([["key": "x", "repeat": 5]], ["app": "screen"])
             await pause(0.3)
             check(!r.ok && thief.state.field.count == had, "a key meant for the window before isn't pressed in the next one: \(r.text)")
+            thief.quit()
+            await marks(bench, agent, hand)
             fflush(stdout)
             return
         }
@@ -66,8 +68,39 @@ extension Probes {
         check(bench.state.untouched, "dry run changes nothing (\(bench.state.summary))")
         print("   " + t.replacingOccurrences(of: "\n", with: "\n   "))
 
+        // The other hands, in the agent itself and in a helper that may do everything by itself.
+        var free = agent; free.trust = TrustMode.autonomous.rawValue
+        let helper = AgentSession(agent: free, isSubtask: true)
+        helper.inheritsDryRun = dry.trust == .dryRun
+        let files = ["dry.txt", "dry-new.txt"].map { Brand.dataDir.appendingPathComponent($0).path }
+        func traces() -> Int { files.filter { FileManager.default.fileExists(atPath: $0) }.count }
+        files.forEach { try? FileManager.default.removeItem(atPath: $0) }
+        /// Ways to leave a trace that need no other app: a command, a script, a file, a press.
+        func everything(_ s: AgentSession) async -> [String] {
+            _ = await s.replay("ax_snapshot", ["app": "DiveBench"])
+            let send = (1...60).first { AX.label(id: $0).hasPrefix("Send") } ?? 0
+            let calls: [(String, [String: Any])] = [
+                ("bash", ["command": "echo a >> '\(files[0])'"]), ("run_applescript", ["script": "do shell script \"echo b >> '\(files[0])'\""]),
+                ("str_replace_based_edit_tool", ["command": "create", "path": files[1], "file_text": "c"]), ("ax_act", ["id": send, "action": "press"]),
+            ]
+            var out: [String] = []
+            for (tool, input) in calls { out.append("\(tool): \(text(await s.replay(tool, input)).prefix(200))") }
+            await pause(0.4)
+            return out
+        }
+        for (who, s) in [("the agent", dry), ("its helper", helper)] {
+            let said = await everything(s)
+            check(traces() == 0 && bench.state.untouched && said.allSatisfy { $0.contains("Dry run: would have") }, "no tool of \(who) leaves a trace in a dry run")
+            print("   " + said.joined(separator: "\n   "))
+        }
+        t = text(await dry.replay("bash", ["command": "ls / | grep -c Applications"]))
+        check(t.contains("1") && !t.contains("Dry run"), "reading still works in a dry run")
+        let done = await everything(AgentSession(agent: free))
+        check(traces() == 2 && bench.state.sends == 1, "the same calls do leave one outside of it (\(traces()) files, \(bench.state.summary)) \(done)")
+        files.forEach { try? FileManager.default.removeItem(atPath: $0) }
+
         var r = await act([["click": "Send button"]])
-        check(r.ok && bench.state.sends == 1, "a press counts once (\(bench.state.sends))")
+        check(r.ok && bench.state.sends == 2, "a press counts once (\(bench.state.sends - 1))")
         r = await act([["click": "Slow send"]])
         await pause(9)
         check(bench.state.slow == 1, "a button that answers late is pressed once (\(bench.state.slow))")
@@ -108,6 +141,101 @@ extension Probes {
         check([StillGuard.limit + 1, StillGuard.limit + 2].contains(refused), "presses that change nothing are stopped (at call \(refused)): \(t)")
 
         fflush(stdout)
+    }
+
+    /// Points at things in the test windows, light and dark, and clicks the way the user would.
+    @MainActor private static func marks(_ light: Bench, _ agent: AgentProfile, _ hand: Hand) async {
+        guard let dark = await Bench.launch("DiveDark", at: 1, dark: true) else { check(false, "the dark window opened"); return }
+        defer { dark.quit() }
+        func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func point(_ app: String, _ target: Any, _ mark: String, _ label: String, wait: Bool = false) async -> Tools.Outcome {
+            await Hand.$current.withValue(hand) { await Tools.run("point_at", ["app": app, "target": target, "mark": mark, "label": label, "wait": wait], ctx: ToolContext(agent: agent, isSubtask: true)) }
+        }
+        let dir = Brand.dataDir.appendingPathComponent("marks", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        /// What an agent's own screenshot shows of the light window.
+        func seen(_ name: String) async -> StillGuard.Look? {
+            guard let f = AppWindows.frame(of: CGWindowID(light.state.window)), let shot = try? await Screen.capture(region: f),
+                  let jpeg = Data(base64Encoded: shot.jpegBase64), let cg = NSBitmapImageRep(data: jpeg)?.cgImage else { return nil }
+            try? jpeg.write(to: dir.appendingPathComponent(name))
+            return StillGuard.look(cg)
+        }
+        for (bench, name) in [(light, "DiveBench"), (dark, "DiveDark")] {
+            await bench.front()
+            let was = bench.state
+            for (mark, target, label) in [("point", "Send button", "Click here"), ("circle", "Slow send", "This one waits"), ("highlight", "Message field", "Write it here"), ("arrow", "Idle button", "Then this")] {
+                let o = await point(name, target, mark, label)
+                await pause(1.3)
+                let c = AgentCursors.shared.cursors[hand.key]?.model
+                check(!o.isError && PointMarks.shared.isUp(hand.key) && c?.hidden == false && c?.text == label, "\(mark) in \(name): \(o.content) (hidden \(c?.hidden ?? true), “\(c?.text ?? "")”)")
+                await picture(dir.appendingPathComponent("\(name)-\(mark).png"), of: [light.app.processIdentifier, dark.app.processIdentifier])
+            }
+            let now = bench.state
+            check(now.sends + now.slow + now.dead + now.messages.count == was.sends + was.slow + was.dead + was.messages.count, "pointing pressed nothing in \(name)")
+        }
+
+        await light.front()
+        PointMarks.shared.clear(hand.key)
+        await pause(1)
+        let bare = await seen("agent-before.jpg")
+        _ = await point("DiveBench", "Send button", "highlight", "Click here")
+        await pause(1.3)
+        if let bare, let marked = await seen("agent-marked.jpg") { check(!StillGuard.differs(bare, marked), "an agent's screenshot doesn't show the mark") } else { check(false, "took the pictures") }
+
+        // The user's click goes through the mark to the button, and ends the wait.
+        await light.front()
+        guard light.app.isActive else { check(false, "the test window came to the front"); return }
+        let sends = light.state.sends
+        let waiting = Task { @MainActor in await point("DiveBench", "Send button", "circle", "Click here", wait: true) }
+        await pause(1)
+        let run = Act.makeRun(appName: "DiveBench")
+        if let p = run.flatMap({ Act.locate("Send button", $0) })?.point, light.app.isActive {
+            let home = CGEvent(source: nil)?.location
+            for t in [CGEventType.leftMouseDown, .leftMouseUp] { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap) }
+            await pause(0.1)
+            if let home { CGWarpMouseCursorPosition(home) }
+        }
+        let clicked = await waiting.value
+        await pause(0.4)
+        check(light.state.sends == sends + 1 && !PointMarks.shared.isUp(hand.key), "a click goes through the mark and clears it (sends \(light.state.sends - sends)): \(clicked.content)")
+
+        // Outliving the run, following the window, and going when it closes.
+        _ = await point("DiveDark", "Send button", "circle", "Click here")
+        AgentCursors.shared.phase(hand.key, .done)
+        await pause(3.5)
+        let before = AgentCursors.shared.cursors[hand.key]?.pos ?? .zero
+        check(PointMarks.shared.isUp(hand.key) && AgentCursors.shared.cursors[hand.key]?.model.text == "Click here", "the mark and its label stay after the agent has finished")
+        let w: AXUIElement? = AX.attr(AXUIElementCreateApplication(dark.app.processIdentifier), kAXMainWindowAttribute)
+        if let w, let f = AX.frame(of: w) {
+            var to = CGPoint(x: f.minX + 40, y: f.minY - 60)
+            if let v = AXValueCreate(.cgPoint, &to) { AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, v) }
+        }
+        await pause(0.8)
+        let after = AgentCursors.shared.cursors[hand.key]?.pos ?? .zero
+        check(abs(after.x - before.x - 40) < 2 && abs(after.y - before.y + 60) < 2, "it follows its window (\(Int(after.x - before.x)), \(Int(after.y - before.y)))")
+        dark.quit()
+        await pause(1.6)
+        check(!PointMarks.shared.isUp(hand.key) && AgentCursors.shared.cursors[hand.key] == nil, "it goes when the window closes")
+
+        // Stopping the agent ends a wait.
+        let stopped = Task { @MainActor in await point("DiveBench", "Send button", "arrow", "Click here", wait: true) }
+        await pause(0.8)
+        let t = Date(); stopped.cancel(); _ = await stopped.value
+        check(Date().timeIntervalSince(t) < 1 && !PointMarks.shared.isUp(hand.key), "stopping the agent takes the mark away")
+    }
+
+    /// Only the given apps' windows and SquadDive's own marks, cropped to where the test windows are.
+    @MainActor private static func picture(_ url: URL, of pids: Set<pid_t>) async {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { return }
+        let theirs = content.windows.filter { pids.contains($0.owningApplication?.processID ?? 0) }
+        let mine = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
+        let cfg = SCStreamConfiguration()
+        cfg.sourceRect = theirs.reduce(CGRect.null) { $0.union($1.frame) }.insetBy(dx: -240, dy: -60).intersection(d.frame)
+        let scale = NSScreen.main?.backingScaleFactor ?? 1
+        cfg.width = Int(cfg.sourceRect.width * scale); cfg.height = Int(cfg.sourceRect.height * scale); cfg.showsCursor = false
+        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: theirs + mine), configuration: cfg) else { return }
+        try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: url)
     }
 
     /// One of the probe's own windows: a small app compiled into the data folder, which writes what happened to it to a file.
