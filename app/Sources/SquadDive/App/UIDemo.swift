@@ -155,7 +155,9 @@ enum UIDemo {
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         func winShot(_ name: String) async {
             guard let n = ChatWindowController.shared.windowNumber else { return }
-            do { try await captureWindow(n, to: dir.appendingPathComponent(name)); print("saved \(name)") } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+            // As a piece of the screen, so what shows through the window's glass is in the picture.
+            guard let frame = NSApp.window(withWindowNumber: n)?.frame else { return }
+            do { try await capture(frame, to: dir.appendingPathComponent(name)); print("saved \(name)") } catch { print("capture \(name) failed: \(error.localizedDescription)") }
             fflush(stdout)
         }
         func shot(_ rect: NSRect, _ name: String) async {
@@ -264,6 +266,11 @@ enum UIDemo {
                 await shot(dock.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-dock-bottom.png")
                 await wait(0.7)   // a second frame, to check that working agents animate and idle ones hold still
                 await shot(dock.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-dock-bottom-2.png")
+                dock.pointed = "chats"; await wait(0.6)
+                await shot(dock.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-dock-tool.png")
+                dock.pointed = maya.id; dock.showLabel(for: maya, orbInWindow: dock.orbFrames[maya.id] ?? .zero); await wait(0.6)
+                await shot(dock.frame.insetBy(dx: -24, dy: -24).union(dock.frame.offsetBy(dx: 0, dy: 90)), "\(mode)-panel-dock-agent.png")
+                dock.hideLabel(maya); dock.pointed = nil
                 dock.hide()
             }
             if want("commandbar") {
@@ -671,13 +678,13 @@ enum UIDemo {
 
     /// Captures one window by itself (works even when other windows cover it).
     /// A plain gradient behind the floating panels while they're photographed, in place of the real desktop.
-    static func showBackdrop(_ colors: [Color] = [Color(white: 0.16), Color(white: 0.07)]) -> NSWindow {
+    static func showBackdrop(_ colors: [Color] = []) -> NSWindow {
         let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let w = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         w.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
         w.isReleasedWhenClosed = false
         w.ignoresMouseEvents = true
-        w.contentView = NSHostingView(rootView: LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+        w.contentView = colors.isEmpty ? NSHostingView(rootView: DemoWallpaper()) : NSHostingView(rootView: LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
         w.orderFrontRegardless()
         return w
     }
@@ -714,5 +721,27 @@ enum UIDemo {
         let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
         let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
         try png?.write(to: url)
+    }
+}
+
+/// A wallpaper of our own to stand behind the app's glass in pictures: a ridge line at dusk.
+struct DemoWallpaper: View {
+    var body: some View {
+        Canvas { c, size in
+            c.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(colors: [Color(red: 0.16, green: 0.27, blue: 0.47), Color(red: 0.55, green: 0.56, blue: 0.70), Color(red: 0.96, green: 0.70, blue: 0.53), Color(red: 0.98, green: 0.84, blue: 0.66)]),
+                startPoint: .zero, endPoint: CGPoint(x: size.width * 0.15, y: size.height * 0.8)))
+            let ridges: [(CGFloat, CGFloat, Color)] = [(0.56, 0.055, Color(red: 0.62, green: 0.50, blue: 0.58)), (0.66, 0.07, Color(red: 0.36, green: 0.37, blue: 0.52)),
+                                                       (0.77, 0.06, Color(red: 0.19, green: 0.26, blue: 0.41)), (0.88, 0.045, Color(red: 0.09, green: 0.15, blue: 0.27))]
+            for (n, r) in ridges.enumerated() {
+                var p = Path(); p.move(to: CGPoint(x: 0, y: size.height))
+                for x in stride(from: 0, through: size.width, by: 4) {
+                    let t = x / size.width * 6 + CGFloat(n) * 1.9
+                    p.addLine(to: CGPoint(x: x, y: size.height * (r.0 - r.1 * (sin(t) * 0.6 + sin(t * 2.3 + 1) * 0.3 + sin(t * 5.1) * 0.1))))
+                }
+                p.addLine(to: CGPoint(x: size.width, y: size.height)); p.closeSubpath()
+                c.fill(p, with: .color(r.2))
+            }
+        }
     }
 }

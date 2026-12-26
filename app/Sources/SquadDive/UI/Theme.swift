@@ -34,36 +34,65 @@ extension Color {
 
 // MARK: Glass surface
 
+/// A sheet of glass over whatever is behind the window: see-through, with a lit edge and a short soft shadow.
+/// `clear` lets much more through (the dock: icons only); `sheet` keeps enough body behind it for reading text.
+/// With Reduce Transparency on, both are solid.
 struct GlassSurface<S: InsettableShape>: ViewModifier {
+    enum Weight { case clear, sheet }
     var shape: S
-    var tint: Color = Palette.accent     // accepted for API compatibility; surfaces stay neutral
+    var weight = Weight.sheet
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        // A floating sheet: a near-opaque neutral surface over a touch of glass, a hairline edge and a soft
-        // shadow that fits in the panel's own margin (16 pt; a longer one is cut off square), so it reads as one calm object above whatever window is underneath.
-        let underlay = dark ? Color(white: 0.11).opacity(0.86) : Color.white.opacity(0.84)
-        let rim = dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
-        let lift = dark ? 0.45 : 0.13
-        if #available(macOS 26.0, *) {
-            content
-                .background(shape.fill(underlay))
-                .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(rim, lineWidth: 1))
-                .shadow(color: .black.opacity(lift), radius: 7, y: 3)
-        } else {
-            content
-                .background(shape.fill(underlay))
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(rim, lineWidth: 1))
-                .shadow(color: .black.opacity(lift), radius: 7, y: 3)
+        let body = solid ? 0.98 : weight == .clear ? (dark ? 0.26 : 0.24) : (dark ? 0.55 : 0.60)
+        let base = content.background(shape.fill((dark ? Color(white: 0.09) : .white).opacity(body)))
+        // The shadow fits in the panel's own margin (16 pt); a longer one is cut off square.
+        Group {
+            if solid { base } else if #available(macOS 26.0, *) { base.glassEffect(.regular, in: shape) } else { base.background(.ultraThinMaterial, in: shape) }
         }
+        .overlay(GlassRim(shape: shape))
+        .shadow(color: .black.opacity(dark ? 0.42 : 0.16), radius: 8, y: 4)
+    }
+}
+
+/// Light catching the edge of a piece of glass: bright at the top left, gone along the sides, back at the bottom right.
+struct GlassRim<S: InsettableShape>: View {
+    var shape: S
+    var strength = 1.0
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let light = { (o: Double) in Color.white.opacity(o * strength) }
+        ZStack {
+            shape.strokeBorder(Color.black.opacity(dark ? 0.35 : 0.10), lineWidth: 0.5)
+            shape.inset(by: 0.5).strokeBorder(
+                LinearGradient(stops: [.init(color: light(dark ? 0.55 : 1), location: 0), .init(color: light(dark ? 0.12 : 0.45), location: 0.3),
+                                       .init(color: light(dark ? 0.08 : 0.35), location: 0.7), .init(color: light(dark ? 0.34 : 0.95), location: 1)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The lens over the item that is selected or under the pointer: a thicker, brighter spot in the glass.
+struct GlassLens<S: InsettableShape>: View {
+    var shape: S
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.20 : 0.85), .white.opacity(dark ? 0.08 : 0.50)], startPoint: .top, endPoint: .bottom))
+            .overlay(GlassRim(shape: shape, strength: dark ? 0.8 : 1))
+            .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 3, y: 1)
     }
 }
 
 extension View {
-    func glass<S: InsettableShape>(_ shape: S, tint: Color = Palette.accent) -> some View { modifier(GlassSurface(shape: shape, tint: tint)) }
+    func glass<S: InsettableShape>(_ shape: S, tint: Color = Palette.accent) -> some View { modifier(GlassSurface(shape: shape)) }
+    func clearGlass<S: InsettableShape>(_ shape: S) -> some View { modifier(GlassSurface(shape: shape, weight: .clear)) }
 }
 
 // MARK: Border beam: a comet of light orbiting the edge while SquadDive works

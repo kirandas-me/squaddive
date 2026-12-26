@@ -619,6 +619,7 @@ final class AgentSession: ObservableObject, Identifiable {
         var model = settings.resolve(effectiveModel)
         let effort = liveProfile?.effort ?? effortOverride ?? agent.effort ?? (goal != nil ? "medium" : settings.effort)
         var nudges = 0
+        var drops = 0     // connections lost in a row
         // Live mode: a run that stops gets one "finish it or say DONE" check, re-armed whenever it acts again.
         var liveChecked = false
         var liveReply = ""
@@ -733,6 +734,12 @@ final class AgentSession: ObservableObject, Identifiable {
                     model = next
                     continue
                 }
+                // The connection was lost halfway through the answer: what ran is on record, so go on from there.
+                if AnthropicClient.dropped(error), drops < 2 {
+                    drops += 1; liveText = ""
+                    addStep(icon: "arrow.clockwise", title: "The connection dropped — picking up where it stopped", state: .ok)
+                    continue
+                }
                 // Offline: the on-device model answers what it can, so you're never left with nothing.
                 if error is URLError, !acted, LocalModel.available,
                    let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac that is offline right now. You have no tools. Answer if you can from general knowledge; otherwise say briefly that it needs a connection.") {
@@ -753,7 +760,7 @@ final class AgentSession: ObservableObject, Identifiable {
             for t in exec.parallel { await t.value }
             // Stopped meanwhile: the turn is on record, and the conversation may have gone on without this run.
             if Task.isCancelled { return }
-            turn = nil
+            turn = nil; drops = 0
             trace(String(format: "model turn %.2fs", Date().timeIntervalSince(tAPI)), resp["usage"] as? [String: Any])
 
             lastActivity = Date()

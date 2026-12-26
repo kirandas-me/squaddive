@@ -481,10 +481,22 @@ extension SectionHeader where Accessory == EmptyView {
 
 // MARK: Search field
 
+private struct SearchSurface: ViewModifier {
+    var onGlass: Bool, focused: Bool
+    func body(content: Content) -> some View {
+        if onGlass {
+            content.background(Capsule(style: .continuous).fill(DS.ink.opacity(0.06)))
+                .overlay(Capsule(style: .continuous).strokeBorder(focused ? DS.accent : DS.line, lineWidth: focused ? 1.5 : 1))
+        } else { content.tile(radius: DS.rControl, selected: focused) }
+    }
+}
+
 struct SearchField: View {
     var prompt: String = "Search"
     @Binding var text: String
     var shortcut: String? = nil
+    /// In the sidebar the field is pressed into the glass instead of being a tile on it.
+    var onGlass = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -501,7 +513,7 @@ struct SearchField: View {
             }
         }
         .padding(.horizontal, 10).frame(height: 30)
-        .tile(radius: DS.rControl, selected: focused)
+        .modifier(SearchSurface(onGlass: onGlass, focused: focused))
         .animation(.easeOut(duration: 0.12), value: focused)
         // AppKit makes the first text field in a new window first responder; a search box shouldn't grab focus on open.
         .onAppear { DispatchQueue.main.async { focused = false } }

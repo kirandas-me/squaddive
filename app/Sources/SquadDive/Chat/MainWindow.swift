@@ -81,7 +81,7 @@ struct SidebarNavItem: View {
                     .frame(width: 18)
                 Text(route.rawValue)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(on ? DS.ink : DS.ink2)
+                    .foregroundStyle(DS.ink.opacity(on ? 1 : 0.78))
                 Spacer(minLength: 4)
                 if badge > 0 {
                     Text("\(badge)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
@@ -92,15 +92,7 @@ struct SidebarNavItem: View {
                 }
             }
             .padding(.horizontal, 9).frame(height: 30)
-            .background {
-                if on {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                } else if hover {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045))
-                }
-            }
+            .background { SidebarPick(on: on, hover: hover) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -145,7 +137,7 @@ struct SidebarFooter: View {
                 .help(waiting > 0 ? "\(waiting) waiting to pair in Channels" : "Settings (⌘,)")
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .tile(radius: 12)
+        .background(GlassLens(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
         .padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 6)
     }
 

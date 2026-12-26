@@ -488,4 +488,12 @@ struct ModelsTests {
         #expect(Settings.fallback(after: "claude-opus-5-6") == "claude-sonnet-5-6" && Settings.fallback(after: "claude-sonnet-5-6") == "claude-haiku-5-5")
         #expect(Spend.prices("claude-opus-5-6")?.0 == 4 && Spend.prices("claude-opus-5-6")?.2 == 0.20 && Settings.shortLabel("claude-sonnet-5-6") == "Claude Sonnet 5.6")
     }
+
+    @Test func aLostConnectionIsNoticedSoonAndLongThinkingIsNotCutOff() {
+        #expect((1...4).map(AnthropicClient.patience) == [60, 120, 300, 300])
+        #expect(AnthropicClient.dropped(URLError(.timedOut)))
+        #expect(AnthropicClient.dropped(URLError(.networkConnectionLost)))
+        #expect(!AnthropicClient.dropped(URLError(.notConnectedToInternet)))
+        #expect(!AnthropicClient.dropped(AnthropicClient.APIError(status: 401, message: "invalid x-api-key")))
+    }
 }

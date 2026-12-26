@@ -7,6 +7,8 @@ import SwiftUI
 final class DockController: ObservableObject {
     enum Edge: String { case left, right, top, bottom, floating }
 
+    /// What the pointer is on: the lens glides there, and what is next to it swells a little.
+    @Published var pointed: String?
     @Published var edge: Edge
     @Published var vertical: Bool
     @Published var autoHide: Bool { didSet { UserDefaults.standard.set(autoHide, forKey: "dock.autoHide"); place(animated: true) } }
@@ -367,7 +369,7 @@ struct DockLabelView: View {
             Text(model.agent?.name ?? "").text(.bodyMedium)
             Text(model.agent?.role ?? "").font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                 .lineLimit(3).frame(width: 220, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            Text("Click to talk, drag to hand over, ⇧-drag to group").font(.system(size: 10.5)).foregroundStyle(DS.ink3).padding(.top, 3)
+            Text("Click to talk, drag to hand over, ⇧-drag to group").font(.system(size: 10.5)).foregroundStyle(DS.ink2).padding(.top, 3)
         }
         .padding(.horizontal, 13).padding(.vertical, 10)
         .glass(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -395,7 +397,7 @@ struct DockView: View {
     @ObservedObject var voice = VoiceEngine.shared
     @ObservedObject var live = LiveMode.shared
     @ObservedObject var demo = Demonstration.shared
-    @State private var hovering = false
+    @Namespace private var lens
 
     /// What an agent's orb reflects: a run waiting for the user first, then any run in progress (delegated and board
     /// tasks too), then its main chat.
@@ -404,45 +406,65 @@ struct DockView: View {
         return own.first { $0.phase == .awaitingApproval } ?? own.first { $0.isBusy } ?? own.first { !$0.isSubtask }
     }
 
+    /// A row or column, along the dock.
+    private func line(_ spacing: CGFloat) -> AnyLayout {
+        controller.vertical ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
+    }
+
+    private func ends(_ along: CGFloat, _ across: CGFloat) -> EdgeInsets {
+        controller.vertical ? EdgeInsets(top: along, leading: across, bottom: along, trailing: across) : EdgeInsets(top: across, leading: along, bottom: across, trailing: along)
+    }
+
+    private func swell(_ i: Int) -> CGFloat {
+        guard let p = controller.pointed, let at = crew.agents.firstIndex(where: { $0.id == p }) else { return 1 }
+        return [1.14, 1.05][safe: abs(at - i)] ?? 1
+    }
+
+    /// Three pieces of glass: the squad, the tools, and a drop to add someone.
     var body: some View {
         let shape = Capsule(style: .continuous)
-        let layout = controller.vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        layout {
-            Grip(vertical: controller.vertical)
-                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { _ in controller.dockDragChanged() }
-                    .onEnded { _ in controller.dockDragEnded() })
-                .help("Drag to move · snaps to screen edges")
-            ForEach(crew.agents) { agent in
-                DockOrb(agent: agent, controller: controller,
-                        session: shownSession(for: agent))
+        let working = !crew.busySessions.isEmpty
+        let pieces = line(7), squad = line(10), tools = line(4)
+        pieces {
+            squad {
+                Grip(vertical: controller.vertical)
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { _ in controller.dockDragChanged() }
+                        .onEnded { _ in controller.dockDragEnded() })
+                    .help("Drag to move · snaps to screen edges")
+                ForEach(Array(crew.agents.enumerated()), id: \.element.id) { i, agent in
+                    DockOrb(agent: agent, controller: controller, session: shownSession(for: agent), swell: swell(i))
+                        .onHover { point(agent.id, $0) }
+                }
             }
-            Divider().frame(width: controller.vertical ? 26 : nil, height: controller.vertical ? nil : 26).opacity(0.35)
-            DockButton(symbol: voice.state == .listening ? "waveform" : "mic.fill", active: voice.state == .listening) { voice.toggle() }
-                .help("Talk (or hold Right ⌥)").accessibilityLabel("Talk")
-            DockButton(symbol: "dot.radiowaves.left.and.right", active: live.isOn, tint: DS.red, pulsing: live.state == .listening) { live.toggle() }
-                .accessibilityLabel("Live mode")
-                .help(live.isOn ? "Live mode is ON — always listening, acting as you talk. Click to stop (⌃⌥L · Esc Esc)" : "Go Live — keeps listening and acts as you talk, until you stop it (⌃⌥L)")
-            DockButton(symbol: "hand.point.up.left.and.text", active: demo.recording, tint: DS.red, pulsing: demo.recording) { AppDelegate.toggleTeach() }
-                .accessibilityLabel("Watch and learn")
-                .help(demo.recording ? "Watching — click when you're done to turn it into a skill (⌃⌥W)" : "Watch and learn — do a task once and \(Brand.appName) learns it (⌃⌥W)")
-            DockButton(symbol: "bubble.left.and.bubble.right.fill") { controller.onChat?(Crew.shared.chief) }
-                .help("Chats & canvas (⌃⌥F)").accessibilityLabel("Chats")
-            DockButton(symbol: "checklist") { controller.onBoard?() }
-                .help("Tasks (⌃⌥T)").accessibilityLabel("Tasks")
-            DockButton(symbol: bg.isOn ? "moon.fill" : "moon", active: bg.isOn) { bg.toggle() }
-                .accessibilityLabel("Background mode")
-                .help(bg.isOn ? "Background mode is ON — agents work silently, no pop-ups (⌃⌥B)" : "Background mode — agents work without pop-ups (⌃⌥B)")
-            DockButton(symbol: "plus") { controller.onNewAgent?() }
-                .help("Hire a new agent").accessibilityLabel("New agent")
+            .padding(ends(12, 9))
+            .clearGlass(shape)
+            // The beam and its halo appear only while an agent works, so an idle dock costs no animation frames.
+            .overlay(BorderBeam(shape: shape, intensity: working ? 0.7 : 0, speed: 0.3))
+            .shadow(color: DS.accent.opacity(working ? 0.22 : 0), radius: 8)
+
+            tools {
+                tool("talk", voice.state == .listening ? "waveform" : "mic.fill", "Talk", "Talk (or hold Right ⌥)", active: voice.state == .listening) { voice.toggle() }
+                tool("live", "dot.radiowaves.left.and.right", "Live mode",
+                     live.isOn ? "Live mode is ON — always listening, acting as you talk. Click to stop (⌃⌥L · Esc Esc)" : "Go Live — keeps listening and acts as you talk, until you stop it (⌃⌥L)",
+                     active: live.isOn, tint: DS.red, pulsing: live.state == .listening) { live.toggle() }
+                tool("teach", "hand.point.up.left.and.text", "Watch and learn",
+                     demo.recording ? "Watching — click when you're done to turn it into a skill (⌃⌥W)" : "Watch and learn — do a task once and \(Brand.appName) learns it (⌃⌥W)",
+                     active: demo.recording, tint: DS.red, pulsing: demo.recording) { AppDelegate.toggleTeach() }
+                tool("chats", "bubble.left.and.bubble.right.fill", "Chats", "Chats & canvas (⌃⌥F)") { controller.onChat?(Crew.shared.chief) }
+                tool("tasks", "checklist", "Tasks", "Tasks (⌃⌥T)") { controller.onBoard?() }
+                tool("quiet", bg.isOn ? "moon.fill" : "moon", "Background mode",
+                     bg.isOn ? "Background mode is ON — agents work silently, no pop-ups (⌃⌥B)" : "Background mode — agents work without pop-ups (⌃⌥B)", active: bg.isOn) { bg.toggle() }
+            }
+            .padding(ends(10, 15))
+            .clearGlass(shape)
+
+            tool("new", "plus", "New agent", "Hire a new agent") { controller.onNewAgent?() }
+                .padding(15)
+                .clearGlass(Circle())
         }
-        .padding(controller.vertical ? EdgeInsets(top: 12, leading: 9, bottom: 12, trailing: 9) : EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12))
-        .glass(shape, tint: DS.accent)
-        // The beam and its halo appear only while an agent works, so an idle dock costs no animation frames.
-        .overlay(BorderBeam(shape: shape, intensity: crew.busySessions.isEmpty ? 0 : 0.55, speed: 0.3))
-        .shadow(color: DS.accent.opacity(crew.busySessions.isEmpty ? 0 : 0.22), radius: 8)
         .padding(18)
-        .onHover { h in hovering = h; controller.hoverChanged(h) }
+        .onHover { h in controller.hoverChanged(h) }
         .contextMenu {
             Button("Snap Left") { controller.snap(to: .left) }
             Button("Snap Right") { controller.snap(to: .right) }
@@ -459,6 +481,20 @@ struct DockView: View {
         .reportSize { controller.contentSizeChanged($0) }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: controller.vertical)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: crew.agents.map(\.id))
+    }
+
+    private func point(_ id: String, _ on: Bool) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
+            if on { controller.pointed = id } else if controller.pointed == id { controller.pointed = nil }
+        }
+    }
+
+    private func tool(_ id: String, _ symbol: String, _ name: String, _ help: String, active: Bool = false, tint: Color = DS.accent, pulsing: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        DockButton(symbol: symbol, active: active, tint: tint, pulsing: pulsing, hover: controller.pointed == id, action: action)
+            .background { if controller.pointed == id, !(active && pulsing) { GlassLens(shape: Circle()).matchedGeometryEffect(id: "lens", in: lens) } }
+            .onHover { point(id, $0) }
+            .help(help).accessibilityLabel(name)
     }
 }
 
@@ -483,16 +519,17 @@ struct DockButton: View {
     var tint: Color = DS.accent
     /// A soft ring that breathes while something is running (Live mode listening, a lesson being watched).
     var pulsing = false
+    var hover = false
     var action: () -> Void
-    @State private var hover = false
     @State private var breathe = false
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(active ? (pulsing ? Color.white : tint) : (hover ? DS.ink : DS.ink2))
+                .foregroundStyle(active ? (pulsing ? Color.white : tint) : DS.ink.opacity(hover ? 1 : 0.72))
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(active && pulsing ? AnyShapeStyle(tint) : AnyShapeStyle(DS.ink.opacity(hover || active ? 0.09 : 0))))
+                .contentShape(Circle())
+                .background(Circle().fill(active && pulsing ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(active ? 0.16 : 0))))
                 .background(
                     Circle().stroke(tint.opacity(0.7), lineWidth: 2)
                         .scaleEffect(breathe ? 1.45 : 1).opacity(pulsing && breathe ? 0 : (pulsing ? 0.8 : 0))
@@ -501,7 +538,6 @@ struct DockButton: View {
         .onAppear { if pulsing { startBreathing() } }
         .onChange(of: pulsing) { _, on in if on { startBreathing() } else { breathe = false } }
         .buttonStyle(.plain)
-        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h } }
     }
 
     private func startBreathing() {
@@ -514,6 +550,7 @@ struct DockOrb: View {
     let agent: AgentProfile
     @ObservedObject var controller: DockController
     var session: AgentSession?
+    var swell: CGFloat = 1
     @State private var hover = false
     @State private var dragging = false
     @State private var frameInWindow: CGRect = .zero
@@ -543,7 +580,7 @@ struct DockOrb: View {
             }
         }
         .overlay(Circle().strokeBorder(DS.accent, lineWidth: 2).padding(-3).opacity(fileTargeted ? 1 : 0))
-        .scaleEffect(fileTargeted ? 1.12 : hover ? 1.05 : 1)
+        .scaleEffect(fileTargeted ? 1.16 : swell)
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: fileTargeted)
         // Files and folders dragged from Finder onto an agent: attach them and ask what to do.
         .dropDestination(for: URL.self) { urls, _ in

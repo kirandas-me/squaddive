@@ -233,7 +233,8 @@ final class AnthropicClient: @unchecked Sendable {
         }
         while true {
             attempt += 1
-            let req = try request(body, apiKey: key, stream: true)
+            var req = try request(body, apiKey: key, stream: true)
+            req.timeoutInterval = Self.patience(attempt)
             var emittedAny = false
             do {
                 let (bytes, resp) = try await session.bytes(for: req)
@@ -261,6 +262,8 @@ final class AnthropicClient: @unchecked Sendable {
                     guard let data = payload.data(using: .utf8),
                           let ev = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
                     let type = ev["type"] as? String ?? eventName
+                    // Test hook: SQUADDIVE_TEST_DROP=1 loses the connection once, right after the first tool call has streamed.
+                    if Self.dropsOnce, type == "message_delta", emittedAny { Self.dropsOnce = false; throw URLError(.networkConnectionLost) }
                     switch type {
                     case "message_start":
                         message = ev["message"] as? [String: Any] ?? [:]
@@ -371,6 +374,18 @@ final class AnthropicClient: @unchecked Sendable {
         }
         var out = json; out["_model"] = body["model"]
         return out
+    }
+
+    nonisolated(unsafe) private static var dropsOnce = ProcessInfo.processInfo.environment["SQUADDIVE_TEST_DROP"] == "1"
+
+    /// How long a stream may say nothing at all before it counts as dead. Claude pings while it thinks, so silence is
+    /// nearly always a lost connection; each retry waits longer, in case it isn't.
+    static func patience(_ attempt: Int) -> TimeInterval { [60, 120][safe: attempt - 1] ?? 300 }
+
+    /// A connection that was lost on the way, as opposed to a Mac that is offline or a key that is wrong.
+    static func dropped(_ error: Error) -> Bool {
+        guard let e = error as? URLError else { return false }
+        return [.timedOut, .networkConnectionLost, .cannotParseResponse, .badServerResponse].contains(e.code)
     }
 
     private func backoff(_ attempt: Int, _ retryAfter: Double?) async throws {

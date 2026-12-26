@@ -152,7 +152,7 @@ struct WindowGlass: NSViewRepresentable {
         let v = NSVisualEffectView()
         v.material = material
         v.blendingMode = .behindWindow
-        v.state = .followsWindowActiveState
+        v.state = .active      // stays glass behind another window, instead of turning into a flat grey
         return v
     }
     func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }

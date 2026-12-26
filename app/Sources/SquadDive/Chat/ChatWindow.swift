@@ -79,8 +79,9 @@ final class ChatWindowController: ObservableObject {
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 760, height: 480)
             w.title = Brand.appName
-            w.isOpaque = true
-            w.backgroundColor = DS.pageNS
+            // The root view draws the whole window as glass; an opaque window would stand between it and the desktop.
+            w.isOpaque = false
+            w.backgroundColor = .clear
             let host = NSHostingView(rootView: ChatRootView(controller: self))
             host.sizingOptions = []
             w.contentView = host
@@ -192,7 +193,13 @@ struct ChatRootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DS.page.ignoresSafeArea())
+            .background(DS.page)
+            // Beside the sidebar the page is a sheet lying on the window's glass; without it, the page fills the window.
+            .clipShape(sheet)
+            .overlay { if controller.sidebarVisible { sheet.strokeBorder(DS.line, lineWidth: 1).allowsHitTesting(false) } }
+            .shadow(color: .black.opacity(controller.sidebarVisible ? 0.10 : 0), radius: 10, y: 3)
+            .padding(controller.sidebarVisible ? 8 : 0)
+            .ignoresSafeArea()
             .overlay(alignment: .topLeading) {
                 // With the sidebar hidden, keep a way back next to the window buttons.
                 if !controller.sidebarVisible {
@@ -204,6 +211,22 @@ struct ChatRootView: View {
                 }
             }
         }
+        .background { WindowSheet() }
+    }
+
+    private var sheet: RoundedRectangle { RoundedRectangle(cornerRadius: controller.sidebarVisible ? 16 : 0, style: .continuous) }
+}
+
+/// The window itself: glass with the desktop behind it, tinted just enough to read on.
+private struct WindowSheet: View {
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let tint = DS.rail.opacity(solid ? 1 : scheme == .dark ? 0.50 : 0.42)
+        Group {
+            if #available(macOS 26.0, *), !solid { Rectangle().fill(tint).glassEffect(.regular, in: Rectangle()) } else { ZStack { WindowGlass(material: .sidebar); tint } }
+        }
+        .ignoresSafeArea()
     }
 }
 
@@ -237,7 +260,7 @@ struct ChatSidebar: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    SearchField(prompt: "Search chats", text: $query)
+                    SearchField(prompt: "Search chats", text: $query, onGlass: true)
                         .padding(.bottom, 10)
                         .task(id: query) {
                             // Searching reads chats from disk: wait for a pause in typing.
@@ -273,9 +296,6 @@ struct ChatSidebar: View {
             .scrollIndicators(.never)
             SidebarFooter(controller: controller)
         }
-        // A real macOS sidebar: behind-window vibrancy, tinted toward the rail colour so it stays calm over busy wallpapers.
-        .background { ZStack { WindowGlass(material: .sidebar); DS.rail.opacity(0.62) }.ignoresSafeArea() }
-        .overlay(alignment: .trailing) { Hairline(vertical: true).ignoresSafeArea() }
     }
 
     private var groups: [(String, [ConversationStore.Meta])] {
@@ -313,20 +333,14 @@ struct CrewRow: View {
                             .padding(1.5).background(Circle().fill(DS.rail)).offset(x: 3, y: 3)
                     }
                 }
-                Text(a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? DS.ink : DS.ink2)
+                Text(a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink.opacity(on ? 1 : 0.78))
                 Spacer(minLength: 4)
                 let chats = store.list(a.id).count
-                if busy { ShimmerText(text: "working", font: .system(size: 10.5, weight: .medium), base: DS.ink3) .fixedSize() }
+                if busy { ShimmerText(text: "working", font: .system(size: 10.5, weight: .medium), base: DS.ink2).fixedSize() }
                 else if chats > 0 { Text("\(chats)").font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3).help("\(chats) chat\(chats == 1 ? "" : "s")") }
             }
             .padding(.horizontal, 9).frame(height: 30)
-            .background {
-                if on {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
-            }
+            .background { SidebarPick(on: on, hover: hover) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -335,11 +349,21 @@ struct CrewRow: View {
     }
 }
 
+/// What marks a sidebar row: a glass lens when it is open, a breath of ink under the pointer.
+struct SidebarPick: View {
+    var on: Bool
+    var hover: Bool
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        if on { GlassLens(shape: shape) } else if hover { shape.fill(DS.ink.opacity(0.06)) }
+    }
+}
+
 struct SectionLabel: View {
     let text: String
     init(_ t: String) { text = t }
     var body: some View {
-        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2)
             .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 5)
     }
 }
@@ -372,12 +396,7 @@ struct ConversationRow: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if active {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-            } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
-        }
+        .background { SidebarPick(on: active, hover: hover) }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture {

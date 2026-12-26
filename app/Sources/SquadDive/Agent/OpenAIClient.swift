@@ -311,7 +311,9 @@ final class OpenAIClient: @unchecked Sendable {
         var attempt = 0
         while true {
             attempt += 1
-            let req = try request(body, apiKey: apiKey, stream: true)
+            var req = try request(body, apiKey: apiKey, stream: true)
+            // It says less while it thinks than Claude does, so silence is given longer.
+            req.timeoutInterval = max(120, AnthropicClient.patience(attempt))
             var emittedAny = false
             do {
                 let (bytes, resp) = try await session.bytes(for: req)
