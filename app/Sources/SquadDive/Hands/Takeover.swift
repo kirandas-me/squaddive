@@ -15,6 +15,9 @@ final class Takeover {
     /// True while you're moving the mouse or typing.
     var userActive: Bool { Date().timeIntervalSince(lastUserInput) < 0.7 }
 
+    /// The user's last key or click asked for this action, so it isn't them taking control back.
+    func handOver() { lastUserInput = .distantPast }
+
     func install() {
         guard monitors.isEmpty else { return }
         let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]

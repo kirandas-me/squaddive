@@ -22,6 +22,12 @@ final class WakeWord: ObservableObject {
     /// Last thing heard (shown in Settings so you can see it's really listening).
     @Published private(set) var lastHeard = ""
     @Published private(set) var detail = ""
+    /// Why nothing is being heard although it's listening.
+    @Published private(set) var problem: String?
+    private var device = ""
+    private var badChecks = 0
+    /// Problems already shown, by microphone: once is enough for something that listens all day.
+    private var told: Set<String> = []
 
     private var engine = AVAudioEngine()
     private var watchdog: Timer?
@@ -77,6 +83,7 @@ final class WakeWord: ObservableObject {
         watchdog = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
             Task { @MainActor in WakeWord.shared.checkHealth() }
         }
+        WakeTap.shared.rewatch()
         guard startEngine() else { return }
         state = .listening
         Self.log.info("wake: listening on \(VoiceEngine.defaultInputName() ?? "default input", privacy: .public)")
@@ -87,7 +94,7 @@ final class WakeWord: ObservableObject {
         teardownEngine()
         queue.removeAll(); awaiting = nil
         state = .off
-        detail = ""
+        detail = ""; problem = nil; badChecks = 0
     }
 
     /// Push-to-talk takes the mic over while it records.
@@ -137,7 +144,9 @@ final class WakeWord: ObservableObject {
                 WakeWord.shared.restartEngine()
             }
         }
-        detail = "Mic: \(VoiceEngine.defaultInputName() ?? "default input")"
+        let name = VoiceEngine.defaultInputName() ?? "the microphone"
+        if name != device { device = name; badChecks = 0; problem = nil; WakeTap.shared.rewatch() }
+        detail = "Mic: \(name)"
         return true
     }
 
@@ -151,9 +160,11 @@ final class WakeWord: ObservableObject {
 
     private func restartEngine() {
         guard state != .off else { return }
+        let listened = isListening
         teardownEngine()
         engine = AVAudioEngine()   // a fresh engine picks up the new default input cleanly
-        if startEngine(), !isHeard { state = .listening }
+        if startEngine() { if !isHeard { state = .listening } }
+        else if listened, case .unavailable(let why) = state { tell(why) }
     }
 
     private func checkHealth() {
@@ -167,6 +178,7 @@ final class WakeWord: ObservableObject {
             let st = WakeTap.shared.stats()
             Self.log.debug("wake: level peak \(String(format: "%.4f", st.peak), privacy: .public) noise \(String(format: "%.4f", st.noise), privacy: .public) utterances \(st.utterances)")
         }
+        checkMicrophone()
         if !engine.isRunning || Date().timeIntervalSince(WakeTap.shared.lastAudio) > 6 {
             Self.log.info("wake: microphone stalled — restarting")
             restartEngine()
@@ -174,6 +186,21 @@ final class WakeWord: ObservableObject {
         if let a = awaiting, a.until < Date() { awaiting = nil; if isHeard { state = .listening } }
         if awaiting == nil, isHeard, !VoiceConversation.shared.isListeningForFollowUp,
            case .heard(let c) = state, c.isEmpty { state = .listening }
+    }
+
+    private func checkMicrophone() {
+        let r = WakeTap.shared.microphone
+        if r == .hearing || r == .waiting { badChecks = 0; if r == .hearing, problem != nil { problem = nil }; return }
+        // Twice in a row, so waking the Mac or a device switch isn't reported.
+        badChecks += 1
+        guard badChecks >= 2, let p = MicrophoneWatch.problem(r, device: device) else { return }
+        if p != problem { problem = p; Self.log.error("wake: \(p, privacy: .public)") }
+        tell(p)
+    }
+
+    private func tell(_ p: String) {
+        guard !VoiceEngine.shared.isActive, told.insert(device).inserted else { return }
+        VoiceEngine.shared.show(problem: p)
     }
 
     // MARK: Utterances
@@ -192,7 +219,9 @@ final class WakeWord: ObservableObject {
         Task { @MainActor in
             defer { busy = false; pump() }
             do {
-                let text = try await VoiceEngine.shared.transcribe(u.samples, rate: u.rate)
+                // "Hey SquadDive" is in Latin letters, whatever the language of the request.
+                let l = SpeechLanguage.picked
+                let text = try await VoiceEngine.shared.transcribe(u.samples, rate: u.rate, language: l?.script == .latin ? l : nil)
                 if !text.isEmpty { await handle(text, samples: u.samples, rate: u.rate) }
             } catch {
                 Self.log.error("wake: transcription failed — \(error.localizedDescription, privacy: .public)")
@@ -343,6 +372,10 @@ final class WakeTap: @unchecked Sendable {
     private var _enabled = false
     private var peak: Float = 0
     private var utterances = 0
+    private var watch = MicrophoneWatch()
+    /// Whether the microphone delivers any sound. One that does may go silent for minutes in a quiet room.
+    var microphone: MicrophoneWatch.Reading { lock.lock(); defer { lock.unlock() }; return watch.reading(patience: 12, gap: 300) }
+    func rewatch() { lock.lock(); watch.restart(); lock.unlock() }
     /// (peak level, noise floor, utterances) since the last call — for diagnostics.
     func stats() -> (peak: Float, noise: Float, utterances: Int) {
         lock.lock(); defer { peak = 0; utterances = 0; lock.unlock() }
@@ -372,6 +405,7 @@ final class WakeTap: @unchecked Sendable {
         var r: Double = 0
         lock.lock()
         _last = Date()
+        watch.heard(rms: rms)
         guard _enabled else { lock.unlock(); return }
         r = rate
         peak = max(peak, rms)

@@ -45,7 +45,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     static let shared = SetupWindow()
     private(set) var window: NSWindow?
 
-    /// Without a key nothing works, so setup comes back at every launch until there is one. A missing permission only
+    /// Without a key only plain commands work, so setup comes back at every launch until there is one. A missing permission only
     /// brings it up the first time: some people choose to go without.
     static var isDue: Bool {
         !Settings.shared.hasAnyKey || (!UserDefaults.standard.bool(forKey: "setupDone") && !AXIsProcessTrusted())
@@ -167,6 +167,7 @@ struct SetupView: View {
                     .font(.system(size: 12)).foregroundStyle(note.good ? DS.green : DS.amber).fixedSize(horizontal: false, vertical: true)
             }
             Hint("Your key is stored in this Mac's Keychain and is sent only to the provider it belongs to. You pay that provider for what your agents use; \(Brand.appName) itself is free.")
+            Hint("No key yet? Plain commands work without one: press ⌥Space or hold Right ⌥, then \u{201C}scroll down\u{201D}, \u{201C}next tab\u{201D} or \u{201C}open Safari\u{201D}.")
             if Self.needsMove {
                 Label("Drag \(Brand.appName) into your Applications folder and open it from there, so macOS remembers its permissions.", systemImage: "folder")
                     .font(.system(size: 12)).foregroundStyle(DS.amber).fixedSize(horizontal: false, vertical: true)

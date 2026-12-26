@@ -163,6 +163,8 @@ struct LivePill: View {
                     default:
                         if !live.caption.isEmpty {
                             Text(live.caption).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary)
+                        } else if let p = live.problem {
+                            Text(p).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(3)
                         } else if live.userHasControl {
                             Text("You have control — I'll continue when you pause").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.amber)
                         } else {
@@ -249,13 +251,17 @@ struct VoicePill: View {
             VStack(alignment: .leading, spacing: 3) {
                 switch voice.state {
                 case .listening:
-                    Text("Listening").text(.bodyMedium)
-                    Text("Release ⌥ to send").font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
+                    if let p = voice.problem {
+                        Text(p).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(3)
+                    } else {
+                        Text("Listening").text(.bodyMedium)
+                        Text("Release ⌥ to send").font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
+                    }
                 case .transcribing:
                     ShimmerText(text: voice.modelsReady ? "Transcribing…" : "Loading speech model (first time only)…",
                                 font: .system(size: 13, weight: .medium))
                 case .failed(let m):
-                    Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(2)
+                    Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(3)
                 case .idle:
                     EmptyView()
                 }
@@ -362,7 +368,7 @@ struct SessionPill: View {
                 .transaction { $0.animation = nil }
                 Button { session.cancel() } label: { Label("Stop", systemImage: "stop.fill") }
                     .buttonStyle(.pill(.secondary, small: true)).help("Stop (⌥⎋)")
-            } else if session.costUSD > 0 {
+            } else if session.costUSD > 0, !session.showsNotice {
                 Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3)
             }
             CloseX { session.dismissHUD() }.help(session.isBusy ? "Hide (keeps working)" : "Dismiss")

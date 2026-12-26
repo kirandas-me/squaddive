@@ -167,6 +167,7 @@ struct GeneralTab: View {
                 LiveModeSettings()
                 Toggle("Wake word: say “Hey SquadDive” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
                 if case .unavailable(let why) = wake.state { Hint(why) }
+                else if let p = wake.problem { Hint(p) }
                 else if wake.enabled {
                     Hint("Always listening, fully on-device (Parakeet on the Neural Engine) — works even with Siri/Dictation off. Say “Hey SquadDive, …” or “Hey SquadDive” then your request. \(wake.detail)")
                     if !wake.lastHeard.isEmpty { Hint("Last heard: “\(wake.lastHeard)”") }
@@ -185,8 +186,9 @@ struct GeneralTab: View {
                 Toggle("Screen awareness: agents see your selected text and the document in front (secure fields are never read)", isOn: $screenAware)
                 Toggle("Fast on-device replies: Apple's on-device model answers simple messages instantly and hands everything else to Claude", isOn: $localFast)
                 Hint(LocalModel.status)
+                SpeechLanguagePicker()
                 Toggle("Speak replies to voice commands", isOn: $settings.speakReplies)
-                Toggle("Neural voice (Phonon, on-device)", isOn: $settings.neuralVoice)
+                Toggle("Neural voice for English (Phonon, on-device)", isOn: $settings.neuralVoice)
                     .onChange(of: settings.neuralVoice) { _, on in if on { speaker.preload() } }
                 if settings.neuralVoice {
                     HStack {
@@ -557,6 +559,32 @@ struct ModelOptions: View {
                 }
             }
         }
+    }
+}
+
+/// Which language you speak. Automatic is right for nearly everyone; a choice settles the alphabet and short replies.
+struct SpeechLanguagePicker: View {
+    @ObservedObject private var settings = Settings.shared
+
+    var body: some View {
+        Picker("Speech language", selection: $settings.speechLanguage) {
+            Text("Automatic").tag(SpeechLanguage.automatic)
+            Divider()
+            ForEach(SpeechLanguage.supported.sorted { SpeechLanguage.name($0) < SpeechLanguage.name($1) }, id: \.self) { l in
+                Text(SpeechLanguage.name(l)).tag(l.rawValue)
+            }
+        }
+        .frame(width: 280)
+        Hint(hint)
+    }
+
+    private var hint: String {
+        guard let l = SpeechLanguage.picked, l != .english else {
+            return "Understands 25 European languages, on this Mac. Replies in another language than English use the macOS voice for it."
+        }
+        let name = SpeechLanguage.name(l)
+        return SpeechLanguage.voice(for: l.rawValue).map { "Replies in \(name) are spoken by \($0.name)." }
+            ?? "macOS has no \(name) voice installed. Add one under System Settings › Accessibility, or replies use the English voice."
     }
 }
 

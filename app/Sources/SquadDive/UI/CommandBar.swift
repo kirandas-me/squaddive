@@ -81,6 +81,15 @@ enum CommandRouter {
         var agent = explicitAgent
         if agent == nil { let r = crew.route(text); agent = r.0; text = r.1 }
         guard let agent else { return }
+        // Plain direct commands need no model and no key. Dropped files and a chosen agent mean more than the words say.
+        if context == nil, attachments.isEmpty {
+            if stopped(text, agent) { return }
+            let chief = crew.session(for: crew.chief)
+            if agent.isChief, let c = LiveInstant.command(for: text, to: chief, spoken: viaVoice) {
+                Task { chief.showNotice(await LiveInstant.run(c) ?? c.done) }
+                return
+            }
+        }
 
         if text.hasPrefix("/") {
             let parts = text.dropFirst().split(separator: " ", maxSplits: 1).map(String.init)
@@ -132,6 +141,19 @@ enum CommandRouter {
             run(agent, String(text.dropFirst(5)).trimmingCharacters(in: .whitespaces), viaVoice: viaVoice, context: context, asGoal: true); return
         }
         run(agent, text, viaVoice: viaVoice, context: context, asGoal: false, attachments: attachments)
+    }
+
+    /// "Stop" and "cancel" end speech and work at once: the agent addressed, or the one that started last.
+    private static func stopped(_ text: String, _ agent: AgentProfile) -> Bool {
+        let crew = Crew.shared, s = crew.session(for: agent)
+        guard let stop = LiveInstant.stop(in: text), Teach.shared.command(in: text) == nil else { return false }
+        let talking = Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 5
+        let working = stop == .all ? crew.busySessions : s.isBusy ? [s] : agent.isChief ? Array(crew.busySessions.suffix(1)) : []
+        if working.isEmpty, !talking, s.awaitsAnswer { return false }
+        Speaker.shared.stop()
+        for w in working { w.cancel() }
+        if working.isEmpty, !talking { toast(agent, "Nothing is running.") }
+        return true
     }
 
     private static func run(_ agent: AgentProfile, _ text: String, viaVoice: Bool, context: String?, asGoal: Bool, attachments: [String] = []) {

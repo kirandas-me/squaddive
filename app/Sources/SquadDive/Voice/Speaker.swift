@@ -2,7 +2,8 @@ import AVFoundation
 import FluidAudio
 
 /// Spoken replies. Uses Gradium's Phonon 31m neural voice on-device (FluidAudio, Neural Engine), streamed frame by
-/// frame so speech starts within ~20 ms of synthesis. Falls back to the best system voice until the model is ready.
+/// frame so speech starts within ~20 ms of synthesis. It only speaks English: replies in another language, and all of
+/// them until the model is ready, get the best installed system voice.
 @MainActor
 final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static let shared = Speaker()
@@ -22,7 +23,9 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var loadTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
     private var pending = 0                                  // buffers scheduled but not yet played
-    private var queue: [(text: String, voice: String)] = [] // sentences waiting to be synthesized
+    /// Sentences waiting to be synthesized, with a system voice for those that aren't English.
+    private var queue: [(text: String, voice: String, system: AVSpeechSynthesisVoice?)] = []
+    private var language = "en"                              // of the sentence before
     /// What was said recently, so the wake listener can tell SquadDive's own voice (echo) from the user's.
     private(set) var recent: [(at: Date, text: String)] = []
     private(set) var lastSpoke = Date.distantPast
@@ -72,12 +75,15 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard !t.isEmpty else { return }
         recent.append((Date(), t))
         recent.removeAll { $0.at < Date().addingTimeInterval(-90) }
+        // A sentence too short to tell is in the language of the one before it.
+        language = SpeechLanguage.ofReply(t) ?? (speaking || speakTask != nil ? language : "en")
+        let foreign = language == "en" ? nil : SpeechLanguage.voice(for: language)
         if #available(macOS 15.0, *), Settings.shared.neuralVoice, neuralReady, let m = tts as? PocketTtsSmallManager {
             let v = voice.flatMap { voices.contains($0) ? $0 : nil } ?? voiceName
-            queue.append((t, v))
+            queue.append((t, v, foreign))
             if speakTask == nil { pumpNeural(m) }
         } else {
-            speakSystem(t)
+            speakSystem(t, foreign)
         }
     }
 
@@ -96,7 +102,11 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         speakTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled, !self.queue.isEmpty {
-                let (text, voice) = self.queue.removeFirst()
+                let (text, voice, foreign) = self.queue.removeFirst()
+                // Two voices take turns.
+                while !Task.isCancelled, foreign == nil ? self.system.isSpeaking : self.pending > 0 { try? await Task.sleep(nanoseconds: 40_000_000) }
+                if Task.isCancelled { break }
+                if let foreign { self.speakSystem(text, foreign); continue }
                 do {
                     if !self.engine.isRunning { try self.engine.start() }
                     let stream = try await manager.synthesizeStreaming(text: text, voice: voice)
@@ -112,7 +122,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             }
             if !Task.isCancelled {
                 self.speakTask = nil
-                if self.pending <= 0 { self.setSpeaking(false) }
+                if self.pending <= 0, !self.system.isSpeaking { self.setSpeaking(false) }
             }
         }
     }
@@ -140,9 +150,9 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func speakSystem(_ text: String) {
+    private func speakSystem(_ text: String, _ voice: AVSpeechSynthesisVoice? = nil) {
         let u = AVSpeechUtterance(string: text)
-        u.voice = systemVoice
+        u.voice = voice ?? systemVoice
         u.rate = 0.53
         system.speak(u)
     }
@@ -189,12 +199,13 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(true) } }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-        Task { @MainActor in if !self.system.isSpeaking { self.setSpeaking(false) } }   // queued sentences keep it "speaking"
+        Task { @MainActor in if !self.system.isSpeaking, self.queue.isEmpty, self.pending <= 0 { self.setSpeaking(false) } }   // queued sentences keep it "speaking"
     }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(false) } }
 
     /// Test/benchmark helper: synthesize to a WAV file and report timing.
     func renderToFile(_ text: String, url: URL) async -> String {
+        if let l = SpeechLanguage.ofReply(Self.speakable(text)), l != "en", let v = SpeechLanguage.voice(for: l) { return await renderSystem(text, v, url: url) }
         guard #available(macOS 15.0, *) else { return "needs macOS 15" }
         if !neuralReady { preload(); await loadTask?.value }
         guard let m = tts as? PocketTtsSmallManager else { return "neural voice unavailable: \(neuralStatus)" }
@@ -216,5 +227,23 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             }
             return String(format: "voice=%@ first audio %.0f ms, %.1fs audio in %.0f ms (%.1fx real time)", voiceName, first * 1000, secs, total * 1000, secs / total)
         } catch { return "synthesis failed: \(error.localizedDescription)" }
+    }
+
+    private func renderSystem(_ text: String, _ voice: AVSpeechSynthesisVoice, url: URL) async -> String {
+        let u = AVSpeechUtterance(string: Self.speakable(text))
+        u.voice = voice; u.rate = 0.53
+        let t0 = Date()
+        var file: AVAudioFile?, seconds = 0.0, last = t0
+        system.write(u) { b in
+            guard let pcm = b as? AVAudioPCMBuffer, pcm.frameLength > 0 else { return }
+            if file == nil { file = try? AVAudioFile(forWriting: url, settings: pcm.format.settings, commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved) }
+            try? file?.write(from: pcm)
+            seconds += Double(pcm.frameLength) / pcm.format.sampleRate
+            last = Date()
+        }
+        // Not every voice says when it's done, so it ends when nothing more comes.
+        while Date().timeIntervalSince(last) < (file == nil ? 10 : 1) { try? await Task.sleep(nanoseconds: 50_000_000) }
+        file = nil
+        return String(format: "voice=%@ (%@) %.1fs audio in %.0f ms", voice.name, voice.language, seconds, last.timeIntervalSince(t0) * 1000)
     }
 }

@@ -449,6 +449,8 @@ enum Act {
     }
 
     static func point(_ v: Any, _ run: Run) -> CGPoint? {
+        // A place on the screen itself, from SquadDive's own commands. A model's numbers never arrive as one.
+        if let p = v as? CGPoint { return p }
         let c: [Double]
         if let d = v as? [Double], d.count == 2 { c = d }
         else if let i = v as? [Int], i.count == 2 { c = i.map(Double.init) }

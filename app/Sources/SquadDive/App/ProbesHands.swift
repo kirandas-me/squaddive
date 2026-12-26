@@ -25,7 +25,7 @@ extension Probes {
 
         // 2. Instant commands.
         for (said, want) in [("Scroll down a bit.", "scroll"), ("next tab", "key"), ("press command shift t", "key"), ("open Calculator", "open"),
-                             ("open my last email from Sam", nil), ("type hello", nil)] as [(String, String?)] {
+                             ("open my last email from Sam", nil), ("type hello", "type"), ("type a reply to Sam", nil)] as [(String, String?)] {
             let s = LiveInstant.steps(for: said)
             check((s?.first?.keys.contains { $0 == want }) ?? (want == nil), "instant: “\(said)” → \(s.map { "\($0)" } ?? "model")")
         }
