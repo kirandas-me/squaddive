@@ -239,7 +239,7 @@ extension Probes {
         guard let u = utterances.first else { return }
         do {
             let t0 = Date()
-            let text = try await VoiceEngine.shared.transcribe(u.0, rate: u.1)
+            let text = try await VoiceEngine.shared.transcribe(u.0, rate: u.1, language: nil)
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
             print("  transcript (\(ms) ms): \(text)")
             let h = WakeWord.findWake(in: text, names: names)

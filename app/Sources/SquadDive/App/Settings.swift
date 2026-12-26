@@ -95,6 +95,8 @@ final class Settings: ObservableObject {
     @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
     @Published var neuralVoice: Bool { didSet { d.set(neuralVoice, forKey: "neuralVoice") } }
+    /// "auto" or the code of the language the user speaks (see `SpeechLanguage`).
+    @Published var speechLanguage: String { didSet { d.set(speechLanguage, forKey: "speechLanguage") } }
     @Published var webSearch: Bool { didSet { d.set(webSearch, forKey: "webSearch") } }
     /// Resume agent runs and board tasks that a crash, quit or reboot interrupted.
     @Published var resumeInterrupted: Bool { didSet { d.set(resumeInterrupted, forKey: "resumeInterrupted") } }
@@ -135,6 +137,7 @@ final class Settings: ObservableObject {
         allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
         speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
         neuralVoice = d.object(forKey: "neuralVoice") as? Bool ?? true
+        speechLanguage = d.string(forKey: "speechLanguage") ?? SpeechLanguage.automatic
         webSearch = d.object(forKey: "webSearch") as? Bool ?? true
         resumeInterrupted = d.object(forKey: "resumeInterrupted") as? Bool ?? true
         ttsVoice = d.string(forKey: "ttsVoice") ?? "en_gb_Maeve"

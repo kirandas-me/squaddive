@@ -46,6 +46,9 @@ final class LiveListener: @unchecked Sendable {
     /// Background level of the room, tracked so "quiet" means quiet relative to this room.
     private var noiseFloor: Float = 0.003
     private var lastLoud = Date.distantPast
+    private var watch = MicrophoneWatch()
+    private(set) var deviceName = "the microphone"
+    private var withoutMicrophone = false
     /// The last turn ended early, so a late end-of-turn signal for the same words isn't taken as a second turn.
     private var lastEnded = (text: "", at: Date.distantPast)
 
@@ -59,6 +62,9 @@ final class LiveListener: @unchecked Sendable {
     /// How long the audio has been at the room's background level.
     var quietFor: TimeInterval { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(lastLoud) }
 
+    /// Whether the microphone delivers any sound.
+    var microphone: MicrophoneWatch.Reading { lock.lock(); defer { lock.unlock() }; return watch.reading(patience: 3, gap: 20) }
+
     private func measure(_ s: [Float]) -> Float {
         var sum: Float = 0
         for v in s { sum += v * v }
@@ -67,6 +73,7 @@ final class LiveListener: @unchecked Sendable {
         // The floor drops at once to quieter audio and creeps up over ~10 s, so speech never becomes the floor.
         noiseFloor = rms < noiseFloor ? rms : noiseFloor + (rms - noiseFloor) * 0.002
         if rms > max(0.008, noiseFloor * 3) { lastLoud = Date() }
+        watch.heard(rms: rms)
         lock.unlock()
         return rms
     }
@@ -90,14 +97,15 @@ final class LiveListener: @unchecked Sendable {
     @MainActor
     func start(withoutMicrophone: Bool = false) throws {
         guard !isRunning else { return }
+        self.withoutMicrophone = withoutMicrophone
         engine = AVAudioEngine()
-        let input = engine.inputNode
-        let fmt = withoutMicrophone ? nil : VoiceEngine.tapFormat(input)
+        let fmt = withoutMicrophone ? nil : VoiceEngine.tapFormat(engine.inputNode)
         guard withoutMicrophone || fmt != nil else {
             throw NSError(domain: "SquadDive", code: 20, userInfo: [NSLocalizedDescriptionKey: "No microphone found — connect or select one in System Settings › Sound › Input."])
         }
         let r = fmt?.sampleRate ?? 48_000
-        lock.lock(); rate = r; turnAudio = []; inSpeech = false; lastPartial = ""; running = true; lock.unlock()
+        lock.lock(); rate = r; turnAudio = []; inSpeech = false; lastPartial = ""; running = true; watch.restart(); lock.unlock()
+        deviceName = VoiceEngine.defaultInputName() ?? deviceName
 
         let (stream, cont) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(600))
         feed = cont
@@ -113,6 +121,7 @@ final class LiveListener: @unchecked Sendable {
         }
 
         guard let fmt else { return }
+        let input = engine.inputNode
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] pcm, _ in
             guard let self, let ch = pcm.floatChannelData?[0] else { return }
@@ -135,17 +144,20 @@ final class LiveListener: @unchecked Sendable {
             Task { @MainActor in
                 guard let self, self.isRunning else { return }
                 Self.log.info("live: audio device changed, restarting")
-                self.stop(); try? self.start()
+                // When that fails, Live mode's own check says so and tries again.
+                do { try self.restart() } catch { Self.log.error("live: \(error.localizedDescription, privacy: .public)") }
             }
         }
-        Self.log.info("live: listening on \(VoiceEngine.defaultInputName() ?? "default input", privacy: .public)")
+        Self.log.info("live: listening on \(self.deviceName, privacy: .public)")
     }
+
+    @MainActor
+    func restart() throws { stop(); try start() }
 
     @MainActor
     func stop() {
         if let o = configObserver { NotificationCenter.default.removeObserver(o); configObserver = nil }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        if !withoutMicrophone { engine.inputNode.removeTap(onBus: 0); engine.stop() }
         feed?.finish(); feed = nil
         consumer?.cancel(); consumer = nil
         lock.lock(); running = false; turnAudio = []; inSpeech = false; lastPartial = ""; lock.unlock()
@@ -193,7 +205,7 @@ final class LiveListener: @unchecked Sendable {
             guard !draftText.isEmpty else { return }
             var text = draftText
             if audio.count > Int(r * 0.3),
-               let precise = try? await VoiceEngine.shared.transcribe(audio, rate: r),
+               let precise = try? await VoiceEngine.shared.transcribe(audio, rate: r, language: SpeechLanguage.picked),
                !precise.trimmingCharacters(in: .whitespaces).isEmpty {
                 text = precise
             }
@@ -237,7 +249,7 @@ final class LiveListener: @unchecked Sendable {
             let l = LiveListener()
             let tLoad = Date()
             try await l.loadModels()
-            _ = try await VoiceEngine.shared.transcribe(Array(repeating: 0, count: Int(rate)), rate: rate)  // warm the accurate model
+            _ = try await VoiceEngine.shared.transcribe(Array(repeating: 0, count: Int(rate)), rate: rate, language: nil)  // warm the accurate model
             let loadMs = Int(Date().timeIntervalSince(tLoad) * 1000)
             var turns: [Turn] = []
             var firstPartial: Date?

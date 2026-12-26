@@ -57,6 +57,8 @@ final class LiveMode: ObservableObject {
     @Published private(set) var lastTiming: Timing?
     /// The user moved the mouse or typed while the agent was driving the screen.
     @Published var userHasControl = false
+    /// Why nothing is being heard, while Live mode is on.
+    @Published private(set) var problem: String?
 
     var isOn: Bool { state != .off }
 
@@ -68,6 +70,8 @@ final class LiveMode: ObservableObject {
     private let listener = LiveListener()
     private var wakeWasOn = false
     private var stall: Timer?
+    private var health: Timer?
+    private var reopened = Date.distantPast
     private var bag = Set<AnyCancellable>()
     private var pending: Timing?
     private var pendingSpeechEnd: Date?
@@ -110,6 +114,7 @@ final class LiveMode: ObservableObject {
                 state = .listening
                 Screen.maxLongEdge = Self.liveLongEdge
                 startStallWatch()
+                if feedFile == nil { startMicrophoneWatch() }
                 if let f = feedFile {
                     let l = listener
                     Task.detached { try? await Task.sleep(nanoseconds: 1_000_000_000); await l.inject(URL(fileURLWithPath: f)) }
@@ -128,6 +133,7 @@ final class LiveMode: ObservableObject {
     func stop() {
         guard isOn else { return }
         stall?.invalidate(); stall = nil
+        health?.invalidate(); health = nil; problem = nil
         listener.stop()
         Screen.maxLongEdge = Screen.fullLongEdge
         bag.removeAll()
@@ -214,6 +220,28 @@ final class LiveMode: ObservableObject {
                 if still > 1.4 || (still > Self.wordsSettled && self.listener.quietFor > Self.quietEnd) { self.listener.forceEnd() }
             }
         }
+    }
+
+    /// Says so when the microphone delivers nothing or went away, and keeps trying until it's back.
+    private func startMicrophoneWatch() {
+        health?.invalidate()
+        reopened = Date()
+        health = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkMicrophone() }
+        }
+    }
+
+    private func checkMicrophone() {
+        guard state == .listening else { return }
+        let r = listener.microphone, open = listener.isRunning
+        if open, r == .hearing { if problem != nil { problem = nil }; return }
+        var p = open ? MicrophoneWatch.problem(r, device: listener.deviceName) ?? problem : problem
+        // No audio at all: the device may be back, or another one in its place.
+        if !open || r == .nothing, Date().timeIntervalSince(reopened) > 5 {
+            reopened = Date()
+            do { try listener.restart() } catch { p = error.localizedDescription }
+        }
+        if p != problem { problem = p }
     }
     static let wordsSettled: TimeInterval = 0.3
     static let quietEnd: TimeInterval = 0.6
@@ -363,6 +391,9 @@ final class LiveMode: ObservableObject {
 
 /// Microphone permission.
 enum AVCaptureDeviceAuth {
+    /// Read once as the app starts: macOS can keep sending silence until a restart after it's allowed.
+    static let atLaunch = status
+    static var justAllowed: Bool { atLaunch != .granted && status == .granted }
     enum Status { case granted, denied, undetermined }
     static var status: Status {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {

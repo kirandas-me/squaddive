@@ -1,0 +1,60 @@
+import AVFoundation
+import FluidAudio
+import NaturalLanguage
+
+/// The languages SquadDive hears and answers in.
+@MainActor
+enum SpeechLanguage {
+    /// What Parakeet v3 was trained on. Other languages (Chinese, Japanese, Arabic, Hindi, …) come out as nonsense.
+    nonisolated static let supported: [Language] = [.bulgarian, .croatian, .czech, .danish, .dutch, .english, .estonian, .finnish, .french, .german, .greek, .hungarian,
+                                                    .italian, .latvian, .lithuanian, .maltese, .polish, .portuguese, .romanian, .russian, .slovak, .slovenian,
+                                                    .spanish, .swedish, .ukrainian]
+    nonisolated static let automatic = "auto"
+
+    nonisolated static func name(_ l: Language) -> String { Locale(identifier: "en").localizedString(forLanguageCode: l.rawValue) ?? l.rawValue }
+
+    /// The language picked in Settings, or nil for automatic.
+    static var picked: Language? { Language(rawValue: Settings.shared.speechLanguage) }
+
+    /// What the user last spoke: a short reply is most likely in the same language.
+    private(set) static var heard: String?
+    static func heard(_ text: String) { if let l = detect(text) { heard = l } }
+
+    /// The language of a sentence to say out loud, or nil when it's too short to tell.
+    static func ofReply(_ text: String) -> String? { detect(text, expecting: picked?.rawValue ?? heard) }
+
+    /// A language code ("fr"), or nil when unsure. Leans to English, which short texts full of names and commands are
+    /// easily mistaken for something else in.
+    nonisolated static func detect(_ text: String, expecting: String? = nil) -> String? {
+        let t = text.replacingOccurrences(of: #"https?://\S+|\S+@\S+|~?/\S+"#, with: " ", options: .regularExpression)
+        let letters = t.unicodeScalars.filter(\.properties.isAlphabetic)
+        guard letters.count >= 2 else { return nil }
+        let r = NLLanguageRecognizer()
+        if let e = expecting, e != "en" { r.languageHints = [NLLanguage(e): 0.6, .english: 0.4] }
+        r.processString(t)
+        guard let best = r.languageHypotheses(withMaximum: 1).first else { return nil }
+        let code = String(best.key.rawValue.prefix { $0 != "-" })
+        // Another alphabet settles that it isn't English.
+        if letters.filter({ $0.value > 0x24F }).count * 2 > letters.count { return code }
+        let words = t.split(whereSeparator: { !$0.isLetter }).count
+        if code == "en" { return best.value > 0.5 || words >= 4 ? code : nil }
+        return best.value >= (code == expecting ? 0.6 : words >= 4 ? 0.8 : 0.97) && (code == expecting || words >= 3) ? code : nil
+    }
+
+    /// The best installed voice for a language, in the user's own region when there is one. Nil when none is installed.
+    static func voice(for code: String) -> AVSpeechSynthesisVoice? {
+        let regions = Locale.preferredLanguages.filter { $0.hasPrefix(code) }
+        let standard = AVSpeechSynthesisVoice(language: regions.first ?? code)
+        func rank(_ v: AVSpeechSynthesisVoice) -> Int {
+            var r = 0
+            switch v.quality { case .premium: r += 300; case .enhanced: r += 200; default: break }
+            if regions.contains(v.language) { r += 20 }
+            if v.identifier == standard?.identifier { r += 10 }
+            if v.language.lowercased() == "\(code)-\(code)" { r += 15 }               // fr-FR before fr-CA
+            if v.voiceTraits.contains(.isNoveltyVoice) { r -= 1000 }
+            if v.identifier.contains("eloquence") { r -= 100 }                         // the robotic ones
+            return r
+        }
+        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.split(separator: "-").first.map(String.init) == code }.max { rank($0) < rank($1) }
+    }
+}

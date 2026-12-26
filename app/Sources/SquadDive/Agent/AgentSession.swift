@@ -241,6 +241,7 @@ final class AgentSession: ObservableObject, Identifiable {
         transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : (display ?? command), attachments: attachments))
         recordTurn = true
         self.viaVoice = viaVoice
+        if viaVoice { SpeechLanguage.heard(command) }
         showsNotice = false
         speech = VoiceConversation.SentenceChunker()
         self.origin = origin

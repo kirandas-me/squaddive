@@ -157,6 +157,8 @@ struct LivePill: View {
                     default:
                         if !live.caption.isEmpty {
                             Text(live.caption).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary)
+                        } else if let p = live.problem {
+                            Text(p).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(3)
                         } else if live.userHasControl {
                             Text("You have control — I'll continue when you pause").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.amber)
                         } else {
@@ -245,13 +247,17 @@ struct VoicePill: View {
             VStack(alignment: .leading, spacing: 3) {
                 switch voice.state {
                 case .listening:
-                    Text("Listening").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
+                    if let p = voice.problem {
+                        Text(p).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(3)
+                    } else {
+                        Text("Listening").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                        Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
+                    }
                 case .transcribing:
                     ShimmerText(text: voice.modelsReady ? "Transcribing…" : "Loading speech model (first time only)…",
                                 font: .system(size: 13, weight: .medium))
                 case .failed(let m):
-                    Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(2)
+                    Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(3)
                 case .idle:
                     EmptyView()
                 }

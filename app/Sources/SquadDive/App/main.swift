@@ -164,7 +164,7 @@ MainActor.assumeIsolated {
         app.run()
     }
     if let i = args.firstIndex(of: "--say"), i + 1 < args.count {
-        // --say "<text>" [--voice en_us_Zoey] [--out file.wav]: render with the neural voice and report timing.
+        // --say "<text>" [--voice en_us_Zoey] [--out file.wav]: render with the voice a reply would get and report timing.
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
             if let v = args.firstIndex(of: "--voice"), v + 1 < args.count { Settings.shared.ttsVoice = args[v + 1] }
@@ -194,15 +194,17 @@ MainActor.assumeIsolated {
         app.run()
     }
     if let i = args.firstIndex(of: "--transcribe"), i + 1 < args.count {
+        // --transcribe <file> [--language fr]
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
             do {
                 let t0 = Date()
                 VoiceEngine.shared.preload()
-                let r = try await VoiceEngine.shared.transcribeFile(URL(fileURLWithPath: args[i + 1]))
+                let r = try await VoiceEngine.shared.transcribeFile(URL(fileURLWithPath: args[i + 1]), language: args.firstIndex(of: "--language").flatMap { $0 + 1 < args.count ? .init(rawValue: args[$0 + 1]) : nil })
                 print(String(format: "load+transcribe %.1fs, transcribe %d ms → %@", Date().timeIntervalSince(t0), r.ms, r.text))
                 let (agent, rest) = Crew.shared.agents.isEmpty ? ({ Crew.shared.load(); return Crew.shared.route(r.text) }()) : Crew.shared.route(r.text)
                 print("routed → \(agent.name): \(rest)")
+                if agent.isChief, let c = LiveInstant.command(for: rest, spoken: true) { print("instant → \(c.steps)") }
             } catch { print("transcribe failed: \(error)") }
             fflush(stdout); exit(0)
         }

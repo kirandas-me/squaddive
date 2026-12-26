@@ -7,9 +7,17 @@ import FluidAudio
 final class CaptureBuffer: @unchecked Sendable {
     private var samples: [Float] = []
     private var peak: Float = 0
+    private var watch = MicrophoneWatch()
     private let lock = NSLock()
-    func reset() { lock.lock(); samples.removeAll(keepingCapacity: true); peak = 0; lock.unlock() }
-    func append(_ s: UnsafeBufferPointer<Float>, rms: Float) { lock.lock(); samples.append(contentsOf: s); peak = max(peak, rms); lock.unlock() }
+    func reset() { lock.lock(); samples.removeAll(keepingCapacity: true); peak = 0; watch.restart(); lock.unlock() }
+    func append(_ s: UnsafeBufferPointer<Float>, rms: Float) {
+        lock.lock(); samples.append(contentsOf: s); peak = max(peak, rms); watch.heard(rms: rms); lock.unlock()
+    }
+    /// Another microphone took over: it gets its own time to start.
+    func rewatch() { lock.lock(); watch.restart(); lock.unlock() }
+    func microphone(patience: TimeInterval, gap: TimeInterval) -> MicrophoneWatch.Reading {
+        lock.lock(); defer { lock.unlock() }; return watch.reading(patience: patience, gap: gap)
+    }
     func take() -> (samples: [Float], peak: Float) { lock.lock(); defer { samples = []; lock.unlock() }; return (samples, peak) }
 }
 
@@ -26,10 +34,19 @@ final class VoiceEngine: ObservableObject {
     @Published var modelsReady = false
     @Published var lastTranscript = ""
     @Published var deviceName = ""
+    /// Why nothing is being heard while the key is held.
+    @Published private(set) var problem: String?
 
     var onTranscript: ((String) -> Void)?
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    /// The default input `engine` was made for: an engine doesn't follow it to another device.
+    private var engineInput: AudioDeviceID?
+    private var configObserver: NSObjectProtocol?
+    private var watchTimer: Timer?
+    /// What was said before the microphone changed mid-sentence, at 16 kHz.
+    private var earlier: [Float] = []
+    private var switches = 0
     private let buffer = CaptureBuffer()
     private var sampleRate: Double = 48_000
     private var asr: AsrManager?
@@ -60,6 +77,8 @@ final class VoiceEngine: ObservableObject {
 
     func toggle() { state == .listening ? stop(submit: true) : start() }
 
+    private init() { _ = AVCaptureDeviceAuth.atLaunch }
+
     func start() {
         guard state != .listening, state != .transcribing else { return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -75,13 +94,26 @@ final class VoiceEngine: ObservableObject {
         }
         Speaker.shared.stop()
         preload()
-        preferBuiltInMicIfBluetooth()
-
-        let input = engine.inputNode
-        guard let fmt = Self.tapFormat(input) else { fail("No microphone found — connect or select one in System Settings › Sound › Input."); return }
-        sampleRate = fmt.sampleRate
-        deviceName = Self.defaultInputName() ?? "Microphone"
+        earlier = []; switches = 0; problem = nil
         buffer.reset()
+        do { try openMicrophone() } catch { fail(error.localizedDescription); return }
+        startedAt = Date()
+        state = .listening
+        watchTimer?.invalidate()
+        watchTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { _ in
+            Task { @MainActor in VoiceEngine.shared.checkMicrophone() }
+        }
+    }
+
+    private func openMicrophone() throws {
+        func problem(_ s: String) -> NSError { NSError(domain: "SquadDive", code: 11, userInfo: [NSLocalizedDescriptionKey: s]) }
+        let def = Self.defaultInputDevice()
+        if engineInput != def { engine = AVAudioEngine(); engineInput = def }
+        preferBuiltInMicIfBluetooth()
+        let input = engine.inputNode
+        guard let fmt = Self.tapFormat(input) else { throw problem("No microphone found — connect or select one in System Settings › Sound › Input.") }
+        sampleRate = fmt.sampleRate
+        deviceName = Self.inputName(of: engine) ?? "Microphone"
         input.removeTap(onBus: 0)
         let buf = buffer
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] pcm, _ in
@@ -100,30 +132,73 @@ final class VoiceEngine: ObservableObject {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            fail("Couldn't start the microphone: \(error.localizedDescription)")
-            return
+            throw problem("Couldn't start \(deviceName): \(error.localizedDescription)")
         }
-        startedAt = Date()
-        state = .listening
+        // Headphones plugged in or a headset gone while the key is held: macOS stops the engine.
+        if let o = configObserver { NotificationCenter.default.removeObserver(o) }
+        configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+            Task { @MainActor in if !VoiceEngine.shared.engine.isRunning { VoiceEngine.shared.reopenMicrophone() } }
+        }
     }
+
+    private func closeMicrophone() {
+        if let o = configObserver { NotificationCenter.default.removeObserver(o); configObserver = nil }
+        watchTimer?.invalidate(); watchTimer = nil
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    /// Carries on with the microphone that is there now, keeping what was already said.
+    private func reopenMicrophone() {
+        guard state == .listening, switches < 5 else { return }
+        switches += 1
+        let said = buffer.take().samples
+        if !said.isEmpty { earlier += (try? AudioConverter(sampleRate: 16_000).resample(said, from: sampleRate)) ?? [] }
+        engine.inputNode.removeTap(onBus: 0)
+        engineInput = nil
+        buffer.rewatch()
+        do { try openMicrophone() } catch { closeMicrophone(); fail(error.localizedDescription, clearAfter: 8) }
+    }
+
+    private func checkMicrophone() {
+        guard state == .listening else { return }
+        let r = buffer.microphone(patience: Self.patience, gap: 6)
+        let p = MicrophoneWatch.problem(r, device: deviceName) ?? (r == .waiting ? problem : nil)
+        if p != problem { problem = p }
+        if r == .nothing, switches == 0 { reopenMicrophone() }
+    }
+    /// How long a microphone may take to deliver its first sound. Bluetooth ones need about a second.
+    private static let patience: TimeInterval = 1.5
 
     func stop(submit: Bool) {
         guard state == .listening else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        closeMicrophone()
         let duration = Date().timeIntervalSince(startedAt)
-        let (samples, peak) = buffer.take()
+        var (samples, peak) = buffer.take()
         level = 0
         levels = Array(repeating: 0, count: levels.count)
-        guard submit, duration >= 0.35, !samples.isEmpty else { state = .idle; return }
-        guard peak > 0.004 else { fail("Didn't hear anything — check the input device (\(deviceName)).", autoClear: true); return }
+        problem = nil
+        guard submit, duration >= 0.35 else { state = .idle; return }
+        if samples.isEmpty, earlier.isEmpty {
+            fail(duration < Self.patience ? "\(deviceName) was still starting. Hold the key a little longer."
+                 : MicrophoneWatch.problem(.nothing, device: deviceName)!, clearAfter: 8)
+            return
+        }
+        guard peak > 0.004 else {
+            if peak <= MicrophoneWatch.zero { fail(MicrophoneWatch.problem(.silence, device: deviceName)!, clearAfter: 8) }
+            else { fail("Didn't hear anything — check the input device (\(deviceName)).", clearAfter: 2.5) }
+            return
+        }
+        var rate = sampleRate
+        if !earlier.isEmpty, let rest = samples.isEmpty ? [] : try? AudioConverter(sampleRate: 16_000).resample(samples, from: rate) {
+            samples = earlier + rest; rate = 16_000
+        }
         state = .transcribing
-        let rate = sampleRate
-        Task {
+        Task { [samples, rate] in
             do {
-                let text = try await self.transcribe(samples, rate: rate)
+                let text = try await self.transcribe(samples, rate: rate, language: SpeechLanguage.picked)
                 self.lastTranscript = text
-                if text.isEmpty { self.fail("Didn't catch that.", autoClear: true); return }
+                if text.isEmpty { self.fail("Didn't catch that.", clearAfter: 2.5); return }
                 self.state = .idle
                 self.onTranscript?(text)
             } catch {
@@ -132,17 +207,18 @@ final class VoiceEngine: ObservableObject {
         }
     }
 
-    func transcribe(_ samples: [Float], rate: Double) async throws -> String {
+    /// `language` keeps the text in that language's alphabet; without one the model decides by itself.
+    func transcribe(_ samples: [Float], rate: Double, language: Language?) async throws -> String {
         if asr == nil { preload(); await loadTask?.value }
         guard let asr else { throw NSError(domain: "SquadDive", code: 10, userInfo: [NSLocalizedDescriptionKey: "speech model unavailable"]) }
         let mono16k = rate == 16_000 ? samples : try AudioConverter(sampleRate: 16_000).resample(samples, from: rate)
         var st = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-        let result = try await asr.transcribe(mono16k, decoderState: &st)
+        let result = try await asr.transcribe(mono16k, decoderState: &st, language: language)
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Debug/test path: transcribe an audio file (any format AVAudioFile reads).
-    func transcribeFile(_ url: URL) async throws -> (text: String, ms: Int) {
+    func transcribeFile(_ url: URL, language: Language?) async throws -> (text: String, ms: Int) {
         let file = try AVAudioFile(forReading: url)
         let fmt = file.processingFormat
         guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(file.length)) else { return ("", 0) }
@@ -150,7 +226,7 @@ final class VoiceEngine: ObservableObject {
         let n = Int(pcm.frameLength)
         let samples = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: n))
         let t0 = Date()
-        let text = try await transcribe(samples, rate: fmt.sampleRate)
+        let text = try await transcribe(samples, rate: fmt.sampleRate, language: language)
         return (text, Int(Date().timeIntervalSince(t0) * 1000))
     }
 
@@ -161,14 +237,17 @@ final class VoiceEngine: ObservableObject {
         levels.append(level)
     }
 
-    private func fail(_ msg: String, autoClear: Bool = false) {
+    private func fail(_ msg: String, clearAfter: TimeInterval? = nil) {
         state = .failed(msg)
-        if autoClear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                if case .failed = self?.state { self?.state = .idle }
+        if let clearAfter {
+            DispatchQueue.main.asyncAfter(deadline: .now() + clearAfter) { [weak self] in
+                if self?.state == .failed(msg) { self?.state = .idle }
             }
         }
     }
+
+    /// Shows a microphone problem the wake word ran into, unless you're talking.
+    func show(problem: String) { if !isActive { fail(problem, clearAfter: 8) } }
 
     // MARK: Device choice
 
@@ -210,8 +289,17 @@ final class VoiceEngine: ObservableObject {
         return out.sampleRate == hw.sampleRate ? out : nil
     }
 
-    static func defaultInputName() -> String? {
-        guard let id = defaultInputDevice() else { return nil }
+    static func defaultInputName() -> String? { defaultInputDevice().flatMap(name) }
+
+    /// The microphone an engine really listens to, which isn't always the default one.
+    private static func inputName(of engine: AVAudioEngine) -> String? {
+        var id = AudioDeviceID(0); var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard let unit = engine.inputNode.audioUnit,
+              AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, &size) == noErr, id != 0 else { return defaultInputName() }
+        return name(id) ?? defaultInputName()
+    }
+
+    private static func name(_ id: AudioDeviceID) -> String? {
         var name: Unmanaged<CFString>?; var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         var addr = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &name) == noErr, let n = name?.takeRetainedValue() else { return nil }
