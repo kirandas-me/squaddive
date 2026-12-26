@@ -6,6 +6,7 @@ import AppKit
 signal(SIGPIPE, SIG_IGN)
 
 if CommandLine.arguments.contains("--mcp") { MCPServer.run() }
+if CommandLine.arguments.dropFirst().first == ScriptRunner.flag { MainActor.assumeIsolated { ScriptRunner.serve(CommandLine.arguments.dropFirst(2).first) } }
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared

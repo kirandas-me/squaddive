@@ -3,7 +3,7 @@ import ApplicationServices
 import ScreenCaptureKit
 import os
 
-private let actLog = Logger(subsystem: "com.agentos.shell", category: "agent")
+let actLog = Logger(subsystem: "com.agentos.shell", category: "agent")
 
 /// `act`: a run of mouse and keyboard steps carried out in order, each one as soon as the model has written it (the
 /// tool's input streams in, see `StepStream`), on the screen or inside one app in the background.
@@ -21,7 +21,7 @@ enum Act {
             "type": "object",
             "properties": [
                 "app": ["type": "string", "description": "The app to work inside, in the background (name or bundle id), or \"screen\" to act on the screen as the user sees it."],
-                "window": ["type": "string", "description": "Which of the app's windows, by its title or part of it. Give it before steps when the app has several; omit to stay in the one you're in (at first, the front one)."],
+                "window": ["type": "string", "description": "Which of the app's windows, by its title or part of it (one without a title is listed as \"(no title)\"). Give it before steps when the app has several; omit to stay in the one you're in (at first, the front one)."],
                 "steps": ["type": "array", "description": "Steps in order. Each step has exactly one action key.", "items": [
                     "type": "object",
                     "properties": [
@@ -145,7 +145,7 @@ enum Act {
         if run.background { HandsStats.shared.record(background: true) }
 
         var text = summary(run, total: steps.count)
-        let sharing = CrewLink.shared.acted(ctx.agent.id, app: run.appName)
+        let sharing = CrewLink.shared.acted(ctx.session.map(CrewLink.key) ?? ctx.agent.id, app: run.appName)
         if !sharing.isEmpty {
             text += "\n\(sharing.joined(separator: " and ")) \(sharing.count == 1 ? "is" : "are") also working \(run.appName.map { "in \($0)" } ?? "on the screen") right now."
         }
@@ -232,7 +232,8 @@ enum Act {
             if let b = held.back, let w = all.first(where: { $0.id == b }), AppWindows.isOpen(b, pid: pid) { hold(w); return nil }
             return "your window “\(held.title)” has closed. \(app)'s windows: \(AppWindows.names(all)). Pick one with window"
         }
-        if let w = all.first { hold(w) }
+        // Not the hidden helper windows apps keep around: with only those, the app has nothing open.
+        if let w = all.first(where: { $0.onScreen || !$0.title.isEmpty || AppWindows.element($0.id, pid: pid) != nil }) { hold(w) }
         return nil
     }
 
@@ -245,7 +246,8 @@ enum Act {
     /// Goes along to a window this run's own steps just opened.
     private static func follow(_ run: Run) {
         guard let pid = run.pid, let from = run.window, run.justActed, let f = AppWindows.focused(pid: pid), f != from, !run.known.contains(f),
-              let w = AppWindows.list(pid: pid).first(where: { $0.id == f }), w.onScreen, !w.title.isEmpty else { return }
+              let w = AppWindows.open(pid: pid).first(where: { $0.id == f }), w.onScreen, !w.title.isEmpty,
+              !over(from, pid: pid).contains(f) else { return }
         run.known.insert(f)
         run.window = f; run.page = AppWindows.page(f, pid: pid)
         HeldWindows.set(pid, .init(id: f, title: w.title, page: run.page, back: from))
@@ -278,7 +280,7 @@ enum Act {
         guard let now = run.window else { return nil }
         let page = AppWindows.page(now, pid: pid)
         if !AppWindows.samePage(run.page, page) {
-            guard run.justActed else {
+            guard run.justActed || AppWindows.renamed(run.page, to: page) else {
                 return "this window now shows \(AppWindows.shortPage(page ?? "")), not \(AppWindows.shortPage(run.page ?? "")) as when you last looked, so nothing was done"
             }
             run.page = page
@@ -380,7 +382,7 @@ enum Act {
                     guard let f = locate(into, run) else { return "couldn't find \(describe(into))" }
                     if let el = f.element { await focus(el, run: run, center: f.point) }
                     else if let p = f.point, let e = await click(at: p, button: .left, count: 1, flags: [], run) { return e }
-                    usleep(40_000)
+                    try? await Task.sleep(nanoseconds: 40_000_000)
                 }
                 await typeText(text, run)
                 run.notes.append("typed \(text.count) characters")
@@ -396,7 +398,7 @@ enum Act {
             return nil
         }
         if let d = s["drag"] as? [Any], d.count == 2, let a = point(d[0], run), let b = point(d[1], run) {
-            return await withKeyboard(run) { drag(from: a, to: b, flags: flags, run); return nil }
+            return await withKeyboard(run) { await landing(at: a, run) { drag(from: a, to: b, flags: flags, run) } }
         }
         if let target = s["open"] as? String { return open(target, run) }
         if let ms = (s["wait"] as? Int) ?? (s["wait"] as? Double).map({ Int($0) }) {
@@ -508,14 +510,51 @@ enum Act {
         AgentCursor.show(shown, at: p, pid: pid, label: label)
         return await withKeyboard(run) {
             let wid = hit(p, run)
-            post(.mouseMoved, at: p, button: button, flags: flags, pid: pid, window: wid)
-            for i in 1...max(1, count) {
-                post(down, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
-                post(up, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+            return await landing(at: p, run) {
+                post(.mouseMoved, at: p, button: button, flags: flags, pid: pid, window: wid)
+                for i in 1...max(1, count) {
+                    post(down, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+                    post(up, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+                }
             }
-            return nil
         }
     }
+
+    /// Apps found to ignore presses on their documents while they're in the background.
+    private static var needsFront: Set<pid_t> = []
+
+    /// Sends a press so that it lands. Some apps draw their document themselves and take the first press on it only as
+    /// "come forward", so while they're in the background it does nothing. When a press on such a document visibly did
+    /// nothing, the app comes forward for a moment and gets it again. Controls are never pressed twice: they have an
+    /// element of their own, a drawn document only its scroll area. Returns why the press couldn't be made, so that what
+    /// follows (typing, mostly) doesn't go to the wrong place.
+    private static func landing(at p: CGPoint, _ run: Run, _ send: () -> Void) async -> String? {
+        guard let app = run.app, !app.isActive, let el = element(at: p, pid: app.processIdentifier, window: run.window),
+              isDrawn(role: AX.attr(el, kAXRoleAttribute)), let look = await tinyFilter(pid: app.processIdentifier, window: run.window) else { send(); return nil }
+        guard let before = await sample(look) else { send(); return nil }
+        func changed() async -> Bool {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            return await sample(look).map { differs(before, $0) } ?? true
+        }
+        if !needsFront.contains(app.processIdentifier) {
+            send()
+            if await changed() { return nil }
+        }
+        var landed = await Front.borrow(app, send)
+        if !landed {
+            // macOS sometimes keeps an app back right after it was in front.
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            landed = await Front.borrow(app, send)
+        }
+        guard landed else { return "a press there does nothing while \(run.appName ?? "the app") is in the background, and macOS wouldn't bring it forward just now; move there with keys, or try again" }
+        let note = "brought \(run.appName ?? "the app") forward for a moment"
+        if !run.notes.contains(note) { run.notes.append(note) }
+        if await changed() { needsFront.insert(app.processIdentifier) }
+        return nil
+    }
+
+    /// Whether the element under a point is only the frame around something the app draws itself.
+    static func isDrawn(role: String?) -> Bool { role == "AXScrollArea" || role == "AXLayoutArea" }
 
     /// The app's own element at a screen point, even when another app covers it. With several of the app's windows on
     /// top of each other, only the one in `window` counts.
@@ -696,7 +735,7 @@ enum Act {
                 _ = take(run)
             }
             guard let wid = run.window else {
-                throw NSError(domain: "SquadDive", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(run.appName ?? "the app") has no open window"])
+                throw NSError(domain: "SquadDive", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(run.appName ?? "the app") has no open window; open or create one first"])
             }
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
             guard let w = content.windows.first(where: { $0.windowID == wid }) else {
@@ -736,17 +775,21 @@ enum Act {
         async let f = tinyFilter(pid: pid, window: window)
         try? await Task.sleep(nanoseconds: 50_000_000)
         guard let filter = await f else { return }
-        let cfg = SCStreamConfiguration()
-        cfg.width = 160; cfg.height = 100; cfg.showsCursor = false
-        func shot() async -> [UInt8]? { (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)).flatMap(grid) }
-        var prev = await shot()
+        var prev = await sample(filter)
         while Date().timeIntervalSince(t0) < 1.2, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 60_000_000)
-            let g = await shot()
+            let g = await sample(filter)
             guard let p = prev, let g else { return }
             if !differs(p, g) { return }
             prev = g
         }
+    }
+
+    /// A tiny picture of the screen or a window, to tell whether anything changed.
+    private static func sample(_ filter: SCContentFilter) async -> [UInt8]? {
+        let cfg = SCStreamConfiguration()
+        cfg.width = 160; cfg.height = 100; cfg.showsCursor = false
+        return (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)).flatMap(grid)
     }
 
     private static func tinyFilter(pid: pid_t?, window: CGWindowID?) async -> SCContentFilter? {

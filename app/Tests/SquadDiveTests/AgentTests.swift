@@ -53,6 +53,50 @@ struct AgentTests {
         #expect(r == rest)
     }
 
+    @Test("A request to several members goes to the chief whole, so all of them start", arguments: [
+        "Maya, add up the figures. Atlas, make the slide. Fred, write the memo.",
+        "Maya, add up the figures, Atlas, make the slide, and Fred, write the memo",
+        "Maya add up the figures while Atlas makes the slide",
+        "Maya and Fred, compare these two plans",
+        "Maya, Fred and Atlas: each take one city",
+    ])
+    func routingToSeveral(_ said: String) {
+        let (a, r) = Crew.shared.route(said)
+        #expect(a.isChief)
+        #expect(r == said)
+    }
+
+    @Test("Mentioning another member still reaches the one addressed", arguments: [
+        "Maya, ask Fred about the pricing page",
+        "Maya, compare notes with Atlas and Fred",
+        "Maya, email Atlas, Fred and Bob the notes",
+        "Maya, finish what you and Atlas were doing",
+    ])
+    func routingWithMentions(_ said: String) { #expect(Crew.shared.route(said).0.name == "Maya") }
+
+    @Test func waitingSaysWhoFor() {
+        func title(_ names: [String]) -> String { AgentSession.pendingTitle("wait_for", ["kind": "subagents", "target": "all"], working: names) }
+        #expect(title(["Maya", "Atlas", "Fred", "Maya"]).hasPrefix("Waiting for Maya, Atlas"))
+        #expect(title([]) == "Waiting for helpers…")
+        #expect(AgentSession.pendingTitle("wait_for", ["kind": "file"]) == "Waiting for a file…")
+        #expect(AgentSession.pendingTitle("wait_for", ["kind": "list"]) == "Wait For")
+    }
+
+    @Test func workHandedToMembersIsOnTheBoard() {
+        let link = CrewLink.shared, crew = Crew.shared
+        let maya = crew.subtaskSession(for: crew.agent(named: "Maya")!), atlas = crew.subtaskSession(for: crew.agent(named: "Atlas")!)
+        defer { crew.dropSubtask(maya); crew.dropSubtask(atlas) }
+        link.began(maya, task: "add up the figures"); link.began(atlas, task: "make the slide")
+        let chief = link.board(for: crew.chief.id) ?? ""
+        #expect(chief.contains("Maya (on a piece handed to them): working") && chief.contains("make the slide"))
+        let mine = link.board(for: CrewLink.key(maya), canMessage: false) ?? ""
+        #expect(!mine.contains("add up the figures") && mine.contains("make the slide") && !mine.contains("crew tool"))
+        _ = link.acted(CrewLink.key(maya), app: "Numbers")
+        #expect(link.acted(CrewLink.key(atlas), app: "Numbers") == ["Maya"])
+        link.ended(maya, ok: true); link.ended(atlas, ok: true)
+        #expect(link.board(for: crew.chief.id)?.contains("Maya (on a piece handed to them): finished") == true)
+    }
+
     // MARK: Pages
 
     @Test("Names people use open the right page", arguments: [
@@ -219,5 +263,32 @@ struct AgentTests {
         #expect((blocks[0]["content"] as? [[String: Any]])?.count == 2)
         #expect(blocks[1]["is_error"] as? Bool == true)
         #expect(out[1]["content"] as? String == "hello")
+    }
+}
+
+@Suite("Spoken requests and scripts")
+struct SpokenAndScriptTests {
+    @Test("A request cut at a breath keeps its meaning")
+    func theRestOfASentenceIsNotANewRequest() {
+        let t = Date()
+        #expect(LiveMode.silence(before: "Scripts.", endedAt: t.addingTimeInterval(1.2), since: t) < LiveMode.sameBreath)
+        #expect(LiveMode.silence(before: "Now make it blue", endedAt: t.addingTimeInterval(9), since: t) > LiveMode.sameBreath)
+        #expect(LiveMode.silence(before: "Hello", endedAt: t, since: .distantPast) > LiveMode.sameBreath)
+        let s = LiveMode.continued("All by clicking and typing in the apps, no", with: "scripts.")
+        #expect(s.hasPrefix("…All by clicking and typing in the apps, no scripts.") && s.contains("not a new one"))
+    }
+
+    @Test func findsTheAppsAScriptControls() {
+        #expect(ScriptRunner.apps(in: "tell application \"Numbers\" to get name of document 1\ntell application id \"com.apple.iWork.Pages\" to activate\ntell application \"numbers\" to quit") == ["Numbers", "com.apple.iWork.Pages"])
+        #expect(ScriptRunner.apps(in: "Application('Keynote').documents().length") == ["Keynote"])
+        #expect(ScriptRunner.apps(in: "return 6 * 7").isEmpty)
+    }
+
+    @Test func aScriptThatNeverAnsweredIsAnError() {
+        let ok = ScriptRunner.parse(Data(#"{"ok":true,"output":"42"}"#.utf8), ms: 80, timeout: 120)
+        #expect(ok.ok && ok.output == "42")
+        let late = ScriptRunner.parse(Data(), ms: 120_050, timeout: 120)
+        #expect(!late.ok && late.output.contains("120 s") && late.output.contains("permission"))
+        #expect(!ScriptRunner.parse(Data(), ms: 900, timeout: 120).ok)
     }
 }

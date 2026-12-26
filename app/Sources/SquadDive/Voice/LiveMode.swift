@@ -47,6 +47,7 @@ final class LiveMode: ObservableObject {
     @Published private(set) var state: State = .off
     @Published private(set) var caption = ""
     @Published private(set) var lastHeard = ""
+    private var lastSpeechEnd = Date.distantPast
     /// The mic level lives in its own object so only the meter redraws on every audio buffer, not the whole HUD.
     final class Meter: ObservableObject {
         @Published fileprivate(set) var level: Double = 0
@@ -226,7 +227,8 @@ final class LiveMode: ObservableObject {
         // SquadDive hearing its own voice through the speakers.
         let speakingNow = Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 1.5
         if speakingNow, VoiceConversation.isEcho(text, of: Speaker.shared.recentlySpoken) { return }
-        lastHeard = text
+        let before = lastHeard, gap = Self.silence(before: text, endedAt: t.speechEnd, since: lastSpeechEnd)
+        lastHeard = text; lastSpeechEnd = t.speechEnd
         var timing = Timing(text: text,
                             endMs: max(0, Int(t.endDetected.timeIntervalSince(t.speechEnd) * 1000)),
                             textMs: Int(t.ready.timeIntervalSince(t.endDetected) * 1000))
@@ -271,13 +273,29 @@ final class LiveMode: ObservableObject {
         applyProfile()
         timing.steer = session.isBusy
         if session.isBusy {
-            session.steer(text)
+            if gap < Self.sameBreath { lastHeard = before + " " + text }
+            session.steer(gap < Self.sameBreath ? Self.continued(before, with: text) : text)
         } else {
             session.run(text, context: Self.context, viaVoice: true, keepThread: true)
         }
         pending = timing
         pendingSpeechEnd = t.speechEnd
         Self.log.info("live: \(timing.steer ? "steer" : "run", privacy: .public) end=\(timing.endMs)ms text=\(timing.textMs)ms")
+    }
+
+    /// A pause shorter than this is a breath inside one request.
+    nonisolated static let sameBreath: TimeInterval = 2
+
+    /// How long the user was quiet before saying `text`, from when it ended and about how long it took to say.
+    nonisolated static func silence(before text: String, endedAt end: Date, since last: Date) -> TimeInterval {
+        end.timeIntervalSince(last) - Double(text.split(separator: " ").count) * 0.35
+    }
+
+    /// The end of a request that was cut at a breath, with the words before it: on its own it can mean the opposite
+    /// ("…by hand, no" · "scripts").
+    nonisolated static func continued(_ before: String, with text: String) -> String {
+        let tail = before.split(separator: " ").suffix(12).joined(separator: " ")
+        return "…\(tail) \(text)\n(They only paused for breath: this is the end of the request they just made, not a new one.)"
     }
 
     /// Phrases that end Live mode.
@@ -299,7 +317,8 @@ final class LiveMode: ObservableObject {
     picture, so you never need a separate screenshot after acting. Apps receive input in order even while the \
     screen is still animating, so don't wait or pause between keystrokes or clicks. Look at the screen only when \
     you need to see something you can't otherwise know. Hand a long job that can run on its own to a crew member \
-    with delegate: they work inside apps in the background while you stay with the user. Crew members the user \
+    with delegate: they work inside apps in the background while you stay with the user. When a request has several \
+    independent parts, or names who does what, delegate them all in the same turn so everyone starts at once. Crew members the user \
     talks to work alongside you: <crew_now> shows what they are doing, their results reach you as <crew_update>, \
     and the crew tool passes them what they need or asks them something. When the screen changes as you act, work in quick cycles: look, send a \
     short burst of actions that the current state supports, then look again. The user watches you work, so don't \

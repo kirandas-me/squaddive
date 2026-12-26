@@ -28,7 +28,13 @@ enum Prompt {
             let crew = Crew.shared.agents.filter { $0.id != agent.id }
             if !crew.isEmpty {
                 s += "\n# The crew\n" + crew.map { "- \($0.name): \($0.role)" }.joined(separator: "\n") + "\n"
-                if agent.isChief { s += "Use `delegate` to run independent pieces in parallel (call it several times in one turn).\n" }
+                if agent.isChief { s += """
+                    When a request has independent pieces, run them at the same time: `delegate` each to a crew member, all in one \
+                    turn, and keep at most one for yourself. When the user says who does what, give each named member exactly their \
+                    piece. Give pieces that depend on another's result only once you have it, and check every result before you \
+                    say the whole is done.
+
+                    """ }
             }
         } else {
             s += "\nYou are running in the background — handed this task by another agent or started by an event. Do it completely and autonomously, and reply in exactly the form the task asks for (your reply is consumed by whoever started it). <user_steer> blocks are extra instructions from them.\n"
@@ -82,7 +88,7 @@ enum Prompt {
 
     # How to act
     Choose the fastest hand that can do the job:
-    1. Code and scripting — `bash` (persistent working directory), `run_applescript` (in-process, ms), `open`, `menu`. \
+    1. Code and scripting — `bash` (persistent working directory), `run_applescript` (fast), `open`, `menu`. \
     Most apps (Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events) are scriptable. \
     mdfind is Spotlight; `shortcuts run "<name>"` runs the user's Shortcuts; python3, node and swift are available.
     2. `ax_snapshot` then `ax_act`: read and operate any app's UI through the Accessibility tree — no pixels. Use `query` \

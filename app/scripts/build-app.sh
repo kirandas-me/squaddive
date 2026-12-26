@@ -4,6 +4,7 @@
 set -euo pipefail
 ROOT="${0:A:h}/.."
 cd "$ROOT"
+source "$ROOT/scripts/sdk.sh"
 CONFIG="${1:-release}"
 # The version people see. `make dmg` and `make release` read it from the built app.
 VERSION="0.1.0"

@@ -134,6 +134,15 @@ final class AgentCursors: NSObject, ObservableObject {
         return words.joined(separator: " ")
     }
 
+    /// Where the cursor goes: the point itself, else where it already was if that's still inside the window being worked
+    /// in. Typing into a window that doesn't say where its caret is shows near the top of it.
+    nonisolated static func spot(_ point: CGPoint?, last: CGPoint?, in window: CGRect, writes: Bool) -> CGPoint? {
+        if let point { return point }
+        guard window != .zero else { return last }
+        if let last, window.contains(last) { return last }
+        return writes ? CGPoint(x: window.minX + window.width * 0.4, y: window.minY + window.height * 0.35) : nil
+    }
+
     // MARK: Events
 
     func act(_ who: Hand?, _ action: HandAction, at p: CGPoint?, pid: pid_t?, label: String) {
@@ -152,8 +161,7 @@ final class AgentCursors: NSObject, ObservableObject {
         place.windowID = target.window
         if target.frame != .zero { place.frame = target.frame }
         // No pointer or caret to show (a shortcut, a menu pick in an app it hasn't touched): no cursor is made up for it.
-        if moved { place.point = nil }
-        if let point { place.point = point }
+        place.point = Self.spot(point, last: moved ? nil : place.point, in: target.frame, writes: action.writes)
         places[hand.key] = place
         tickTimer()
 

@@ -33,6 +33,34 @@ struct WindowTests {
         #expect(AppWindows.samePage(nil, "https://a.com"), "an app that doesn't say can't be held to it")
     }
 
+    @Test("Only a document an app draws itself may get a press twice, never a control")
+    func pressesAreOnlyRepeatedOnDrawnDocuments() {
+        #expect(Act.isDrawn(role: "AXScrollArea") && Act.isDrawn(role: "AXLayoutArea"))
+        for r in ["AXButton", "AXWebArea", "AXGroup", "AXCell", "AXImage", "AXLink", nil] { #expect(!Act.isDrawn(role: r)) }
+    }
+
+    @Test func windowsWithoutATitleCanBeNamed() {
+        let info = [window(1), window(2, title: "Memo"), window(3), window(4), window(5, on: false)]
+        // 4 is a helper the app doesn't count as a window, 5 isn't shown.
+        let w = AppWindows.named(AppWindows.parse(info, pid: 7), real: [1, 2, 3, 5])
+        #expect(w.map(\.title) == ["(no title)", "Memo", "(no title) 2", "", ""])
+        #expect(AppWindows.match("(no title)", in: w)?.id == 1 && AppWindows.match("(no title) 2", in: w)?.id == 3)
+        #expect(AppWindows.names(w, except: 2) == "“(no title)”, “(no title) 2”")
+    }
+
+    @Test func aDocumentThatRenamesItselfIsStillTheSameOne() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rename-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = dir.appendingPathComponent("Untitled.numbers"), new = dir.appendingPathComponent("Monthly Revenue.numbers")
+        try Data().write(to: new)
+        #expect(AppWindows.renamed(old.absoluteString, to: new.absoluteString))
+        #expect(!AppWindows.renamed(old.absoluteString, to: dir.appendingPathComponent("x/Monthly Revenue.numbers").absoluteString))
+        try Data().write(to: old)
+        #expect(!AppWindows.renamed(old.absoluteString, to: new.absoluteString), "both files exist, so another one was opened")
+        #expect(!AppWindows.renamed("https://a.com/x", to: "https://a.com/y"))
+    }
+
     @Test func coordinatesFollowAWindowThatMoved() {
         let then = CGRect(x: 100, y: 100, width: 800, height: 600), now = then.offsetBy(dx: 50, dy: -20)
         // A pop-over made the picture start left of the window; it was taken at half size.

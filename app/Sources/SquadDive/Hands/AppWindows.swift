@@ -15,8 +15,33 @@ enum AppWindows {
         }, pid: pid)
     }
 
-    /// The same without named windows that have been closed.
-    static func open(pid: pid_t) -> [Window] { list(pid: pid).filter { $0.title.isEmpty || isOpen($0, pid: pid) } }
+    /// The same without named windows that have been closed. Real windows without a title (template choosers, welcome
+    /// screens) get a stand-in one, so agents hear about them and can name them.
+    static func open(pid: pid_t) -> [Window] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        let all = list(pid: pid)
+        var real = Set<CGWindowID>()
+        if all.contains(where: { $0.title.isEmpty && $0.onScreen }) {
+            for w in AX.attr(app, kAXWindowsAttribute) as [AXUIElement]? ?? [] {
+                guard let r: String = AX.attr(w, kAXSubroleAttribute), [kAXStandardWindowSubrole, kAXDialogSubrole].contains(r), let id = id(of: w) else { continue }
+                real.insert(id)
+            }
+        }
+        return named(all.filter { $0.title.isEmpty || isOpen($0, pid: pid) }, real: real)
+    }
+
+    nonisolated static let noTitle = "(no title)"
+
+    /// Stand-in titles for the visible untitled windows in `real`, numbered when there are several.
+    nonisolated static func named(_ windows: [Window], real: Set<CGWindowID>) -> [Window] {
+        var n = 0
+        return windows.map { w in
+            guard w.title.isEmpty, w.onScreen, real.contains(w.id) else { return w }
+            n += 1
+            return Window(id: w.id, title: n == 1 ? noTitle : "\(noTitle) \(n)", frame: w.frame, onScreen: true)
+        }
+    }
 
     nonisolated static func parse(_ info: [[String: Any]], pid: pid_t) -> [Window] {
         var seen = Set<CGWindowID>(), shown: [Window] = [], hidden: [Window] = []
@@ -107,6 +132,14 @@ enum AppWindows {
         guard let x = URLComponents(string: a), let y = URLComponents(string: b), x.scheme?.hasPrefix("http") == true, y.scheme?.hasPrefix("http") == true else { return false }
         func path(_ c: URLComponents) -> String { c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path }
         return x.host?.lowercased() == y.host?.lowercased() && path(x) == path(y)
+    }
+
+    /// Whether an open file only got another name: the old one is gone and the new one is beside it. Apps that save as you
+    /// go name a new document after what's typed in it.
+    nonisolated static func renamed(_ a: String?, to b: String?) -> Bool {
+        guard let x = a.flatMap(URL.init(string:)), let y = b.flatMap(URL.init(string:)), x.isFileURL, y.isFileURL else { return false }
+        return x.pathExtension == y.pathExtension && x.deletingLastPathComponent().path == y.deletingLastPathComponent().path
+            && !FileManager.default.fileExists(atPath: x.path) && FileManager.default.fileExists(atPath: y.path)
     }
 
     nonisolated static func shortPage(_ p: String) -> String {

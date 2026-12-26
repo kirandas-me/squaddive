@@ -104,7 +104,7 @@ enum AX {
                     return "Error: \(running.localizedName ?? "the app") has no window “\(want)”. Its windows: \(AppWindows.names(all))."
                 }
                 chosen = AppWindows.element(m.id, pid: pid)
-                if chosen == nil { return "Error: “\(m.title)” is on another Space, so its controls can't be read from here." }
+                if chosen == nil { return "Error: “\(m.title)” isn't open in front of you (it is on another Space, or was a pop-over that has closed), so its controls can't be read." }
             } else if let held { chosen = AppWindows.element(held.id, pid: pid) }
             if let w: AXUIElement = chosen ?? attr(appEl, kAXFocusedWindowAttribute) ?? attr(appEl, kAXMainWindowAttribute) {
                 roots = [w]

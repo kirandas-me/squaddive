@@ -202,6 +202,9 @@ final class Crew: ObservableObject {
         return s
     }
 
+    /// Takes a sub-task's session off the crew before it has run.
+    func dropSubtask(_ s: AgentSession) { sessions.removeAll { $0 === s && s.isSubtask } }
+
     /// A member's seat in a group chat: a persistent session of its own, separate from the agent's main chat.
     func groupSession(for agent: AgentProfile, groupID: String) -> AgentSession {
         let s = AgentSession(agent: agent)
@@ -245,11 +248,35 @@ final class Crew: ObservableObject {
                 if fw == n || (n.count >= 4 && Self.distance(fw, n) <= 1) {
                     var rest = String(t.dropFirst(firstWord.count))
                     rest = rest.trimmingCharacters(in: CharacterSet(charactersIn: " ,:.!?—-"))
+                    // Said to several members at once: the chief hands each their part, so they all start together.
+                    if namesAnother(than: a, in: t) { return (chief, text) }
                     return (a, rest.isEmpty ? text : rest)
                 }
             }
         }
         return (chief, text)
+    }
+
+    /// Whether a message to `first` also speaks to another member ("Maya, do this. Atlas, do that", "Maya and Fred, …"),
+    /// rather than only mentioning one ("Maya, ask Fred about it").
+    private func namesAnother(than first: AgentProfile, in text: String) -> Bool {
+        let names = Set(agents.filter { !$0.isChief && $0.id != first.id }.flatMap { [$0.name] + $0.aliases }.map { $0.lowercased() })
+        // Words, each with the punctuation just before it.
+        var words: [(word: String, before: String)] = [], word = "", gap = ""
+        for c in text.lowercased() + " " {
+            if c.isLetter || c.isNumber || c == "'" || c == "’" { word.append(c); continue }
+            if !word.isEmpty { words.append((word, gap)); word = ""; gap = "" }
+            gap.append(c)
+        }
+        for i in words.indices.dropFirst() where names.contains(words[i].word) && i + 1 < words.count {
+            let opens = words[i].before.contains { ",.;:!?\n".contains($0) } || ["and", "while", "then", "plus", "meanwhile"].contains(words[i - 1].word)
+            let next = words[i + 1]
+            let ends = next.before.contains { ".;!?\n".contains($0) }
+            // "…what you and Atlas were doing" is about them, not to them.
+            let joined = i > 1 && ["you", "me", "i", "us", "him", "her", "them"].contains(words[i - 2].word) && words[i - 1].word == "and"
+            if opens, !ends, !joined, !["and", "or", "is", "are", "was", "were", "has", "had", "have"].contains(next.word) { return true }
+        }
+        return false
     }
 
     private static func distance(_ a: String, _ b: String) -> Int {

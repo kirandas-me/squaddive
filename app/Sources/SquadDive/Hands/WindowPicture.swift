@@ -34,16 +34,21 @@ enum WindowPicture {
     }
 
     /// The same app's windows lying over `window`: pop-overs, menus, sheets. Another titled window is its own document,
-    /// not part of this one. `info` runs front to back.
+    /// not part of this one, unless it only borrows this one's title: some apps give a document's name to the small
+    /// editors they open over it. `info` runs front to back.
     static func attached(to window: CGWindowID, pid: pid_t, in info: [[String: Any]]) -> Set<CGWindowID> {
-        var front: [(CGWindowID, CGRect)] = []
+        var front: [(id: CGWindowID, frame: CGRect, title: String)] = []
         for i in info {
             guard let id = i[kCGWindowNumber as String] as? CGWindowID, i[kCGWindowOwnerPID as String] as? pid_t == pid,
                   let b = i[kCGWindowBounds as String] as? [String: CGFloat], (i[kCGWindowAlpha as String] as? Double ?? 1) > 0.05 else { continue }
             let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if id == window { return Set(front.filter { $0.1.intersects(r) }.map(\.0)) }
-            let titled = !(i[kCGWindowName as String] as? String ?? "").isEmpty && i[kCGWindowLayer as String] as? Int ?? 0 == 0
-            if !titled { front.append((id, r)) }
+            let title = i[kCGWindowName as String] as? String ?? "", titled = !title.isEmpty && i[kCGWindowLayer as String] as? Int ?? 0 == 0
+            if id == window {
+                return Set(front.filter { w in
+                    w.frame.intersects(r) && (w.title.isEmpty || w.title == title && w.frame.width * w.frame.height < r.width * r.height / 2)
+                }.map(\.id))
+            }
+            front.append((id, r, titled ? title : ""))
         }
         return []
     }

@@ -8,6 +8,7 @@ final class CrewLink {
     static let shared = CrewLink()
 
     struct Entry {
+        let key: String
         let agentID: String
         var name: String
         var task = ""
@@ -20,6 +21,7 @@ final class CrewLink {
         var apps: [String: Date] = [:]
     }
 
+    /// By `key(_:)`: one per agent for its main session, and one per piece of work handed to a member.
     private(set) var entries: [String: Entry] = [:]
     /// Agent id → who should hear that agent's reply when its current run ends (with the conversation to report into).
     private var replyTo: [String: [(agentID: String, conversationID: String)]] = [:]
@@ -28,30 +30,37 @@ final class CrewLink {
     /// Recent wakes caused by crew replies, per agent (a guard against two agents waking each other forever).
     private var wakes: [String: [Date]] = [:]
 
-    /// Only an agent's main session represents it on the board (not sub-tasks, group seats or channel threads).
-    func tracks(_ s: AgentSession) -> Bool { Crew.shared.mainSession(of: s.agent.id) === s }
+    /// An agent's main session and the pieces of work handed to it are on the board; group seats and channel threads aren't.
+    func tracks(_ s: AgentSession) -> Bool { s.isSubtask || Crew.shared.mainSession(of: s.agent.id) === s }
+
+    static func key(_ s: AgentSession) -> String { s.isSubtask ? "\(s.agent.id)#\(ObjectIdentifier(s).hashValue)" : s.agent.id }
 
     // MARK: Feed
 
     func began(_ s: AgentSession, task: String) {
         guard tracks(s) else { return }
-        var e = entries[s.agent.id] ?? Entry(agentID: s.agent.id, name: s.agent.name)
+        entries = entries.filter { !$0.key.contains("#") || $0.value.working || Date().timeIntervalSince($0.value.updated) < 900 }
+        let key = Self.key(s)
+        var e = entries[key] ?? Entry(key: key, agentID: s.agent.id, name: s.agent.name)
         e.name = s.agent.name
         e.task = Self.clip(task, 160); e.working = true; e.started = Date(); e.updated = Date(); e.now = ""
-        entries[s.agent.id] = e
+        entries[key] = e
     }
 
     func step(_ s: AgentSession, _ title: String) {
-        guard entries[s.agent.id]?.working == true, tracks(s) else { return }
-        entries[s.agent.id]?.now = Self.clip(title, 90)
-        entries[s.agent.id]?.updated = Date()
+        let key = Self.key(s)
+        guard entries[key]?.working == true, tracks(s) else { return }
+        entries[key]?.now = Self.clip(title, 90)
+        entries[key]?.updated = Date()
     }
 
     func ended(_ s: AgentSession, ok: Bool) {
-        guard tracks(s), var e = entries[s.agent.id], e.working else { return }
+        guard tracks(s), var e = entries[Self.key(s)], e.working else { return }
         e.working = false; e.ok = ok; e.updated = Date(); e.now = ""
         e.result = Self.clip(s.finalText, 600)
-        entries[s.agent.id] = e
+        entries[Self.key(s)] = e
+        // A handed-over piece reports to whoever handed it over; messages to the agent are answered by its main session.
+        if s.isSubtask { return }
         let listeners = replyTo.removeValue(forKey: s.agent.id) ?? []
         for l in listeners {
             guard let a = Crew.shared.agents.first(where: { $0.id == l.agentID }), let to = Crew.shared.mainSession(of: a.id) else { continue }
@@ -67,10 +76,10 @@ final class CrewLink {
     }
 
     /// Records that an agent acted in an app (nil = on the screen) and names others who did in the last moments.
-    func acted(_ agentID: String, app: String?) -> [String] {
+    func acted(_ me: String, app: String?) -> [String] {
         let key = app?.lowercased() ?? "the screen"
-        entries[agentID]?.apps[key] = Date()
-        return entries.values.filter { $0.agentID != agentID && $0.working && ($0.apps[key].map { Date().timeIntervalSince($0) < 20 } ?? false) }
+        entries[me]?.apps[key] = Date()
+        return entries.values.filter { $0.key != me && $0.working && ($0.apps[key].map { Date().timeIntervalSince($0) < 20 } ?? false) }
             .map(\.name).sorted()
     }
 
@@ -105,21 +114,21 @@ final class CrewLink {
     // MARK: Read
 
     /// What the rest of the crew is doing, for an agent's context; nil when nobody else is active.
-    func board(for agentID: String) -> String? {
-        let lines = lines(excluding: agentID)
+    func board(for me: String, canMessage: Bool = true) -> String? {
+        let lines = lines(excluding: me)
         guard !lines.isEmpty else { return nil }
-        return (["<crew_now>", "What the rest of the crew is doing (message them with the crew tool):"] + lines + ["</crew_now>"])
+        return (["<crew_now>", "What the rest of the crew is doing\(canMessage ? " (message them with the crew tool)" : ""):"] + lines + ["</crew_now>"])
             .joined(separator: "\n")
     }
 
-    private func lines(excluding agentID: String?) -> [String] {
+    private func lines(excluding me: String?) -> [String] {
         entries.values
-            .filter { $0.agentID != agentID && ($0.working || Date().timeIntervalSince($0.updated) < 900) }
+            .filter { $0.key != me && ($0.working || Date().timeIntervalSince($0.updated) < 900) }
             .sorted { $0.updated > $1.updated }
             .prefix(6)
             .map { e in
                 let apps = e.apps.filter { Date().timeIntervalSince($0.value) < 60 }.keys.sorted()
-                var l = "- \(e.name): "
+                var l = "- \(e.name)\(e.key == e.agentID ? "" : " (on a piece handed to them)"): "
                 if e.working {
                     l += "working \(Self.ago(e.started)) on “\(e.task)”"
                     if !e.now.isEmpty { l += " · now: \(e.now)" }

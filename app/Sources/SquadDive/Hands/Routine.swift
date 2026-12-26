@@ -428,7 +428,7 @@ final class Routines: ObservableObject {
                 guard r == "OK" else { return fail(i, r) }
                 log.append("✓ \(i + 1). \(s.summary)"); bg += 1; HandsStats.shared.record(background: true)
             case "script":
-                let res = ScriptRunner.run(fill(s.text ?? ""), language: .appleScript)
+                let res = await ScriptRunner.runApart(fill(s.text ?? ""), language: .appleScript)
                 guard res.ok else { return fail(i, "Script failed: \(res.output.prefix(200))") }
                 log.append("✓ \(i + 1). Script\(res.output.isEmpty ? "" : " → \(res.output.prefix(80))")"); bg += 1
             case "wait":

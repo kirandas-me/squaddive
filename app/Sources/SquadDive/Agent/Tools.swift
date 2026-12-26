@@ -57,7 +57,7 @@ enum Tools {
                  ["id": ["type": "string"], "tail_lines": ["type": "integer", "description": "default 80"]], required: ["id"]),
             tool("stop_job", "Stop a background job.", ["id": ["type": "string"]], required: ["id"]),
             tool("run_applescript",
-                 "Run AppleScript or JXA in-process (milliseconds). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Use it rather than osascript in bash, and address windows and tabs by id or name rather than \"front\": the user may switch at any moment. Returns the script's result as text.",
+                 "Run AppleScript or JXA (fast; stopped after 2 minutes). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Use it rather than osascript in bash, and address windows and tabs by id or name rather than \"front\": the user may switch at any moment. Returns the script's result as text.",
                  ["script": ["type": "string"], "language": ["type": "string", "enum": ["applescript", "javascript"]]],
                  required: ["script"]),
             tool("ax_snapshot",
@@ -251,7 +251,7 @@ enum Tools {
 
         case "run_applescript":
             let lang: ScriptRunner.Language = (input["language"] as? String) == "javascript" ? .javaScript : .appleScript
-            let r = ScriptRunner.run(input["script"] as? String ?? "", language: lang)
+            let r = await ScriptRunner.runApart(input["script"] as? String ?? "", language: lang)
             let first = (input["script"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
             return Outcome(content: r.output.isEmpty ? "OK" : r.output, isError: !r.ok, summary: "\(lang == .javaScript ? "JXA" : "AppleScript") · \(first.prefix(60)) · \(r.ms) ms")
 

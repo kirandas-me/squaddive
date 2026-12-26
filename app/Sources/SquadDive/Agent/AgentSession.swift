@@ -469,7 +469,7 @@ final class AgentSession: ObservableObject, Identifiable {
     private var maxSteps: Int { goal != nil ? 300 : 80 }
 
     private func loop(_ command: String, context: String?) async {
-        let crewNow = CrewLink.shared.tracks(self) ? CrewLink.shared.board(for: agent.id) : nil
+        let crewNow = CrewLink.shared.tracks(self) ? CrewLink.shared.board(for: CrewLink.key(self), canMessage: !isSubtask) : nil
         let parts = [context, GroupChats.shared.contextBlock(for: self), crewNow].compactMap { $0 }
         let context: String? = parts.isEmpty ? nil : parts.joined(separator: "\n")
         let tStart = Date()
@@ -1058,7 +1058,7 @@ final class AgentSession: ObservableObject, Identifiable {
         }
 
         if phase != .acting { setPhase(.acting) }
-        let stepIndex = streamed?.stepIndex ?? addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input), state: .running)
+        let stepIndex = streamed?.stepIndex ?? addStep(icon: Self.icon(name), title: Self.pendingTitle(name, input, working: helpersAtWork), state: .running)
         if steps.indices.contains(stepIndex) {
             steps[stepIndex].kind = .tool; steps[stepIndex].tool = name
             steps[stepIndex].input = Step.pretty(use["input"], cap: 4000)
@@ -1073,7 +1073,7 @@ final class AgentSession: ObservableObject, Identifiable {
             updateStep(stepIndex, title: "You have control — continuing when you pause", state: .running, ms: 0)
             _ = await Takeover.shared.yield()
             if Task.isCancelled { return fail("Stopped.") }
-            updateStep(stepIndex, title: Self.pendingTitle(name, input), state: .running, ms: 0)
+            updateStep(stepIndex, title: Self.pendingTitle(name, input, working: helpersAtWork), state: .running, ms: 0)
         }
         let t0 = Date()
         let drives = Self.drivesScreen(name, input)
@@ -1117,7 +1117,8 @@ final class AgentSession: ObservableObject, Identifiable {
             let h = text.hashValue
             let n = repeats[callKey].map { $0.result == h ? $0.count + 1 : 1 } ?? 1
             repeats[callKey] = (h, n)
-            if n >= 3 { out.content = (out.content as? String ?? "") + "\n\n[SquadDive note: this identical call has now returned the same result \(n) times. Try a different approach instead of repeating it.]" }
+            // Waiting again for the next helper is how several of them are waited for.
+            if n >= 3, !(name == "wait_for" || name == "subagents" && input["action"] as? String == "wait") { out.content = (out.content as? String ?? "") + "\n\n[SquadDive note: this identical call has now returned the same result \(n) times. Try a different approach instead of repeating it.]" }
         }
         result["content"] = out.content
         if out.isError { result["is_error"] = true; if toolset != nil { exec.computerBatchFailed = true } }
@@ -1199,6 +1200,8 @@ final class AgentSession: ObservableObject, Identifiable {
             }
         }
     }
+
+    private var helpersAtWork: [String] { SubagentHub.shared.children(of: self).filter { $0.status == "running" }.map(\.name) }
 
     @discardableResult
     private func addStep(icon: String, title: String, state: Step.State) -> Int {
@@ -1287,7 +1290,8 @@ final class AgentSession: ObservableObject, Identifiable {
         }
     }
 
-    static func pendingTitle(_ tool: String, _ input: [String: Any]) -> String {
+    /// `working`: the names of this session's helpers still at work.
+    static func pendingTitle(_ tool: String, _ input: [String: Any], working: [String] = []) -> String {
         switch tool {
         case "bash": return "$ " + String((input["command"] as? String ?? "").replacingOccurrences(of: "\n", with: " ; ").prefix(70))
         case "run_applescript": return "Scripting " + String((input["script"] as? String ?? "").split(separator: "\n").first?.prefix(50) ?? "")
@@ -1298,6 +1302,9 @@ final class AgentSession: ObservableObject, Identifiable {
         case "spawn_subagents": return "\((input["tasks"] as? [Any])?.count ?? 0) sub-agents working in parallel…"
         case "str_replace_based_edit_tool": return "\((input["command"] as? String ?? "edit").capitalized) \(((input["path"] as? String) ?? "") as NSString).lastPathComponent)"
         case "screenshot": return "Looking at the screen…"
+        case "act": return "Working in \((input["app"] as? String).flatMap { $0 == "screen" ? nil : $0 } ?? "the screen")…"
+        case "see_window": return "Looking at \(input["app"] as? String ?? "a window")…"
+        case "wait_for", "subagents": return waitingTitle(tool, input, for: working) ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
         default: return tool.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
@@ -1319,5 +1326,17 @@ final class AgentSession: ObservableObject, Identifiable {
             let data = (try? JSONSerialization.data(withJSONObject: clean, options: [.prettyPrinted, .sortedKeys])) ?? Data()
             return String(decoding: data, as: UTF8.self)
         }
+    }
+
+    /// Who or what a wait is for, in words.
+    static func waitingTitle(_ tool: String, _ input: [String: Any], for working: [String]) -> String? {
+        let kind = input["kind"] as? String ?? "", action = input["action"] as? String ?? ""
+        if tool == "subagents" ? action == "wait" : kind == "subagents" {
+            var seen = Set<String>()
+            let names = working.filter { seen.insert($0).inserted }
+            return names.isEmpty ? "Waiting for helpers…" : names.count > 3 ? "Waiting for \(names.count) agents…" : "Waiting for \(ListFormatter.localizedString(byJoining: names))…"
+        }
+        guard tool == "wait_for", !["", "list", "cancel"].contains(kind) else { return nil }
+        return kind == "time" ? "Waiting a moment…" : "Waiting for \(kind == "url" ? "a page" : "a \(kind)")…"
     }
 }
