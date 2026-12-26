@@ -42,6 +42,7 @@ enum Act {
                     ] as [String: Any],
                 ] as [String: Any]],
                 "look": ["type": "boolean", "description": "Return a picture after the steps (default true)."],
+                "again": ["type": "boolean", "description": "Only after an answer said a step had already gone out: true sends it a second time on purpose."],
             ] as [String: Any],
             "required": ["app"],
         ],
@@ -51,8 +52,8 @@ enum Act {
 
     /// Runs whose steps began while streaming, waiting for their tool run (by tool_use id).
     static var streamed: [String: Run] = [:]
-    /// A tiny luma grid of the last picture of each window (0 = the screen), to tell whether anything changed.
-    private static var lastGrid: [CGWindowID: [UInt8]] = [:]
+    /// The last picture of each window (0 = the screen) in small, to tell whether anything changed.
+    private static var lastLook: [CGWindowID: StillGuard.Look] = [:]
 
     // MARK: One call
 
@@ -73,6 +74,11 @@ enum Act {
         var known: Set<CGWindowID> = []
         var lastStep: Date?
         var hasKeyboard = false
+        /// Dry run: goes to each target and says what it would have done there, and does nothing.
+        var dry = false
+        /// The steps that ran, and what they sent.
+        var ran: [[String: Any]] = []
+        var sent: [Sent] = []
         init(app: NSRunningApplication?, appName: String?, window: String? = nil) {
             self.app = app; self.appName = appName
             wanted = window.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
@@ -104,17 +110,21 @@ enum Act {
 
     /// The tool entry point: runs whatever steps the stream didn't, then settles and looks.
     static func run(_ input: [String: Any], ctx: ToolContext) async -> Tools.Outcome {
-        let appName = Self.appName(input["app"])
+        let appName = Self.appName(input["app"]), dry = input["_dryRun"] as? Bool == true
         var run = (input["_actRun"] as? String).flatMap { streamed.removeValue(forKey: $0) }
         // app came after the steps in the stream, so the first steps ran on the screen: carry on in the app.
         let wanted = input["window"] as? String
         if let r = run, r.background != (appName != nil) {
             let moved = makeRun(appName: appName, window: wanted)
-            moved?.done = r.done
+            moved?.done = r.done; moved?.ran = r.ran; moved?.sent = r.sent
             if r.done > 0 { moved?.notes.append("the first \(r.done) steps ran on the screen, not in the background") }
             run = moved
         }
         if run == nil {
+            if dry, let n = appName, runningApp(n) == nil {
+                let steps = (input["steps"] as? [Any] ?? []).count
+                return Tools.Outcome(content: DryRun.result("opened \(n)\(steps > 0 ? " and carried out \(steps) step\(steps == 1 ? "" : "s") in it" : "")") + " It isn't open, so there is no picture.", summary: "Would have opened \(n)")
+            }
             if let n = appName, runningApp(n) == nil {
                 // Not running yet: launch it without bringing it forward, then work in it.
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: n) ?? Tools.findApp(named: n) {
@@ -138,13 +148,19 @@ enum Act {
         }
         if let why = OffLimits.outsideError(bundleID: run.app?.bundleIdentifier) { return Tools.Outcome(content: "Error: \(why).", isError: true, summary: "Left \(Brand.appName) to you") }
         let steps = (input["steps"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        run.dry = run.dry || dry
+        if !run.dry, input["again"] as? Bool != true, let s = SendOnce.repeated(by: Array(steps.dropFirst(run.done)), run) {
+            return Tools.Outcome(content: "Error: you already \(s.what) (\(s.at.formatted(date: .omitted, time: .standard))), in work that was cut off after it, and these steps would do it a second time. Nothing was run. Give only the steps that are still to do; set again: true if a second time is really meant.",
+                                 isError: true, summary: "Already \(s.what.prefix(50))")
+        }
         if run.failed == nil, !run.stopped {
             for step in steps.dropFirst(run.done) {
                 if Task.isCancelled { run.stopped = true; break }
                 if !(await perform(step, run)) { break }
             }
         }
-        if run.background { HandsStats.shared.record(background: true) }
+        if run.background, !run.dry { HandsStats.shared.record(background: true) }
+        if run.failed != nil || run.stopped { SendOnce.doubt(run.sent) } else if !run.dry, !run.ran.isEmpty { SendOnce.clear() }
 
         var text = summary(run, total: steps.count)
         let sharing = CrewLink.shared.acted(ctx.session.map(CrewLink.key) ?? ctx.agent.id, app: run.appName)
@@ -162,7 +178,8 @@ enum Act {
             let pic = try await picture(of: run)
             actLog.info("act settle \(Int(tP.timeIntervalSince(tS) * 1000))ms picture \(Int(Date().timeIntervalSince(tP) * 1000))ms")
             text += pic.note
-            return Tools.Outcome(content: [["type": "text", "text": text], pic.image], isError: run.failed != nil, summary: title(run, total: steps.count))
+            return Tools.Outcome(content: [["type": "text", "text": text], pic.image], isError: run.failed != nil, summary: title(run, total: steps.count),
+                                 changed: run.dry || !StillGuard.counts(run.ran) ? nil : pic.changed)
         } catch {
             text += "\n(No picture: \(error.localizedDescription))"
             return Tools.Outcome(content: text, isError: run.failed != nil, summary: title(run, total: steps.count))
@@ -172,14 +189,25 @@ enum Act {
     private static func title(_ run: Run, total: Int) -> String {
         let where_ = run.appName.map { " in \($0)" } ?? ""
         if total == 0 { return "Looked\(where_)" }
+        if run.dry { return run.failed.map { "Dry run\(where_) · \($0.prefix(60))" } ?? "Dry run\(where_) · \(run.done) step\(run.done == 1 ? "" : "s"), nothing done" }
         if let f = run.failed { return "Act\(where_) · stopped at step \(run.done + 1): \(f.prefix(50))" }
         return "Act\(where_) · \(run.done) step\(run.done == 1 ? "" : "s")"
     }
 
     private static func summary(_ run: Run, total: Int) -> String {
+        if run.dry, total > 0 {
+            var s = run.notes.isEmpty ? "Dry run: nothing was done." : DryRun.result(run.notes.joined(separator: "; "))
+            if let f = run.failed { s += "\nError at step \(run.done + 1): \(f). Later steps were not looked at." }
+            return s
+        }
         var s = total == 0 ? "" : "Ran \(run.done) of \(total) steps\(run.appName.map { " in \($0) (background)" } ?? "")."
         if !run.notes.isEmpty { s += " " + run.notes.joined(separator: "; ") + "." }
-        if let f = run.failed { s += "\nError at step \(run.done + 1): \(f). Later steps were not run." }
+        if let f = run.failed {
+            s += "\nError at step \(run.done + 1): \(f). Later steps were not run."
+            if run.done > 0 {
+                s += " Step\(run.done == 1 ? " 1 has" : "s 1 to \(run.done) have") already run\(run.sent.isEmpty ? "" : " and \(run.sent.map(\.what).joined(separator: ", "))"): go on from there, don't give them again."
+            }
+        }
         else if run.stopped { s += "\nStopped before the remaining steps." }
         return s
     }
@@ -189,6 +217,7 @@ enum Act {
     /// Runs one step. Returns false (and records why) when it failed and the rest should not run.
     @discardableResult
     static func perform(_ step: [String: Any], _ run: Run) async -> Bool {
+        if run.dry { return await rehearse(step, run) }
         if !run.background {
             if Takeover.shared.userActive {
                 actLog.info("act: waiting for the user to let go")
@@ -199,12 +228,45 @@ enum Act {
         let t0 = Date()
         var err = ready(step, run)
         if err == nil {
+            let sending = SendOnce.begin(step, run)
             err = await performStep(step, run)
             run.lastStep = Date()
+            if let sending { if err == nil { run.sent.append(sending) } else { SendOnce.undo(sending) } }
             if !run.background { SeenScreen.acted() }
         }
         actLog.info("act step \(step.keys.sorted().joined(separator: ","), privacy: .public) \(Int(Date().timeIntervalSince(t0) * 1000))ms\(err.map { " error: " + $0 } ?? "", privacy: .public)")
         if let err { run.failed = err; return false }
+        run.done += 1
+        run.ran.append(step)
+        return true
+    }
+
+    /// A dry run's step: the cursor goes to what the step would touch and says so. The app stays as it is, so a target
+    /// that only an earlier step would have brought up isn't there yet; that is noted, not an error.
+    private static func rehearse(_ s: [String: Any], _ run: Run) async -> Bool {
+        if s["wait"] != nil { run.done += 1; return true }
+        if run.done == 0, let e = ready(s, run) { run.failed = e; return false }
+        let verbs = [("click", "clicked", "click"), ("double_click", "double-clicked", "double-click"), ("right_click", "right-clicked", "right-click")]
+        let target = verbs.lazy.compactMap { s[$0.0] }.first ?? s["into"] ?? s["at"] ?? (s["drag"] as? [Any])?.first
+        let found = target.flatMap { locate($0, run) }
+        if let target, found == nil, run.done == 0 { run.failed = "couldn't find \(describe(target))"; return false }
+        var name = found?.label ?? ""
+        if name.isEmpty, let target { name = target is [Any] ? label(of: target, appName: run.appName) : target as? String ?? "" }
+        let on = name.isEmpty ? target.map { "\($0)" } ?? "" : "“\(name.prefix(40))”"
+        let short = { (t: String) in "“\(t.replacingOccurrences(of: "\n", with: " ").prefix(60))”" }
+        // The cursor's note leaves out what would be typed, like all of its notes.
+        let what: String, note: String
+        if let v = verbs.first(where: { s[$0.0] != nil }) { (what, note) = ("\(v.1) \(on)", name.isEmpty ? v.2 : "\(v.2) \(on)") }
+        else if let t = s["type"] as? String { (what, note) = ("typed \(short(t))\(target == nil ? "" : " into \(on)")", "type here") }
+        else if let k = s["key"] as? String { (what, note) = ("pressed \(k)\((s["repeat"] as? Int).map { " \($0) times" } ?? "")", "press \(HandAction.pretty(k))") }
+        else if let d = s["scroll"] as? String { (what, note) = ("scrolled \(d)", "scroll \(d)") }
+        else if s["drag"] != nil { (what, note) = ("dragged from \(on)", "drag from here") }
+        else if let o = s["open"] as? String { (what, note) = ("opened \(short(o))", "open \(short(o))") }
+        else { run.failed = "a step needs one of click, double_click, right_click, type, key, scroll, drag, open or wait"; return false }
+        run.notes.append(what + (target != nil && found == nil ? " (not there yet)" : ""))
+        AgentCursor.show(.point, at: found?.point, pid: run.pid, label: "would " + note)
+        // Long enough to see the cursor arrive before it goes on to the next one.
+        if found?.point != nil { try? await Task.sleep(nanoseconds: 450_000_000) }
         run.done += 1
         return true
     }
@@ -212,7 +274,7 @@ enum Act {
     // MARK: The right window
 
     /// Settles which window the run works in: the one it names, else the one this agent is already in, else the front one.
-    private static func take(_ run: Run) -> String? {
+    static func take(_ run: Run) -> String? {
         guard let pid = run.pid, run.window == nil else { return nil }
         let all = AppWindows.open(pid: pid), held = HeldWindows.get(pid), app = run.appName ?? "the app"
         run.known = Set(all.map(\.id))
@@ -416,11 +478,14 @@ enum Act {
     private static func pressKey(_ combo: String, times: Int, _ run: Run) async -> String? {
         if let e = OffLimits.keyboardError(pid: run.pid, text: combo.count == 1) { return e }
         AgentCursor.show(.key(combo), pid: run.pid)
-        for _ in 0..<max(1, min(times, 100)) {
+        let times = max(1, min(times, 100))
+        for i in 0..<times {
             // Keys about two frames apart, so an app that animates after each one doesn't drop the next.
             let since = Date().timeIntervalSince(Input.lastKey)
             if since < Input.keyGap { try? await Task.sleep(nanoseconds: UInt64((Input.keyGap - since) * 1_000_000_000)) }
             defer { Input.lastKey = Date() }
+            if !run.background, let e = await KeyboardGuard.check() { return "\(e), so \(i == 0 ? "nothing was pressed" : "it stopped after \(i) of \(times) presses")" }
+            defer { if !run.background { KeyboardGuard.pressed(combo) } }
             guard Input.press(combo: combo, toPid: run.pid) else {
                 // A lone character the key table doesn't name is typed as itself.
                 if combo.count == 1 { if let e = await typeText(combo, run) { return e }; continue }
@@ -476,7 +541,7 @@ enum Act {
         guard let f = locate(target, run) else { return missing(target, run) }
         // A named button in a background app: press it directly, which works even when its window is covered.
         if run.background, button == .left, count == 1, flags.isEmpty, let el = f.element, ElementFinder.pressable.contains(f.role),
-           AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
+           AX.press(el) {
             run.notes.append("pressed “\(f.label.prefix(40))”")
             AgentCursor.show(.click, at: f.point, pid: run.pid, label: f.label)
             return nil
@@ -494,6 +559,7 @@ enum Act {
     private static func click(at p: CGPoint, button: CGMouseButton, count: Int, flags: CGEventFlags, label: String = "", _ run: Run) async -> String? {
         guard let pid = run.pid else {
             if let e = OffLimits.pointError(at: p) { return e }
+            KeyboardGuard.clicked(at: p)
             Input.click(at: p, button: button, count: count, flags: flags, label: label); return nil
         }
         let shown: HandAction = button == .right ? .rightClick : count > 1 ? .doubleClick : .click
@@ -503,7 +569,7 @@ enum Act {
             let role: String = AX.attr(el, kAXRoleAttribute) ?? ""
             let name = [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? role
             let title = name == role ? label : name
-            if button == .left, ElementFinder.pressable.contains(role), AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
+            if button == .left, ElementFinder.pressable.contains(role), AX.press(el) {
                 AgentCursor.show(.click, at: p, pid: pid, label: title)
                 run.notes.append("pressed “\(name.prefix(40))”"); return nil
             }
@@ -547,9 +613,13 @@ enum Act {
         guard let app = run.app, !app.isActive, let el = element(at: p, pid: app.processIdentifier, window: run.window),
               isDrawn(role: AX.attr(el, kAXRoleAttribute)), let look = await tinyFilter(pid: app.processIdentifier, window: run.window) else { send(); return nil }
         guard let before = await sample(look) else { send(); return nil }
+        // An app that takes a moment to draw what the press did must not get it twice.
         func changed() async -> Bool {
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            return await sample(look).map { differs(before, $0) } ?? true
+            for _ in 0..<3 {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard let g = await sample(look), !differs(before, g) else { return true }
+            }
+            return false
         }
         if !needsFront.contains(app.processIdentifier) {
             send()
@@ -585,7 +655,7 @@ enum Act {
     }
 
     private static func drag(from a: CGPoint, to b: CGPoint, flags: CGEventFlags, _ run: Run) {
-        guard let pid = run.pid else { Input.drag(from: a, to: b, flags: flags); return }
+        guard let pid = run.pid else { KeyboardGuard.clicked(at: a); Input.drag(from: a, to: b, flags: flags); return }
         AgentCursor.show(.drag(from: a), at: b, pid: pid)
         let wid = hit(a, run)
         post(.leftMouseDown, at: a, button: .left, clicks: 1, flags: flags, pid: pid, window: wid)
@@ -617,6 +687,7 @@ enum Act {
                 AgentCursor.show(.click, at: center, pid: run.pid)
             }
         } else if let c = center {
+            KeyboardGuard.clicked(at: c)
             Input.click(at: c)
         } else {
             AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -629,7 +700,7 @@ enum Act {
     private static func typeText(_ text: String, _ run: Run) async -> String? {
         if let e = OffLimits.keyboardError(pid: run.pid, text: true) { return e }
         AgentCursor.show(.type, pid: run.pid)
-        guard let pid = run.pid else { Input.type(text); return nil }
+        guard let pid = run.pid else { return await KeyboardGuard.type(text) }
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.4)
         let field: AXUIElement? = AX.attr(appEl, kAXFocusedUIElementAttribute)
@@ -639,22 +710,29 @@ enum Act {
         // One character per event: apps that read keys themselves (calculators, games, terminals) take only the
         // first character of a multi-character event.
         // The short pauses also let the rest of SquadDive (other agents, the cursors) draw while a long text goes in.
-        for (i, ch) in text.enumerated() {
+        // The Returns at the end wait until the text is in: a chat field empties itself on Return, which would look like
+        // text that never arrived, and putting it in again would send it twice.
+        let body = String(text.reversed().drop { $0 == "\n" }.reversed())
+        func finish() { for _ in 0..<(text.count - body.count) { Input.press(combo: "Return", toPid: pid) } }
+        for (i, ch) in body.enumerated() {
             if i % 12 == 11 { try? await Task.sleep(nanoseconds: 2_000_000) }
             if ch == "\n" { Input.press(combo: "Return", toPid: pid) }
             else if ch == "\t" { Input.press(combo: "Tab", toPid: pid) }
             else { Input.type(String(ch), toPid: pid) }
         }
-        guard let field, let before, ElementFinder.textRoles.contains(role ?? "") else { return nil }
+        guard !body.isEmpty, let field, let before, ElementFinder.textRoles.contains(role ?? "") else { finish(); return nil }
         // Typing over a selected word with the same word leaves the value as it was, so the caret counts too. A busy app
         // can take a while to read its keys; inserting before it does would enter the text twice.
         for _ in 0..<15 {
             try? await Task.sleep(nanoseconds: 40_000_000)
-            if (AX.attr(field, kAXValueAttribute) as String?) != before || selection(field) != caret { return nil }
+            if (AX.attr(field, kAXValueAttribute) as String?) != before || selection(field) != caret { finish(); return nil }
         }
-        if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
+        if body.contains("\n") {
+            run.notes.append("couldn't confirm that the text went in, check the picture")
+        } else if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, body as CFString) == .success {
             run.notes.append("inserted the text through accessibility")
         }
+        finish()
         return nil
     }
 
@@ -666,6 +744,7 @@ enum Act {
 
     private static func open(_ target: String, _ run: Run) -> String? {
         if let why = PrivateApps.opening(target) { return why }
+        if !run.background { KeyboardGuard.loosen() }
         let ws = NSWorkspace.shared
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = !run.background
         let appURL = run.app?.bundleURL
@@ -737,7 +816,7 @@ enum Act {
 
     // MARK: Seeing
 
-    struct Picture { let image: [String: Any]; let note: String }
+    struct Picture { let image: [String: Any]; let note: String; let changed: Bool? }
 
     /// A fresh picture of the screen, or of the window the run is in, and whether it changed since the last one.
     static func picture(of run: Run) async throws -> Picture {
@@ -765,26 +844,28 @@ enum Act {
             let page = AppWindows.page(wid, pid: pid), all = AppWindows.open(pid: pid)
             let title = all.first { $0.id == wid }?.title ?? w.title ?? ""
             HeldWindows.set(pid, .init(id: wid, title: title, page: page, picture: (shot.area.origin, shot.scale, w.frame), back: HeldWindows.get(pid)?.back))
-            let changed = noteChange(key: wid, grid(cg))
+            let changed = noteChange(wid, StillGuard.look(cg))
             guard let jpeg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
                 throw NSError(domain: "SquadDive", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encode failed"])
             }
             let others = AppWindows.names(all, except: wid)
-            let note = "\(gone)\nPicture: \(run.appName ?? "app") window “\(title)”\(page.map { ", showing \(AppWindows.shortPage($0))" } ?? ""), \(cg.width)×\(cg.height) px; coordinates for this app's steps are pixels in it\(w.isOnScreen ? "" : " (the window is not visible on screen)")\(changed).\(others.isEmpty ? "" : " Other windows of it: \(others).")"
-            return Picture(image: ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]], note: note)
+            let note = "\(gone)\nPicture: \(run.appName ?? "app") window “\(title)”\(page.map { ", showing \(AppWindows.shortPage($0))" } ?? ""), \(cg.width)×\(cg.height) px; coordinates for this app's steps are pixels in it\(w.isOnScreen ? "" : " (the window is not visible on screen)")\(changed == false ? Self.unchanged : "").\(others.isEmpty ? "" : " Other windows of it: \(others).")"
+            return Picture(image: ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]], note: note, changed: changed)
         }
-        let (shot, g) = try await Screen.captureWithGrid()
+        let (shot, look) = try await Screen.captureWithLook()
         Screen.lastScale = shot.scale; Screen.lastOrigin = shot.origin
         SeenScreen.looked()
-        let changed = noteChange(key: 0, g)
+        let changed = noteChange(0, look)
         return Picture(image: ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": shot.jpegBase64]],
-                       note: "\nPicture: the screen, \(Int(shot.pixelSize.width))×\(Int(shot.pixelSize.height)) px\(changed).")
+                       note: "\nPicture: the screen, \(Int(shot.pixelSize.width))×\(Int(shot.pixelSize.height)) px\(changed == false ? Self.unchanged : "").", changed: changed)
     }
 
-    private static func noteChange(key: CGWindowID, _ g: [UInt8]) -> String {
-        defer { lastGrid[key] = g }
-        guard let prev = lastGrid[key] else { return "" }
-        return differs(prev, g) ? "" : "; nothing visible changed since the previous picture"
+    private static let unchanged = "; nothing visible changed since the previous picture"
+
+    /// Whether a window looks different from the last picture of it, or nil when this is the first.
+    static func noteChange(_ window: CGWindowID, _ now: StillGuard.Look) -> Bool? {
+        defer { lastLook[window] = now }
+        return lastLook[window].map { StillGuard.differs($0, now) }
     }
 
     /// Waits until the screen (or the app's window) stops changing: animations, page loads, redraws. Up to ~1.2 s.

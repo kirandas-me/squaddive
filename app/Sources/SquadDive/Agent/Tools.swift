@@ -23,7 +23,7 @@ enum Tools {
     /// Names an agent's `tools` allowlist can use for whole families.
     static func family(of name: String) -> String {
         if name.hasPrefix("mcp__") { return "mcp" }
-        if computerToolsetMembers.contains(name) || name == "press_keys" || name == "act" { return "computer" }
+        if computerToolsetMembers.contains(name) || ["press_keys", "act", "point_at"].contains(name) { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
         case "spawn_subagents", "delegate", "subagents", "team_up", "crew": return "agents"
@@ -194,6 +194,7 @@ enum Tools {
             var act = Act.definition
             act["eager_input_streaming"] = true
             defs.append(act)
+            defs.append(Pointing.definition)
         }
         if screenshots && wantsComputer {
             defs.append(["type": "computer_toolset_20260801", "configs": ["hold_key": ["enabled": false]]])
@@ -216,6 +217,8 @@ enum Tools {
         var content: Any          // String or [[String: Any]] content blocks
         var isError = false
         var summary: String       // one line for the activity feed
+        /// Whether what it did changed anything visible, when that's known (see `StillGuard`).
+        var changed: Bool?
     }
 
     /// Adds a human label to inputs whose target is only known at run time (used by the policy gate and the UI).
@@ -463,6 +466,7 @@ enum Tools {
             }
             if computerToolsetMembers.contains(name) || name == "press_keys" { return await runComputer(name, input) }
             if name == "act" { return await Act.run(input, ctx: ctx) }
+            if name == "point_at" { return await Pointing.run(input, ctx: ctx) }
             if name == "crew" { return await CrewLink.shared.run(input, ctx: ctx) }
             return Outcome(content: "Unknown tool \(name)", isError: true, summary: "Unknown tool \(name)")
         }

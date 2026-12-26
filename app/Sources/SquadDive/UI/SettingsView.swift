@@ -95,7 +95,9 @@ struct GeneralTab: View {
             VStack(alignment: .leading, spacing: 8) {
                 Picker("", selection: $settings.trust) { ForEach(TrustMode.allCases) { Text($0.label).tag($0) } }
                     .pickerStyle(.radioGroup).labelsHidden()
-                Hint(settings.trust == .askFirst
+                Hint(settings.trust == .dryRun
+                     ? "Every agent looks, reads and plans, and its cursor shows what it would click, but nothing is clicked, typed, sent or changed. An agent can also have this on its own, on the Agents page."
+                     : settings.trust == .askFirst
                      ? "Sending, deleting, purchase-like clicks, state-changing shell commands and edits outside your home folder wait for ⌥↩. Everything else runs instantly."
                      : "Everything runs instantly. Still blocked: sudo, reading the Keychain, and disabling system security. Passwords go through the Vault.")
                 Picker("Shell sandbox", selection: $settings.sandbox) { ForEach(Sandbox.Level.allCases) { Text($0.label).tag($0) } }

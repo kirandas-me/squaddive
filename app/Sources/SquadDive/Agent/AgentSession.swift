@@ -93,6 +93,7 @@ final class AgentSession: ObservableObject, Identifiable {
     /// picks aren't here: they reach an app in the background, so the user keeps their screen.
     static let screenTools: Set<String> = Tools.computerToolsetMembers.union(["press_keys"])
     static let inputActions: Set<String> = screenTools.subtracting(["screenshot", "zoom", "cursor_position"])
+    static let ownKeys: Set<String> = ["_label", "_readOnly", "_destructive", "_approved", "_actRun", "_startAt", "_dryRun"]
     static func drivesScreen(_ name: String, _ input: [String: Any]) -> Bool {
         if screenTools.contains(name) { return true }
         // act drives the screen unless it works inside an app in the background.
@@ -109,6 +110,21 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var attachments: [String] = []      // files attached to the current turn
     private var created = Date()
     private var recordTurn = false
+    /// Set for helpers and group seats of an agent in dry run: they change nothing either.
+    var inheritsDryRun = false
+    /// A run that began as a dry run stays one to its end: the agent has been told its steps count as done.
+    private var rehearsing = false
+    /// The last run in this conversation was a dry run, which the next real one has to know.
+    private var rehearsed = false
+    /// How much this agent may do right now. Dry run for the whole app holds for every agent, whatever its own setting.
+    var trust: TrustMode {
+        let app = Settings.shared.trust
+        if inheritsDryRun || rehearsing && isBusy || app == .dryRun { return .dryRun }
+        return agent.trust.flatMap(TrustMode.init(rawValue:)) ?? app
+    }
+    private var still = StillGuard()
+    /// The model turn being carried out, so Stop can still note what it did.
+    private var turn: ExecState?
     /// Set while a run resumes work interrupted by a restart (see RunLedger).
     private var resumingRun: RunLedger.Entry?
     @Published var hudHovering = false { didSet { if !hudHovering { scheduleHide() } } }
@@ -259,6 +275,9 @@ final class AgentSession: ObservableObject, Identifiable {
         startedAt = Date()
         keepWarm?.cancel()
         tools.agent = agent
+        rehearsing = resuming?.dryRun == true || trust == .dryRun
+        still = StillGuard()
+        KeyboardGuard.begin(hand: hand.key)
         let gid = "u-" + UUID().uuidString.prefix(8).lowercased()
         undoGroupID = gid; canUndo = false
         tools.undoGroup = gid
@@ -268,8 +287,9 @@ final class AgentSession: ObservableObject, Identifiable {
         if !isSubtask, liveProfile == nil {
             RunLedger.shared.begin(.init(id: gid, agentID: agent.id, conversationID: conversationID, command: lastCommand,
                                          goalObjective: goal?.objective, origin: origin, startedAt: startedAt, updatedAt: Date(),
-                                         resumes: (resuming?.resumes ?? -1) + 1))
+                                         resumes: (resuming?.resumes ?? -1) + 1, dryRun: rehearsing ? true : nil))
         }
+        SendOnce.began(hand: hand.key, ledger: !isSubtask && liveProfile == nil ? gid : nil, resumed: resuming?.sent ?? [])
         setPhase(.thinking)
         task = Task { await self.loop(command, context: context) }
     }
@@ -288,6 +308,7 @@ final class AgentSession: ObservableObject, Identifiable {
     func cancel() {
         task?.cancel()
         resolveApproval(false)
+        if let turn { keepPartial(turn, "Stopped by the user.") }
         if isBusy { finalText = "Stopped."; setPhase(.failed) }
     }
 
@@ -298,6 +319,8 @@ final class AgentSession: ObservableObject, Identifiable {
             steps = []; finalText = ""; note = ""; liveText = ""; offers = []; repeats = [:]
             self.origin = origin; lastCommand = title; startedAt = Date()
             undoGroupID = "u-" + UUID().uuidString.prefix(8).lowercased(); canUndo = false
+            still = StillGuard()
+            KeyboardGuard.begin(hand: hand.key)
             CrewLink.shared.began(self, task: title)
             audit("start", title: title)
         }
@@ -438,8 +461,9 @@ final class AgentSession: ObservableObject, Identifiable {
         var logAs = agent
         if let p = agent.parentID, let parent = Crew.shared.agents.first(where: { $0.id == p }) { logAs = parent }
         MemoryStore.shared.logTurn(agent: logAs, channel: agent.parentID != nil ? "sub-agent \(agent.name)" : channel,
-                                   request: lastCommand, outcome: finalText, ok: phase == .done)
-        if !isSubtask, goal == nil {
+                                   request: lastCommand, outcome: (rehearsing ? "(dry run, nothing was changed) " : "") + finalText, ok: phase == .done)
+        // What a dry run "did" is nothing to learn from.
+        if !isSubtask, goal == nil, !rehearsing {
             Learning.review(agent: agent, request: lastCommand, previous: previousExchange, outcome: finalText, steps: steps.map(\.title))
             previousExchange = "User: \(lastCommand.prefix(1500))\nAgent: \(finalText.prefix(1500))"
         }
@@ -463,6 +487,7 @@ final class AgentSession: ObservableObject, Identifiable {
             audit("end", title: p == .done ? "Finished" : "Failed", output: String(finalText.prefix(4000)), ok: p == .done)
             recordOutcome()
             if let gid = undoGroupID { RunLedger.shared.end(gid) }
+            SendOnce.ended(hand: hand.key)
         }
         if p == .done || p == .failed {
             completions.forEach { $0.resume(returning: finalText) }
@@ -512,7 +537,9 @@ final class AgentSession: ObservableObject, Identifiable {
 
     private func loop(_ command: String, context: String?) async {
         let crewNow = CrewLink.shared.tracks(self) ? CrewLink.shared.board(for: CrewLink.key(self), canMessage: !isSubtask) : nil
-        let parts = [context, GroupChats.shared.contextBlock(for: self), crewNow].compactMap { $0 }
+        let dryNote = rehearsing ? DryRun.note : rehearsed ? DryRun.over : nil
+        rehearsed = rehearsing
+        let parts = [dryNote, context, GroupChats.shared.contextBlock(for: self), crewNow].compactMap { $0 }
         let context: String? = parts.isEmpty ? nil : parts.joined(separator: "\n")
         let tStart = Date()
         let apiKey = Settings.shared.key(forModel: effectiveModel)
@@ -619,6 +646,7 @@ final class AgentSession: ObservableObject, Identifiable {
             if liveProfile != nil { body["_clearOldTools"] = true }
 
             let exec = ExecState()
+            turn = exec
             let resp: [String: Any]
             let tAPI = Date()
             runLog.info("agent \(self.agent.name, privacy: .public): model call (\(model, privacy: .public))")
@@ -659,6 +687,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         exec.thinking = ""
                         if self.phase == .thinking { self.setPhase(.acting) }
                     case .blockDone(let block, let invalid):
+                        exec.blocks.append(block)
                         guard block["type"] as? String == "tool_use" else { return }
                         // Delegated tasks run concurrently (each in its own agent session).
                         if block["name"] as? String == "delegate" {
@@ -690,15 +719,22 @@ final class AgentSession: ObservableObject, Identifiable {
             } catch {
                 for a in exec.acts.values { a.halted = true; a.feed.finish() }
                 if Task.isCancelled { return }
+                // Tools start while the model is still writing, so some may have run. Whoever goes on from here (the next
+                // model, or this one after "continue") has to see that, or it would do them again.
+                for a in exec.acts.values { await a.task?.value }
+                await exec.chain?.value
+                for t in exec.parallel { await t.value }
+                if Task.isCancelled { return }
+                let acted = keepPartial(exec, "The connection dropped while you were writing this.")
                 // Overloaded or rate-limited even after retries: continue this turn on the next model down.
-                if let e = error as? AnthropicClient.APIError, e.retryable, settings.autoFallback, exec.results.isEmpty,
+                if let e = error as? AnthropicClient.APIError, e.retryable, settings.autoFallback,
                    let next = Settings.fallback(after: model) {
                     addStep(icon: "arrow.triangle.branch", title: "\(SidebarFooter.modelName(model)) is busy — continuing on \(SidebarFooter.modelName(next))", state: .ok)
                     model = next
                     continue
                 }
                 // Offline: the on-device model answers what it can, so you're never left with nothing.
-                if error is URLError, exec.results.isEmpty, LocalModel.available,
+                if error is URLError, !acted, LocalModel.available,
                    let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac that is offline right now. You have no tools. Answer if you can from general knowledge; otherwise say briefly that it needs a connection.") {
                     finalText = local
                     addStep(icon: "wifi.slash", title: "Offline — answered by the on-device model", state: .ok)
@@ -715,6 +751,9 @@ final class AgentSession: ObservableObject, Identifiable {
             closeThought(exec)
             await exec.chain?.value
             for t in exec.parallel { await t.value }
+            // Stopped meanwhile: the turn is on record, and the conversation may have gone on without this run.
+            if Task.isCancelled { return }
+            turn = nil
             trace(String(format: "model turn %.2fs", Date().timeIntervalSince(tAPI)), resp["usage"] as? [String: Any])
 
             lastActivity = Date()
@@ -800,6 +839,7 @@ final class AgentSession: ObservableObject, Identifiable {
             messages.append(["role": "user", "content": results])
             if !inbox.isEmpty { appendUser(drainInbox()) }
             checkpoint()
+            SendOnce.settled(hand: hand.key)
             if Task.isCancelled { return }
 
             if let g = goal, let outcome = g.outcome {
@@ -878,6 +918,48 @@ final class AgentSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Puts a turn that broke off on record: what the model had finished writing, and the results of what already ran.
+    /// Returns whether anything had.
+    @discardableResult
+    private func keepPartial(_ exec: ExecState, _ why: String) -> Bool {
+        turn = nil
+        for (id, a) in exec.acts where exec.results[id] == nil {
+            a.halted = true
+            if let r = a.run { r.stopped = true; SendOnce.doubt(r.sent, hand: hand.key) }
+        }
+        guard let t = Self.partialTurn(exec, why) else { return false }
+        messages.append(["role": "assistant", "content": t.said])
+        messages.append(["role": "user", "content": t.results])
+        checkpoint()
+        SendOnce.settled(hand: hand.key)
+        return true
+    }
+
+    /// The turn as the model would have seen it, with an `act` call that was still being written cut to the steps that ran.
+    static func partialTurn(_ exec: ExecState, _ why: String) -> (said: [[String: Any]], results: [[String: Any]])? {
+        var said = exec.blocks.filter { ["text", "thinking", "redacted_thinking", "tool_use"].contains($0["type"] as? String ?? "") }
+        let whole = Set(said.compactMap { $0["id"] as? String })
+        for (id, a) in exec.acts where !whole.contains(id) {
+            guard let r = a.run, !r.ran.isEmpty else { continue }
+            said.append(["type": "tool_use", "id": id, "name": "act", "input": ["app": a.parser.app ?? "screen", "steps": r.ran] as [String: Any]])
+        }
+        let calls = said.filter { $0["type"] as? String == "tool_use" }
+        guard !calls.isEmpty else { return nil }
+        return (said, calls.map { u in
+            let id = u["id"] as? String ?? ""
+            if let r = exec.results[id] { return r }
+            var r: [String: Any] = ["type": "tool_result", "tool_use_id": id, "is_error": true]
+            if let ts = u["toolset_name"] { r["toolset_name"] = ts }
+            if let run = exec.acts[id]?.run, run.done > 0 {
+                let sent = run.sent.isEmpty ? "" : " You \(run.sent.map(\.what).joined(separator: ", "))."
+                r["content"] = "\(why) The first \(run.done) step\(run.done == 1 ? "" : "s") of this call ran.\(sent) Later steps were not run. Look before going on, and don't give the same steps again."
+            } else {
+                r["content"] = exec.started.contains(id) ? "\(why) This had started and may or may not have happened: check before doing it again." : "\(why) This was not run."
+            }
+            return r
+        })
+    }
+
     /// Consecutive user turns are merged so the transcript always alternates.
     private func appendUser(_ blocks: [[String: Any]]) {
         if var last = messages.last, last["role"] as? String == "user" {
@@ -912,7 +994,7 @@ final class AgentSession: ObservableObject, Identifiable {
 
     // MARK: Tool execution
 
-    final class ExecState { var chain: Task<Void, Never>?; var parallel: [Task<Void, Never>] = []; var results: [String: [String: Any]] = [:]; var computerBatchFailed = false; var thinking = ""
+    final class ExecState { var chain: Task<Void, Never>?; var parallel: [Task<Void, Never>] = []; var results: [String: [String: Any]] = [:]; var blocks: [[String: Any]] = []; var started: Set<String> = []; var computerBatchFailed = false; var thinking = ""
         var thought: Int?; var thoughtStart = Date()
         /// `act` calls whose steps run while their input is still streaming, by tool_use id.
         var acts: [String: ActStream] = [:] }
@@ -931,7 +1013,8 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     /// Replays one streamed `act` call through the same path a model turn uses (for probes; no model call).
-    func replayActStream(_ json: String, chunk: Int = 4) async -> [String: Any] {
+    /// With `dropped`, the connection breaks off after the text, and the turn put on record comes back instead.
+    func replayActStream(_ json: String, chunk: Int = 4, dropped: Bool = false) async -> [String: Any] {
         let exec = ExecState()
         let id = "toolu_replay_" + UUID().uuidString.prefix(6)
         beginActStream(id: id, exec: exec)
@@ -947,7 +1030,13 @@ final class AgentSession: ObservableObject, Identifiable {
         let a = exec.acts[id]!
         a.feed.finish()
         await a.task?.value
+        if dropped { keepPartial(exec, "The connection dropped while you were writing this."); return messages.last ?? [:] }
         return await execute(block, invalidJSON: false, exec: exec)
+    }
+
+    /// Runs any other tool call the way a model turn does: policy, dry run, guards and all (for probes; no model call).
+    func replay(_ name: String, _ input: [String: Any]) async -> [String: Any] {
+        await execute(["type": "tool_use", "id": "toolu_replay_" + UUID().uuidString.prefix(6), "name": name, "input": input], invalidJSON: false, exec: ExecState())
     }
 
     /// Starts running an `act` call's steps as the model writes them, after any tool before it in this turn.
@@ -955,7 +1044,6 @@ final class AgentSession: ObservableObject, Identifiable {
         let a = ActStream()
         exec.acts[id] = a
         let prev = exec.chain
-        let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
         a.task = Task { @MainActor [weak self] in
             await prev?.value
             var driving = false
@@ -963,11 +1051,14 @@ final class AgentSession: ObservableObject, Identifiable {
             for await step in a.steps {
                 guard let self, !a.halted, !Task.isCancelled, !exec.computerBatchFailed else { continue }
                 if a.run == nil {
+                    // Work that was cut off after sending something, or that changes nothing, is judged as a whole call.
+                    guard !SendOnce.inDoubt(hand: self.hand.key), !self.still.stuck else { a.halted = true; continue }
                     // Steps only run early once it's known where they go: an app named after them waits for the tool run.
                     guard a.parser.appKnown, let r = Act.makeRun(appName: a.parser.app, window: a.parser.window) else { a.halted = true; continue }
                     guard !Hand.$current.withValue(self.hand, operation: { Act.unclearWindow(r) }) else { a.halted = true; continue }
                     a.run = r
-                    if !r.background {
+                    r.dry = self.trust == .dryRun
+                    if !r.background, !r.dry {
                         if !self.isSubtask, !self.userAppForward {
                             self.userAppForward = true
                             if WorldState.shared.reactivateUserApp() { try? await Task.sleep(nanoseconds: 150_000_000) }
@@ -979,8 +1070,10 @@ final class AgentSession: ObservableObject, Identifiable {
                 }
                 guard let r = a.run, r.failed == nil, !r.stopped else { continue }
                 // Each step passes the same safety gate as a whole call; one that needs the user's OK waits for the tool run.
-                guard case .allow = Hand.$current.withValue(self.hand, operation: { Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: trust) }) else {
-                    a.halted = true; continue
+                switch Hand.$current.withValue(self.hand, operation: { Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: self.trust) }) {
+                case .allow: break
+                case .dryRun: r.dry = true
+                case .ask, .deny: a.halted = true; continue
                 }
                 await Hand.$current.withValue(self.hand) { _ = await Act.perform(step, r) }
                 if let i = a.stepIndex { self.updateStep(i, title: "\(r.appName.map { "Acting in \($0)" } ?? "Acting") · \(r.done) step\(r.done == 1 ? "" : "s")", state: .running, ms: 0) }
@@ -1067,11 +1160,14 @@ final class AgentSession: ObservableObject, Identifiable {
             return result
         }
 
-        var input = Hand.$current.withValue(hand) { Tools.annotate(name, use["input"] as? [String: Any] ?? [:]) }
+        // Our own notes to the tools start with an underscore; the model doesn't get to write them.
+        let given = (use["input"] as? [String: Any] ?? [:]).filter { !Self.ownKeys.contains($0.key) }
+        var input = Hand.$current.withValue(hand) { Tools.annotate(name, given) }
         let streamed = name == "act" ? exec.acts[id] : nil
         // The run is handed over by id: tool inputs must stay plain JSON (they're logged, audited and serialized).
         if let r = streamed?.run { Act.streamed[id] = r; input["_actRun"] = id; input["_startAt"] = r.done }
-        let trust = agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
+        let trust = self.trust
+        var dry = streamed?.run?.dry == true
         switch Hand.$current.withValue(hand, operation: { Policy.check(tool: name, input: input, trust: trust) }) {
         case .deny(let why):
             Act.streamed[id] = nil
@@ -1092,14 +1188,35 @@ final class AgentSession: ObservableObject, Identifiable {
             }
             input["_approved"] = true
             setPhase(.acting)
+        case .dryRun(let what) where name != "act":
+            await Hand.$current.withValue(hand) { await DryRun.point(name, input) }
+            addStep(icon: Self.icon(name), title: "Would have \(what)", state: .ok)
+            audit("dry run", title: "Would have \(what)", tool: name, input: Step.pretty(use["input"], cap: 4000), ok: true)
+            result["content"] = DryRun.result(what)
+            return result
+        // An act call goes through its steps, showing each target, without carrying them out.
+        case .dryRun: dry = true
         case .allow: break
         }
+        if dry { input["_dryRun"] = true }
 
         // Loop guard: a call that keeps returning the same thing is not making progress.
         let callKey = name + "|" + Self.canonical(use["input"] ?? [:])
         if !Self.inputActions.contains(name), let r = repeats[callKey], r.count >= 6 {
             addStep(icon: "arrow.triangle.2.circlepath", title: "Stopped a repeating \(name) call", state: .blocked)
             return fail("Not run again: this exact call returned the same result \(r.count) times. Change your approach (different input, another tool, or ask the user) — do not repeat it.")
+        }
+
+        let acts = name == "act" ? StillGuard.counts((input["steps"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }) : Self.inputActions.contains(name) && name != "wait"
+        if still.stuck, acts, !dry, streamed?.run == nil {
+            addStep(icon: "arrow.triangle.2.circlepath", title: "Stopped: nothing on screen was changing", state: .blocked)
+            if toolset != nil { exec.computerBatchFailed = true }
+            return fail(still.refuse())
+        }
+        // Sent just before a restart cut the run off: the first time it comes up again it is held back.
+        if !dry, let s = Hand.$current.withValue(hand, operation: { SendOnce.repeated(key: callKey) }) {
+            addStep(icon: "arrow.triangle.2.circlepath", title: "Held back: this already went out", state: .blocked)
+            return fail("Not run: this same call went out just before the restart (you \(s.what)). Check whether it went through. If it didn't, give the call again.")
         }
 
         if phase != .acting { setPhase(.acting) }
@@ -1109,19 +1226,25 @@ final class AgentSession: ObservableObject, Identifiable {
             steps[stepIndex].input = Step.pretty(use["input"], cap: 4000)
         }
         // Screen-driving tools act on the user's app: bring it back in front of SquadDive once, right before the first.
-        if !isSubtask, !userAppForward, Self.drivesScreen(name, input) {
+        let drives = !dry && Self.drivesScreen(name, input)
+        if !isSubtask, !userAppForward, drives {
             userAppForward = true
             if WorldState.shared.reactivateUserApp() { try? await Task.sleep(nanoseconds: 150_000_000) }
         }
         // You outrank the agent: while you're using the mouse or keyboard, screen actions wait for you to let go.
-        if !isSubtask, Self.drivesScreen(name, input), Takeover.shared.userActive {
+        if !isSubtask, drives, Takeover.shared.userActive {
             updateStep(stepIndex, title: "You have control — continuing when you pause", state: .running, ms: 0)
             _ = await Takeover.shared.yield()
             if Task.isCancelled { return fail("Stopped.") }
             updateStep(stepIndex, title: Self.pendingTitle(name, input, working: helpersAtWork), state: .running, ms: 0)
         }
         let t0 = Date()
-        let drives = Self.drivesScreen(name, input)
+        exec.started.insert(id)
+        // Only what the ask-first mode would ask about: things that go out or can't be taken back.
+        let sending: Sent? = Hand.$current.withValue(hand) {
+            guard name != "act", !dry, case .ask = Policy.check(tool: name, input: input, trust: .askFirst) else { return nil }
+            return SendOnce.begin(tool: name, key: callKey, what: DryRun.wouldHave(name, input))
+        }
         if drives { Takeover.shared.agentInput(name == "run_applescript", begin: true) }
         defer { if drives { Takeover.shared.agentInput(name == "run_applescript", begin: false) } }
         // Note every file this call writes, so it shows up in Files and in this chat's file list later.
@@ -1133,6 +1256,8 @@ final class AgentSession: ObservableObject, Identifiable {
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
             : await Hand.$current.withValue(hand) { await Tools.run(name, input, ctx: tools) }
+        if out.isError, let sending { SendOnce.undo(sending) }
+        if name != "act", !Self.screenTools.contains(name), !DryRun.readsOnly(name, input) { Hand.$current.withValue(hand) { KeyboardGuard.loosen() } }
         if !out.isError, Tools.computerToolsetMembers.contains(name), !["screenshot", "zoom", "cursor_position", "wait"].contains(name) {
             HandsStats.shared.record(background: false)
         }
@@ -1164,6 +1289,10 @@ final class AgentSession: ObservableObject, Identifiable {
             repeats[callKey] = (h, n)
             // Waiting again for the next helper is how several of them are waited for.
             if n >= 3, !(name == "wait_for" || name == "subagents" && input["action"] as? String == "wait") { out.content = (out.content as? String ?? "") + "\n\n[SquadDive note: this identical call has now returned the same result \(n) times. Try a different approach instead of repeating it.]" }
+        }
+        if !dry, let note = still.note(name, changed: out.changed) {
+            if let blocks = out.content as? [[String: Any]] { out.content = blocks + [["type": "text", "text": note]] }
+            else { out.content = (out.content as? String ?? "") + "\n\n" + note }
         }
         result["content"] = out.content
         if out.isError { result["is_error"] = true; if toolset != nil { exec.computerBatchFailed = true } }
@@ -1330,6 +1459,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "type": return "keyboard"
         case "key", "hold_key", "press_keys": return "command"
         case "act": return "cursorarrow.rays"
+        case "point_at": return "hand.point.up.left"
         case "scroll": return "scroll"
         default: return "cursorarrow.click.2"
         }
@@ -1348,6 +1478,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "str_replace_based_edit_tool": return "\((input["command"] as? String ?? "edit").capitalized) \(((input["path"] as? String) ?? "") as NSString).lastPathComponent)"
         case "screenshot": return "Looking at the screen…"
         case "act": return "Working in \((input["app"] as? String).flatMap { $0 == "screen" ? nil : $0 } ?? "the screen")…"
+        case "point_at": return "Pointing at \((input["target"] as? String).map { "“\($0.prefix(50))”" } ?? "it")…"
         case "see_window": return "Looking at \(input["app"] as? String ?? "a window")…"
         case "wait_for", "subagents": return waitingTitle(tool, input, for: working) ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
         default: return tool.replacingOccurrences(of: "_", with: " ").capitalized

@@ -313,7 +313,9 @@ final class TaskBoard: ObservableObject {
         }
         let script = t.checkScript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         Task {
-            if !script.isEmpty {
+            if !script.isEmpty, session.trust == .dryRun, !DryRun.shellReadsOnly(script) {
+                brief += "\n\n(The pre-check script was not run: this is a dry run.)"
+            } else if !script.isEmpty {
                 let (out, wake) = await Self.runCheck(script)
                 if !wake {
                     self.skipped(id, session: session, note: "Pre-check: nothing to do" + (out.isEmpty ? "" : " — \(out.suffix(200))"))

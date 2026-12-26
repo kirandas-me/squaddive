@@ -213,8 +213,9 @@ final class Gateway: ObservableObject {
 
     /// One persistent conversation per contact. Guests get an ask-first, strictly sandboxed copy of the agent.
     func session(for c: ChannelContact) -> AgentSession {
-        if let s = sessions[c.id] { return s }
         let base = c.agentID.flatMap { id in Crew.shared.agents.first { $0.id == id } } ?? Crew.shared.agents.first(where: \.isChief) ?? Crew.shared.agents[0]
+        let dry = base.trust == TrustMode.dryRun.rawValue
+        if let s = sessions[c.id] { s.inheritsDryRun = dry; return s }
         var a = base
         if !c.owner {
             a.id = "guest-\(base.id)"
@@ -224,6 +225,7 @@ final class Gateway: ObservableObject {
             a.privateMemory = true
         }
         let s = Crew.shared.channelSession(for: a)
+        s.inheritsDryRun = dry
         sessions[c.id] = s
         return s
     }

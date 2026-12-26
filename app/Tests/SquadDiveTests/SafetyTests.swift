@@ -11,6 +11,7 @@ struct SafetyTests {
         case .allow: "allow"
         case .ask: "ask"
         case .deny: "deny"
+        case .dryRun: "dry run"
         }
     }
 

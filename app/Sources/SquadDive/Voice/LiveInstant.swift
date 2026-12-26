@@ -27,7 +27,7 @@ enum LiveInstant {
         if t.hasPrefix("undo"), session.canUndo { return nil }
         if t == "copy that", session.justReplied { return nil }
         // In "ask first", what an agent would have to ask about goes to the agent, which asks.
-        let trust = session.agent.trust.flatMap(TrustMode.init(rawValue:)) ?? Settings.shared.trust
+        let trust = session.trust
         guard case .allow = Policy.check(tool: "act", input: ["steps": c.steps], trust: trust) else { return nil }
         return c
     }
@@ -48,6 +48,7 @@ enum LiveInstant {
         let chief = Crew.shared.chief
         // A hand of its own: what an agent last saw on the screen says nothing about what the user means now.
         let run = Act.Run(app: nil, appName: nil)
+        KeyboardGuard.begin(hand: "instant")
         await Hand.$current.withValue(Hand(key: "instant", agentID: chief.id, name: chief.name, color: chief.color)) {
             for step in c.steps { if !(await Act.perform(step, run)) { break } }
         }

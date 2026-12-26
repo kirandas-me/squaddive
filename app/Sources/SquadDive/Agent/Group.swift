@@ -61,6 +61,8 @@ final class GroupChat: ObservableObject, Identifiable {
     @Published var updated: Date
     /// Started by voice: the lead's final answer is spoken when the whole group is done.
     var announce = false
+    /// Started by an agent in dry run (its id): the whole group stays in dry run until the user, with that over, writes to it.
+    var dryRunBy: String?
     var conversations: [String: String] = [:]          // agent id → its conversation for this group
 
     fileprivate var sessions: [String: AgentSession] = [:]
@@ -122,6 +124,7 @@ final class GroupChats: ObservableObject {
     private struct Saved: Codable {
         var id: String, title: String, memberIDs: [String], target: GroupTarget?, created: Date, updated: Date
         var messages: [GroupMessage], conversations: [String: String]
+        var dryRunBy: String?
     }
 
     func load() {
@@ -133,7 +136,7 @@ final class GroupChats: ObservableObject {
             guard let d = try? Data(contentsOf: f), let s = try? dec.decode(Saved.self, from: d) else { continue }
             if let live = rooms.first(where: { $0.id == s.id }) { out.append(live); continue }
             let g = GroupChat(id: s.id, title: s.title, memberIDs: s.memberIDs, target: s.target, created: s.created)
-            g.messages = s.messages; g.updated = s.updated; g.conversations = s.conversations
+            g.messages = s.messages; g.updated = s.updated; g.conversations = s.conversations; g.dryRunBy = s.dryRunBy
             out.append(g)
         }
         rooms = out.sorted { $0.updated > $1.updated }
@@ -143,7 +146,7 @@ final class GroupChats: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
         let s = Saved(id: g.id, title: g.title, memberIDs: g.memberIDs, target: g.target, created: g.created, updated: g.updated,
-                      messages: g.messages, conversations: g.conversations)
+                      messages: g.messages, conversations: g.conversations, dryRunBy: g.dryRunBy)
         if let d = try? enc.encode(s) { try? d.write(to: dir.appendingPathComponent("\(g.id).json"), options: .atomic) }
     }
 
@@ -172,7 +175,7 @@ final class GroupChats: ObservableObject {
     /// Opens a group with these agents. With a request, everyone starts on it at once; without, the group waits
     /// for the user's first message.
     @discardableResult
-    func start(members: [AgentProfile], target: GroupTarget?, request: String?, attachments: [String] = [], show: Bool = false) -> GroupChat {
+    func start(members: [AgentProfile], target: GroupTarget?, request: String?, attachments: [String] = [], show: Bool = false, dryRunBy: String? = nil) -> GroupChat {
         if !loaded { load() }
         var ids: [String] = []
         for m in members where !ids.contains(m.id) { ids.append(m.id) }
@@ -180,6 +183,7 @@ final class GroupChats: ObservableObject {
         let title = req.isEmpty ? ids.map { id in Crew.shared.agents.first { $0.id == id }?.name ?? id }.joined(separator: ", ")
                                 : ConversationStore.title(from: req)
         let g = GroupChat(id: "g-" + UUID().uuidString.prefix(8).lowercased(), title: title, memberIDs: ids, target: target)
+        g.dryRunBy = dryRunBy
         rooms.insert(g, at: 0)
         let names = g.members.map(\.name)
         let lead = g.name(g.leadID)
@@ -239,11 +243,13 @@ final class GroupChats: ObservableObject {
         g.wakesSinceUser = [:]
         g.leadNotifiedAt = g.messages.count
         touch(g)
+        if let by = g.dryRunBy, trust(of: by) != .dryRun { g.dryRunBy = nil }
         let addressed = mentions(in: body, g: g, excluding: nil)
         let recipients = addressed.isEmpty ? g.memberIDs : g.memberIDs.filter { addressed.contains($0) }
         g.round = Set(recipients)
         for id in recipients {
             guard let s = session(g, id) else { continue }
+            if !s.isBusy { s.inheritsDryRun = g.dryRunBy != nil }
             if s.isBusy { s.steer(body, attachments: attachments) }
             else { s.run(body, origin: "Group", attachments: attachments, keepThread: true) }
         }
@@ -276,6 +282,8 @@ final class GroupChats: ObservableObject {
                     finals.map { "<team_message from=\"\(g.name($0.from))\" kind=\"final reply\">\n\($0.text)\n</team_message>" }.joined(separator: "\n") +
                     "\nCheck the combined result against the request, fix or ask for anything missing, then give the user the team's answer."
             }
+            // Asked by an agent in dry run, a teammate rehearses too.
+            s.inheritsDryRun = g.dryRunBy != nil || named.contains(id) && g.sessions[agentID]?.trust == .dryRun
             s.deliver(text, display: "\(g.name(agentID)) in \(g.title.prefix(30))", conversationID: s.conversationID)
         }
     }
@@ -291,6 +299,11 @@ final class GroupChats: ObservableObject {
             g.announce = false
             Speaker.shared.say(Self.spokenSummary(reply), voice: s.agent.voice)
         }
+    }
+
+    private func trust(of agentID: String) -> TrustMode {
+        let app = Settings.shared.trust
+        return app == .dryRun ? app : Crew.shared.agents.first { $0.id == agentID }?.trust.flatMap(TrustMode.init(rawValue:)) ?? app
     }
 
     private func touch(_ g: GroupChat) {
@@ -435,7 +448,8 @@ final class GroupChats: ObservableObject {
             let task = (input["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !task.isEmpty else { return Outcome(content: "Give the group a task.", isError: true, summary: "No task") }
             let target = (input["target"] as? String).flatMap { GroupTarget(named: $0) }
-            let g = start(members: members, target: target, request: task, show: input["show"] as? Bool == true)
+            let g = start(members: members, target: target, request: task, show: input["show"] as? Bool == true,
+                          dryRunBy: ctx.session?.trust == .dryRun ? ctx.agent.id : nil)
             g.announce = ctx.session?.viaVoice == true
             return Outcome(content: "Started the group chat \"\(g.title)\" (\(g.id)) with \(Self.list(members.map(\.name))); \(g.name(g.leadID)) leads. They're working on it now; the user can follow and join in from Chats › Groups.",
                            summary: "Group: \(members.map(\.name).joined(separator: ", "))")

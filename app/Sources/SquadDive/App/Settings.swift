@@ -7,12 +7,15 @@ enum TrustMode: String, CaseIterable, Identifiable {
     case askFirst
     /// Everything runs immediately except a small hard-deny list (passwords, keychain, system security).
     case autonomous
+    /// Looks, reads and plans, and shows on screen what it would touch, but changes nothing (see `DryRun`).
+    case dryRun
 
     var id: String { rawValue }
     var label: String {
         switch self {
         case .askFirst: return "Ask before irreversible actions"
         case .autonomous: return "Full autonomy"
+        case .dryRun: return "Dry run"
         }
     }
 }

@@ -12,6 +12,9 @@ extension Tools {
             }
             return Screen.toScreenPoint(c)
         }
+        func stolen(_ why: String) -> Outcome {
+            Outcome(content: "Error: \(why). Take a new screenshot first.", isError: true, summary: "Another window took the keyboard")
+        }
         let flags = Input.modifierFlags(input["text"] as? String)
         // The first action after a look has to find things where they were; what changes after that may be its own doing.
         let aims = ["left_click", "right_click", "middle_click", "double_click", "triple_click", "scroll", "left_click_drag"].contains(name)
@@ -39,10 +42,15 @@ extension Tools {
                     let a = Screen.toScreenPoint([r[0], r[1]]), b = Screen.toScreenPoint([r[2], r[3]])
                     region = CGRect(x: a.x - Screen.lastOrigin.x, y: a.y - Screen.lastOrigin.y, width: b.x - a.x, height: b.y - a.y)
                 }
-                let shot = try await Screen.capture(region: region)
+                var shot: Screen.Shot, changed: Bool?
+                if name == "screenshot" {
+                    let look: StillGuard.Look
+                    (shot, look) = try await Screen.captureWithLook()
+                    changed = Act.noteChange(0, look)
+                } else { shot = try await Screen.capture(region: region) }
                 if name == "screenshot" { Screen.lastScale = shot.scale; Screen.lastOrigin = shot.origin; SeenScreen.looked() }
                 return Outcome(content: [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": shot.jpegBase64]]],
-                               summary: "\(name == "zoom" ? "Zoom" : "Look") · \(Int(shot.pixelSize.width))×\(Int(shot.pixelSize.height)) · \(shot.ms) ms")
+                               summary: "\(name == "zoom" ? "Zoom" : "Look") · \(Int(shot.pixelSize.width))×\(Int(shot.pixelSize.height)) · \(shot.ms) ms", changed: changed)
             } catch {
                 return Outcome(content: "Error: screenshot failed — \(error.localizedDescription). Screen Recording permission may be missing.", isError: true, summary: "Screenshot failed")
             }
@@ -50,16 +58,19 @@ extension Tools {
             let p = pt() ?? Input.cursor
             let button: CGMouseButton = name == "right_click" ? .right : name == "middle_click" ? .center : .left
             let count = name == "double_click" ? 2 : name == "triple_click" ? 3 : 1
+            KeyboardGuard.clicked(at: p)
             Input.click(at: p, button: button, count: count, flags: flags, label: input["_label"] as? String ?? "")
             return Outcome(content: "OK", summary: "\(name.replacingOccurrences(of: "_", with: " ")) \((input["_label"] as? String).map { "“\($0.prefix(30))”" } ?? "")")
         case "left_click_drag":
             guard let a = pt("start_coordinate"), let b = pt() else { return Outcome(content: "Error: need start_coordinate and coordinate", isError: true, summary: "Drag failed") }
+            KeyboardGuard.clicked(at: a)
             Input.drag(from: a, to: b, flags: flags)
             return Outcome(content: "OK", summary: "Drag")
         case "mouse_move":
             if let p = pt() { Input.move(to: p); AgentCursor.show(.point, at: p) }
             return Outcome(content: "OK", summary: "Move pointer")
         case "left_mouse_down", "left_mouse_up":
+            if name == "left_mouse_down" { KeyboardGuard.clicked(at: Input.cursor) }
             Input.mouseButton(down: name == "left_mouse_down", at: Input.cursor)
             return Outcome(content: "OK", summary: name.replacingOccurrences(of: "_", with: " "))
         case "cursor_position":
@@ -72,7 +83,7 @@ extension Tools {
         case "type":
             let text = input["text"] as? String ?? ""
             AgentCursor.show(.type)
-            Input.type(text)
+            if let e = await KeyboardGuard.type(text) { return stolen(e) }
             return Outcome(content: "OK", summary: "Type “\(text.prefix(40))\(text.count > 40 ? "…" : "")”")
         case "key":
             let combo = input["text"] as? String ?? ""
@@ -81,7 +92,13 @@ extension Tools {
             let since = Date().timeIntervalSince(Input.lastKey)
             if since < Input.keyGap { try? await Task.sleep(nanoseconds: UInt64((Input.keyGap - since) * 1_000_000_000)) }
             defer { Input.lastKey = Date() }
-            let ok = Input.press(combo: combo, repeatCount: input["repeat"] as? Int ?? 1)
+            let times = max(1, min(input["repeat"] as? Int ?? 1, 100))
+            var ok = true
+            for i in 0..<times where ok {
+                if let e = await KeyboardGuard.check() { return stolen("\(e), so \(i == 0 ? "nothing was pressed" : "it stopped after \(i) of \(times) presses")") }
+                ok = Input.press(combo: combo)
+                KeyboardGuard.pressed(combo)
+            }
             return Outcome(content: ok ? "OK" : "Error: unknown key '\(combo)'", isError: !ok, summary: "Key \(combo)")
         case "press_keys":
             let keys = (input["keys"] as? [Any] ?? []).compactMap { $0 as? String }.prefix(200)
@@ -93,10 +110,12 @@ extension Tools {
                 let since = Date().timeIntervalSince(Input.lastKey)
                 if since < gap { try? await Task.sleep(nanoseconds: UInt64((gap - since) * 1_000_000_000)) }
                 if Task.isCancelled { break }
+                if let e = await KeyboardGuard.check() { return stolen("\(e), so \(done == 0 ? "nothing was pressed" : "it stopped after \(done) of \(keys.count) keys")") }
                 if k.count == 1, Input.keyCode(k) == nil { Input.type(k) }
                 else if !Input.press(combo: k) {
                     return Outcome(content: "Error: unknown key '\(k)' after \(done) presses", isError: true, summary: "Keys · stopped at \(k)")
                 }
+                KeyboardGuard.pressed(k)
                 Input.lastKey = Date(); done += 1
             }
             let shown = keys.prefix(6).joined(separator: " ") + (keys.count > 6 ? " …" : "")

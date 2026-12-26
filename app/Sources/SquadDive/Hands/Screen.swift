@@ -23,9 +23,10 @@ enum Screen {
     static func capture(region: CGRect? = nil) async throws -> Shot { try await captureImage(region: region).0 }
 
     /// A screenshot plus a tiny grayscale grid of it, for telling whether the screen changed (see `Act`).
-    static func captureWithGrid() async throws -> (Shot, [UInt8]) {
+    static func captureWithLook() async throws -> (Shot, StillGuard.Look) {
         let (shot, cg) = try await captureImage(region: nil)
-        return (shot, await MainActor.run { Act.grid(cg) })
+        let p = Input.cursor, size = CGSize(width: shot.pixelSize.width / shot.scale, height: shot.pixelSize.height / shot.scale)
+        return (shot, StillGuard.look(cg, pointer: CGPoint(x: (p.x - shot.origin.x) / size.width, y: (p.y - shot.origin.y) / size.height)))
     }
 
     private static func captureImage(region: CGRect?) async throws -> (Shot, CGImage) {

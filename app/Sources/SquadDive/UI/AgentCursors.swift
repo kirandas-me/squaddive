@@ -147,12 +147,41 @@ final class AgentCursors: NSObject, ObservableObject {
 
     // MARK: Events
 
-    func act(_ who: Hand?, _ action: HandAction, at p: CGPoint?, pid: pid_t?, label: String) {
+    /// Cursors that stand at something they show the user (see `PointMarks`): they keep their note and stay after the
+    /// run has ended, until the mark goes.
+    private var held: Set<String> = []
+    private var ended: Set<String> = []
+
+    func hold(_ hand: Hand, at p: CGPoint, pid: pid_t, label: String) {
+        held.insert(hand.key)
+        act(hand, .point, at: p, pid: pid, label: label, showing: true)
+    }
+
+    /// Follows the mark. The cursor may stand beside the window it points into, so what covers it there says nothing.
+    func move(_ key: String, to p: CGPoint, hidden: Bool) {
+        guard held.contains(key), let c = cursors[key], !c.flying else { return }
+        if c.model.hidden != hidden { c.model.hidden = hidden }
+        guard places[key]?.point != p else { return }
+        places[key]?.point = p
+        if let place = places[key] { places[key]?.frame = WindowSight.look(pid: place.pid, at: p, window: place.windowID).frame }
+        c.jump(to: p)
+    }
+
+    func release(_ key: String) {
+        guard held.remove(key) != nil else { return }
+        cursors[key]?.model.text = ""
+        if ended.remove(key) != nil { places[key] = nil; cursors[key]?.leaving = Date() }
+        else if !enabled { cursors[key]?.leaving = Date() }
+    }
+
+    func act(_ who: Hand?, _ action: HandAction, at p: CGPoint?, pid: pid_t?, label: String, showing: Bool = false) {
         let hand = who ?? { let c = Crew.shared.chief; return Hand(key: "live", agentID: c.id, name: c.name, color: c.color) }()
         var place = places[hand.key] ?? Place(hand: hand)
         let moved = place.pid != pid && pid != nil
         place.hand = hand; place.action = action; place.at = Date(); place.ownBrowser = false
-        place.text = String(action.text(label: Self.tidy(label)).prefix(34))
+        // Going on to something else takes the mark away.
+        if !showing { PointMarks.shared.clear(hand.key) }
+        place.text = String(action.text(label: Self.tidy(label)).prefix(showing ? 40 : 34))
         if let pid { place.pid = pid }
         var point = p
         if point == nil, action.writes { point = Caret.point(pid: pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier) }
@@ -167,12 +196,13 @@ final class AgentCursors: NSObject, ObservableObject {
         places[hand.key] = place
         tickTimer()
 
-        guard enabled, !BackgroundMode.shared.isOn else { return }
+        // Showing the user something is the point of it, so that cursor comes even when the others are turned off.
+        guard enabled || showing, !BackgroundMode.shared.isOn else { return }
         guard let to = place.point else { cursors[hand.key]?.model.hidden = true; return }
-        guard target.onScreen, !target.behindSquadDive else { cursors[hand.key]?.model.hidden = true; return }
+        guard showing || target.onScreen && !target.behindSquadDive else { cursors[hand.key]?.model.hidden = true; return }
         let c = cursors[hand.key] ?? spawn(hand, near: to)
         c.model.hidden = false
-        c.model.covered = target.covered
+        c.model.covered = target.covered && !showing
         c.model.appName = place.appName
         c.leaving = nil
         c.go(action, to: to, text: place.text)
@@ -195,6 +225,10 @@ final class AgentCursors: NSObject, ObservableObject {
     /// Follows the run: dots while it thinks, a note when it waits for the user, home when it ends.
     func phase(_ key: String, _ phase: AgentSession.Phase) {
         let busy = phase == .thinking || phase == .acting || phase == .awaitingApproval
+        if phase == .failed || phase == .idle { PointMarks.shared.clear(key) }
+        if held.contains(key) {
+            if busy { ended.remove(key) } else { ended.insert(key); cursors[key]?.model.needsYou = false; return }
+        }
         if !busy, places[key] != nil { places[key] = nil }
         guard let c = cursors[key] else { return }
         c.model.needsYou = phase == .awaitingApproval
@@ -247,6 +281,7 @@ final class AgentCursors: NSObject, ObservableObject {
                 c.goHome(homeOf?(c.hand.agentID).map(\.cgPoint)); runLink(); continue
             }
             guard var place = places[key] else { continue }
+            if held.contains(key) { continue }          // goes where its mark goes
             if now.timeIntervalSince(place.at) > 2.4, !c.model.text.isEmpty { c.model.text = "" }
             // Nothing done in an app for a while: the agent is busy elsewhere (reading, searching, writing files).
             if now.timeIntervalSince(place.at) > 40, c.leaving == nil { c.leaving = now; continue }

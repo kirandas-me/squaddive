@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 enum Front {
     private static var lent = false
+    static var isLent: Bool { lent }
     private static var waiting: [CheckedContinuation<Void, Never>] = []
 
     /// Runs `body` with the app in front. Returns false, without running it, when macOS wouldn't bring the app forward.

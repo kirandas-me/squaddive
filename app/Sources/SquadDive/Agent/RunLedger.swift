@@ -17,6 +17,8 @@ final class RunLedger {
         var startedAt: Date
         var updatedAt: Date
         var resumes = 0              // how many times it was already resumed (resume at most twice)
+        var dryRun: Bool?            // it was a dry run, and stays one when it resumes
+        var sent: [Sent]?            // what went out since the agent last got its results (see SendOnce)
     }
 
     /// Interrupted runs older than this are not resumed (the world has moved on).
@@ -52,6 +54,21 @@ final class RunLedger {
         save()
     }
 
+    func sent(_ id: String, _ s: Sent) {
+        load()
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[i].sent = (entries[i].sent ?? []) + [s]
+        save()
+    }
+
+    func unsent(_ id: String, _ gone: (Sent) -> Bool) {
+        load()
+        guard let i = entries.firstIndex(where: { $0.id == id }), let s = entries[i].sent, s.contains(where: gone) else { return }
+        let left = s.filter { !gone($0) }
+        entries[i].sent = left.isEmpty ? nil : left
+        save()
+    }
+
     func end(_ id: String) {
         load()
         guard entries.contains(where: { $0.id == id }) else { return }
@@ -75,6 +92,10 @@ final class RunLedger {
         var s = "SquadDive restarted while you were working on this (last activity \(when)). Resume the unfinished work from where it stopped — " +
                 "do not start over or replay steps that already completed. Actions that were in flight at the restart may or may not have " +
                 "happened: check their effects before doing them again, and report anything you can't confirm instead of blindly retrying."
+        if let sent = e.sent, !sent.isEmpty {
+            s += "\n\nJust before the restart you or a helper:\n" + sent.map { "- \($0.what) (\($0.at.formatted(date: .omitted, time: .shortened)))" }.joined(separator: "\n") +
+                 "\nLook whether that went through, and don't do it a second time if it did."
+        }
         if let g = e.goalObjective { s += "\n\n<goal>\n\(g)\n</goal>\nKeep working until the goal is achieved and verified, then call complete_goal." }
         else { s += "\n\nThe original request was:\n\(e.command)" }
         return s
