@@ -28,10 +28,17 @@ Open-source AI agents for macOS.</p>
 </p>
 
 <p align="center">
-  <img src="docs/media/voice-two-cursors.gif" alt="A spoken request in Live mode: SquadDive types into Dictionary and clicks through Calculator while Atlas finds a font in Font Book, each with its own labeled cursor." width="860"><br>
-  <sub>One spoken request in Live mode, a real run sped up 1.4×: SquadDive looks up a word and clicks 23 × 47 into Calculator
-  while Atlas finds Avenir in Font Book, each with its own labeled cursor. The voice is a macOS <code>say</code> clip fed
-  into Live mode; the white background only hides the rest of the screen.</sub>
+  <img src="docs/media/three-agents-three-apps.gif" alt="Numbers, Keynote and Pages side by side. Three labeled cursors work at the same time: Maya fills in a revenue table with a total, Atlas writes a title slide and adds a second one, and Fred types a memo." width="960"><br>
+  <sub><b>One spoken request, three agents, three apps, at the same time.</b> Maya builds the revenue sheet in Numbers, Atlas the deck in
+  Keynote and Fred the memo in Pages, by clicking and typing in the apps. A real run in Live mode, sped up 1.25× and starting once
+  the three documents are open. The voice is a macOS <code>say</code> clip; for the recording, the windows were lined up and the
+  rest of the screen hidden.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/media/two-agents-chess.gif" alt="A chess board in Chrome. Two cursors labeled Atlas and Maya take turns clicking a piece and its square, playing the opening of a Queen's Gambit." width="460"><br>
+  <sub><b>Two agents in the same window.</b> Atlas and Maya play each other at chess in Chrome, each with their own cursor. A real run;
+  only the thinking pauses are shortened.</sub>
 </p>
 
 Tell your Mac what you need. Create a team of AI agents that work in parallel across your apps, each with its own labeled
