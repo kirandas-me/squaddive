@@ -46,6 +46,11 @@ final class LiveListener: @unchecked Sendable {
     /// Background level of the room, tracked so "quiet" means quiet relative to this room.
     private var noiseFloor: Float = 0.003
     private var lastLoud = Date.distantPast
+    /// Everything since the room was last quiet, and how much of it was loud. The realtime model only knows English and
+    /// often hears no words at all in other languages, so their turns are found by sound (see `wordless`).
+    private var sound: [Float] = []
+    private var loud: TimeInterval = 0
+    static let soundEnd: TimeInterval = 0.8
     private var watch = MicrophoneWatch()
     private(set) var deviceName = "the microphone"
     private var withoutMicrophone = false
@@ -72,9 +77,22 @@ final class LiveListener: @unchecked Sendable {
         lock.lock()
         // The floor drops at once to quieter audio and creeps up over ~10 s, so speech never becomes the floor.
         noiseFloor = rms < noiseFloor ? rms : noiseFloor + (rms - noiseFloor) * 0.002
-        if rms > max(0.008, noiseFloor * 3) { lastLoud = Date() }
+        if rms > max(0.008, noiseFloor * 3) {
+            lastLoud = Date()
+            if sound.isEmpty { sound = Array(turnAudio.suffix(Int(rate / 2))) }
+            loud += Double(s.count) / rate
+        }
         watch.heard(rms: rms)
+        if !sound.isEmpty { sound += s }
+        if sound.count > Int(rate * 45) { sound.removeFirst(Int(rate * 15)) }
+        var ended: [Float]?
+        if !sound.isEmpty, lastPartial.isEmpty, Date().timeIntervalSince(lastLoud) > Self.soundEnd {
+            if loud > 0.35 { ended = sound }
+            sound = []; loud = 0
+        }
+        let r = rate, end = lastLoud
         lock.unlock()
+        if let ended { wordless(ended, rate: r, speechEnd: end) }
         return rms
     }
 
@@ -104,7 +122,7 @@ final class LiveListener: @unchecked Sendable {
             throw NSError(domain: "SquadDive", code: 20, userInfo: [NSLocalizedDescriptionKey: "No microphone found — connect or select one in System Settings › Sound › Input."])
         }
         let r = fmt?.sampleRate ?? 48_000
-        lock.lock(); rate = r; turnAudio = []; inSpeech = false; lastPartial = ""; running = true; watch.restart(); lock.unlock()
+        lock.lock(); rate = r; turnAudio = []; inSpeech = false; lastPartial = ""; sound = []; loud = 0; running = true; watch.restart(); lock.unlock()
         deviceName = VoiceEngine.defaultInputName() ?? deviceName
 
         let (stream, cont) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(600))
@@ -160,7 +178,7 @@ final class LiveListener: @unchecked Sendable {
         if !withoutMicrophone { engine.inputNode.removeTap(onBus: 0); engine.stop() }
         feed?.finish(); feed = nil
         consumer?.cancel(); consumer = nil
-        lock.lock(); running = false; turnAudio = []; inSpeech = false; lastPartial = ""; lock.unlock()
+        lock.lock(); running = false; turnAudio = []; inSpeech = false; lastPartial = ""; sound = []; loud = 0; lock.unlock()
         if let asr { Task { await asr.reset() } }
     }
 
@@ -183,13 +201,24 @@ final class LiveListener: @unchecked Sendable {
         if let cb = onPartial { Task { @MainActor in cb(t) } }
     }
 
+    /// Sound without English words in it: a turn when it was speech in another language, nothing when it was noise.
+    private func wordless(_ audio: [Float], rate r: Double, speechEnd: Date) {
+        let detected = Date()
+        Task { [weak self] in
+            guard let text = try? await VoiceEngine.shared.transcribe(audio, rate: r, language: SpeechLanguage.picked),
+                  let l = await SpeechLanguage.ofReply(text), l != "en", let self, self.isRunning else { return }
+            let turn = Turn(text: text, draft: "", speechEnd: speechEnd, endDetected: detected, ready: Date(), audioSeconds: Double(audio.count) / r)
+            if let cb = self.onTurn { await MainActor.run { cb(turn) } }
+        }
+    }
+
     /// Ends the current turn now (used when the end-of-turn signal never comes, e.g. in a noisy room).
     func forceEnd() { endOfTurn(draft: partial.text) }
 
     private func endOfTurn(draft: String) {
         let detected = Date()
         lock.lock()
-        let audio = turnAudio, r = rate, speechEnd = lastPartialAt
+        let audio = turnAudio, whole = sound, r = rate, speechEnd = lastPartialAt
         let heard = lastPartial.isEmpty ? draft : lastPartial
         let draftText = heard.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = draftText.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -198,9 +227,12 @@ final class LiveListener: @unchecked Sendable {
         }
         lastEnded = (key, detected)
         turnAudio = []; inSpeech = false; lastPartial = ""
+        if !draftText.isEmpty { sound = []; loud = 0 }
         lock.unlock()
         Task { [weak self] in
             guard let self else { return }
+            // In another language, the first word it recognised can come long after the first one said.
+            let audio = await SpeechLanguage.expected != "en" && whole.count > audio.count ? whole : audio
             try? await self.asr?.rearm(keepTranscript: false)
             guard !draftText.isEmpty else { return }
             var text = draftText
@@ -265,7 +297,7 @@ final class LiveListener: @unchecked Sendable {
             var i = 0
             while i < total.count {
                 let chunk = Array(total[i..<min(i + block, total.count)])
-                l.store(chunk)
+                _ = l.measure(chunk); l.store(chunk)
                 let buf = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(chunk.count))!
                 buf.frameLength = AVAudioFrameCount(chunk.count)
                 chunk.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: chunk.count) }
