@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import SquadDive
 
@@ -141,6 +142,42 @@ struct ModelsTests {
     @Test func takesJSONOutOfItsWrapping() throws {
         let m = try read("custom/m", [chunk(["content": "Sure:\n```json\n{\"n\": 42}\n```"], "stop")], structured: true).message
         #expect(blocks(m).first?["text"] as? String == #"{"n": 42}"#)
+    }
+
+    /// Answers every request on a local port with one fixed stream.
+    private func serve(_ reply: String) async throws -> (listener: NWListener, port: UInt16) {
+        let l = try NWListener(using: .tcp, on: .any)
+        l.newConnectionHandler = { c in
+            c.start(queue: .global())
+            c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
+                c.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\(reply)\n\ndata: [DONE]\n\n".utf8), isComplete: true, completion: .contentProcessed { _ in })
+            }
+        }
+        l.start(queue: .global())
+        for _ in 0..<200 where l.port == nil || l.port == .any { try await Task.sleep(nanoseconds: 10_000_000) }
+        return (l, try #require(l.port?.rawValue))
+    }
+
+    /// A server with a small context drops the start of the prompt without a word. The agent's instructions are gone then, so its
+    /// tool calls must not run.
+    @Test @MainActor func aCutPromptStopsBeforeAnyToolRuns() async throws {
+        let (listener, port) = try await serve(Self.sse.replacingOccurrences(of: "\n", with: "\n\n"))   // says it read 209 tokens
+        defer { listener.cancel(); ModelCatalog.shared.update(.custom) { $0 = nil } }
+        ModelCatalog.shared.store(.custom, [Model(id: "cut")], base: "http://127.0.0.1:\(port)")
+        func ask(_ system: String) async throws -> (tools: Int, error: Client.APIError?) {
+            var tools = 0
+            do {
+                _ = try await Client().stream(["model": "custom/cut", "max_tokens": 100, "system": system, "messages": [["role": "user", "content": "Go"]]], key: "") {
+                    switch $0 { case .blockDone, .toolInputDelta: tools += 1; default: break }
+                }
+                return (tools, nil)
+            } catch let e as Client.APIError { return (tools, e) }
+        }
+        let cut = try await ask(String(repeating: "rule ", count: 10_000))
+        #expect(cut.tools == 0 && cut.error?.status == Client.APIError.plain && cut.error?.message.contains("nothing was done") == true)
+        // A prompt it read in full runs its calls as usual.
+        let whole = try await ask("Be brief.")
+        #expect(whole.tools == 4 && whole.error == nil)
     }
 
     // MARK: Request
