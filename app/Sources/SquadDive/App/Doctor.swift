@@ -166,8 +166,7 @@ enum Doctor {
         guard access(d.path, W_OK) == 0 else {
             return Check(id: "data", title: "Data folder", state: .missing, detail: "Can't be written to", next: "Check the permissions and free space of the .squaddive folder in your home folder.")
         }
-        let free = (try? d.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max
-        if free < 1_000_000_000 { return Check(id: "data", title: "Data folder", state: .note, detail: "Less than 1 GB free on this Mac", next: "Free up some space.") }
+        if UpdateInstaller.freeSpace(at: d) < 1_000_000_000 { return Check(id: "data", title: "Data folder", state: .note, detail: "Less than 1 GB free on this Mac", next: "Free up some space.") }
         return Check(id: "data", title: "Data folder", state: .ok, detail: exists ? "Writable" : "Made when \(Brand.appName) first opens")
     }
 

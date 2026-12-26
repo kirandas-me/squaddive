@@ -279,6 +279,14 @@ enum UIDemo {
                 await shot(bubble.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-bubble.png")
                 bubble.close(); await wait(0.3)
             }
+            if want("update"), let v = AppVersion("9.0.0") {
+                let r = Release(version: v, tag: "v9.0.0", notes: "## What is new\n\n- Agents finish long tasks faster\n- **Follow mode** keeps your screen on the agent you choose\n- Fixed: the dock could stay behind a full screen window")
+                for (name, p) in [("available", Updater.Phase.available(r)), ("downloading", .downloading(0.42)), ("waiting", .waiting), ("failed", .failed("The download was interrupted, so nothing was installed. Try again."))] {
+                    _ = Updater.shared.demo(p); await wait(0.8)
+                    await shot(Updater.shared.demo(p), "\(mode)-panel-update-\(name).png")
+                }
+                Updater.shared.dismiss()
+            }
             if want("hud") {
                 let voice = VoiceEngine.shared
                 voice.state = .listening

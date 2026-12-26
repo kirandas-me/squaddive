@@ -35,6 +35,11 @@ MainActor.assumeIsolated {
         Task { @MainActor in await Doctor.main(json: args.contains("--json")) }
         app.run()
     }
+    if args.contains("--update-probe") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await Headless.updateProbe() }
+        app.run()
+    }
     if args.contains("--serve") {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in await Headless.serve() }
