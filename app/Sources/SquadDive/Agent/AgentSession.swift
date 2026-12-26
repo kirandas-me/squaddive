@@ -241,6 +241,7 @@ final class AgentSession: ObservableObject, Identifiable {
         transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : (display ?? command), attachments: attachments))
         recordTurn = true
         self.viaVoice = viaVoice
+        showsNotice = false
         speech = VoiceConversation.SentenceChunker()
         self.origin = origin
         lastCommand = resuming?.command ?? command
@@ -289,9 +290,24 @@ final class AgentSession: ObservableObject, Identifiable {
         if isBusy { finalText = "Stopped."; setPhase(.failed) }
     }
 
+    /// A quick command within five minutes of a reply still belongs to that conversation (see `run`).
+    var justReplied: Bool { transcript.last?.role == .assistant && Date().timeIntervalSince(lastActivity) < 300 }
+    /// The last reply ended by asking the user something, and they haven't answered yet.
+    var awaitsAnswer: Bool { justReplied && Self.asks(transcript.last?.text ?? "") }
+
+    /// Whether a reply's last paragraph asks something (a "?" inside a link doesn't count).
+    nonisolated static func asks(_ reply: String) -> Bool {
+        let last = reply.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n").last ?? ""
+        return last.range(of: #"\?["”’)*_]*(\s|$)"#, options: .regularExpression) != nil
+    }
+
+    /// The pill shows a notice, not the outcome of a run.
+    private(set) var showsNotice = false
+
     /// A short confirmation shown as a finished pill (e.g. "Scheduled every 30m …").
     func showNotice(_ message: String) {
         guard !isBusy else { return }
+        showsNotice = true
         steps = []; note = ""; liveText = ""; goal = nil
         undoGroupID = nil; canUndo = false
         finalText = message

@@ -210,7 +210,7 @@ struct AgentTests {
         #expect(steps.first?.keys.contains(stepKind) == true)
     }
 
-    @Test("Anything else goes to the agent", arguments: ["open my last email from Sam", "type hello", "what time is it in Tokyo right now please"])
+    @Test("Anything else goes to the agent", arguments: ["open my last email from Sam", "type a reply to Sam", "what time is it in Tokyo right now please"])
     func notInstant(_ said: String) {
         #expect(LiveInstant.steps(for: said) == nil)
     }

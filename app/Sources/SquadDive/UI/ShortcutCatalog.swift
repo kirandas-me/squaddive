@@ -54,6 +54,7 @@ enum ShortcutCatalog {
             ]),
             Group(title: "Say it", note: "Hold Right ⌥, or turn on the wake word in Settings → Voice.", items: [
                 Item(name: "Wake word", keys: "“Hey \(Brand.appName), …”", kind: .phrase),
+                Item(name: "Do one thing now, with no model", keys: "“Scroll down” · “Open Safari”", kind: .phrase),
                 Item(name: "Talk to one agent", keys: "“Maya, …”", kind: .phrase),
                 Item(name: "Start teaching", keys: "“Watch this and learn”", kind: .phrase),
                 Item(name: "Finish and name it", keys: "“Done, call it Weekly report”", kind: .phrase),

@@ -355,7 +355,7 @@ struct SessionPill: View {
                         .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink2)
                 }
                 Keycap(text: "⌥⎋")
-            } else if session.costUSD > 0 {
+            } else if session.costUSD > 0, !session.showsNotice {
                 Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3)
             }
             CloseX { session.dismissHUD() }.help(session.isBusy ? "Hide (keeps working)" : "Dismiss")
