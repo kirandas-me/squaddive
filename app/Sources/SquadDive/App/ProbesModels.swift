@@ -5,10 +5,12 @@ extension Probes {
     /// JSON output, history written by Claude and by OpenAI, and one chat that uses tools and moves between Ollama's own API
     /// and the OpenAI-compatible route (the one Gemini, OpenRouter, LM Studio and custom servers use) and back.
     /// Needs a tool-capable model and `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`; run with a scratch SQUADDIVE_DATA_DIR.
+    /// `--models-probe plan` checks the user's ChatGPT plan instead, with one short agent task (it counts toward the plan).
     @MainActor static func models() async {
         print("— Other models —")
         func check(_ ok: Bool, _ what: String) { print("\(ok ? "✓" : "✗") \(what)"); fflush(stdout) }
         Crew.shared.load()
+        if CommandLine.arguments.last == "plan" { await planAgent(check); return }
         guard let found = await ModelCatalog.findLocal() else { print("· no local model server answers: skipping"); return }
         check(true, "found \(found.provider.label) with \(ModelCatalog.name(found.model))")
         let c = ModelCatalog.shared
@@ -62,5 +64,25 @@ extension Probes {
         }
         check(session.costUSD == 0, "a local model costs nothing")
         check(Spend.shared.monthTotals.unpriced?[compatible] ?? 0 > 0, "calls to your own server are counted as price unknown, not as free")
+    }
+
+    @MainActor private static func planAgent(_ check: (Bool, String) -> Void) async {
+        let c = ModelCatalog.shared
+        check(!Settings.shared.hasKey(for: .chatgpt), "the plan is off until it is turned on")
+        switch await c.connect(.chatgpt) {
+        case .success(let t): check(true, "connects: \(t) \(c.rows(.chatgpt).map(\.id).joined(separator: ", "))")
+        case .failure(let f): check(false, f.message); return
+        }
+        let m = c.pick(2, .chatgpt, preferred: ""), file = Brand.dataDir.appendingPathComponent("plan-probe.txt")
+        try? FileManager.default.removeItem(at: file)
+        let session = AgentSession(agent: Crew.shared.chief)
+        session.modelOverride = m
+        let r = await session.runAndWait("Use the bash tool to run: echo planned > \(file.path)   Then reply OK.")
+        check(session.phase == .done && (try? String(contentsOf: file, encoding: .utf8)) == "planned\n", "an agent on \(m) ran a tool: \(r.prefix(80))")
+        for s in session.steps { print("    \(s.state == .ok ? "✓" : "✗") \(s.title)") }
+        let used = Spend.shared.monthTotals
+        check(session.lastModel == m && session.costUSD == 0 && used.cost == 0 && used.input + used.cacheRead > 0 && used.byModel[m] == 0,
+              "\(used.input + used.cacheRead) tokens in, \(used.output) out, counted at $0 under \(used.byModel.keys.joined(separator: ", "))")
+        await CodexPlanClient.shared.shutdown()
     }
 }

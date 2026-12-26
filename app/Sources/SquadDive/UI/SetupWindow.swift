@@ -98,6 +98,7 @@ struct SetupView: View {
     @State private var key = ""
     @State private var checking = false
     @State private var note: (text: String, good: Bool)?
+    @State private var triedPlan = false
     /// A model server found running on this Mac.
     @State private var local: (provider: Settings.Provider, model: ModelCatalog.Model)?
 
@@ -171,6 +172,7 @@ struct SetupView: View {
                     .font(.system(size: 12)).foregroundStyle(note.good ? DS.green : DS.amber).fixedSize(horizontal: false, vertical: true)
             }
             Hint("Your key is stored in this Mac's Keychain and is sent only to the provider it belongs to. You pay that provider for what your agents use; \(Brand.appName) itself is free.")
+            plan
             otherModels
             if Self.needsMove {
                 Label("Drag \(Brand.appName) into your Applications folder and open it from there, so macOS remembers its permissions.", systemImage: "folder")
@@ -221,11 +223,12 @@ struct SetupView: View {
         }
     }
 
-    /// Gemini, OpenRouter or a local server: checked and listed by the catalog, then used if nothing else is set up.
+    /// The ChatGPT plan, Gemini, OpenRouter or a local server: checked and listed by the catalog. A "Use it" button makes it
+    /// the default model; a pasted key only does when nothing else is set up.
     private func connect(_ p: Settings.Provider, key k: String = "") {
         checking = true; note = nil
         Task {
-            let first = !settings.hasAnyKey
+            let first = k.isEmpty || !settings.hasAnyKey
             switch await ModelCatalog.shared.connect(p, typedKey: k) {
             case .success(let text):
                 if first { settings.model = ModelCatalog.shared.pick(0, p, preferred: settings.model) }
@@ -233,6 +236,16 @@ struct SetupView: View {
             case .failure(let f): note = (f.message, false)
             }
             checking = false
+        }
+    }
+
+    /// The ChatGPT plan, through the Codex CLI. Codex is started only by the button.
+    private var plan: some View {
+        HStack(spacing: 8) {
+            let ready = settings.hasKey(for: .chatgpt)
+            Hint(ready ? "Your ChatGPT plan is connected." : "Have a ChatGPT plan? Use it through OpenAI's Codex CLI, without an API key.")
+            Spacer(minLength: 0)
+            if !ready { Button(triedPlan ? "Check again" : "Use it") { triedPlan = true; connect(.chatgpt) }.buttonStyle(.pill(.secondary, small: true)).disabled(checking) }
         }
     }
 

@@ -137,6 +137,7 @@ struct UsagePage: View {
     /// A model on the user's own Mac is free; one whose price nobody told us says so instead of showing $0.
     private func cost(_ model: String, _ v: Double, _ unpriced: Int) -> String {
         if unpriced > 0 { return (v > 0 ? usd(v) + " + " : "") + "\(unpriced) call\(unpriced == 1 ? "" : "s"), price unknown" }
+        if Settings.provider(of: model) == .chatgpt { return "Included in your plan" }
         return v == 0 && Settings.provider(of: model).isLocal ? "Free" : usd(v)
     }
 }

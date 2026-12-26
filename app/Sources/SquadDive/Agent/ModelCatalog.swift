@@ -1,9 +1,10 @@
 import Foundation
 
-/// Providers whose models are named `provider/model` and reached through a chat-completions API: Gemini, OpenRouter,
-/// and servers the user runs (Ollama, LM Studio, or any OpenAI-compatible address).
+/// Providers whose models are named `provider/model` and listed by the provider itself: the user's ChatGPT plan (through
+/// `CodexPlanClient`), and those reached through a chat-completions API (`CompatibleClient`): Gemini, OpenRouter, and servers
+/// the user runs (Ollama, LM Studio, or any OpenAI-compatible address).
 extension Settings.Provider {
-    static let others: [Settings.Provider] = [.gemini, .openrouter, .ollama, .lmstudio, .custom]
+    static let others: [Settings.Provider] = [.chatgpt, .gemini, .openrouter, .ollama, .lmstudio, .custom]
     var isOther: Bool { Self.others.contains(self) }
     /// Runs on hardware the user owns, so it needs no key and costs nothing.
     var isLocal: Bool { self == .ollama || self == .lmstudio }
@@ -12,6 +13,7 @@ extension Settings.Provider {
         switch self {
         case .anthropic: return "Anthropic"
         case .openai: return "OpenAI"
+        case .chatgpt: return "ChatGPT plan"
         case .gemini: return "Gemini"
         case .openrouter: return "OpenRouter"
         case .ollama: return "Ollama"
@@ -44,6 +46,7 @@ extension Settings.Provider {
     }
     var keyLink: String? {
         switch self {
+        case .chatgpt: return "https://learn.chatgpt.com/docs/codex/cli"
         case .gemini: return "https://aistudio.google.com/apikey"
         case .openrouter: return "https://openrouter.ai/settings/keys"
         default: return nil
@@ -131,7 +134,7 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
     /// Picker rows for one provider: "qwen2.5:7b — on this Mac".
     func rows(_ p: Provider) -> [(id: String, label: String)] {
         models(p).filter(\.shown).map { m in
-            var facts = [m.hosted == true ? "runs on Ollama's servers" : p.isLocal && Self.isThisMac(base(p)) ? "on this Mac" : ""]
+            var facts = [p == .chatgpt ? "your ChatGPT plan" : m.hosted == true ? "runs on Ollama's servers" : p.isLocal && Self.isThisMac(base(p)) ? "on this Mac" : ""]
             if m.tools == false { facts.append("chat only, can't use tools") }
             else if let c = m.context, c < Self.smallContext { facts.append("small context") }
             let detail = facts.filter { !$0.isEmpty }.joined(separator: ", ")
@@ -148,6 +151,7 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
     /// USD per million tokens; nil when nobody told us, which is shown as unknown.
     func price(_ id: String) -> (Double, Double, Double)? {
         let p = Settings.provider(of: id), m = model(id)
+        if p == .chatgpt { return (0, 0, 0) }   // paid for by the plan
         if p.isLocal { return m?.hosted == true || Self.bare(id).hasSuffix("cloud") ? nil : (0, 0, 0) }
         if p == .gemini { return Self.geminiPrice(Self.bare(id)) }
         guard let x = m?.price, x.count == 3 else { return nil }
@@ -173,7 +177,7 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
     /// Words in a maker's model names, from smartest to cheapest tier. The newest model with the word wins.
     private static let families: [String: [[String]]] = [
         "anthropic": [["opus"], ["sonnet"], ["haiku"]],
-        "openai": [["astra"], ["sol"], ["luna"]],
+        "openai": [["astra"], ["sol", "terra"], ["luna", "terra"]],
         "google": [["carbon", "pro"], ["neon", "flash"], ["flash-lite", "helium"]],
     ]
 
@@ -201,6 +205,9 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
         case .gemini:
             // Before the list has loaded, the tier itself stands in; `info` swaps it for a real model.
             return family("google", list).map(full) ?? mine ?? list.first.map(full) ?? "gemini/\(["smart", "balanced", "cheap"][tier])"
+        case .chatgpt:
+            // The plan's own default stands in for a tier it doesn't offer.
+            return family("openai", list).map(full) ?? mine ?? list.first.map(full) ?? "chatgpt/default"
         case .openrouter:
             // Stay with the maker the user picked; a maker without known tiers keeps the user's model.
             let maker = mine.map { Self.bare($0).components(separatedBy: "/")[0] } ?? "anthropic"
@@ -212,8 +219,11 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// The same model on OpenRouter, for a model picked while its own provider had a key: "claude-opus-5-5" → "anthropic/claude-opus-5.5".
-    func onOpenRouter(_ id: String) -> String? {
+    /// The same model from another provider, for one picked while its own had a key: "gpt-6-luna" on the ChatGPT plan, or
+    /// "claude-opus-5-5" → "anthropic/claude-opus-5.5" on OpenRouter.
+    func same(_ id: String, on p: Provider) -> String? {
+        if p == .chatgpt { return models(p).contains { $0.id == Self.bare(id) } ? "chatgpt/\(Self.bare(id))" : nil }
+        guard p == .openrouter else { return nil }
         func plain(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         return models(.openrouter).first { $0.id.contains("/") && plain($0.id.components(separatedBy: "/")[1]) == plain(id) && !$0.id.contains(":") }
             .map { "openrouter/\($0.id)" }
@@ -222,10 +232,10 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
     /// Next model down from the same maker when one is overloaded or rate-limited. A local server has nowhere to go.
     func fallback(after id: String) -> String? {
         let p = Settings.provider(of: id)
-        guard p == .gemini || p == .openrouter else { return nil }
-        let maker = p == .gemini ? "google" : Self.bare(id).components(separatedBy: "/")[0]
+        guard [.chatgpt, .gemini, .openrouter].contains(p) else { return nil }
+        let maker = p == .chatgpt ? "openai" : p == .gemini ? "google" : Self.bare(id).components(separatedBy: "/")[0]
         guard let words = Self.families[maker] else { return nil }
-        let list = models(p).filter { p == .gemini || $0.id.hasPrefix(maker + "/") }
+        let list = models(p).filter { p != .openrouter || $0.id.hasPrefix(maker + "/") }
         let tier = Settings.tier(of: id)
         return ((tier + 1)..<max(words.count, tier + 1)).compactMap { Self.newest(words[$0], in: list) }
             .map { "\(p.rawValue)/\($0.id)" }.first { $0 != id }
@@ -456,11 +466,15 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
     }
 
     /// Forgets a provider here, key included.
-    func remove(_ p: Provider) { update(p) { $0 = nil }; Settings.shared.removeKey(for: p) }
+    func remove(_ p: Provider) {
+        update(p) { $0 = nil }
+        if p == .chatgpt { Task { await CodexPlanClient.shared.shutdown() } } else { Settings.shared.removeKey(for: p) }
+    }
 
     /// The Check button: asks the server, and only when it answers keeps the key, the address and the list.
     /// `typedKey` and `typedBase` are empty to use what is stored.
     func connect(_ p: Provider, typedKey: String = "", typedBase: String = "", modelID: String = "") async -> Result<String, Failure> {
+        if p == .chatgpt { return await connectPlan() }
         let s = Settings.shared
         var base = self.base(p) ?? ""
         if p.hasOwnAddress, !typedBase.trimmingCharacters(in: .whitespaces).isEmpty || base.isEmpty {
@@ -494,10 +508,34 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
         } catch { return .failure(error as? Failure ?? .init(message: error.localizedDescription)) }
     }
 
-    /// Reads the list again for every provider in use. A server that doesn't answer keeps its last known list.
+    /// Asks the user's Codex whether it is signed in with a ChatGPT plan, and which models that offers. This starts Codex, so it
+    /// runs only when the user presses the button.
+    private func connectPlan() async -> Result<String, Failure> {
+        typealias Client = CodexPlanClient
+        switch await Client.shared.status() {
+        case .notInstalled: return .failure(.init(message: Client.PlanError.notInstalled.localizedDescription + " Choose ChatGPT, then check again."))
+        case .signedOut: return .failure(.init(message: Client.PlanError.signedOut.localizedDescription + " Then check again."))
+        case .unavailable(let why): return .failure(.init(message: why))
+        case .ready(let plan):
+            do {
+                let found = Self.plan(try await Client.shared.models())
+                guard !found.isEmpty else { return .failure(.init(message: "Codex is signed in, but your plan lists no models.")) }
+                store(.chatgpt, found, base: "")
+                let name = plan.replacingOccurrences(of: "^pro(?=.)", with: "pro ", options: .regularExpression).capitalized   // "promax"
+                return .success("It works. \(name.isEmpty ? "" : "\(name) plan, ")\(found.count) model\(found.count == 1 ? "" : "s") found.")
+            } catch { return .failure(.init(message: error.localizedDescription)) }
+        }
+    }
+
+    /// The plan's models, in its own order (its default first).
+    static func plan(_ models: [CodexPlanClient.Model]) -> [Model] {
+        models.map { Model(id: $0.id, name: $0.name.ifEmpty($0.id), tools: true, vision: $0.seesPictures, thinks: true, efforts: $0.efforts) }
+    }
+
+    /// Reads the list again for every provider in use, except the plan's: that would start Codex. A server that doesn't answer keeps its last known list.
     func refreshAll() async {
         await withTaskGroup(of: Void.self) { g in
-            for p in Provider.others where Settings.shared.hasKey(for: p) { g.addTask { await self.refresh(p) } }
+            for p in Provider.others where p != .chatgpt && Settings.shared.hasKey(for: p) { g.addTask { await self.refresh(p) } }
         }
     }
 

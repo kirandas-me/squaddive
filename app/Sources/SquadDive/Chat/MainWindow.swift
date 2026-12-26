@@ -123,7 +123,7 @@ struct SidebarFooter: View {
         HStack(spacing: 9) {
             SquadDiveOrb(phase: busy == 0 ? .idle : .acting, size: 20)
             VStack(alignment: .leading, spacing: 1) {
-                Text(Self.modelName(settings.model)).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink)
+                Text(Self.modelName(settings.model)).lineLimit(1).truncationMode(.middle).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink)
                 HStack(spacing: 4) {
                     StatusDot(color: busy == 0 ? DS.green : DS.accent, pulse: busy > 0, size: 5)
                     Text(busy == 0 ? "Ready" : "\(busy) working").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.ink2)

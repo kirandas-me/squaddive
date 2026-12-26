@@ -307,7 +307,7 @@ struct ModelsTests {
 
     @Test func theProviderIsInTheModelId() {
         for (id, p) in [("claude-opus-5-5", Settings.Provider.anthropic), ("gpt-6-luna", .openai), ("ollama/qwen2.5", .ollama), ("openrouter/openai/gpt-6.3-astra", .openrouter),
-                        ("gemini/gemini-4-neon", .gemini), ("lmstudio/qwen/qwen3-8b", .lmstudio), ("custom/gpt-oss", .custom)] { #expect(Settings.provider(of: id) == p) }
+                        ("chatgpt/gpt-6.1-terra", .chatgpt), ("chatgpt-4o-latest", .openai), ("gemini/gemini-4-neon", .gemini), ("lmstudio/qwen/qwen3-8b", .lmstudio), ("custom/gpt-oss", .custom)] { #expect(Settings.provider(of: id) == p) }
         #expect(ModelCatalog.bare("openrouter/openai/gpt-6.3-astra") == "openai/gpt-6.3-astra" && ModelCatalog.bare("claude-opus-5-5") == "claude-opus-5-5")
     }
 
@@ -360,6 +360,55 @@ struct ModelsTests {
         #expect(Settings.resolve("claude-opus-5-5", preferred: "claude-opus-5-5", ready: { $0 == .openrouter }, catalog: c) == "openrouter/anthropic/claude-opus-5.5")
         // With Claude's own key nothing changes.
         #expect(Settings.resolve("cheap", preferred: "claude-opus-5-5", ready: { $0 == .anthropic || $0 == .ollama }, catalog: c) == "claude-haiku-5-5")
+    }
+
+    // MARK: ChatGPT plan
+
+    private func planCatalog(_ ids: [String]) -> ModelCatalog {
+        let c = catalog()
+        c.store(.chatgpt, ModelCatalog.plan(ids.map { .init(id: $0, name: $0.uppercased(), detail: "", efforts: ["low"], defaultEffort: "low", isDefault: $0 == ids[0], hidden: false, seesPictures: true) }), base: "")
+        return c
+    }
+
+    @Test func thePlanAloneRunsEveryTier() {
+        let c = planCatalog(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"])
+        #expect(c.isConnected(.chatgpt) && !catalog().isConnected(.chatgpt))
+        func run(_ id: String, _ c: ModelCatalog) -> String { Settings.resolve(id, preferred: "claude-opus-5-5", ready: { $0 == .chatgpt }, catalog: c) }
+        #expect(["smart", "balanced", "cheap", "claude-haiku-5-5"].map { run($0, c) } == ["chatgpt/gpt-6.3-astra", "chatgpt/gpt-6.2-sol", "chatgpt/gpt-6-luna", "chatgpt/gpt-6-luna"])
+        // A model picked with an API key stays the same model.
+        #expect(run("gpt-6.1-terra", c) == "chatgpt/gpt-6.1-terra")
+        // A smaller plan: the nearest it offers, its default when there is nothing near.
+        let small = planCatalog(["gpt-6.1-terra"])
+        #expect(["smart", "balanced", "cheap"].map { run($0, small) } == Array(repeating: "chatgpt/gpt-6.1-terra", count: 3))
+        #expect(run("smart", catalog()) == "chatgpt/default")
+    }
+
+    @Test func thePlanNeverFallsBackToAPaidKey() {
+        let c = planCatalog(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])
+        #expect(c.fallback(after: "chatgpt/gpt-6.3-astra") == "chatgpt/gpt-6.2-sol" && c.fallback(after: "chatgpt/gpt-6.2-sol") == "chatgpt/gpt-6-luna" && c.fallback(after: "chatgpt/gpt-6-luna") == nil)
+        // With an OpenAI key too, a plan model and every tier under it stay on the plan.
+        for id in ["chatgpt/gpt-6.3-astra", "cheap", "balanced", "smart"] {
+            #expect(Settings.resolve(id, preferred: "chatgpt/gpt-6.3-astra", ready: { $0 == .chatgpt || $0 == .openai || $0 == .anthropic }, catalog: c).hasPrefix("chatgpt/"))
+        }
+        // A used-up plan is the user's to fix: not an API error, so nothing retries it or moves on.
+        #expect(!((CodexPlanClient.PlanError.usageLimit(resets: nil) as Error) is AnthropicClient.APIError))
+    }
+
+    @Test @MainActor func thePlanIsCalledWithoutThePrefixAndBilledAtNothing() {
+        #expect(AnthropicClient.planBody(["model": "chatgpt/gpt-6.1-terra", "max_tokens": 5])["model"] as? String == "gpt-6.1-terra")
+        let r = AnthropicClient.planReply(["model": "gpt-6.1-terra", "_model": "gpt-6.1-terra", "usage": ["input_tokens": 9]])
+        #expect(r["_model"] as? String == "chatgpt/gpt-6.1-terra" && AnthropicClient.planReply(r)["_model"] as? String == "chatgpt/gpt-6.1-terra")
+        let p = planCatalog(["gpt-6.1-terra"]).price("chatgpt/gpt-6.1-terra")
+        #expect(p?.0 == 0 && p?.1 == 0 && p?.2 == 0)
+        #expect(Spend.prices("gpt-6.1-terra")?.1 ?? 0 > 0)   // the same model with an API key does cost
+    }
+
+    @Test @MainActor func planUsageKeepsItsTokensAtNoCost() {
+        let id = "chatgpt/gpt-test-\(UUID().uuidString.prefix(6))", before = Spend.shared.monthTotals
+        let cost = Spend.shared.record(AnthropicClient.planReply(["_model": ModelCatalog.bare(id), "usage": ["input_tokens": 1200, "output_tokens": 34]]), model: id, agentID: "test", kind: "chat")
+        let after = Spend.shared.monthTotals
+        #expect(cost == 0 && after.cost == before.cost && after.input - before.input == 1200 && after.output - before.output == 34)
+        #expect(after.unpriced?[id] == nil && after.byModel[id] == 0)
     }
 
     @Test func costsAreFreeKnownOrUnknownButNeverMadeUp() {

@@ -22,7 +22,7 @@ final class Settings: ObservableObject {
     private let d = UserDefaults.standard
 
     /// Details of the ones after OpenAI are in `ModelCatalog`.
-    enum Provider: String, CaseIterable { case anthropic, openai, gemini, openrouter, ollama, lmstudio, custom }
+    enum Provider: String, CaseIterable { case anthropic, openai, chatgpt, gemini, openrouter, ollama, lmstudio, custom }
 
     /// Claude and OpenAI models. The other providers' models come from their servers (`ModelCatalog`).
     static let allModels: [(id: String, label: String)] = [
@@ -89,18 +89,18 @@ final class Settings: ObservableObject {
         switch p {
         case .anthropic: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"][tier(of: id)]
         case .openai: return ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"][tier(of: id)]
-        default: return (alias || p != .openrouter ? nil : catalog.onOpenRouter(id)) ?? catalog.pick(tier(of: id), p, preferred: preferred)
+        default: return (alias ? nil : catalog.same(id, on: p)) ?? catalog.pick(tier(of: id), p, preferred: preferred)
         }
     }
 
-    /// Whether a provider can be used: it has a key, or it is the user's own server and was set up here (or is named by the default model).
+    /// Whether a provider can be used: it has a key, or it was set up here (the ChatGPT plan and the user's own servers; Ollama and LM Studio also when the default model names them).
     func hasKey(for p: Provider) -> Bool {
         switch p {
         case .anthropic: return hasAPIKey
         case .openai: return hasOpenAIKey
         case .gemini, .openrouter: return hasOtherKey(p)
         case .ollama, .lmstudio: return ModelCatalog.shared.isConnected(p) || Self.provider(of: model) == p
-        case .custom: return ModelCatalog.shared.isConnected(p)
+        case .chatgpt, .custom: return ModelCatalog.shared.isConnected(p)
         }
     }
     /// nil when the provider can't be used; empty for the user's own server when it needs none.
@@ -109,6 +109,7 @@ final class Settings: ObservableObject {
         case .anthropic: return apiKey
         case .openai: return openAIKey
         case .gemini, .openrouter: return otherKey(p)
+        case .chatgpt: return hasKey(for: p) ? "" : nil   // Codex signs in by itself
         case .ollama, .lmstudio, .custom: return hasKey(for: p) ? otherKey(p) ?? "" : nil
         }
     }

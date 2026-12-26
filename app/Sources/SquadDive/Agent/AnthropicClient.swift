@@ -4,7 +4,7 @@ import os
 /// Messages API client over raw HTTPS (Swift has no official Anthropic SDK), with SSE streaming.
 /// Content blocks are rebuilt verbatim from the stream (incl. thinking signatures) so they can be echoed back unchanged.
 /// This is also the one entry point for every model call: OpenAI models are routed to `OpenAIClient` and the other providers'
-/// to `CompatibleClient`, which speak the same request/reply shape. Model ids are resolved against the keys present (see `Settings.resolve`).
+/// to `CodexPlanClient` (the user's ChatGPT plan) or `CompatibleClient`, which speak the same request/reply shape. Model ids are resolved against the keys present (see `Settings.resolve`).
 final class AnthropicClient: @unchecked Sendable {
     struct APIError: Error, LocalizedError {
         /// Status of an error whose message is already a full sentence for the user, and that trying again won't fix.
@@ -57,7 +57,7 @@ final class AnthropicClient: @unchecked Sendable {
     private let openai = OpenAIClient()
     private let compatible = CompatibleClient()
 
-    private enum Route { case anthropic(key: String), openai(key: String), compatible(key: String) }
+    private enum Route { case anthropic(key: String), openai(key: String), plan, compatible(key: String) }
 
     /// Resolves the model and finds which client runs it, with the provider's key.
     private func route(_ body: inout [String: Any], apiKey: String?) throws -> Route {
@@ -71,7 +71,7 @@ final class AnthropicClient: @unchecked Sendable {
         }
         if p.isOther {
             guard let k = s.key(for: p) else { throw APIError(status: APIError.plain, message: "\(p.label) isn't set up. Add it in Settings › General › Brain.") }
-            return .compatible(key: k)
+            return p == .chatgpt ? .plan : .compatible(key: k)
         }
         guard let k = (apiKey?.isEmpty == false ? apiKey : nil) ?? s.apiKey else {
             throw APIError(status: 401, message: "No Anthropic API key. Add one in Settings › Brain.")
@@ -92,6 +92,20 @@ final class AnthropicClient: @unchecked Sendable {
             }
             return m
         }
+    }
+
+    /// A call on the ChatGPT plan. Codex knows its models without our prefix; the reply gets it back, so the plan's usage is
+    /// never counted at the price of the same model with an API key.
+    private static func plan(_ body: [String: Any], onEvent: @escaping @MainActor (Event) -> Void) async throws -> [String: Any] {
+        planReply(try await CodexPlanClient.shared.stream(planBody(body), onEvent: onEvent))
+    }
+    static func planBody(_ body: [String: Any]) -> [String: Any] {
+        var b = body; b["model"] = ModelCatalog.bare(body["model"] as? String ?? ""); return b
+    }
+    static func planReply(_ reply: [String: Any]) -> [String: Any] {
+        var r = reply
+        for k in ["model", "_model"] { if let m = r[k] as? String, !m.hasPrefix("chatgpt/") { r[k] = "chatgpt/\(m)" } }
+        return r
     }
 
     /// History written by another provider's model, made valid for Claude: encrypted OpenAI reasoning is dropped, and its
@@ -199,6 +213,7 @@ final class AnthropicClient: @unchecked Sendable {
         let key: String
         switch try route(&body, apiKey: apiKey) {
         case .openai(let k): return try await openai.stream(body, apiKey: k, onEvent: onEvent)
+        case .plan: return try await Self.plan(body, onEvent: onEvent)
         case .compatible(let k): return try await compatible.stream(body, key: k, onEvent: onEvent)
         case .anthropic(let k): key = k
         }
@@ -335,6 +350,7 @@ final class AnthropicClient: @unchecked Sendable {
         let req: URLRequest
         switch try route(&body, apiKey: apiKey) {
         case .openai(let k): return try await openai.send(body, apiKey: k)
+        case .plan: return try await Self.plan(body) { _ in }
         case .compatible(let k): return try await compatible.stream(body, key: k) { _ in }
         case .anthropic(let k): req = try request(body, apiKey: k, stream: false)
         }

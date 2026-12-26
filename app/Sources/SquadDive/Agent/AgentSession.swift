@@ -663,7 +663,7 @@ final class AgentSession: ObservableObject, Identifiable {
                     messages.append(["role": "assistant", "content": [["type": "text", "text": local]]])
                     setPhase(.done); finishTurn(); return
                 }
-                let plain = (error as? AnthropicClient.APIError)?.status == AnthropicClient.APIError.plain
+                let plain = error is CodexPlanClient.PlanError || (error as? AnthropicClient.APIError)?.status == AnthropicClient.APIError.plain
                 finalText = plain ? error.localizedDescription : "Couldn't reach \(Settings.provider(of: model).label) — \(error.localizedDescription)"
                 setPhase(.failed); return
             }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › General › Brain: Gemini, OpenRouter, and models on the user's own Mac or server. One provider at a time.
+/// Settings › General › Brain: the user's ChatGPT plan, Gemini, OpenRouter, and models on their own Mac or server. One provider at a time.
 struct OtherModels: View {
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var catalog = ModelCatalog.shared
@@ -15,7 +15,7 @@ struct OtherModels: View {
     init() {
         // Opens on the one in use.
         let mine = Settings.provider(of: Settings.shared.model)
-        let p = mine.isOther ? mine : Settings.Provider.others.first { Settings.shared.hasKey(for: $0) } ?? .gemini
+        let p = mine.isOther ? mine : Settings.Provider.others.first { Settings.shared.hasKey(for: $0) } ?? .chatgpt
         _provider = State(initialValue: p)
         _address = State(initialValue: p.hasOwnAddress ? ModelCatalog.shared.base(p) ?? "" : "")
     }
@@ -31,24 +31,25 @@ struct OtherModels: View {
                 .labelsHidden().frame(width: 230)
                 if ready { Chip(text: "Ready", dot: DS.green) }
                 Spacer()
-                if let link = provider.keyLink { Link("Get a key ↗", destination: URL(string: link)!).font(.system(size: 12, weight: .medium)).tint(DS.accent) }
-                if ready { Button("Remove") { remove() }.help("Forget \(provider.label) in \(Brand.appName), its key included") }
+                if let link = provider.keyLink { Link(provider == .chatgpt ? "Get Codex ↗" : "Get a key ↗", destination: URL(string: link)!).font(.system(size: 12, weight: .medium)).tint(DS.accent) }
+                if ready { Button("Remove") { remove() }.help("Forget \(provider.label) in \(Brand.appName)\(provider == .chatgpt ? ". Codex stays signed in" : ", its key included")") }
             }
             HStack {
                 if provider.hasOwnAddress { TextField(provider.defaultBase ?? "https://example.com/v1", text: $address).textFieldStyle(.tile) }
-                if !provider.isLocal {
+                if provider == .chatgpt { Hint(about); Spacer(minLength: 8) }
+                else if !provider.isLocal {
                     SecureField(source.isEmpty ? (provider == .custom ? "API key, if it needs one" : "Paste a \(provider.label) API key")
                                 : source == "Keychain" ? "Key stored in Keychain ✓  (paste to replace)" : "Using the key from \((source as NSString).abbreviatingWithTildeInPath)", text: $key)
                         .textFieldStyle(.tile)
                 }
                 if provider == .custom { TextField("Model name", text: $modelID).textFieldStyle(.tile).frame(width: 150).help("Only needed when the server doesn't list its models") }
-                Button(checking ? "Checking…" : "Check") { check() }.disabled(checking)
+                Button(checking ? "Checking…" : note?.good == false ? "Check again" : "Check") { check() }.disabled(checking)
             }
             .onSubmit(check)
             if let note {
                 Label(note.text, systemImage: note.good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 12)).foregroundStyle(note.good ? DS.green : DS.amber).fixedSize(horizontal: false, vertical: true)
-            } else if !ready { Hint(about) }
+            } else if !ready, provider != .chatgpt { Hint(about) }
             models
         }
         .onChange(of: provider) { _, p in address = p.hasOwnAddress ? catalog.base(p) ?? "" : ""; key = ""; modelID = ""; search = ""; note = nil }
@@ -56,6 +57,7 @@ struct OtherModels: View {
 
     private var about: String {
         switch provider {
+        case .chatgpt: return "Uses your plan through OpenAI's Codex CLI, signed in with ChatGPT. \(Brand.appName) never sees that sign-in."
         case .gemini: return "Google's models. Or put GEMINI_API_KEY=… in \(Brand.dataPath)/.env."
         case .openrouter: return "One key for models from many makers. Or put OPENROUTER_API_KEY=… in \(Brand.dataPath)/.env."
         case .ollama: return "Models on this Mac: free, private, no key. Pick one that can use tools."
@@ -92,7 +94,8 @@ struct OtherModels: View {
         if m.vision == false { out.append("no pictures") }
         if let c = m.context { out.append((c < ModelCatalog.smallContext ? "small context, " : "") + "\(c >= 1_000_000 ? "\(c / 1_000_000)M" : "\(c / 1000)k") tokens") }
         let full = "\(provider.rawValue)/\(m.id)"
-        if m.hosted == true { out.append("runs on Ollama's servers") }
+        if provider == .chatgpt { out.append("included in your plan") }
+        else if m.hosted == true { out.append("runs on Ollama's servers") }
         else if let (i, o, _) = catalog.price(full) { out.append(i == 0 && o == 0 ? "free" : String(format: "$%.2f in, $%.2f out per 1M", i, o)) }
         else { out.append("price unknown") }
         return out.joined(separator: " · ")
