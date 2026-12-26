@@ -40,8 +40,9 @@ struct StillGuard {
 
     static let columns = 480, rows = 300
 
-    /// A picture small enough to compare, and where the mouse pointer was in it (0 to 1), when it shows one.
-    struct Look { var cells: [UInt8]; var pointer: CGPoint? }
+    /// A picture small enough to compare, where the mouse pointer was in it (0 to 1), when it shows one, and how many
+    /// columns wide a text caret can be: more in a small window, which is drawn larger here.
+    struct Look { var cells: [UInt8]; var pointer: CGPoint?; var caret = 2 }
 
     static func look(_ cg: CGImage, pointer: CGPoint? = nil) -> Look {
         var out = [UInt8](repeating: 0, count: columns * rows)
@@ -50,7 +51,7 @@ struct StillGuard {
             ctx.interpolationQuality = .medium
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: columns, height: rows))
         }
-        return Look(cells: out, pointer: pointer)
+        return Look(cells: out, pointer: pointer, caret: max(2, 4 * columns / max(1, cg.width)))
     }
 
     /// Whether anything but a blinking caret or the pointer itself changed.
@@ -62,7 +63,7 @@ struct StillGuard {
             let x = i % columns, y = i / columns
             if pointers.contains(where: { abs($0.0 - x) <= 9 && abs($0.1 - y) <= 9 }) { continue }
             first = min(first, x); last = max(last, x)
-            if last - first >= 2 { return true }
+            if last - first >= max(a.caret, b.caret) { return true }
         }
         return false
     }

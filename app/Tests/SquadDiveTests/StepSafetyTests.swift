@@ -100,6 +100,9 @@ struct StepSafetyTests {
         // macOS doesn't always answer, and a click may not have brought its app forward yet.
         #expect(!KeyboardGuard.stolen(mine, by: .init(front: 1, focus: nil, window: nil)))
         #expect(!KeyboardGuard.stolen(.init(front: 2), by: mine, was: 1))
+        // Right after a switch the app before can still be named as the one in front.
+        #expect(!KeyboardGuard.stolen(.init(front: 2, focus: 1, window: 20), by: mine))
+        #expect(!KeyboardGuard.stolen(.init(front: nil, focus: nil, window: nil), by: mine))
     }
 
     @Test func onlySomeKeysMayMoveTheKeyboard() {
@@ -143,6 +146,9 @@ struct StepSafetyTests {
         #expect(!StillGuard.differs(blank, blank))
         #expect(!StillGuard.differs(blank, with(100..<102, 50..<60)))
         #expect(StillGuard.differs(blank, with(100..<104, 50..<53)))
+        // In a small window the same caret covers more columns.
+        var small = with(100..<104, 50..<60); small.caret = 6
+        #expect(!StillGuard.differs(blank, small))
         #expect(!StillGuard.differs(blank, with(236..<244, 146..<154, pointer: CGPoint(x: 0.5, y: 0.5))))
     }
 }

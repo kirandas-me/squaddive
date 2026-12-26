@@ -23,7 +23,14 @@ enum KeyboardGuard {
     private static var front: pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
 
     private static func now() -> Place {
-        let f = front
+        // For a moment after a switch macOS still names the app that was in front before. The app itself knows better,
+        // and "not known yet" is better than remembering the wrong one.
+        var f = front
+        if let pid = f {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.2)
+            if let isFront: Bool = AX.attr(app, kAXFrontmostAttribute), !isFront { f = nil }
+        }
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.2)
         var focus: pid_t = 0
@@ -112,7 +119,8 @@ enum KeyboardGuard {
     /// Whether the keyboard has gone to another window than the one meant. What macOS doesn't say counts as unchanged.
     nonisolated static func stolen(_ t: Place, by n: Place, was: pid_t? = nil, windowMayChange: Bool = false) -> Bool {
         func differs<T: Equatable>(_ a: T?, _ b: T?) -> Bool { a != nil && b != nil && a != b }
-        if differs(t.front, n.front) { return n.front != was }
+        // The app now named as in front may have had the keyboard all along.
+        if differs(t.front, n.front) { return n.front != was && n.front != t.focus }
         if windowMayChange { return false }
         return differs(t.focus, n.focus) || differs(t.window, n.window)
     }
