@@ -51,6 +51,8 @@ extension Probes {
             try? text.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
         let backdrop = UIDemo.showBackdrop([Color(red: 0.05, green: 0.14, blue: 0.35), Color(red: 0.11, green: 0.34, blue: 0.73), Color(red: 0.41, green: 0.67, blue: 0.96)]); defer { backdrop.close() }
+        // Recording: in front of the user's own windows, so none of them is dropped on or named.
+        if env["SQUADDIVE_DROP_FRAMES"]?.isEmpty == false { backdrop.level = .normal; backdrop.orderFrontRegardless() }
         let screen = NSScreen.main!, vf = screen.visibleFrame, top = screen.frame.maxY
         let dock = DockController(), bubble = DropBubbleController()
         var hand = NSPoint(x: vf.midX, y: vf.midY), shift = false
