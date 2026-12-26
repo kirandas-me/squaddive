@@ -30,7 +30,7 @@ extension Probes {
         if live {
             guard env["SQUADDIVE_DATA_DIR"] != nil else { check(false, "live drops need a scratch SQUADDIVE_DATA_DIR"); return }
             Extensions.importsClaudeSkills = false; Extensions.shared.reload()
-            for var a in Crew.shared.agents { a.model = "claude-sonnet-5-5"; Crew.shared.save(a) }
+            for var a in Crew.shared.agents { a.model = "claude-sonnet-5-6"; Crew.shared.save(a) }
             Crew.shared.load(); GroupChats.shared.load(); UndoJournal.shared.start()
         }
         /// Waits for the agents to finish; nil when they don't.

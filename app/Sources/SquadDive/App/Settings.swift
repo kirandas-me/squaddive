@@ -26,9 +26,12 @@ final class Settings: ObservableObject {
 
     /// Claude and OpenAI models. The other providers' models come from their servers (`ModelCatalog`).
     static let allModels: [(id: String, label: String)] = [
-        ("claude-opus-5-5", "Claude Opus 5.5 — smartest"),
-        ("claude-sonnet-5-5", "Claude Sonnet 5.5 — faster, cheaper"),
+        ("claude-opus-5-6", "Claude Opus 5.6 — smartest"),
+        ("claude-sonnet-5-6", "Claude Sonnet 5.6 — faster, cheaper"),
         ("claude-haiku-5-5", "Claude Haiku 5.5 — fastest"),
+        // The 5.6 models need 30-day data retention, which some organizations have turned off.
+        ("claude-opus-5-5", "Claude Opus 5.5 — previous"),
+        ("claude-sonnet-5-5", "Claude Sonnet 5.5 — previous"),
         ("gpt-6.3-astra", "GPT-6.3 Astra — OpenAI's smartest"),
         ("gpt-6.2-sol", "GPT-6.2 Sol — balanced"),
         ("gpt-6.1-terra", "GPT-6.1 Terra — fast"),
@@ -87,7 +90,7 @@ final class Settings: ObservableObject {
         let p = Self.preferred(preferred, ready: ready)
         guard alias || ready(p) else { return id }
         switch p {
-        case .anthropic: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"][tier(of: id)]
+        case .anthropic: return ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"][tier(of: id)]
         case .openai: return ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"][tier(of: id)]
         default: return (alias ? nil : catalog.same(id, on: p)) ?? catalog.pick(tier(of: id), p, preferred: preferred)
         }
@@ -154,14 +157,14 @@ final class Settings: ObservableObject {
             if model.contains("terra") { return "gpt-6-luna" }
             return nil
         }
-        if model.contains("fable") || model.contains("mythos") { return "claude-opus-5-5" }
-        if model.contains("opus") { return "claude-sonnet-5-5" }
+        if model.contains("fable") || model.contains("mythos") { return "claude-opus-5-6" }
+        if model.contains("opus") { return "claude-sonnet-5-6" }
         if model.contains("sonnet") { return "claude-haiku-5-5" }
         return nil
     }
 
     private init() {
-        model = d.string(forKey: "model") ?? "claude-opus-5-5"
+        model = d.string(forKey: "model") ?? "claude-opus-5-6"
         effort = d.string(forKey: "effort") ?? "low"
         // Full autonomy by default; the hard-deny list, the sandbox and the vault still apply.
         trust = TrustMode(rawValue: d.string(forKey: "trust") ?? "") ?? .autonomous

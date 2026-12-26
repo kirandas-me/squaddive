@@ -54,6 +54,9 @@ final class AnthropicClient: @unchecked Sendable {
     private(set) var useProgressUpdates = true
     private(set) var useCompaction = true
     private(set) var useToolClearing = true
+    /// Set when this chat's instructions or tools changed after Claude thought about them (an app was connected, SquadDive was
+    /// restarted). Claude refuses such thinking unless asked to leave it out.
+    private(set) var dropsStaleThinking = false
     private let openai = OpenAIClient()
     private let compatible = CompatibleClient()
 
@@ -144,7 +147,7 @@ final class AnthropicClient: @unchecked Sendable {
         return out
     }
 
-    private func request(_ body: [String: Any], apiKey: String, stream: Bool) throws -> URLRequest {
+    func request(_ body: [String: Any], apiKey: String, stream: Bool) throws -> URLRequest {
         var b = body
         if let m = b["messages"] as? [[String: Any]] { b["messages"] = Self.withoutPictureErrors(Self.forClaude(m)) }
         var betas: [String] = []
@@ -158,6 +161,11 @@ final class AnthropicClient: @unchecked Sendable {
             betas.append("thinking-display-updates-2026-08-18")
         } else {
             b["thinking"] = ["type": "adaptive"]
+        }
+        if dropsStaleThinking, var t = b["thinking"] as? [String: Any] {
+            t["block_binding"] = ["prefix_mismatch_behavior": "drop_block"]
+            b["thinking"] = t
+            betas.append("thinking-binding-controls-2026-08-01")
         }
         // Server-side compaction: once the context nears the trigger, the API summarizes older turns into a
         // `compaction` block. We echo the full content back; the API drops everything before that block.
@@ -192,9 +200,10 @@ final class AnthropicClient: @unchecked Sendable {
     }
 
     /// Disables an optional feature if a 400 names it. Returns true if the request should be retried.
-    private func adapt(to message: String) -> Bool {
+    func adapt(to message: String) -> Bool {
         let m = message.lowercased()
         Logger(subsystem: "com.agentos.shell", category: "agent").info("api 400, adapting: \(message.prefix(300), privacy: .public)")
+        if !dropsStaleThinking, m.contains("bound to a different conversation") { dropsStaleThinking = true; return true }
         if useFallbacks, m.contains("fallback") { useFallbacks = false; return true }
         if useProgressUpdates, m.contains("display") || m.contains("thinking-display") { useProgressUpdates = false; return true }
         if useToolClearing, m.contains("clear_tool_uses") || m.contains("context-management") || m.contains("context_management") {

@@ -122,7 +122,7 @@ struct OtherModels: View {
     private func remove() {
         catalog.remove(provider)
         // The default model goes with its provider, or that alone would keep it in use.
-        if Settings.provider(of: settings.model) == provider { settings.model = "claude-opus-5-5"; settings.model = settings.resolve(settings.model) }
+        if Settings.provider(of: settings.model) == provider { settings.model = "claude-opus-5-6"; settings.model = settings.resolve(settings.model) }
         key = ""; address = provider.hasOwnAddress ? provider.defaultBase ?? "" : ""
         note = (settings.hasKey(for: provider) ? "Removed. Its key is still in \((settings.keySource(for: provider) as NSString).abbreviatingWithTildeInPath)." : "Removed.", true)
     }

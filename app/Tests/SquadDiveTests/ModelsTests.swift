@@ -469,4 +469,23 @@ struct ModelsTests {
         for bad in ["http://llm.example.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1", "http://127.0.0.1.evil.com", "https://user:pw@x.com", "https://x.com/v1?key=1", "ftp://x.com", ""] { #expect(url(bad) == nil) }
         #expect(["10.0.0.1", "172.16.0.1", "172.31.255.1", "169.254.1.1", "::1", "fd00::1", "127.0.0.1"].allSatisfy(ModelCatalog.isPrivate))
     }
+
+    /// Claude 5.6 refuses a chat whose instructions or tools changed after it thought about them.
+    @MainActor @Test func aChatWhoseSetupChangedKeepsGoing() throws {
+        let client = AnthropicClient()
+        func sent() throws -> (thinking: [String: Any], betas: String) {
+            let r = try client.request(["model": "claude-opus-5-6", "messages": [["role": "user", "content": "hi"]]], apiKey: "test", stream: true)
+            let body = try #require(try JSONSerialization.jsonObject(with: r.httpBody ?? Data()) as? [String: Any])
+            return (try #require(body["thinking"] as? [String: Any]), r.value(forHTTPHeaderField: "anthropic-beta") ?? "")
+        }
+        var r = try sent()
+        #expect(r.thinking["block_binding"] == nil && !r.betas.contains("thinking-binding"))
+        let error = "messages.1.content.0: The thinking block is bound to a different conversation. See display and thinking options."
+        #expect(client.adapt(to: error))
+        r = try sent()
+        #expect((r.thinking["block_binding"] as? [String: String]) == ["prefix_mismatch_behavior": "drop_block"])
+        #expect(r.thinking["type"] as? String == "adaptive" && r.thinking["display"] as? String == "updates" && r.betas.contains("thinking-binding-controls-2026-08-01"))
+        #expect(Settings.fallback(after: "claude-opus-5-6") == "claude-sonnet-5-6" && Settings.fallback(after: "claude-sonnet-5-6") == "claude-haiku-5-5")
+        #expect(Spend.prices("claude-opus-5-6")?.0 == 4 && Spend.prices("claude-opus-5-6")?.2 == 0.20 && Settings.shortLabel("claude-sonnet-5-6") == "Claude Sonnet 5.6")
+    }
 }

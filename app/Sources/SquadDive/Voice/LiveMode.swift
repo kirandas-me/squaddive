@@ -177,7 +177,7 @@ final class LiveMode: ObservableObject {
         let model: String
         switch speed {
         case .smart: model = main
-        case .fast: model = p.isOther ? other(1) : openAI ? "gpt-6.1-terra" : "claude-sonnet-5-5"
+        case .fast: model = p.isOther ? other(1) : openAI ? "gpt-6.1-terra" : "claude-sonnet-5-6"
         case .fastest: model = p.isOther ? other(2) : openAI ? "gpt-6-luna" : "claude-haiku-5-5"
         }
         // Use the fast model only when there's a key for it; otherwise stay on the main one.
