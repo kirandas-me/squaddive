@@ -1,9 +1,9 @@
 import AVFoundation
 import FluidAudio
 
-/// Spoken replies. Uses Gradium's Phonon 31m neural voice on-device (FluidAudio, Neural Engine), streamed frame by
-/// frame so speech starts within ~20 ms of synthesis. It only speaks English: replies in another language, and all of
-/// them until the model is ready, get the best installed system voice.
+/// Spoken replies, by the engine whose voice was picked (see `Voice`): Phonon, streamed frame by frame so speech starts within
+/// ~20 ms; Kokoro, a sentence at a time; the voices macOS comes with; or Google's. Phonon and Kokoro speak English here, so a
+/// reply in another language gets the best installed macOS voice for it, and so does anything whose engine isn't ready or fails.
 @MainActor
 final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static let shared = Speaker()
@@ -11,20 +11,24 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var speaking = false
     @Published var level: Double = 0                         // output level for the speaking ring
     @Published var levels: [Double] = Array(repeating: 0, count: 40)
-    @Published var neuralReady = false
-    @Published var neuralStatus = "Not loaded"
-    @Published var voices: [String] = []
+    /// Phonon's English voices, once it is on this Mac.
+    @Published private(set) var phononVoices: [String] = Speaker.phononOnDisk
+    /// Why the last sentence was said by another voice than the one picked.
+    @Published private(set) var fellBack: String?
 
     private let system = AVSpeechSynthesizer()
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
-    private var tts: AnyObject?                              // PocketTtsSmallManager (macOS 15+)
-    private var loadTask: Task<Void, Never>?
+    private var phonon: AnyObject?                           // PocketTtsSmallManager (macOS 15+)
+    private var kokoro: KokoroAneManager?
+    private var loading: [SpeakingEngine: Task<Void, Error>] = [:]
+    private var loadProblem: [SpeakingEngine: String] = [:]
+    private var loadProgress: Double?
     private var speakTask: Task<Void, Never>?
     private var pending = 0                                  // buffers scheduled but not yet played
-    /// Sentences waiting to be synthesized, with a system voice for those that aren't English.
-    private var queue: [(text: String, voice: String, system: AVSpeechSynthesisVoice?)] = []
+    /// Sentences waiting to be synthesized, with a macOS voice for those the picked one can't say.
+    private var queue: [(text: String, voice: Voice, system: AVSpeechSynthesisVoice?)] = []
     private var language = "en"                              // of the sentence before
     /// What was said recently, so the wake listener can tell SquadDive's own voice (echo) from the user's.
     private(set) var recent: [(at: Date, text: String)] = []
@@ -38,35 +42,166 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         engine.connect(player, to: engine.mainMixerNode, format: format)
     }
 
-    var voiceName: String { Settings.shared.ttsVoice }
+    // MARK: Engines
 
-    // MARK: Loading
+    static let kokoroFolder = Brand.dataDir.appendingPathComponent("speech/kokoro", isDirectory: true)
+    /// Written once everything Kokoro needs has arrived and has spoken a word.
+    private static let kokoroDone = kokoroFolder.appendingPathComponent("complete")
+    /// What the download comes to, measured; FluidAudio checks each file's hash as it arrives.
+    nonisolated static let kokoroBytes: Int64 = 206_000_000
 
-    func preload() {
-        guard loadTask == nil, Settings.shared.neuralVoice else { return }
-        guard #available(macOS 15.0, *) else { neuralStatus = "Needs macOS 15"; return }
-        neuralStatus = "Downloading neural voice (first time only, ~170 MB)…"
-        loadTask = Task { [weak self] in
-            do {
-                let m = PocketTtsSmallManager(model: .phonon31m)
-                try await m.initialize()
-                let names = (try? await m.availableVoices()) ?? []
-                self?.tts = m
-                self?.voices = names.filter { $0.hasPrefix("en_") }.sorted()
-                self?.neuralReady = true
-                self?.neuralStatus = "Phonon 31m ready · \(names.count) voices"
-            } catch {
-                self?.neuralStatus = "Neural voice unavailable: \(error.localizedDescription)"
-            }
+    static var kokoroVoices: [String] { KokoroAneConstants.englishVoices.filter { $0.hasPrefix("a") || $0.hasPrefix("b") } }
+
+    func state(of e: SpeakingEngine) -> EngineState {
+        guard #available(macOS 15.0, *) else { return e == .system ? .ready : .unavailable("Needs macOS 15") }
+        switch e {
+        case .phonon: return phonon != nil || loadProblem[e] == nil && !phononVoices.isEmpty ? .ready
+            : loadProblem[e].map(EngineState.failed) ?? (loading[e] != nil ? .fetching(loadProgress) : .absent(partly: false))
+        case .kokoro:
+            let fm = FileManager.default
+            return fm.fileExists(atPath: Self.kokoroDone.path) ? .ready : .absent(partly: fm.fileExists(atPath: Self.kokoroFolder.path))
+        case .system, .gemini: return .ready
         }
     }
 
+    /// The voices in FluidAudio's cache, when all of Phonon is there.
+    private nonisolated static var phononOnDisk: [String] {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/fluidaudio/Models/pocket-tts/phonon/phonon-31m-en")
+        guard ["arch.json", "pocket_state.mlmodelc", "mimi_decoder.mlmodelc"].allSatisfy({ FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) }) else { return [] }
+        let files = ["constants_bin", "voices"].flatMap { (try? FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent($0).path)) ?? [] }
+        return Set(files.filter { $0.hasPrefix("en_") && $0.hasSuffix(".safetensors") }.map { String($0.dropLast(12)) }).sorted()
+    }
+
+    /// Gets the engine of the default voice ready. Phonon is fetched the first time (~170 MB); the others only from Settings.
+    func preload() {
+        let e = Voice(Settings.shared.ttsVoice).engine
+        guard e == .phonon || e == .kokoro && state(of: e) == .ready else { return }
+        Task { try? await load(e) }
+    }
+
+    private func load(_ e: SpeakingEngine) async throws {
+        guard #available(macOS 15.0, *) else { throw GeminiVoice.Failure(message: "\(e.name) needs macOS 15.") }
+        if e == .phonon ? phonon != nil : e == .kokoro ? kokoro != nil : true { return }
+        if loading[e] == nil {
+            loadProblem[e] = nil
+            loading[e] = Task { [weak self] in
+                if e == .phonon {
+                    let m = PocketTtsSmallManager(model: .phonon31m)
+                    try await m.initialize(progressHandler: SpeechEngines.steps { p in self?.loadProgress = p; SpeechEngines.shared.refresh() })
+                    let names = (try? await m.availableVoices()) ?? []
+                    self?.phonon = m
+                    self?.phononVoices = names.filter { $0.hasPrefix("en_") }.sorted()
+                } else {
+                    guard self?.state(of: .kokoro) == .ready else { throw GeminiVoice.Failure(message: "Kokoro isn't downloaded yet.") }
+                    let m = KokoroAneManager(variant: .english, directory: Self.kokoroFolder, version: .v3)
+                    try await m.initialize()
+                    _ = try await m.synthesizeDetailed(text: "Ready.", voice: "af_heart")   // the first run is the slow one
+                    self?.kokoro = m
+                }
+            }
+            SpeechEngines.shared.refresh()
+        }
+        do { try await loading[e]?.value } catch {
+            loadProblem[e] = "\(e.name) couldn't load: \(error.localizedDescription)"
+            loading[e] = nil
+            SpeechEngines.shared.refresh()
+            throw error
+        }
+        loading[e] = nil
+        SpeechEngines.shared.refresh()
+    }
+
+    /// Downloads Kokoro with all its English voices, and has it say a word: that also compiles it for this Mac.
+    func installKokoro(progress: @escaping @MainActor (Double) -> Void) async throws {
+        guard #available(macOS 15.0, *) else { throw GeminiVoice.Failure(message: "Kokoro needs macOS 15.") }
+        let folder = Self.kokoroFolder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // FluidAudio doesn't say how far it is, so the folder's size does.
+        let watch = Task.detached {
+            while !Task.isCancelled {
+                let p = min(0.98, Double(Self.size(of: folder)) / Double(Self.kokoroBytes))
+                await progress(p)
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+        }
+        defer { watch.cancel() }
+        let m = KokoroAneManager(variant: .english, directory: folder, version: .v3)
+        try await m.initialize(preloadVoices: Set(Self.kokoroVoices))
+        try Task.checkCancellation()
+        _ = try await m.synthesizeDetailed(text: "Ready.", voice: "af_heart")
+        try Task.checkCancellation()
+        try Data().write(to: Self.kokoroDone)
+        kokoro = m
+    }
+
+    func removeKokoro() {
+        stop()
+        let m = kokoro
+        kokoro = nil; loading[.kokoro] = nil
+        Task { await m?.cleanup() }
+        try? FileManager.default.removeItem(at: Self.kokoroFolder)
+    }
+
+    nonisolated static func size(of folder: URL) -> Int64 {
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var n: Int64 = 0
+        for case let u as URL in e { n += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+        return n
+    }
+
+    /// The voices of an engine, as they are saved, for a picker.
+    func voices(of e: SpeakingEngine) -> [Voice] {
+        switch e {
+        case .phonon: return phononVoices.map { Voice($0) }
+        case .kokoro: return state(of: .kokoro) == .ready ? Self.kokoroVoices.map { Voice(e, $0) } : []
+        case .system: return [Voice(e, "")] + Self.systemVoices.map { Voice(e, $0.identifier) }
+        case .gemini: return Settings.shared.hasKey(for: .gemini) ? GeminiVoice.voices.map { Voice(e, $0) } : []
+        }
+    }
+
+    /// The macOS voices worth offering: not the novelty ones, the user's languages first.
+    static var systemVoices: [AVSpeechSynthesisVoice] {
+        let mine = Set(Locale.preferredLanguages.map { String($0.prefix(2)) } + ["en"])
+        return AVSpeechSynthesisVoice.speechVoices()
+            .filter { !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.identifier.contains("eloquence") }
+            .sorted { a, b in
+                let x = mine.contains(String(a.language.prefix(2))), y = mine.contains(String(b.language.prefix(2)))
+                return x != y ? x : (a.language, a.name) < (b.language, b.name)
+            }
+    }
+    nonisolated static func systemVoice(_ identifier: String) -> AVSpeechSynthesisVoice? { identifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: identifier) }
+
     // MARK: Speaking
 
-    /// `voice`: an agent's own neural voice name (falls back to the default voice).
+    /// `voice`: an agent's own voice (falls back to the default one).
     func say(_ text: String, voice: String? = nil) {
         stop()
         enqueue(text, voice: voice)
+    }
+
+    /// The voice to use for a saved name: the agent's, or the default when it has none or its engine or voice isn't there any more.
+    func resolve(_ voice: String?) -> Voice {
+        for id in [voice, Settings.shared.ttsVoice] {
+            guard let id, !id.isEmpty else { continue }
+            let v = Voice(id)
+            switch v.engine {
+            case .phonon: if phononVoices.isEmpty || phononVoices.contains(v.name) { return v }
+            case .kokoro: if state(of: .kokoro) == .ready, Self.kokoroVoices.contains(v.name) { return v }
+            case .system: if v.name.isEmpty || Self.systemVoice(v.name) != nil { return v }
+            case .gemini: if Settings.shared.hasKey(for: .gemini), GeminiVoice.voices.contains(v.name) { return v }
+            }
+        }
+        return Voice(.phonon, Voice.standard)
+    }
+
+    /// The macOS voice for a sentence, when one has to say it: nil when the picked engine can.
+    private func stand(in v: Voice, for language: String) -> AVSpeechSynthesisVoice? {
+        if v.engine == .gemini { return nil }
+        if v.engine == .system {
+            if let own = Self.systemVoice(v.name), own.language.hasPrefix(language) { return own }
+            return (language == "en" ? nil : SpeechLanguage.voice(for: language)) ?? Self.systemVoice(v.name) ?? systemVoice
+        }
+        return language == "en" ? nil : SpeechLanguage.voice(for: language)
     }
 
     /// Adds a sentence to what's being said; starts speaking right away if idle. Used to speak a reply while it streams.
@@ -77,14 +212,12 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         recent.removeAll { $0.at < Date().addingTimeInterval(-90) }
         // A sentence too short to tell is in the language of the one before it.
         language = SpeechLanguage.ofReply(t) ?? (speaking || speakTask != nil ? language : "en")
-        let foreign = language == "en" ? nil : SpeechLanguage.voice(for: language)
-        if #available(macOS 15.0, *), Settings.shared.neuralVoice, neuralReady, let m = tts as? PocketTtsSmallManager {
-            let v = voice.flatMap { voices.contains($0) ? $0 : nil } ?? voiceName
-            queue.append((t, v, foreign))
-            if speakTask == nil { pumpNeural(m) }
-        } else {
-            speakSystem(t, foreign)
-        }
+        let v = resolve(voice)
+        var stand = stand(in: v, for: language)
+        // The first launch downloads Phonon; until then a macOS voice speaks.
+        if stand == nil, v.engine == .phonon, phonon == nil { stand = systemVoice; if loading[.phonon] == nil { Task { try? await load(.phonon) } } }
+        queue.append((t, v, stand))
+        if speakTask == nil { pump() }
     }
 
     func stop() {
@@ -97,27 +230,32 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     /// Synthesizes queued sentences one after another into the same player, so speech flows without gaps.
-    @available(macOS 15.0, *)
-    private func pumpNeural(_ manager: PocketTtsSmallManager) {
+    private func pump() {
         speakTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled, !self.queue.isEmpty {
-                let (text, voice, foreign) = self.queue.removeFirst()
+                let (text, voice, stand) = self.queue.removeFirst()
                 // Two voices take turns.
-                while !Task.isCancelled, foreign == nil ? self.system.isSpeaking : self.pending > 0 { try? await Task.sleep(nanoseconds: 40_000_000) }
+                while !Task.isCancelled, stand == nil ? self.system.isSpeaking : self.pending > 0 { try? await Task.sleep(nanoseconds: 40_000_000) }
                 if Task.isCancelled { break }
-                if let foreign { self.speakSystem(text, foreign); continue }
+                if let stand { self.speakSystem(text, stand); continue }
+                var said = false
                 do {
-                    if !self.engine.isRunning { try self.engine.start() }
-                    let stream = try await manager.synthesizeStreaming(text: text, voice: voice)
-                    for try await frame in stream {
+                    for try await samples in try await self.sound(text, voice) {
                         if Task.isCancelled { break }
-                        self.schedule(frame.samples)
+                        if !self.engine.isRunning { try self.engine.start() }
+                        self.schedule(samples)
+                        said = true
                         if !self.player.isPlaying { self.player.play() }
                         if !self.speaking { self.setSpeaking(true) }
                     }
+                    if !Task.isCancelled, self.fellBack != nil { self.fellBack = nil }
                 } catch {
-                    if !Task.isCancelled { self.speakSystem(text) }
+                    if !Task.isCancelled {
+                        SpeechEngines.log.error("speak: \(voice.engine.rawValue, privacy: .public) \(error.localizedDescription, privacy: .public)")
+                        self.fellBack = error.localizedDescription
+                        if !said { self.speakSystem(text, (self.language == "en" ? nil : SpeechLanguage.voice(for: self.language)) ?? self.systemVoice) }
+                    }
                 }
             }
             if !Task.isCancelled {
@@ -125,6 +263,50 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 if self.pending <= 0, !self.system.isSpeaking { self.setSpeaking(false) }
             }
         }
+    }
+
+    /// A sentence as 24 kHz sound, in as many pieces as the engine makes of it.
+    private func sound(_ text: String, _ voice: Voice) async throws -> AsyncThrowingStream<[Float], Error> {
+        guard #available(macOS 15.0, *) else { throw GeminiVoice.Failure(message: "\(voice.engine.name) needs macOS 15.") }
+        if voice.engine == .gemini { return GeminiVoice.speech(text, voice: voice.name) }
+        try await load(voice.engine)
+        if voice.engine == .kokoro {
+            guard let kokoro else { throw GeminiVoice.Failure(message: "Kokoro isn't ready.") }
+            return AsyncThrowingStream { out in
+                let t = Task {
+                    do {
+                        for part in Self.breaths(text) {
+                            try Task.checkCancellation()
+                            out.yield(try await kokoro.synthesizeDetailed(text: part, voice: voice.name).samples)
+                        }
+                        out.finish()
+                    } catch { out.finish(throwing: error) }
+                }
+                out.onTermination = { _ in t.cancel() }
+            }
+        }
+        guard let m = phonon as? PocketTtsSmallManager else { throw GeminiVoice.Failure(message: "Phonon isn't ready.") }
+        let name = phononVoices.contains(voice.name) || phononVoices.isEmpty ? voice.name : Voice.standard
+        let frames = try await m.synthesizeStreaming(text: text, voice: name)
+        return AsyncThrowingStream { out in
+            let t = Task {
+                do { for try await f in frames { out.yield(f.samples) }; out.finish() } catch { out.finish(throwing: error) }
+            }
+            out.onTermination = { _ in t.cancel() }
+        }
+    }
+
+    /// Kokoro makes a whole piece before any of it can be heard, so a long text goes to it sentence by sentence, and a long first
+    /// sentence is split at a comma.
+    nonisolated static func breaths(_ text: String) -> [String] {
+        var c = VoiceConversation.SentenceChunker()
+        let sentences = c.feed(text) + c.flush()
+        guard let first = sentences.first, first.count > 90 else { return sentences }
+        let head = first.prefix(90), stops: Set<Character> = [",", ";", ":"]
+        guard let cut = head.indices.last(where: { stops.contains(head[$0]) && first.distance(from: first.startIndex, to: $0) >= 25
+                                                    && first[first.index(after: $0)] == " " }) else { return sentences }
+        let next = first.index(after: cut)
+        return [String(first[..<next]), first[next...].trimmingCharacters(in: .whitespaces)] + sentences.dropFirst()
     }
 
     private func schedule(_ samples: [Float]) {
@@ -150,9 +332,9 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func speakSystem(_ text: String, _ voice: AVSpeechSynthesisVoice? = nil) {
+    private func speakSystem(_ text: String, _ voice: AVSpeechSynthesisVoice?) {
         let u = AVSpeechUtterance(string: text)
-        u.voice = voice ?? systemVoice
+        u.voice = voice
         u.rate = 0.53
         system.speak(u)
     }
@@ -204,18 +386,17 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(false) } }
 
     /// Test/benchmark helper: synthesize to a WAV file and report timing.
-    func renderToFile(_ text: String, url: URL) async -> String {
-        if let l = SpeechLanguage.ofReply(Self.speakable(text)), l != "en", let v = SpeechLanguage.voice(for: l) { return await renderSystem(text, v, url: url) }
-        guard #available(macOS 15.0, *) else { return "needs macOS 15" }
-        if !neuralReady { preload(); await loadTask?.value }
-        guard let m = tts as? PocketTtsSmallManager else { return "neural voice unavailable: \(neuralStatus)" }
+    func renderToFile(_ text: String, url: URL, voice: String? = nil) async -> String {
+        let text = Self.speakable(text), v = resolve(voice)
+        if let s = stand(in: v, for: SpeechLanguage.ofReply(text) ?? "en") { return await renderSystem(text, s, url: url) }
+        do { try await load(v.engine) } catch { return "\(v.engine.name): \(error.localizedDescription)" }
         let t0 = Date()
         var first: TimeInterval = 0
         var samples: [Float] = []
         do {
-            for try await f in try await m.synthesizeStreaming(text: Self.speakable(text), voice: voiceName) {
+            for try await f in try await sound(text, v) {
                 if samples.isEmpty { first = Date().timeIntervalSince(t0) }
-                samples.append(contentsOf: f.samples)
+                samples.append(contentsOf: f)
             }
             let total = Date().timeIntervalSince(t0)
             let secs = Double(samples.count) / 24_000
@@ -225,7 +406,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 samples.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
                 try file.write(from: buf)
             }
-            return String(format: "voice=%@ first audio %.0f ms, %.1fs audio in %.0f ms (%.1fx real time)", voiceName, first * 1000, secs, total * 1000, secs / total)
+            return String(format: "voice=%@ first audio %.0f ms, %.1fs audio in %.0f ms (%.1fx real time)", v.id, first * 1000, secs, total * 1000, secs / total)
         } catch { return "synthesis failed: \(error.localizedDescription)" }
     }
 

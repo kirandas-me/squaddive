@@ -21,7 +21,8 @@ final class CaptureBuffer: @unchecked Sendable {
     func take() -> (samples: [Float], peak: Float) { lock.lock(); defer { samples = []; lock.unlock() }; return (samples, peak) }
 }
 
-/// Push-to-talk speech input: mic capture → on-device Parakeet transcription. No audio leaves the Mac.
+/// Push-to-talk speech input: mic capture → text, by the engine picked in Settings (see `HearingEngine`). Parakeet is always
+/// loaded: it is the default, spots the wake phrase, and steps in when another engine fails.
 @MainActor
 final class VoiceEngine: ObservableObject {
     static let shared = VoiceEngine()
@@ -51,6 +52,10 @@ final class VoiceEngine: ObservableObject {
     private var sampleRate: Double = 48_000
     private var asr: AsrManager?
     private var loadTask: Task<Void, Never>?
+    private(set) var loadProblem: String?
+    /// How far the first download is.
+    private(set) var loadProgress: Double?
+    static var downloaded: Bool { AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3) }
     private var startedAt = Date()
     /// Bumped by `cancel`, so words still being transcribed are thrown away.
     private var turn = 0
@@ -62,16 +67,23 @@ final class VoiceEngine: ObservableObject {
     /// Loads (first run: downloads ~0.5 GB once) the speech model in the background so the first command is instant.
     func preload() {
         guard loadTask == nil else { return }
+        loadProblem = nil
+        SpeechEngines.shared.warm()
         loadTask = Task { [weak self] in
             do {
-                let models = try await AsrModels.downloadAndLoad(version: .v3)
+                let models = try await AsrModels.downloadAndLoad(version: .v3, progressHandler: SpeechEngines.steps { p in
+                    self?.loadProgress = p; SpeechEngines.shared.refresh()
+                })
                 let manager = AsrManager(config: .default)
                 try await manager.loadModels(models)
                 self?.asr = manager
                 self?.modelsReady = true
             } catch {
+                self?.loadProblem = error.localizedDescription
                 self?.state = .failed("Speech model failed to load: \(error.localizedDescription)")
+                self?.loadTask = nil   // the next phrase, or Settings, tries again
             }
+            SpeechEngines.shared.refresh()
         }
     }
 
@@ -219,18 +231,42 @@ final class VoiceEngine: ObservableObject {
         }
     }
 
-    /// `language` keeps the text in that language's alphabet; without one the model decides by itself.
-    func transcribe(_ samples: [Float], rate: Double, language: Language?) async throws -> String {
+    /// Turns a phrase into text with `engine`, or the one picked in Settings. When that one fails, Parakeet reads the phrase, unless
+    /// it is known to be in a language Parakeet can't write. `language` (a code like "fr") settles the alphabet; without one the
+    /// engine decides by itself.
+    func transcribe(_ samples: [Float], rate: Double, language: String?, by engine: HearingEngine? = nil) async throws -> String {
+        let mono16k = rate == 16_000 ? samples : try AudioConverter(sampleRate: 16_000).resample(samples, from: rate)
+        let e = engine ?? SpeechEngines.shared.chosen
+        if e != .parakeet {
+            // Nothing was said, so there is nothing to read (or to send).
+            guard mono16k.contains(where: { abs($0) > 0.003 }) else { return "" }
+            do {
+                let text = try await SpeechEngines.shared.read(mono16k, with: e, language: language)
+                SpeechEngines.shared.fell(back: nil)
+                // Apple's recogniser hears a "No" in knocks and rustling. Parakeet doesn't, so a word or two needs its agreement.
+                if e == .apple, text.split(separator: " ").count <= 2, SpeechLanguage.parakeet(language ?? SpeechLanguage.expected) != nil,
+                   let second = try? await parakeet(mono16k, language: language), second.isEmpty { return "" }
+                return text
+            } catch {
+                if error is CancellationError { throw error }
+                SpeechEngines.log.error("hear: \(e.rawValue, privacy: .public) \(error.localizedDescription, privacy: .public)")
+                SpeechEngines.shared.fell(back: error.localizedDescription)
+                if engine != nil || (language != nil && SpeechLanguage.parakeet(language) == nil) { throw error }
+            }
+        }
+        return try await parakeet(mono16k, language: language)
+    }
+
+    private func parakeet(_ mono16k: [Float], language: String?) async throws -> String {
         if asr == nil { preload(); await loadTask?.value }
         guard let asr else { throw NSError(domain: "SquadDive", code: 10, userInfo: [NSLocalizedDescriptionKey: "speech model unavailable"]) }
-        let mono16k = rate == 16_000 ? samples : try AudioConverter(sampleRate: 16_000).resample(samples, from: rate)
         var st = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-        let result = try await asr.transcribe(mono16k, decoderState: &st, language: language)
+        let result = try await asr.transcribe(mono16k, decoderState: &st, language: SpeechLanguage.parakeet(language))
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Debug/test path: transcribe an audio file (any format AVAudioFile reads).
-    func transcribeFile(_ url: URL, language: Language?) async throws -> (text: String, ms: Int) {
+    func transcribeFile(_ url: URL, language: String?, by engine: HearingEngine? = nil) async throws -> (text: String, ms: Int) {
         let file = try AVAudioFile(forReading: url)
         let fmt = file.processingFormat
         guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(file.length)) else { return ("", 0) }
@@ -238,7 +274,7 @@ final class VoiceEngine: ObservableObject {
         let n = Int(pcm.frameLength)
         let samples = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: n))
         let t0 = Date()
-        let text = try await transcribe(samples, rate: fmt.sampleRate, language: language)
+        let text = try await transcribe(samples, rate: fmt.sampleRate, language: language, by: engine)
         return (text, Int(Date().timeIntervalSince(t0) * 1000))
     }
 

@@ -5,16 +5,24 @@ import NaturalLanguage
 /// The languages SquadDive hears and answers in.
 @MainActor
 enum SpeechLanguage {
-    /// What Parakeet v3 was trained on. Other languages (Chinese, Japanese, Arabic, Hindi, …) come out as nonsense.
+    /// What Parakeet v3 was trained on. Other languages (Chinese, Japanese, Arabic, Hindi, …) come out as nonsense; other engines know those.
     nonisolated static let supported: [Language] = [.bulgarian, .croatian, .czech, .danish, .dutch, .english, .estonian, .finnish, .french, .german, .greek, .hungarian,
                                                     .italian, .latvian, .lithuanian, .maltese, .polish, .portuguese, .romanian, .russian, .slovak, .slovenian,
                                                     .spanish, .swedish, .ukrainian]
     nonisolated static let automatic = "auto"
 
-    nonisolated static func name(_ l: Language) -> String { Locale(identifier: "en").localizedString(forLanguageCode: l.rawValue) ?? l.rawValue }
+    nonisolated static func name(_ code: String) -> String { Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code }
+
+    /// Every language some engine understands, by name.
+    static var all: [String] {
+        Set(HearingEngine.allCases.flatMap { $0.languages ?? [] }).sorted { name($0) < name($1) }
+    }
 
     /// The language picked in Settings, or nil for automatic.
-    static var picked: Language? { Language(rawValue: Settings.shared.speechLanguage) }
+    static var picked: String? { Settings.shared.speechLanguage == automatic ? nil : Settings.shared.speechLanguage }
+
+    /// Parakeet's own name for a language it knows.
+    nonisolated static func parakeet(_ code: String?) -> Language? { code.flatMap { Language(rawValue: $0) }.flatMap { supported.contains($0) ? $0 : nil } }
 
     /// What the user last spoke: a short reply is most likely in the same language.
     private(set) static var heard: String?
@@ -24,7 +32,7 @@ enum SpeechLanguage {
     static func ofReply(_ text: String) -> String? { detect(text, expecting: expected) }
 
     /// The language the user most likely speaks next.
-    static var expected: String { picked?.rawValue ?? heard ?? "en" }
+    static var expected: String { picked ?? heard ?? "en" }
 
     /// A language code ("fr"), or nil when unsure. Leans to English, which short texts full of names and commands are
     /// easily mistaken for something else in.

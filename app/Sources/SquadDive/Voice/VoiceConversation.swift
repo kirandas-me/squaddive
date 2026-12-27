@@ -45,6 +45,9 @@ final class VoiceConversation: ObservableObject {
 
     // MARK: Deciding what an utterance is
 
+    /// Whether something said now is meant for SquadDive even without its name.
+    var isAttentive: Bool { Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 1.5 || isListeningForFollowUp }
+
     enum Verdict: Equatable { case echo, stop, cancel, followUp(agent: String?), none }
 
     /// Classifies an utterance heard while SquadDive is talking or just finished.
@@ -79,12 +82,24 @@ final class VoiceConversation: ObservableObject {
     /// Whether a transcript is just SquadDive's own speech picked up by the microphone.
     nonisolated static func isEcho(_ heard: String, of spoken: String) -> Bool {
         func words(_ s: String) -> [String] {
-            s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 1 }
+            s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).flatMap { run -> [String] in
+                guard run.contains(where: isUnspaced) else { return run.count > 1 ? [String(run)] : [] }
+                // Chinese, Japanese and Thai don't put spaces between words, so pairs of characters are compared instead.
+                let c = Array(run)
+                return c.count < 2 ? [String(run)] : (1..<c.count).map { String(c[($0 - 1)...$0]) }
+            }
         }
         let h = words(heard), sp = Set(words(spoken))
         guard !h.isEmpty, !sp.isEmpty else { return false }
         let overlap = Double(h.filter { sp.contains($0) }.count) / Double(h.count)
         return h.count >= 3 ? overlap >= 0.6 : overlap >= 1.0
+    }
+
+    /// A character of a script that is written without spaces between words.
+    nonisolated static func isUnspaced(_ c: Character) -> Bool {
+        guard let u = c.unicodeScalars.first?.value else { return false }
+        return (0x3040...0x30FF).contains(u) || (0x3400...0x9FFF).contains(u) || (0xF900...0xFAFF).contains(u) || (0x20000...0x3FFFF).contains(u)
+            || (0x0E00...0x0EFF).contains(u) || (0x1000...0x109F).contains(u) || (0x1780...0x17FF).contains(u)
     }
 
     // MARK: Streaming a reply into speech
@@ -124,7 +139,9 @@ final class VoiceConversation: ObservableObject {
                 count += 1
                 if c == "\n", next < buffer.endIndex, buffer[next] == "\n" { return buffer.index(after: next) }
                 if c == "\n", buffer[next...].hasPrefix("```") || buffer[..<i].hasSuffix("```") { return next }
-                if ".!?".contains(c), count >= 12, next < buffer.endIndex, buffer[next] == " " || buffer[next] == "\n" {
+                // These end a sentence with no space after them.
+                if "。！？｡".contains(c), count >= 6 { return next }
+                if ".!?؟۔।".contains(c), count >= 12, next < buffer.endIndex, buffer[next] == " " || buffer[next] == "\n" {
                     // Not a decimal or an abbreviation like "e.g."
                     let prev = buffer[buffer.index(before: i)]
                     if c == "." && (prev.isNumber && buffer[next].isNumber) { i = next; continue }

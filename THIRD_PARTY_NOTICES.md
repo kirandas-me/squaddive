@@ -85,3 +85,14 @@ repository; each is governed by the license on its model card.
 | NVIDIA Parakeet TDT (Core ML conversion by FluidInference) | Push-to-talk and wake-word transcription | CC-BY-4.0 |
 | NVIDIA Parakeet realtime end-of-utterance model (Core ML conversion by FluidInference) | Live mode streaming transcription | See the model card |
 | Phonon 31m voice (Core ML conversion by FluidInference) | Spoken replies | See the model card |
+| Kokoro 82M by hexgrad (Core ML conversion by FluidInference) | Spoken replies, only when downloaded in Settings | Apache-2.0 |
+
+These are downloaded from GitHub and Hugging Face when Qwen3 is chosen in Settings › General, each checked against a fixed SHA-256:
+
+| Component | Used for | License |
+|---|---|---|
+| sherpa-onnx 2.0.4 (`libsherpa-onnx-c-api.dylib`), © the k2-fsa authors | Runs Qwen3-ASR | Apache-2.0 |
+| ONNX Runtime (`libonnxruntime.dylib`), © Microsoft Corporation | Used by sherpa-onnx | MIT |
+| Qwen3-ASR 0.6B by Alibaba Cloud (ONNX conversion for sherpa-onnx) | Transcription in languages Parakeet doesn't know | Apache-2.0 |
+
+The header `app/Vendor/SherpaOnnx/include/sherpa-onnx-c-api.h` is part of this repository, with its license next to it.

@@ -33,7 +33,9 @@ APP="${SQUADDIVE_APP_OUT:-$ROOT/build/SquadDive.app}"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SquadDive"
-[[ -n "$DIST" ]] && strip -S -x "$APP/Contents/MacOS/SquadDive" 2>/dev/null
+# The helper Qwen3 speech recognition runs in, next to the app's own binary where it looks for it.
+cp "${BIN:h}/squaddive-speech" "$APP/Contents/MacOS/squaddive-speech"
+[[ -n "$DIST" ]] && strip -S -x "$APP/Contents/MacOS/SquadDive" "$APP/Contents/MacOS/squaddive-speech" 2>/dev/null
 # Bundled web views (memory graph) and other resources.
 [[ -d "$ROOT/Resources" ]] && cp -R "$ROOT/Resources/." "$APP/Contents/Resources/"
 # License texts travel with the app.
@@ -80,10 +82,14 @@ PROJECT_DIR="$(cd "$ROOT/.." && pwd)"
 /usr/bin/sed -i '' -e "s|__PROJECT_DIR__|$PROJECT_DIR|" -e "s|__VERSION__|$VERSION|" -e "s|__BUILD_NUMBER__|$BUILD_NUMBER|" "$APP/Contents/Info.plist"
 
 SIGN_ID="${SQUADDIVE_SIGN_ID:--}"
-SIGN=(--force --deep --sign "$SIGN_ID" --identifier com.agentos.shell)
+# The helper first, with its own entitlements: only it may load the speech library it downloads, never the app.
+SIGN=(--force --sign "$SIGN_ID" --identifier com.agentos.shell)
+HELPER=(--force --sign "$SIGN_ID" --identifier com.agentos.shell.speech)
 if [[ "$SIGN_ID" == "Developer ID Application:"* || -n "${SQUADDIVE_HARDENED:-}" ]]; then
   SIGN+=(--options runtime --entitlements "$ROOT/scripts/SquadDive.entitlements")
-  [[ "$SIGN_ID" == - ]] || SIGN+=(--timestamp)
+  HELPER+=(--options runtime --entitlements "$ROOT/scripts/SpeechHelper.entitlements")
+  [[ "$SIGN_ID" == - ]] || { SIGN+=(--timestamp); HELPER+=(--timestamp); }
 fi
+codesign "${HELPER[@]}" "$APP/Contents/MacOS/squaddive-speech" >/dev/null
 codesign "${SIGN[@]}" "$APP" >/dev/null
 echo "Built $APP $VERSION ($BUILD_NUMBER) (signed: $SIGN_ID)"

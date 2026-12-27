@@ -11,12 +11,13 @@ enum KeyCheck {
         case failed(String)
     }
 
-    /// Anthropic keys start with "sk-ant-", OpenRouter's with "sk-or-", OpenAI's with "sk-", and Google's with "AIza".
+    /// Anthropic keys start with "sk-ant-", OpenRouter's with "sk-or-", OpenAI's with "sk-", and Google's with "AIza" or, since
+    /// 2026, "AQ.".
     static func provider(of key: String) -> Settings.Provider? {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if k.hasPrefix("sk-ant-") { return .anthropic }
         if k.hasPrefix("sk-or-") { return .openrouter }
-        if k.hasPrefix("AIza") { return .gemini }
+        if k.hasPrefix("AIza") || k.hasPrefix("AQ.") { return .gemini }
         return k.hasPrefix("sk-") ? .openai : nil
     }
 
@@ -55,7 +56,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
     func show(step: Int = 0) {
         if let window { window.close() }
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 620),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 650),
                          styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
@@ -103,7 +104,7 @@ struct SetupView: View {
     @State private var local: (provider: Settings.Provider, model: ModelCatalog.Model)?
 
     private var titles: [(String, String)] {
-        [("Give \(Brand.appName) a brain", "Paste a key from Anthropic or OpenAI. One is enough, and you can add the other any time."),
+        [("Give \(Brand.appName) a brain", "Paste a key from Anthropic, OpenAI or Google. One is enough, and you can add the others any time."),
          ("Let it use your Mac", "Each one is your choice. \(Brand.appName) works with what you allow."),
          ("Name your squad", "\(Crew.chiefName) leads it. Give a name to anyone you want beside them, and add more any time."),
          ("You're set", "Four things to try first.")]
@@ -144,7 +145,7 @@ struct SetupView: View {
             }
         }
         .padding(.horizontal, 36).padding(.top, 44).padding(.bottom, 26)
-        .frame(width: 600, height: 620)
+        .frame(width: 600, height: 650)
         .background(DS.page)
         .ignoresSafeArea()
     }
@@ -162,11 +163,13 @@ struct SetupView: View {
     private var keyStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                provider(.anthropic, "Claude", "Opus 5.6, Sonnet 5.6 and Haiku 5.5", "https://platform.claude.com/settings/keys")
-                provider(.openai, "OpenAI", "GPT-6 Astra, Sol, Terra and Luna", "https://platform.openai.com/api-keys")
+                provider(.anthropic, "Claude", "Opus 5.6, Sonnet 5.6, Haiku 5.5", "https://platform.claude.com/settings/keys")
+                provider(.openai, "OpenAI", "GPT-6 Astra, Sol, Terra, Luna", "https://platform.openai.com/api-keys")
+                provider(.gemini, "Gemini", "Gemini 4 Carbon, Neon, Hydrogen", Settings.Provider.gemini.keyLink!)
             }
+            .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                SecureField("Paste your key: sk-ant-… or sk-…", text: $key).textFieldStyle(.tile).onSubmit(save)
+                SecureField("Paste your key from any of the three", text: $key).textFieldStyle(.tile).onSubmit(save)
                 Button(checking ? "Checking…" : "Save", action: save)
                     .buttonStyle(.pill(.primary)).disabled(checking || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -196,10 +199,12 @@ struct SetupView: View {
                 Spacer()
                 if on { Chip(text: "Ready", dot: DS.green) }
             }
-            Text(models).font(.system(size: 12)).foregroundStyle(DS.ink2)
+            .frame(height: 21)
+            Text(models).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
             Link(on ? "Manage keys ↗" : "Get a key ↗", destination: URL(string: link)!).font(.system(size: 12, weight: .medium)).tint(DS.accent).padding(.top, 6)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .board(padding: 14)
     }
 
@@ -207,7 +212,7 @@ struct SetupView: View {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !checking, !k.isEmpty else { return }
         guard let p = KeyCheck.provider(of: k) else {
-            note = ("That doesn't look like a key. Anthropic keys start with sk-ant-, OpenAI keys with sk-.", false); return
+            note = ("That doesn't look like a key. Anthropic keys start with sk-ant-, OpenAI keys with sk-, Google's with AIza or AQ.", false); return
         }
         checking = true; note = nil
         if p.isOther { connect(p, key: k); return }
@@ -253,15 +258,22 @@ struct SetupView: View {
         }
     }
 
-    /// One line for everyone who wants neither Claude nor OpenAI.
+    /// For everyone who wants none of the three: a model on this Mac, or another provider.
     private var otherModels: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !settings.hasAnyKey { GemmaOffer(brief: true) }
+            others
+        }
+    }
+
+    private var others: some View {
         HStack(spacing: 8) {
             if let local, !settings.hasKey(for: local.provider) {
-                Hint("\(local.provider.label) is running on this Mac with \(ModelCatalog.name(local.model)). It's free and private, and weaker than Claude or OpenAI\(local.model.tools == false ? ". This model can chat but can't use your Mac." : ".")")
+                Hint("\(local.provider.label) is running on this Mac with \(ModelCatalog.name(local.model)). It's free and private, and weaker than the cloud models\(local.model.tools == false ? ". This model can chat but can't use your Mac." : ".")")
                 Spacer(minLength: 0)
                 Button("Use it") { connect(local.provider) }.buttonStyle(.pill(.secondary, small: true)).disabled(checking)
             } else {
-                Hint("Prefer Gemini, OpenRouter or a model on this Mac? Add it in Settings.")
+                Hint("Prefer OpenRouter, LM Studio or your own server? Add it in Settings.")
                 Spacer(minLength: 0)
                 Button("Open Settings") { SetupWindow.shared.window?.close(); ChatWindowController.shared.go(.settings, settingsTab: .general) }
                     .buttonStyle(.pill(.quiet, small: true))

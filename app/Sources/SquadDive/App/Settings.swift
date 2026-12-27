@@ -80,7 +80,7 @@ final class Settings: ObservableObject {
     static func tier(of id: String) -> Int {
         let m = ModelCatalog.bare(id).lowercased().replacingOccurrences(of: "gemini", with: "")
         if ["cheap", "haiku", "luna", "nano", "mini", "lite", "helium"].contains(where: m.contains) { return 2 }
-        return ["balanced", "sonnet", "sol", "terra", "neon", "flash"].contains(where: m.contains) ? 1 : 0
+        return ["balanced", "sonnet", "sol", "terra", "neon", "flash", "hydrogen"].contains(where: m.contains) ? 1 : 0
     }
 
     /// Maps a model id (or the aliases "cheap" / "balanced" / "smart") to one that can run with the providers that are ready.
@@ -131,12 +131,14 @@ final class Settings: ObservableObject {
     @Published var sandbox: Sandbox.Level { didSet { d.set(sandbox.rawValue, forKey: "sandbox") } }
     @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
-    @Published var neuralVoice: Bool { didSet { d.set(neuralVoice, forKey: "neuralVoice") } }
+    /// Which engine turns speech into text (see `HearingEngine`).
+    @Published var hearingEngine: HearingEngine { didSet { d.set(hearingEngine.rawValue, forKey: "hearingEngine") } }
     /// "auto" or the code of the language the user speaks (see `SpeechLanguage`).
     @Published var speechLanguage: String { didSet { d.set(speechLanguage, forKey: "speechLanguage") } }
     @Published var webSearch: Bool { didSet { d.set(webSearch, forKey: "webSearch") } }
     /// Resume agent runs and board tasks that a crash, quit or reboot interrupted.
     @Published var resumeInterrupted: Bool { didSet { d.set(resumeInterrupted, forKey: "resumeInterrupted") } }
+    /// The voice for replies, by any engine's name for it (see `Voice`).
     @Published var ttsVoice: String { didSet { d.set(ttsVoice, forKey: "ttsVoice") } }
     /// On overload / rate limits, continue the turn on the next model down (Opus → Sonnet → Haiku).
     @Published var autoFallback: Bool { didSet { d.set(autoFallback, forKey: "autoFallback") } }
@@ -166,6 +168,12 @@ final class Settings: ObservableObject {
         return nil
     }
 
+    /// Before there were several engines, a switch turned the neural voice off; that meant the best macOS voice.
+    static func savedVoice(_ voice: String?, neural: Bool?) -> String {
+        if neural == false, voice.map({ Voice($0).engine == .phonon }) ?? true { return Voice(.system, "").id }
+        return voice ?? Voice.standard
+    }
+
     private init() {
         model = d.string(forKey: "model") ?? "claude-opus-5-6"
         effort = d.string(forKey: "effort") ?? "low"
@@ -174,11 +182,11 @@ final class Settings: ObservableObject {
         sandbox = Sandbox.Level(rawValue: d.string(forKey: "sandbox") ?? "") ?? .guarded
         allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
         speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
-        neuralVoice = d.object(forKey: "neuralVoice") as? Bool ?? true
+        hearingEngine = HearingEngine(rawValue: d.string(forKey: "hearingEngine") ?? "") ?? .parakeet
         speechLanguage = d.string(forKey: "speechLanguage") ?? SpeechLanguage.automatic
         webSearch = d.object(forKey: "webSearch") as? Bool ?? true
         resumeInterrupted = d.object(forKey: "resumeInterrupted") as? Bool ?? true
-        ttsVoice = d.string(forKey: "ttsVoice") ?? "en_gb_Maeve"
+        ttsVoice = Self.savedVoice(d.string(forKey: "ttsVoice"), neural: d.object(forKey: "neuralVoice") as? Bool)
         autoFallback = d.object(forKey: "autoFallback") as? Bool ?? true
         keepWarmMinutes = d.object(forKey: "keepWarmMinutes") as? Int ?? 15
         appearance = d.string(forKey: "appearance") ?? "system"

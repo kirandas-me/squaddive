@@ -90,7 +90,7 @@ final class WorldState {
     nonisolated static func looksSecret(_ s: String) -> Bool {
         let patterns = [
             #"sk-ant-[A-Za-z0-9_\-]{10,}"#, #"\bsk-[A-Za-z0-9_\-]{20,}"#, #"\bgh[pousr]_[A-Za-z0-9]{20,}"#, #"\bAKIA[0-9A-Z]{16}\b"#,
-            #"\bxox[abpr]-[A-Za-z0-9\-]{10,}"#, #"\bAIza[0-9A-Za-z_\-]{30,}"#, #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
+            #"\bxox[abpr]-[A-Za-z0-9\-]{10,}"#, #"\bAIza[0-9A-Za-z_\-]{30,}"#, #"\bAQ\.[0-9A-Za-z_\-]{30,}"#, #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
             #"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"#,   // JWT
             #"(?i)(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*\S{6,}"#,
         ]

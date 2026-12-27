@@ -167,6 +167,8 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
         case "gemini-3.8-flash", "gemini-3.6-flash": return (1.5, 7.5, 0.15)   // the price from January 2027; half that before
         case "gemini-3.5-flash-lite": return (0.30, 2.5, 0.03)
         case "gemini-3.1-flash-lite": return (0.25, 1.5, 0.025)
+        case "gemini-3.1-pro-preview": return (2, 12, 0.20)   // up to 200,000 tokens; double above
+        case "gemini-3-flash-preview": return (0.50, 3, 0.05)
         case "gemini-2.5-flash-lite": return (0.10, 0.40, 0.01)
         default: return nil
         }
@@ -178,7 +180,7 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
     private static let families: [String: [[String]]] = [
         "anthropic": [["opus"], ["sonnet"], ["haiku"]],
         "openai": [["astra"], ["sol", "terra"], ["luna", "terra"]],
-        "google": [["carbon", "pro"], ["neon", "flash"], ["flash-lite", "helium"]],
+        "google": [["carbon", "pro"], ["neon", "flash", "hydrogen"], ["flash-lite", "helium"]],
     ]
 
     private static func newest(_ words: [String], in models: [Model]) -> Model? {
@@ -310,9 +312,9 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
         func ok(_ r: (Int, Data)) throws -> Data {
             if (200..<300).contains(r.0) { return r.1 }
             let why = CompatibleClient.errorMessage(r.1, status: r.0)
-            // Gemini answers a bad key with 400.
-            if [401, 403].contains(r.0) || why.localizedCaseInsensitiveContains("api key") {
-                throw Failure(message: key == nil ? "\(p.label) wants a key." : "\(p.label) didn't accept this key. Copy it again, or make a new one.")
+            // Gemini answers a bad key with 400, in different words for its older keys and its newer ones.
+            if [401, 403].contains(r.0) || ["api key", "auth key"].contains(where: why.localizedCaseInsensitiveContains) {
+                throw Failure(message: key == nil ? "\(p.label) wants a key." : "\(p.label) didn't accept this key. Copy it again, or make a new one.\(p == .gemini ? " A key made just now can take a minute to work." : "")")
             }
             throw Failure(message: "\(p.label) answered with error \(r.0): \(why.prefix(200))")
         }
@@ -377,7 +379,7 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
                 guard let name = m["name"] as? String, (m["supportedGenerationMethods"] as? [String])?.contains("generateContent") == true else { return nil }
                 let id = name.replacingOccurrences(of: "models/", with: "")
                 // The list says which models generate, not what: pictures, speech and robots aren't chat.
-                let other = ["image", "banana", "tts", "audio", "live", "embedding", "robotics", "omni", "lyria", "veo", "aqa", "computer-use", "deep-research"]
+                let other = ["image", "banana", "tts", "audio", "live", "embedding", "robotics", "omni", "lyria", "veo", "aqa", "computer-use", "deep-research", "transcribe", "decision", "antigravity", "genie"]
                 guard !other.contains(where: id.contains) else { return nil }
                 var x = Model(id: id, name: m["displayName"] as? String, context: m["inputTokenLimit"] as? Int, maxOutput: m["outputTokenLimit"] as? Int)
                 if id.hasPrefix("gemini") { x.tools = true; x.vision = true }

@@ -113,8 +113,8 @@ struct SpeechLanguageTests {
 
     @Test func everyChoiceIsNamedOnce() {
         #expect(SpeechLanguage.supported.count == 25)
-        #expect(Set(SpeechLanguage.supported.map(SpeechLanguage.name)).count == 25)
-        #expect(SpeechLanguage.name(.french) == "French")
+        #expect(Set(SpeechLanguage.supported.map { SpeechLanguage.name($0.rawValue) }).count == 25)
+        #expect(SpeechLanguage.name("fr") == "French")
     }
 
     @Test func voicesMatchTheirLanguage() {

@@ -41,13 +41,12 @@ enum UIDemo {
 
     /// Scrolls the tallest scroll view in the main window to a fraction of its height (for screenshots).
     @MainActor static func scrollMain(to fraction: Double) {
-        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 900 })?.contentView else { return }
         var best: NSScrollView?
         func walk(_ v: NSView) {
             if let s = v as? NSScrollView, let d = s.documentView, d.frame.height > (best?.documentView?.frame.height ?? 0), s.frame.width > 600 { best = s }
             v.subviews.forEach(walk)
         }
-        walk(root)
+        for w in NSApp.windows where w.isVisible && w.frame.width > 900 { w.contentView.map(walk) }
         guard let s = best, let d = s.documentView else { return }
         let maxY = max(0, d.frame.height - s.contentView.bounds.height)
         let y = d.isFlipped ? maxY * fraction : maxY * (1 - fraction)
@@ -215,6 +214,11 @@ enum UIDemo {
             for (name, place) in Self.places where want(name) {
                 chat.go(place); await wait(name == "memory" ? 4 : name == "dashboard" ? 2.2 : 1.4)
                 await winShot("\(mode)-\(name).png")
+            }
+            if want("general") {
+                // Settings › General is longer than the window: a picture for each screenful.
+                chat.go(.settings, settingsTab: .general); await wait(2)
+                for i in 0...5 { scrollMain(to: Double(i) / 5); await wait(0.6); await winShot("\(mode)-general-\(i + 1).png") }
             }
             if want("chat") {
                 chat.show(agent: maya); chat.go(.chat)

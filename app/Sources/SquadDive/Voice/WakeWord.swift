@@ -6,8 +6,9 @@ import os
 /// exactly like push-to-talk.
 ///
 /// How it works: a voice-activity detector on the microphone cuts speech into utterances; each utterance is
-/// transcribed on-device by the same Parakeet model push-to-talk uses (Neural Engine, nothing leaves the Mac), and
-/// the transcript is checked for the wake phrase. It does NOT depend on Siri/Dictation or Apple's speech service —
+/// transcribed on-device by Parakeet (Neural Engine), and the transcript is checked for the wake phrase. Only what is meant
+/// for an agent is then read by the engine picked in Settings, so nothing else ever reaches one that isn't on this Mac.
+/// It does NOT depend on Siri/Dictation or Apple's speech service —
 /// those are often switched off, which made the previous implementation fail silently.
 ///
 /// "Hey SquadDive, what's on my calendar" runs in one go; "Hey SquadDive" … (pause) … "what's on my calendar" also works:
@@ -221,8 +222,8 @@ final class WakeWord: ObservableObject {
             defer { busy = false; pump() }
             do {
                 // "Hey SquadDive" is in Latin letters, whatever the language of the request.
-                let l = SpeechLanguage.picked
-                let text = try await VoiceEngine.shared.transcribe(u.samples, rate: u.rate, language: l?.script == .latin ? l : nil)
+                let l = SpeechLanguage.parakeet(SpeechLanguage.picked)
+                let text = try await VoiceEngine.shared.transcribe(u.samples, rate: u.rate, language: l?.script == .latin ? l?.rawValue : nil, by: .parakeet)
                 if !text.isEmpty { await handle(text, samples: u.samples, rate: u.rate) }
             } catch {
                 Self.log.error("wake: transcription failed — \(error.localizedDescription, privacy: .public)")
@@ -231,12 +232,33 @@ final class WakeWord: ObservableObject {
         }
     }
 
-    private func handle(_ text: String, samples: [Float], rate: Double) async {
+    private func handle(_ heard: String, samples: [Float], rate: Double) async {
+        var text = heard
         lastHeard = String(text.suffix(100))
         Self.log.info("wake: heard \(text.count) chars")
         let table = names
-        let hit = Self.findWake(in: text, names: Array(table.keys))
+        var hit = Self.findWake(in: text, names: Array(table.keys))
         let convo = VoiceConversation.shared
+
+        // It is for an agent, so the engine picked in Settings reads it properly.
+        let engine = SpeechEngines.shared.chosen
+        if engine != .parakeet, hit != nil || awaiting.map({ $0.until > Date() }) ?? false || convo.isAttentive, convo.classify(text) != .echo {
+            do {
+                let better = try await VoiceEngine.shared.transcribe(samples, rate: rate, language: SpeechLanguage.picked, by: engine)
+                let again = Self.findWake(in: better, names: Array(table.keys))
+                if hit == nil || again != nil { if !better.isEmpty { text = better; hit = again } }
+                else if let h = hit, text[h.end...].filter(\.isLetter).count >= 3, let rest = Self.after(name: table[h.key] ?? h.key, in: better) {
+                    // It wrote "hey" its own way, but the name is there.
+                    text = better; hit = (rest, h.key)
+                }
+                lastHeard = String(text.suffix(100))
+            } catch {
+                // Parakeet's reading will do, unless it can't be a reading of that language.
+                if let l = SpeechLanguage.picked, SpeechLanguage.parakeet(l) == nil {
+                    VoiceEngine.shared.show(problem: "\(engine.name): \(error.localizedDescription)"); return
+                }
+            }
+        }
 
         // While SquadDive is talking (or just finished): its own echo, "stop", "cancel", or you talking over it.
         switch convo.classify(text) {
@@ -277,8 +299,8 @@ final class WakeWord: ObservableObject {
         NSSound(named: "Tink")?.play()
         Speaker.shared.stop()
         convo.closeFollowUp()
-        let command = String(text[hit.end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?;:"))
-        if command.count >= 3 {
+        let command = String(text[hit.end...]).trimmingCharacters(in: Self.punctuation)
+        if command.count >= (command.contains(where: VoiceConversation.isUnspaced) ? 2 : 3) {
             submit(command, agent: agent)
         } else {
             awaiting = (agent, Date().addingTimeInterval(8))
@@ -288,7 +310,7 @@ final class WakeWord: ObservableObject {
 
     private func submit(_ command: String, agent: String?) {
         state = .heard(command)
-        let cmd = command.trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?;:"))
+        let cmd = command.trimmingCharacters(in: Self.punctuation)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             if self?.isHeard == true { self?.state = .listening }
         }
@@ -298,7 +320,16 @@ final class WakeWord: ObservableObject {
         CommandRouter.handle(cmd, explicitAgent: explicit?.isChief == true ? nil : explicit, viaVoice: true)
     }
 
+    nonisolated static let punctuation = CharacterSet(charactersIn: " ,.!?;:，。！？；：、،؟।")
+
     // MARK: Matching (pure, tested in --selftest)
+
+    /// Where the request starts when a name is one of the first words ("嘿 Friday，…").
+    nonisolated static func after(name: String, in text: String) -> String.Index? {
+        guard let r = text.range(of: name, options: [.caseInsensitive, .diacriticInsensitive]),
+              text.distance(from: text.startIndex, to: r.lowerBound) <= 12 else { return nil }
+        return r.upperBound
+    }
 
     /// Lower-case letters only.
     nonisolated static func norm(_ s: Substring) -> String {
@@ -328,10 +359,12 @@ final class WakeWord: ObservableObject {
     nonisolated static func findWake(in text: String, names: [String]) -> (end: String.Index, key: String)? {
         var words: [(Range<String.Index>, String)] = []
         var i = text.startIndex
+        // Chinese or Japanese can follow a name without a space, so a word also ends at its punctuation and where the script changes.
+        func gap(_ c: Character) -> Bool { c.isWhitespace || "，。！？；：、".contains(c) }
         while i < text.endIndex {
-            while i < text.endIndex, text[i].isWhitespace { i = text.index(after: i) }
+            while i < text.endIndex, gap(text[i]) { i = text.index(after: i) }
             let s = i
-            while i < text.endIndex, !text[i].isWhitespace { i = text.index(after: i) }
+            while i < text.endIndex, !gap(text[i]), i == s || VoiceConversation.isUnspaced(text[i]) == VoiceConversation.isUnspaced(text[s]) { i = text.index(after: i) }
             if s < i { let w = norm(text[s..<i]); if !w.isEmpty { words.append((s..<i, w)) } }
         }
         let leads: Set<String> = ["hey", "hi", "ok", "okay", "hay", "heyy", "yo"]
