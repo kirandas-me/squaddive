@@ -226,6 +226,11 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if let i = args.firstIndex(of: "--voices-probe"), i + 1 < args.count {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in await SpeechProbe.voices(URL(fileURLWithPath: args[i + 1], isDirectory: true)); fflush(stdout); exit(0) }
+        app.run()
+    }
     if let i = args.firstIndex(of: "--gemma-get"), i + 1 < args.count {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

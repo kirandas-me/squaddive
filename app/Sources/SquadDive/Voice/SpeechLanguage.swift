@@ -53,7 +53,21 @@ enum SpeechLanguage {
     }
 
     /// The best installed voice for a language, in the user's own region when there is one. Nil when none is installed.
-    static func voice(for code: String) -> AVSpeechSynthesisVoice? {
+    static func voice(for code: String) -> AVSpeechSynthesisVoice? { ranked(code).first }
+
+    /// The installed voices that can stand next to each other in a language, best first: each speaker once, and the robotic ones
+    /// only when there is nothing else.
+    static func voices(for code: String) -> [AVSpeechSynthesisVoice] {
+        let all = ranked(code)
+        guard let best = all.first else { return [] }
+        let proper = all.filter { !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.identifier.contains("eloquence") && !$0.identifier.contains("speech.synthesis") }
+        // Hong Kong's voice speaks Cantonese, which is not what the others read.
+        let same = (proper.isEmpty ? [best] : proper).filter { code != "zh" || ($0.language == "zh-HK") == (best.language == "zh-HK") }
+        var seen: Set<String> = []
+        return same.filter { seen.insert($0.language + ($0.name.components(separatedBy: " (").first ?? $0.name)).inserted }
+    }
+
+    private static func ranked(_ code: String) -> [AVSpeechSynthesisVoice] {
         let regions = Locale.preferredLanguages.filter { $0.hasPrefix(code) }
         let standard = AVSpeechSynthesisVoice(language: regions.first ?? code)
         func rank(_ v: AVSpeechSynthesisVoice) -> Int {
@@ -66,6 +80,26 @@ enum SpeechLanguage {
             if v.identifier.contains("eloquence") { r -= 100 }                         // the robotic ones
             return r
         }
-        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.split(separator: "-").first.map(String.init) == code }.max { rank($0) < rank($1) }
+        return Installed.voices.filter { $0.language.split(separator: "-").first.map(String.init) == code }
+            .map { (voice: $0, rank: rank($0)) }
+            .sorted { ($1.rank, $0.voice.identifier) < ($0.rank, $1.voice.identifier) }.map(\.voice)
+    }
+
+    /// macOS takes some 45 ms to list its voices, so the list is kept until it changes.
+    enum Installed {
+        private static let lock = NSLock()
+        private static var kept: [AVSpeechSynthesisVoice]?
+        private static let watch: NSObjectProtocol = NotificationCenter.default.addObserver(forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: nil) { _ in
+            lock.withLock { kept = nil }
+        }
+        static var voices: [AVSpeechSynthesisVoice] {
+            _ = watch
+            return lock.withLock {
+                if let kept { return kept }
+                let now = AVSpeechSynthesisVoice.speechVoices()
+                kept = now
+                return now
+            }
+        }
     }
 }

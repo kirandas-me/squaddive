@@ -220,6 +220,13 @@ enum UIDemo {
                 chat.go(.settings, settingsTab: .general); await wait(2)
                 for i in 0...5 { scrollMain(to: Double(i) / 5); await wait(0.6); await winShot("\(mode)-general-\(i + 1).png") }
             }
+            if want("editor") {
+                // An agent's options open in a popover, so for a picture they get a window.
+                let w = NSWindow(contentViewController: NSHostingController(rootView: AgentOptions(agent: maya).frame(height: 440).background(DS.page)))
+                w.isReleasedWhenClosed = false; w.orderFront(nil); await wait(1)
+                do { try await captureWindow(w.windowNumber, to: dir.appendingPathComponent("\(mode)-editor.png")); print("saved \(mode)-editor.png") } catch { print("capture editor failed: \(error.localizedDescription)") }
+                w.close()
+            }
             if want("chat") {
                 chat.show(agent: maya); chat.go(.chat)
                 if CanvasModel.shared.items.isEmpty { _ = CanvasModel.shared.createArtifact(title: "Deal Room pricing summary", kind: "markdown", content: md) }

@@ -27,9 +27,11 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var loadProgress: Double?
     private var speakTask: Task<Void, Never>?
     private var pending = 0                                  // buffers scheduled but not yet played
-    /// Sentences waiting to be synthesized, with a macOS voice for those the picked one can't say.
-    private var queue: [(text: String, voice: Voice, system: AVSpeechSynthesisVoice?)] = []
-    private var language = "en"                              // of the sentence before
+    private var take = 0                                     // goes up when the player is stopped, so its old buffers don't count
+    private var systemStarts = Date.distantPast              // macOS takes a moment to say that it is speaking
+    private var queue = SpeechQueue()
+    /// Whose voice is being tried out, for the button that started it.
+    @Published private(set) var trying: String?
     /// What was said recently, so the wake listener can tell SquadDive's own voice (echo) from the user's.
     private(set) var recent: [(at: Date, text: String)] = []
     private(set) var lastSpoke = Date.distantPast
@@ -79,7 +81,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         Task { try? await load(e) }
     }
 
-    private func load(_ e: SpeakingEngine) async throws {
+    func load(_ e: SpeakingEngine) async throws {
         guard #available(macOS 15.0, *) else { throw GeminiVoice.Failure(message: "\(e.name) needs macOS 15.") }
         if e == .phonon ? phonon != nil : e == .kokoro ? kokoro != nil : true { return }
         if loading[e] == nil {
@@ -162,7 +164,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// The macOS voices worth offering: not the novelty ones, the user's languages first.
     static var systemVoices: [AVSpeechSynthesisVoice] {
         let mine = Set(Locale.preferredLanguages.map { String($0.prefix(2)) } + ["en"])
-        return AVSpeechSynthesisVoice.speechVoices()
+        return SpeechLanguage.Installed.voices
             .filter { !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.identifier.contains("eloquence") }
             .sorted { a, b in
                 let x = mine.contains(String(a.language.prefix(2))), y = mine.contains(String(b.language.prefix(2)))
@@ -173,71 +175,168 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Speaking
 
-    /// `voice`: an agent's own voice (falls back to the default one).
-    func say(_ text: String, voice: String? = nil) {
+    /// A whole reply of an agent's, in its voice. It replaces what that agent was saying; anyone else finishes first.
+    func say(_ text: String, as agent: AgentProfile) {
+        guard let line = line(text, voice: voice(of: agent), agent) else { return }
+        if speakTask == nil, isQuiet { queue.dropSpoken() }
+        if queue.replace(with: line, by: agent.id) { hush() }
+        start()
+    }
+
+    /// Adds a sentence to what an agent is saying, and starts speaking if nobody is. Used to speak a reply while it is written;
+    /// `finished` has to follow, or the others wait for the rest of it.
+    func enqueue(_ text: String, as agent: AgentProfile) {
+        guard !queue.isHushed(agent.id), let line = line(text, voice: voice(of: agent), agent) else { return }
+        if speakTask == nil, isQuiet { queue.dropSpoken() }
+        queue.add(line, by: agent.id)
+        start()
+    }
+
+    func finished(_ agent: AgentProfile) { queue.finish(agent.id) }
+
+    /// Something an agent has to tell besides its reply: said after what it is saying, not instead of it.
+    func tell(_ text: String, as agent: AgentProfile) { enqueue(text, as: agent); finished(agent) }
+
+    /// Plays a voice for the user to judge, at once. `id` says which button it was (see `trying`).
+    func tryOut(_ voice: Voice, _ text: String, id: String) {
         stop()
-        enqueue(text, voice: voice)
+        guard let line = line(text, voice: usable(voice.id) ?? standard, nil) else { return }
+        _ = queue.replace(with: line, by: "")
+        trying = id
+        start()
     }
 
-    /// The voice to use for a saved name: the agent's, or the default when it has none or its engine or voice isn't there any more.
-    func resolve(_ voice: String?) -> Voice {
-        for id in [voice, Settings.shared.ttsVoice] {
-            guard let id, !id.isEmpty else { continue }
-            let v = Voice(id)
-            switch v.engine {
-            case .phonon: if phononVoices.isEmpty || phononVoices.contains(v.name) { return v }
-            case .kokoro: if state(of: .kokoro) == .ready, Self.kokoroVoices.contains(v.name) { return v }
-            case .system: if v.name.isEmpty || Self.systemVoice(v.name) != nil { return v }
-            case .gemini: if Settings.shared.hasKey(for: .gemini), GeminiVoice.voices.contains(v.name) { return v }
-            }
-        }
-        return Voice(.phonon, Voice.standard)
-    }
-
-    /// The macOS voice for a sentence, when one has to say it: nil when the picked engine can.
-    private func stand(in v: Voice, for language: String) -> AVSpeechSynthesisVoice? {
-        if v.engine == .gemini { return nil }
-        if v.engine == .system {
-            if let own = Self.systemVoice(v.name), own.language.hasPrefix(language) { return own }
-            return (language == "en" ? nil : SpeechLanguage.voice(for: language)) ?? Self.systemVoice(v.name) ?? systemVoice
-        }
-        return language == "en" ? nil : SpeechLanguage.voice(for: language)
-    }
-
-    /// Adds a sentence to what's being said; starts speaking right away if idle. Used to speak a reply while it streams.
-    func enqueue(_ text: String, voice: String? = nil) {
-        let t = Self.speakable(text)
-        guard !t.isEmpty else { return }
-        recent.append((Date(), t))
-        recent.removeAll { $0.at < Date().addingTimeInterval(-90) }
-        // A sentence too short to tell is in the language of the one before it.
-        language = SpeechLanguage.ofReply(t) ?? (speaking || speakTask != nil ? language : "en")
-        let v = resolve(voice)
-        var stand = stand(in: v, for: language)
-        // The first launch downloads Phonon; until then a macOS voice speaks.
-        if stand == nil, v.engine == .phonon, phonon == nil { stand = systemVoice; if loading[.phonon] == nil { Task { try? await load(.phonon) } } }
-        queue.append((t, v, stand))
-        if speakTask == nil { pump() }
-    }
-
+    /// Everyone falls silent, and nothing that was waiting is said.
     func stop() {
-        queue.removeAll()
-        speakTask?.cancel(); speakTask = nil
-        if player.isPlaying { player.stop() }
-        pending = 0
-        if system.isSpeaking { system.stopSpeaking(at: .immediate) }
+        queue.clear()
+        hush()
         setSpeaking(false)
     }
 
-    /// Synthesizes queued sentences one after another into the same player, so speech flows without gaps.
+    /// Cuts off the sound; what is queued stays.
+    private func hush() {
+        speakTask?.cancel(); speakTask = nil
+        take += 1; pending = 0; systemStarts = .distantPast
+        if player.isPlaying { player.stop() }
+        if system.isSpeaking { system.stopSpeaking(at: .immediate) }
+    }
+
+    private func start() { if speakTask == nil { pump() } }
+
+    // MARK: Whose voice
+
+    /// The voice of a saved name, unless its engine or the voice itself isn't there.
+    private func usable(_ id: String?) -> Voice? {
+        guard let id, !id.isEmpty else { return nil }
+        let v = Voice(id)
+        switch v.engine {
+        case .phonon: return phononVoices.isEmpty || phononVoices.contains(v.name) ? v : nil
+        case .kokoro: return state(of: .kokoro) == .ready && Self.kokoroVoices.contains(v.name) ? v : nil
+        case .system: return v.name.isEmpty || Self.systemVoice(v.name) != nil ? v : nil
+        case .gemini: return Settings.shared.hasKey(for: .gemini) && GeminiVoice.voices.contains(v.name) ? v : nil
+        }
+    }
+
+    /// The default voice, which is also the lead agent's.
+    var standard: Voice { usable(Settings.shared.ttsVoice) ?? Voice(.phonon, Voice.standard) }
+
+    /// The voice an agent speaks in: everyone's, the one the user picked for it, or one of its own.
+    func voice(of agent: AgentProfile) -> Voice {
+        if Settings.shared.oneVoice { return standard }
+        // A helper speaks for the agent that sent it.
+        let a = agent.parentID.flatMap { id in Crew.shared.agents.first { $0.id == id } } ?? agent
+        return usable(a.voice) ?? automatic(for: a)
+    }
+
+    /// The voice an agent has without a pick, from the default voice's engine.
+    func automatic(for agent: AgentProfile) -> Voice {
+        let d = standard, (set, pool, best) = choices
+        return AgentVoices.shared.lineup(set, of: members(), pool: pool, standard: best)[agent.id].flatMap { $0 == best ? d : Voice($0) } ?? d
+    }
+
+    /// The one an agent would get if it were created now under this id.
+    func automatic(forNew id: String) -> Voice {
+        let d = standard, (set, pool, best) = choices
+        return AgentVoices.shared.preview(set, for: .init(id: id), joining: members(), pool: pool, standard: best).flatMap { $0 == best ? d : Voice($0) } ?? d
+    }
+
+    /// The voices to hand out, what to file them under, and the default among them. macOS speaks many languages, so there it is
+    /// the voices for the default voice's own.
+    private var choices: (set: String, pool: [String], standard: String) {
+        let d = standard
+        guard d.engine == .system else { return (d.engine.rawValue, voices(of: d.engine).map(\.id), d.id) }
+        let v = Self.systemVoice(d.name) ?? systemVoice, l = String((v?.language ?? "en").prefix(2))
+        return ("system-" + l, SpeechLanguage.voices(for: l).map { Voice(.system, $0.identifier).id }, Voice(.system, v?.identifier ?? "").id)
+    }
+
+    /// The squad, with what the user picked. For a language's macOS voices, only a pick that speaks it counts: everyone else
+    /// needs a voice there.
+    private func members(speaking language: String? = nil) -> [AgentVoices.Member] {
+        Crew.shared.agents.map { a in
+            var pick = usable(a.voice)
+            if pick?.engine == .system {
+                let mac = pick.flatMap { Self.systemVoice($0.name) } ?? systemVoice
+                pick = language.map { mac?.language.hasPrefix($0) == true } ?? true ? mac.map { Voice(.system, $0.identifier) } : nil
+            } else if language != nil { pick = nil }
+            return .init(id: a.id, picked: pick?.id, leads: a.isChief)
+        }
+    }
+
+    /// The macOS voice an agent has in a language: its own where there are several, else the one there is.
+    private func macVoice(_ language: String, for agent: AgentProfile?) -> AVSpeechSynthesisVoice? {
+        let best = language == "en" ? systemVoice : SpeechLanguage.voice(for: language)
+        guard let agent, let best, !Settings.shared.oneVoice else { return best }
+        let pool = SpeechLanguage.voices(for: language).map { Voice(.system, $0.identifier).id }, set = "also-" + language
+        let mine = AgentVoices.shared.lineup(set, of: members(speaking: language), pool: pool, standard: Voice(.system, best.identifier).id)[agent.parentID ?? agent.id]
+        return mine.flatMap { Self.systemVoice(Voice($0).name) } ?? best
+    }
+
+    /// The macOS voice for a sentence, when one has to say it: nil when the picked engine can.
+    private func stand(in v: Voice, for language: String, _ agent: AgentProfile?) -> AVSpeechSynthesisVoice? {
+        if v.engine == .gemini { return nil }
+        if v.engine == .system {
+            if let own = Self.systemVoice(v.name), own.language.hasPrefix(language) { return own }
+            return (language == "en" ? nil : macVoice(language, for: agent)) ?? Self.systemVoice(v.name) ?? systemVoice
+        }
+        return language == "en" ? nil : macVoice(language, for: agent)
+    }
+
+    private func line(_ text: String, voice v: Voice, _ agent: AgentProfile?) -> SpeechQueue.Line? {
+        let t = Self.speakable(text)
+        guard !t.isEmpty else { return nil }
+        // A sentence too short to tell is in the language of the one before it.
+        let language = SpeechLanguage.ofReply(t) ?? queue.language(of: agent?.id ?? "") ?? "en"
+        var stand = stand(in: v, for: language, agent)
+        // The first launch downloads Phonon; until then a macOS voice speaks.
+        if stand == nil, v.engine == .phonon, phonon == nil { stand = macVoice("en", for: agent); if loading[.phonon] == nil { Task { try? await load(.phonon) } } }
+        return .init(text: t, voice: v, system: stand, language: language)
+    }
+
+    // MARK: Sound
+
+    /// Synthesizes the sentences of a turn one after another into the same player, so speech flows without gaps.
     private func pump() {
         speakTask = Task { [weak self] in
             guard let self else { return }
-            while !Task.isCancelled, !self.queue.isEmpty {
-                let (text, voice, stand) = self.queue.removeFirst()
-                // Two voices take turns.
-                while !Task.isCancelled, stand == nil ? self.system.isSpeaking : self.pending > 0 { try? await Task.sleep(nanoseconds: 40_000_000) }
+            var waited = 0.0
+            talk: while !Task.isCancelled {
+                let line: SpeechQueue.Line, owner: String
+                switch self.queue.next(quiet: self.isQuiet) {
+                case .nothing: break talk
+                case .wait:
+                    // A reply that stopped arriving without an end doesn't silence the others for good.
+                    waited = self.isQuiet ? waited + 0.04 : 0
+                    if waited > 20 { self.queue.skipStalled() }
+                    try? await Task.sleep(nanoseconds: 40_000_000)
+                    continue
+                case .say(let l, let by): line = l; owner = by; waited = 0
+                }
+                let text = line.text, voice = line.voice, stand = line.system
+                // Two kinds of voices take turns.
+                while !Task.isCancelled, stand == nil ? self.macIsSpeaking : self.pending > 0 { try? await Task.sleep(nanoseconds: 40_000_000) }
                 if Task.isCancelled { break }
+                self.recent.append((Date(), text))
+                self.recent.removeAll { $0.at < Date().addingTimeInterval(-90) }
                 if let stand { self.speakSystem(text, stand); continue }
                 var said = false
                 do {
@@ -254,15 +353,23 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                     if !Task.isCancelled {
                         SpeechEngines.log.error("speak: \(voice.engine.rawValue, privacy: .public) \(error.localizedDescription, privacy: .public)")
                         self.fellBack = error.localizedDescription
-                        if !said { self.speakSystem(text, (self.language == "en" ? nil : SpeechLanguage.voice(for: self.language)) ?? self.systemVoice) }
+                        if !said { self.speakSystem(text, self.macVoice(line.language, for: Crew.shared.agents.first { $0.id == owner }) ?? self.systemVoice) }
                     }
                 }
             }
             if !Task.isCancelled {
                 self.speakTask = nil
-                if self.pending <= 0, !self.system.isSpeaking { self.setSpeaking(false) }
+                self.settle()
             }
         }
+    }
+
+    private var macIsSpeaking: Bool { system.isSpeaking || Date() < systemStarts.addingTimeInterval(0.4) }
+    /// Everything synthesized so far has been heard.
+    private var isQuiet: Bool { pending <= 0 && !macIsSpeaking }
+    /// Not speaking any more, once nothing is playing, being made or waiting.
+    private func settle() {
+        if pending <= 0, speakTask == nil, !system.isSpeaking, !queue.hasMore { setSpeaking(false) }
     }
 
     /// A sentence as 24 kHz sound, in as many pieces as the engine makes of it.
@@ -317,25 +424,35 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         for v in samples { sum += v * v }
         let rms = Double((sum / Float(samples.count)).squareRoot())
         pending += 1
+        let mine = take
         player.scheduleBuffer(buf) { [weak self] in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.take == mine else { return }
                 self.push(level: min(1, rms * 9))
                 self.pending -= 1
-                if self.pending <= 0, self.speakTask == nil, self.queue.isEmpty {
-                    // Done once the last scheduled buffer has played and nothing is left to synthesize.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        if self.pending <= 0, self.speakTask == nil, self.queue.isEmpty { self.setSpeaking(false) }
-                    }
-                }
+                // Done once the last scheduled buffer has played and nothing is left to synthesize.
+                if self.pending <= 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.settle() } }
             }
         }
     }
 
+    /// Test helper: plays to a file at zero volume instead of to the user, with everything else as it is.
+    func record(to url: URL?) throws {
+        player.removeTap(onBus: 0)
+        silent = url != nil
+        engine.mainMixerNode.outputVolume = silent ? 0 : 1
+        guard let url else { return }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        player.installTap(onBus: 0, bufferSize: 4096, format: format) { b, _ in try? file.write(from: b) }
+    }
+    private var silent = false
+
     private func speakSystem(_ text: String, _ voice: AVSpeechSynthesisVoice?) {
+        guard !silent else { print("(a macOS voice would say this)", text); return }
         let u = AVSpeechUtterance(string: text)
         u.voice = voice
         u.rate = 0.53
+        systemStarts = Date()
         system.speak(u)
     }
 
@@ -347,6 +464,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func setSpeaking(_ on: Bool) {
         if speaking || on { lastSpoke = Date() }
         speaking = on
+        if !on { trying = nil }
         if !on { level = 0; levels = Array(repeating: 0, count: levels.count) }
     }
 
@@ -368,7 +486,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     lazy var systemVoice: AVSpeechSynthesisVoice? = {
-        let en = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        let en = SpeechLanguage.Installed.voices.filter { $0.language.hasPrefix("en") }
         func rank(_ v: AVSpeechSynthesisVoice) -> Int {
             var r = 0
             switch v.quality { case .premium: r += 300; case .enhanced: r += 200; default: break }
@@ -381,14 +499,14 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(true) } }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-        Task { @MainActor in if !self.system.isSpeaking, self.queue.isEmpty, self.pending <= 0 { self.setSpeaking(false) } }   // queued sentences keep it "speaking"
+        Task { @MainActor in self.settle() }
     }
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.setSpeaking(false) } }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { Task { @MainActor in self.settle() } }
 
     /// Test/benchmark helper: synthesize to a WAV file and report timing.
-    func renderToFile(_ text: String, url: URL, voice: String? = nil) async -> String {
-        let text = Self.speakable(text), v = resolve(voice)
-        if let s = stand(in: v, for: SpeechLanguage.ofReply(text) ?? "en") { return await renderSystem(text, s, url: url) }
+    func renderToFile(_ text: String, url: URL, voice: String? = nil, as agent: AgentProfile? = nil) async -> String {
+        let text = Self.speakable(text), v = agent.map { self.voice(of: $0) } ?? usable(voice) ?? standard
+        if let s = stand(in: v, for: SpeechLanguage.ofReply(text) ?? "en", agent) { return await renderSystem(text, s, url: url) }
         do { try await load(v.engine) } catch { return "\(v.engine.name): \(error.localizedDescription)" }
         let t0 = Date()
         var first: TimeInterval = 0

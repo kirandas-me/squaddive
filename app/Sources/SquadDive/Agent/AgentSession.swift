@@ -245,7 +245,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 self.transcript.append(ChatItem(role: .assistant, text: reply))
                 self.saveConversation()
                 self.showNotice(reply)
-                if viaVoice, Settings.shared.speakReplies { Speaker.shared.say(reply) }
+                if viaVoice, Settings.shared.speakReplies { Speaker.shared.say(reply, as: self.agent) }
             }
             return
         }
@@ -480,6 +480,8 @@ final class AgentSession: ObservableObject, Identifiable {
             phase = p
             if p != .idle { hudVisible = true }
         }
+        // What it said so far stands by itself while it works; `finishTurn` ends the reply of a run that is done.
+        if p != .done, speaksAloud { Speaker.shared.finished(agent) }
         if p == .done || p == .failed, let gid = undoGroupID, !canUndo {
             canUndo = UndoJournal.shared.finish(gid)
         }
@@ -662,7 +664,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         if self.speaksAloud, self.liveProfile == nil {
                             let sentences = self.speech.feed(t)
                             if !sentences.isEmpty, self.speech.emitted == sentences.count { VoiceConversation.shared.replyStarted(agent: self.agent) }
-                            for s in sentences { Speaker.shared.enqueue(s, voice: self.agent.voice) }
+                            for s in sentences { Speaker.shared.enqueue(s, as: self.agent) }
                         }
                     case .thinkingDelta(let t):
                         exec.thinking += t
@@ -796,7 +798,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         if speaksAloud {
                             liveSpoke = true
                             VoiceConversation.shared.replyStarted(agent: agent)
-                            Speaker.shared.say(reply, voice: agent.voice)
+                            Speaker.shared.say(reply, as: agent)
                         }
                         // An answer that doesn't promise more work is the end of the turn; only a reply that announces
                         // what it will do next gets a check that it was actually done (a model call saved per answer).
@@ -880,16 +882,17 @@ final class AgentSession: ObservableObject, Identifiable {
         if speaksAloud, liveProfile != nil {
             if !finalText.isEmpty, !liveSpoke {
                 VoiceConversation.shared.replyStarted(agent: agent)
-                Speaker.shared.say(finalText, voice: agent.voice)
+                Speaker.shared.say(finalText, as: agent)
             }
         } else if speaksAloud {
             if speech.emitted == 0 {
                 VoiceConversation.shared.replyStarted(agent: agent)
-                Speaker.shared.say(finalText, voice: agent.voice)
+                Speaker.shared.say(finalText, as: agent)
             } else {
-                for s in speech.flush() { Speaker.shared.enqueue(s, voice: agent.voice) }
+                for s in speech.flush() { Speaker.shared.enqueue(s, as: agent) }
             }
         }
+        if speaksAloud { Speaker.shared.finished(agent) }
         if goal != nil { writeGoalFile() }
         scheduleKeepWarm()
     }

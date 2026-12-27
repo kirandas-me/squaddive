@@ -647,9 +647,9 @@ extension Tools {
     }
 
     @MainActor
-    static func notify(title: String, body: String, speak: Bool) {
+    static func notify(title: String, body: String, speak: Bool, from agent: AgentProfile? = nil) {
         Activity.shared.post(title: title, body: body)
-        if speak { Speaker.shared.say("\(title). \(body)") }
+        if speak { Speaker.shared.tell("\(title). \(body)", as: agent ?? Crew.shared.chief) }
         guard Bundle.main.bundlePath.hasSuffix(".app") else { print("[notify] \(title): \(body)"); return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let c = UNMutableNotificationContent()

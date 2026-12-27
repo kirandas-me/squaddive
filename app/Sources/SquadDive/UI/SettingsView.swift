@@ -184,6 +184,8 @@ struct CrewTab: View {
     @State private var color = Color(hex: "#FF6B9A")!
     @State private var icon = "sparkles"
     @State private var hireModel = ""
+    @State private var voice: String?
+    @ObservedObject private var settings = Settings.shared
     private let icons = ["sparkles", "globe", "doc.text.magnifyingglass", "terminal.fill", "envelope.fill", "calendar", "chart.bar.fill",
                          "paintbrush.fill", "music.note", "cart.fill", "dollarsign.circle.fill", "brain.head.profile", "hammer.fill", "camera.fill"]
 
@@ -214,6 +216,12 @@ struct CrewTab: View {
                     ModelOptions()
                 }
                 .pill("Model")
+                if !settings.oneVoice {
+                    HStack(spacing: 8) {
+                        AgentVoicePicker(pill: "Voice", voice: $voice)
+                        TryVoice(id: "new", name: name.isEmpty ? "your new agent" : name) { voice.map { Voice($0) } ?? Speaker.shared.automatic(forNew: crew.freeID(for: name)) }
+                    }
+                }
                 HStack {
                     Button("Create", action: create).buttonStyle(.pill(.primary, small: true)).disabled(!canCreate)
                     Hint(problem ?? "You call them by this name, out loud or typed. Their folder holds SOUL.md, for personality and rules.")
@@ -229,14 +237,14 @@ struct CrewTab: View {
         let called = name.trimmingCharacters(in: .whitespaces), model = hireModel.isEmpty ? nil : hireModel
         withAnimation(Motion.soft) {
             if let ready {
-                crew.create(name: called, role: ready.does, color: ready.color, icon: ready.icon, model: model, soul: ready.profile(named: called, id: "").soul)
+                crew.create(name: called, role: ready.does, color: ready.color, icon: ready.icon, model: model, soul: ready.profile(named: called, id: "").soul, voice: voice)
             } else {
                 let ns = NSColor(color).usingColorSpace(.sRGB)
                 let hex = ns.map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#FF6B9A"
-                crew.create(name: called, role: role, color: hex, icon: icon, model: model)
+                crew.create(name: called, role: role, color: hex, icon: icon, model: model, voice: voice)
             }
         }
-        name = ""; role = ""; hireModel = ""
+        name = ""; role = ""; hireModel = ""; voice = nil
     }
 }
 
@@ -461,6 +469,7 @@ struct AvatarMenu: View {
 /// Per-agent personality and limits: speaking voice, tone, autonomy and shell sandbox.
 struct AgentOptions: View {
     @State var agent: AgentProfile
+    @ObservedObject private var settings = Settings.shared
     @State private var name = ""
 
     var body: some View {
@@ -471,11 +480,12 @@ struct AgentOptions: View {
                     TextField("Name", text: $name).onSubmit(rename)
                     if let why = name.isEmpty ? nil : Crew.shared.problem(withName: name, for: agent.id) { Hint(why) }
                 }
-                AgentVoicePicker(voice: Binding(get: { agent.voice }, set: { agent.voice = $0; save() }))
-                HStack {
-                    Spacer()
-                    Button("Preview") { Speaker.shared.say("Hi, I'm \(agent.name). Here's how I sound.", voice: agent.voice) }.controlSize(.small)
+                HStack(spacing: 8) {
+                    AgentVoicePicker(agent: agent, voice: Binding(get: { agent.voice }, set: { agent.voice = $0; save() }))
+                        .disabled(settings.oneVoice)
+                    if !settings.oneVoice { TryVoice(id: "editor-" + agent.id, name: agent.name) { Speaker.shared.voice(of: agent) } }
                 }
+                if settings.oneVoice { Hint("Everyone speaks in one voice now. To change that: Settings › General › Speaking.") }
                 TextField("Tone", text: Binding(get: { agent.tone ?? "" }, set: { agent.tone = $0.isEmpty ? nil : $0 }),
                           prompt: Text("e.g. dry British wit, brief, no exclamation marks"), axis: .vertical)
                     .lineLimit(2...4)

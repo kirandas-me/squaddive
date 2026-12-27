@@ -79,8 +79,9 @@ Esc closes the voice pill without sending anything.
 ### Ask and talk
 
 - **Command bar** (⌥Space): type a request, a slash command, or an agent's name to address that agent.
-- **Voice:** push-to-talk, an optional wake word, and spoken replies in each agent's own voice. Transcription and voices run
-  on-device.
+- **Voice:** push-to-talk, an optional wake word, and spoken replies. Transcription and voices run on-device.
+- **A voice for each agent:** every agent sounds different from the start, and you can pick and compare their voices in one
+  list, or use one voice for everyone. Agents that answer at the same moment take turns.
 - **A choice of speech engines:** listen with Parakeet, Apple's recognizer or Qwen3; speak with Phonon, Kokoro or any macOS
   voice. Google's cloud speech is there too, for those who want it.
 - **Live mode** (⌃⌥L): SquadDive keeps listening and acts on each thing you say, without a key press.

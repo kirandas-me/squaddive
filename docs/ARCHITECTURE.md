@@ -133,7 +133,14 @@ A voice is saved by name: `en_gb_Maeve` is Phonon's, `kokoro:af_heart`, `system:
   your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs, open an app)
   without a model call, from every way of talking and from the command bar. The final reading of a turn starts at the first
   0.2 s of quiet, before the turn is known to be over, and is thrown away if you talk on.
-- `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence.
+- `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence. Callers say who is speaking: `say(_:as:)` for a whole
+  reply, `enqueue(_:as:)` and `finished(_:)` for one that is still being written, `tell(_:as:)` for anything besides a reply.
+- `Voice/SpeechQueue.swift`: whose turn it is. One agent's reply is said whole before the next one starts, an agent's newer reply
+  replaces its older one, and Stop empties the queue and drops the rest of a reply that was still being written.
+- `Voice/AgentVoices.swift`: the voice of an agent nobody picked one for. It comes from the default voice's engine, is one no
+  other agent has while there are enough, and is kept in `agents/voices.json`, so it stays the same when the squad changes. The
+  lead agent has the default voice. In another language the installed macOS voices for it are spread the same way. With
+  "One voice for everyone" (`Settings.oneVoice`) none of this applies, and the picks in `agent.json` stay.
 
 ## Memory
 

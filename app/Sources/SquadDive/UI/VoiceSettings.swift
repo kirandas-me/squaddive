@@ -122,12 +122,13 @@ struct VoiceSettings: View {
                     }
                     .pill("Voice")
                     Button(speaker.speaking ? "Stop" : "Preview") {
-                        speaker.speaking ? speaker.stop() : speaker.say("Hi, I'm \(Crew.chiefName). I found three receipts and sorted them by date.")
+                        speaker.speaking ? speaker.stop() : speaker.tryOut(speaker.standard, "Hi, I'm \(Crew.chiefName). I found three receipts and sorted them by date.", id: "standard")
                     }
                     .disabled(engines.speaking[now.engine] != .ready)
                 }
                 if let why = speaker.fellBack { note("The last reply was spoken by a macOS voice: \(why)") }
-                Hint("Each agent can have a voice of its own, from any of these, in its options on the Agents page.")
+                Hairline()
+                SquadVoices()
             }
         }
         .onAppear { engines.refresh() }
@@ -171,16 +172,80 @@ struct VoiceOptions: View {
     }
 }
 
-/// An agent's own voice: the default, or one from any engine that is ready.
+/// One voice for everyone, or a voice for each agent, with the squad side by side to compare and change them.
+struct SquadVoices: View {
+    @ObservedObject private var settings = Settings.shared
+    @ObservedObject private var crew = Crew.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PillTabs(selection: Binding(get: { settings.oneVoice }, set: { on in withAnimation(Motion.soft) { settings.oneVoice = on } }),
+                     options: [(false, "Each agent has its own voice"), (true, "One voice for everyone")])
+            if settings.oneVoice {
+                Hint("Everyone speaks in the voice above. Voices you picked for agents are kept for when you switch back.")
+            } else {
+                VStack(spacing: 6) { ForEach(crew.agents) { SquadVoiceRow(agent: $0) } }
+                Hint("On Automatic, an agent gets a voice nobody else has and keeps it. If two answer at once, they take turns.")
+            }
+        }
+    }
+}
+
+struct SquadVoiceRow: View {
+    let agent: AgentProfile
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AgentAvatar(agent: agent, size: 24)
+            Text(agent.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 12)
+            AgentVoicePicker(agent: agent, pill: "", voice: Binding(get: { agent.voice }, set: { v in
+                var a = agent
+                a.voice = v
+                Crew.shared.save(a); Crew.shared.load()
+            }))
+            .disabled(agent.id.hasPrefix("plugin-"))
+            TryVoice(id: agent.id, name: agent.name) { Speaker.shared.voice(of: agent) }
+        }
+    }
+}
+
+/// Plays a voice, or stops it.
+struct TryVoice: View {
+    let id: String, name: String
+    let voice: () -> Voice
+    @ObservedObject private var speaker = Speaker.shared
+
+    var body: some View {
+        let on = speaker.trying == id
+        Button { on ? speaker.stop() : speaker.tryOut(voice(), "Hi, I'm \(name). Here's how I sound.", id: id) } label: {
+            Image(systemName: on ? "stop.fill" : "play.fill").font(.system(size: 10))
+        }
+        .buttonStyle(.icon(26, active: on))
+        .help(on ? "Stop" : "Hear \(name)")
+        .accessibilityLabel(on ? "Stop" : "Hear \(name)")
+    }
+}
+
+/// An agent's own voice: the one it gets by itself, or one from any engine that is ready.
 struct AgentVoicePicker: View {
+    /// Nil while it is being created.
+    var agent: AgentProfile?
+    /// Its label as a capsule outside a form.
+    var pill: String?
     @Binding var voice: String?
+    @ObservedObject private var settings = Settings.shared
     @ObservedObject private var speaker = Speaker.shared
     @ObservedObject private var engines = SpeechEngines.shared
 
     var body: some View {
+        if let pill { picker.pill(pill) } else { picker }
+    }
+
+    private var picker: Picker<Text, String, some View> {
         let mine = voice.map { Voice($0) }
-        Picker("Voice", selection: Binding(get: { voice ?? "" }, set: { voice = $0.isEmpty ? nil : $0 })) {
-            Text("Default (\(Voice(Settings.shared.ttsVoice).label))").tag("")
+        return Picker("Voice", selection: Binding(get: { voice ?? "" }, set: { voice = $0.isEmpty ? nil : $0 })) {
+            Text(automatic).tag("")
             ForEach(SpeakingEngine.allCases) { e in
                 let all = speaker.voices(of: e)
                 if e == .system {
@@ -194,6 +259,11 @@ struct AgentVoicePicker: View {
                 Text("\(mine.label) (not available now)").tag(mine.id)
             }
         }
+    }
+
+    private var automatic: String {
+        guard let agent else { return "Automatic (one nobody else has)" }
+        return agent.isChief ? "Default (\(speaker.standard.label))" : "Automatic (\(speaker.automatic(for: agent).label))"
     }
 }
 

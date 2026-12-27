@@ -52,4 +52,48 @@ enum SpeechProbe {
         do { try await job?.value; print(String(format: "%.1fs  downloaded", Date().timeIntervalSince(t0))) }
         catch { print(String(format: "%.1fs  %@", Date().timeIntervalSince(t0), error is CancellationError || (error as? URLError)?.code == .cancelled ? "cancelled" : error.localizedDescription)) }
     }
+
+    /// `SquadDive --voices-probe <folder>`: the same sentence by every agent, in English and French, and two agents answering at
+    /// once, all to files. Nothing is heard.
+    static func voices(_ folder: URL) async {
+        guard ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("needs a scratch SQUADDIVE_DATA_DIR"); return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let crew = Crew.shared, s = Speaker.shared
+        crew.load()
+        do { try await s.load(s.standard.engine) } catch { print(error.localizedDescription); return }
+        for a in crew.agents {
+            print("\(a.name): \(s.voice(of: a).id)\(a.voice == nil ? "" : " (picked)")")
+            print("   ", await s.renderToFile("I sorted your receipts by date and found one missing.", url: folder.appendingPathComponent("\(a.id)-en.wav"), as: a))
+            print("   ", await s.renderToFile("J'ai trié tes reçus par date et il en manque un.", url: folder.appendingPathComponent("\(a.id)-fr.wav"), as: a))
+        }
+        guard crew.agents.count > 1, s.standard.engine != .system else { return }
+        let a = crew.agents[0], b = crew.agents[1]
+        func quiet() async { repeat { try? await Task.sleep(nanoseconds: 400_000_000) } while s.speaking }
+        do {
+            try s.record(to: folder.appendingPathComponent("together.wav"))
+            s.enqueue("Apples are the first thing on the list.", as: a)
+            s.enqueue("Trains leave every hour from the station.", as: b)
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            // Nobody may start while the first one is still writing, even though it has fallen silent.
+            s.enqueue("Bananas come second on that list.", as: a)
+            s.enqueue("The last train leaves at midnight.", as: b)
+            s.finished(a); s.finished(b)
+            await quiet()
+            try s.record(to: folder.appendingPathComponent("replaced.wav"))
+            s.say("The weather today is cloudy, with a little rain in the late afternoon and some wind.", as: a)
+            s.say("Your package arrives tomorrow.", as: b)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            s.say("Sorry, the weather is sunny.", as: a)
+            await quiet()
+            try s.record(to: folder.appendingPathComponent("stopped.wav"))
+            s.enqueue("This sentence is cut off almost immediately, long before it has ended.", as: a)
+            s.say("Nobody should ever hear this one.", as: b)
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            s.stop()
+            s.enqueue("The rest of a silenced reply is dropped.", as: a)
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            print("after stop: speaking \(s.speaking)")
+            try s.record(to: nil)
+        } catch { print(error.localizedDescription) }
+    }
 }

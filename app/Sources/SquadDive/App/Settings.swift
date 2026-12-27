@@ -140,6 +140,8 @@ final class Settings: ObservableObject {
     @Published var resumeInterrupted: Bool { didSet { d.set(resumeInterrupted, forKey: "resumeInterrupted") } }
     /// The voice for replies, by any engine's name for it (see `Voice`).
     @Published var ttsVoice: String { didSet { d.set(ttsVoice, forKey: "ttsVoice") } }
+    /// Every agent speaks in `ttsVoice`. Off, each has a voice of its own (see `AgentVoices`).
+    @Published var oneVoice: Bool { didSet { d.set(oneVoice, forKey: "oneVoice") } }
     /// On overload / rate limits, continue the turn on the next model down (Opus → Sonnet → Haiku).
     @Published var autoFallback: Bool { didSet { d.set(autoFallback, forKey: "autoFallback") } }
     /// Keep a long chat's prompt cache warm for this many minutes after the agent finishes (0 = off).
@@ -187,6 +189,7 @@ final class Settings: ObservableObject {
         webSearch = d.object(forKey: "webSearch") as? Bool ?? true
         resumeInterrupted = d.object(forKey: "resumeInterrupted") as? Bool ?? true
         ttsVoice = Self.savedVoice(d.string(forKey: "ttsVoice"), neural: d.object(forKey: "neuralVoice") as? Bool)
+        oneVoice = d.bool(forKey: "oneVoice")
         autoFallback = d.object(forKey: "autoFallback") as? Bool ?? true
         keepWarmMinutes = d.object(forKey: "keepWarmMinutes") as? Int ?? 15
         appearance = d.string(forKey: "appearance") ?? "system"

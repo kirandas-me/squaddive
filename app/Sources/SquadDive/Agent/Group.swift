@@ -297,7 +297,7 @@ final class GroupChats: ObservableObject {
         save(g)
         if g.announce, agentID == g.leadID, !g.busy, !reply.isEmpty {
             g.announce = false
-            Speaker.shared.say(Self.spokenSummary(reply), voice: s.agent.voice)
+            Speaker.shared.say(Self.spokenSummary(reply), as: s.agent)
         }
     }
 
