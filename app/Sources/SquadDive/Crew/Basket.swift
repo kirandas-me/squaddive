@@ -9,7 +9,8 @@ extension DockController {
         return b.frame.insetBy(dx: 10, dy: 10).contains(p)
     }
 
-    func addToBasket(_ agent: AgentProfile, at m: NSPoint, ghost g: HUDPanel?) {
+    /// `after`: a beat before the agent is taken in, when several come at once.
+    func addToBasket(_ agent: AgentProfile, at m: NSPoint, ghost g: HUDPanel?, after: TimeInterval = 0) {
         let fresh = basketPanel?.isVisible != true || basket.isEmpty
         if !basket.contains(where: { $0.id == agent.id }) {
             withAnimation(Motion.arrive) { basket.append(agent) }
@@ -39,11 +40,14 @@ extension DockController {
         }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         guard let g else { return }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.3
-            g.animator().alphaValue = 0
-            g.animator().setFrame(NSRect(x: b.frame.midX - 15, y: b.frame.midY - 15, width: 30, height: 30), display: true)
-        }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+        let far = hypot(g.frame.midX - b.frame.midX, g.frame.midY - b.frame.midY) > 80
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = far ? 0.42 : 0.3
+                g.animator().alphaValue = 0
+                g.animator().setFrame(NSRect(x: b.frame.midX - 15, y: b.frame.midY - 15, width: 30, height: 30), display: true)
+            }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+        }
     }
 
     func removeFromBasket(_ agent: AgentProfile) {
@@ -105,12 +109,7 @@ extension DockController {
         ghost = nil
         if let target {
             let members = basket
-            Ripple.play(at: m, tint: basket.count > 1 ? DS.accentNS : lead.nsTint)
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.28
-                g.animator().alphaValue = 0
-                g.animator().setFrame(NSRect(x: m.x - 12, y: m.y - 12, width: 24, height: 24), display: true)
-            }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+            settle(g, at: m, tint: basket.count > 1 ? DS.accentNS : lead.nsTint)
             clearBasket()
             onGroupDrop?(members, target, m)
         } else {

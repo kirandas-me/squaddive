@@ -68,6 +68,23 @@ size-limited), dated logs, settings (model, voice, trust mode, capabilities) and
 one `AgentSession` per conversation, and routes requests. `CrewLink` is a live board where agents working at the same time
 see each other and message each other. `Background` runs temporary helpers in parallel.
 
+What the user says to several agents, or about where they should go, is settled in code when the words are certain:
+
+- `Voice/SquadSpeech.swift` is the grammar. It turns a sentence into commands (gather, take out, empty, open the chat, send, a
+  shared request, parts for several agents) or into nothing, and then the message goes where it always went.
+- `Crew/SquadHands.swift` carries the commands out through the dock, the basket and the drop box that the mouse uses. Live mode,
+  push-to-talk, the wake word and the command bar all ask it before anything else. Friday's `squad` tool uses the same code for
+  looser wording.
+- `Crew/NamedTarget.swift` finds what "this" or "the Invoices folder" is: under the pointer, selected or in front; or by exact
+  name in Finder, open windows and tabs, the standard folders, then Spotlight with a time limit. It never picks between two.
+- `Hands/ScreenMoment.swift` is the screen as it was when the user spoke. The first "this" or "here" fixes the pointer and the
+  target, even while they go on talking. The screen is read once, off the main thread, and shared by every agent that starts then.
+- `Agent/SharedTalk.swift` remembers the last few things said to any agent (in memory, 8 at most, half an hour). Each run gets the
+  ones its agent hasn't seen, in the part of the prompt that changes anyway, so the cached part stays the same.
+
+Agents run on the main actor, so nothing slow may happen there: the screen is read, scripts run and chats are written to disk
+elsewhere, and all agents of a provider share one connection.
+
 ## Safety
 
 The guard rails are code, not prompts, and the model never decides whether its own action is allowed.
@@ -131,7 +148,7 @@ All paths are under `app/Sources/SquadDive/`. Each file starts with a comment th
 | `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`), proactive check-ins, away mode, alarms, spend and the run ledger |
 | `Hands/` | Ways to act on the Mac: shell and sandbox, AX tree, AppleScript, `act`, input events, screen capture, browser control, background hands, takeover, watch-and-learn and routines |
 | `Chat/` | The main window: chats, the canvas and its viewers, Markdown, how generated HTML is shown in light and dark (`WebPage.swift`), and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs, including Extensions (`ExtensionsPage.swift`, `ServicePage.swift`, `SkillPage.swift`) |
-| `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop box and the group tray |
+| `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop box, the group tray, and the same by voice (`SquadHands.swift`) |
 | `UI/` | Agents' named cursors (`AgentCursors.swift`), the command bar, HUD, floating panels, settings, the theme (`Theme.swift`), access map and shared views |
 | `Voice/` | Push-to-talk, wake word, Live mode, speech output and voice visuals |
 | `Memory/` | Knowledge graph, learning, personal index and graph view |

@@ -19,6 +19,9 @@ struct GroupTarget: Codable, Equatable {
     var context: String
     var paths: [String] = []
 
+    /// What it is, for the squad's shared record.
+    var about: String { context.replacingOccurrences(of: #"^The (user dropped the group on|group's work is about) "#, with: "", options: .regularExpression) }
+
     init(label: String, symbol: String, context: String, paths: [String] = []) {
         self.label = label; self.symbol = symbol; self.context = context; self.paths = paths
     }
@@ -70,6 +73,7 @@ final class GroupChat: ObservableObject, Identifiable {
     fileprivate var waiting: Set<String> = []
     fileprivate var wakesSinceUser: [String: Int] = [:]
     fileprivate var leadNotifiedAt = 0                  // message count when the lead was last woken for a round-up
+    fileprivate var talk: UUID?                         // the user's latest message in the squad's shared record
     fileprivate var round: Set<String> = []             // members the user's latest message went to
 
     init(id: String, title: String, memberIDs: [String], target: GroupTarget?, created: Date = Date()) {
@@ -175,7 +179,8 @@ final class GroupChats: ObservableObject {
     /// Opens a group with these agents. With a request, everyone starts on it at once; without, the group waits
     /// for the user's first message.
     @discardableResult
-    func start(members: [AgentProfile], target: GroupTarget?, request: String?, attachments: [String] = [], show: Bool = false, dryRunBy: String? = nil) -> GroupChat {
+    func start(members: [AgentProfile], target: GroupTarget?, request: String?, attachments: [String] = [], show: Bool = false, dryRunBy: String? = nil,
+               moment: Task<ScreenMoment, Never>? = nil) -> GroupChat {
         if !loaded { load() }
         var ids: [String] = []
         for m in members where !ids.contains(m.id) { ids.append(m.id) }
@@ -192,7 +197,7 @@ final class GroupChats: ObservableObject {
         g.messages.append(GroupMessage(from: "you", kind: .notice, text: notice))
         save(g)
         if show { onShow?(g) }
-        if !req.isEmpty { post(req, to: g, attachments: attachments + (target?.paths ?? [])) }
+        if !req.isEmpty { post(req, to: g, attachments: attachments + (target?.paths ?? []), moment: moment) }
         return g
     }
 
@@ -235,7 +240,7 @@ final class GroupChats: ObservableObject {
     // MARK: Messages
 
     /// The user says something in the group. It reaches the members it @mentions, or everyone.
-    func post(_ text: String, to g: GroupChat, attachments: [String] = []) {
+    func post(_ text: String, to g: GroupChat, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty || !attachments.isEmpty else { return }
         let body = t.isEmpty ? "See the attached files." : t
@@ -247,11 +252,14 @@ final class GroupChats: ObservableObject {
         let addressed = mentions(in: body, g: g, excluding: nil)
         let recipients = addressed.isEmpty ? g.memberIDs : g.memberIDs.filter { addressed.contains($0) }
         g.round = Set(recipients)
-        for id in recipients {
-            guard let s = session(g, id) else { continue }
+        // Everyone gets the same look at the screen, taken once.
+        let moment = moment ?? Task { ScreenMoment(world: await WorldState.shared.reading()) }
+        let seats = recipients.compactMap { id in session(g, id).map { (id, $0) } }
+        g.talk = SharedTalk.shared.note(body, to: recipients, conversations: Set(seats.map { $0.1.conversationID }), about: g.target?.about)
+        for (_, s) in seats {
             if !s.isBusy { s.inheritsDryRun = g.dryRunBy != nil }
-            if s.isBusy { s.steer(body, attachments: attachments) }
-            else { s.run(body, origin: "Group", attachments: attachments, keepThread: true) }
+            if s.isBusy { s.steer(body, attachments: attachments, moment: moment) }
+            else { s.run(body, origin: "Group", attachments: attachments, keepThread: true, moment: moment) }
         }
     }
 
@@ -293,6 +301,7 @@ final class GroupChats: ObservableObject {
         g.claims = g.claims.filter { $0.value != agentID }
         g.waiting.remove(agentID)
         let reply = s.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        SharedTalk.shared.result(g.talk, from: agentID, reply)
         agentSays(failed && reply.isEmpty ? "Stopped." : reply, from: agentID, in: g, kind: .reply)
         save(g)
         if g.announce, agentID == g.leadID, !g.busy, !reply.isEmpty {

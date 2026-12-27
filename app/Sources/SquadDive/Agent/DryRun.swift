@@ -169,6 +169,7 @@ enum DryRun {
         let action = s("action"), label = short(s("_label"), 60)
         let named = label.isEmpty ? "" : " “\(label)”"
         switch tool {
+        case "squad": return "moved \((input["agents"] as? [String])?.joined(separator: ", ") ?? "the group")\(s("target").isEmpty ? "" : " to \(short(s("target"), 60))")"
         case "bash", "run_shell", "start_job": return "run the command `\(short(s("command")))`"
         case "run_applescript": return "run a script: \(short(s("script")))"
         case "ax_act":

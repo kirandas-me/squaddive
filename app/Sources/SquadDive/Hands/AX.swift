@@ -29,7 +29,7 @@ enum AX {
             ?? apps.first { ($0.localizedName ?? "").localizedCaseInsensitiveContains(q) }
     }
 
-    static func focusedWindowTitle(pid: pid_t) -> String? {
+    nonisolated static func focusedWindowTitle(pid: pid_t) -> String? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         guard let win: AXUIElement = attr(app, kAXFocusedWindowAttribute) else { return nil }
@@ -39,11 +39,12 @@ enum AX {
     /// What the user is looking at in an app: selected text, the open document, and the window's visible text.
     struct Focus { var selection: String?; var document: String?; var visibleText: String? }
 
-    static func focus(pid: pid_t, maxText: Int = 1500) -> Focus {
+    /// `text`: also the window's visible text, which takes longest. Safe to call away from the main thread.
+    nonisolated static func focus(pid: pid_t, maxText: Int = 1500, text: Bool = true) -> Focus {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var f = Focus()
-        if let el: AXUIElement = attr(app, kAXFocusedUIElementAttribute) {
+        if text, let el: AXUIElement = attr(app, kAXFocusedUIElementAttribute) {
             let role: String? = attr(el, kAXRoleAttribute)
             let subrole: String? = attr(el, kAXSubroleAttribute)
             if !OffLimits.isPassword(role: role, subrole: subrole),
@@ -55,20 +56,24 @@ enum AX {
         if let doc: String = attr(win, kAXDocumentAttribute), let u = URL(string: doc) {
             f.document = u.isFileURL ? u.path : doc
         }
-        // Visible text: static text and text-area values in reading order, skipping secure fields.
+        guard text else { return f }
+        // Visible text: static text and text-area values in reading order, skipping secure fields. Each element answers for
+        // everything at once: one message to the app instead of six. An app that answers slowly gets cut short.
+        let wanted = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute] as CFArray
+        let deadline = Date().addingTimeInterval(0.8)
         var out: [String] = [], total = 0, seen = 0
         func walk(_ el: AXUIElement, depth: Int) {
-            guard total < maxText, seen < 400, depth < 40 else { return }
+            guard total < maxText, seen < 400, depth < 40, Date() < deadline else { return }
             seen += 1
-            let role: String? = attr(el, kAXRoleAttribute)
-            if OffLimits.isPassword(role: role, subrole: attr(el, kAXSubroleAttribute)) { return }
-            if role == "AXStaticText" || role == "AXTextArea" || role == "AXHeading" || role == "AXLink" {
-                let v: String? = attr(el, kAXValueAttribute) ?? attr(el, kAXTitleAttribute) ?? attr(el, kAXDescriptionAttribute)
-                if let v, case let t = v.trimmingCharacters(in: .whitespacesAndNewlines), t.count > 1, out.last != t {
-                    let piece = String(t.prefix(400)); out.append(piece); total += piece.count
-                }
+            var raw: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(el, wanted, [], &raw) == .success, let v = raw as? [AnyObject], v.count == 6 else { return }
+            let role = v[0] as? String
+            if OffLimits.isPassword(role: role, subrole: v[1] as? String) { return }
+            if role == "AXStaticText" || role == "AXTextArea" || role == "AXHeading" || role == "AXLink",
+               let t = (v[2] as? String ?? v[3] as? String ?? v[4] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), t.count > 1, out.last != t {
+                let piece = String(t.prefix(400)); out.append(piece); total += piece.count
             }
-            if let kids: [AXUIElement] = attr(el, kAXChildrenAttribute) { for k in kids { walk(k, depth: depth + 1) } }
+            if let kids = v[5] as? [AXUIElement] { for k in kids { walk(k, depth: depth + 1) } }
         }
         walk(win, depth: 0)
         if !out.isEmpty { f.visibleText = String(out.joined(separator: " · ").prefix(maxText)) }
@@ -414,7 +419,7 @@ enum AX {
         return one.count > n ? String(one.prefix(n)) + "…" : one
     }
 
-    static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
+    nonisolated static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success, let v else { return nil }
         return v as? T

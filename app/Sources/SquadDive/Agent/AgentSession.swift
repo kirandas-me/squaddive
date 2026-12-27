@@ -134,7 +134,11 @@ final class AgentSession: ObservableObject, Identifiable {
     private var speech = VoiceConversation.SentenceChunker()
     /// Warms the connection to the model's API, e.g. while the user is still speaking.
     func warmConnection() {
-        if Settings.provider(of: effectiveModel) == .anthropic { client.preconnect() }
+        switch Settings.provider(of: effectiveModel) {
+        case .anthropic: AnthropicClient.preconnect()
+        case .openai: AnthropicClient.preconnect(openAI: true)
+        default: break
+        }
     }
 
     /// Live mode already said this run's reply aloud.
@@ -175,25 +179,52 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// Text that arrived while the agent was working: user steers and background events
     /// (finished helpers, fired waiters). Delivered after the current tool batch.
-    private var inbox: [String] = []
+    private var inbox: [(id: UUID, text: String)] = []
+    /// Steers whose screen is still being read; the run doesn't end under them.
+    private var looking = 0
+    /// What the current run was told, in the squad's shared record, and up to when this conversation has seen that record.
+    private var talk: [UUID] = []
+    private var talkSeen = Date.distantPast
+    /// What the user had in front of them when they last spoke to this agent.
+    private(set) var moment: Task<ScreenMoment, Never>?
     /// Events for another conversation of this agent, or that arrived while busy elsewhere; run once idle.
     private var pendingWakes: [(conversationID: String, text: String, display: String)] = []
 
     /// A message typed while the agent is busy steers the current run (after the current step) instead of waiting.
-    func steer(_ text: String, attachments: [String] = []) {
-        guard isBusy else { run(text, attachments: attachments, keepThread: true); return }
+    /// `moment`: what the user had in front of them when they said it; "this" in a steer is about that, not about the start.
+    func steer(_ text: String, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil, about: String? = nil) {
+        guard isBusy else { run(text, attachments: attachments, keepThread: true, moment: moment, about: about); return }
         transcript.append(ChatItem(role: .user, text: text, attachments: attachments))
         var t = "<user_steer>\n\(text)\n</user_steer>"
         if !attachments.isEmpty { t += "\nAttached files:\n" + attachments.map { "- \($0)" }.joined(separator: "\n") }
-        inbox.append(t)
+        if let about { t += "\nThis is about: \(about)" }
+        if groupID == nil, !isSubtask {
+            if let said = SharedTalk.shared.block(for: agent, conversation: conversationID, since: talkSeen) { t += "\n" + said }
+            talkSeen = Date()
+            talk.append(SharedTalk.shared.note(text, to: [agent.id], conversations: [conversationID], about: about))
+        }
         addStep(icon: "arrow.turn.down.right", title: "Steer · \(text.prefix(60))", state: .ok)
+        // The words are in line at once; what was on the screen joins them when it has been read.
+        let slot = UUID()
+        inbox.append((slot, t))
+        guard let moment, ScreenMoment.points(text) else { return }
+        self.moment = moment
+        let entry = talk.last
+        looking += 1
+        Task {
+            let m = await moment.value
+            looking -= 1
+            let brief = "<context>\n\(m.brief)\n</context>"
+            if let i = inbox.firstIndex(where: { $0.id == slot }) { inbox[i].text += "\n" + brief } else if isBusy { inbox.append((UUID(), brief)) }
+            SharedTalk.shared.about(entry, m.pointing)
+        }
     }
 
     /// A background event (a helper finished, a waiter fired). Joins the current run if it is working on that
     /// conversation; otherwise wakes the agent in the conversation the event belongs to.
     func deliver(_ text: String, display: String, conversationID cid: String) {
         if isBusy {
-            if cid == conversationID { inbox.append(text); addStep(icon: "bell", title: display, state: .ok) }
+            if cid == conversationID { inbox.append((UUID(), text)); addStep(icon: "bell", title: display, state: .ok) }
             else { pendingWakes.append((cid, text, display)) }
             return
         }
@@ -207,7 +238,7 @@ final class AgentSession: ObservableObject, Identifiable {
 
     private func drainInbox() -> [[String: Any]] {
         defer { inbox.removeAll() }
-        return inbox.map { ["type": "text", "text": $0] }
+        return inbox.map { ["type": "text", "text": $0.text] }
     }
 
     private func flushPendingWakes() {
@@ -233,10 +264,13 @@ final class AgentSession: ObservableObject, Identifiable {
 
     // MARK: Control
 
-    /// Runs a command. `context` is extra situational info (e.g. what an orb was dropped on).
+    /// Runs a command. `context` is extra situational info (e.g. what an orb was dropped on). `moment` is the screen as it was
+    /// when the user said it, already being read; without one it is read now. `about` is what they dropped or pointed at.
     func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "",
-             attachments: [String] = [], keepThread: Bool = false, resuming: RunLedger.Entry? = nil, display: String? = nil) {
+             attachments: [String] = [], keepThread: Bool = false, resuming: RunLedger.Entry? = nil, display: String? = nil,
+             moment: Task<ScreenMoment, Never>? = nil, about: String? = nil) {
         guard !isBusy else { return }
+        let moment = moment ?? Task { ScreenMoment(world: await WorldState.shared.reading()) }
         // "Watch this and learn" / "done, call it …" act at once, without a model round trip.
         if resuming == nil, !isSubtask, attachments.isEmpty, let cmd = Teach.shared.command(in: command) {
             transcript.append(ChatItem(role: .user, text: display ?? command))
@@ -273,6 +307,7 @@ final class AgentSession: ObservableObject, Identifiable {
         // The user means the windows in front of them now; a message from the crew is about the ones already in hand.
         if origin.isEmpty, resuming == nil { HeldWindows.letGo(hand: hand.key); HeldTabs.letGo(hand: hand.key) }
         startedAt = Date()
+        self.moment = moment
         keepWarm?.cancel()
         tools.agent = agent
         rehearsing = resuming?.dryRun == true || trust == .dryRun
@@ -290,8 +325,12 @@ final class AgentSession: ObservableObject, Identifiable {
                                          resumes: (resuming?.resumes ?? -1) + 1, dryRun: rehearsing ? true : nil))
         }
         SendOnce.began(hand: hand.key, ledger: !isSubtask && liveProfile == nil ? gid : nil, resumed: resuming?.sent ?? [])
+        // What was said to the others comes before this, so it's taken down first.
+        let said = isSubtask || !origin.isEmpty && groupID == nil ? nil : SharedTalk.shared.block(for: agent, conversation: conversationID, since: talkSeen)
+        if !isSubtask { talkSeen = Date() }
+        talk = isSubtask || !origin.isEmpty || resuming != nil ? [] : [SharedTalk.shared.note(display ?? command, to: [agent.id], conversations: [conversationID], about: about)]
         setPhase(.thinking)
-        task = Task { await self.loop(command, context: context) }
+        task = Task { await self.loop(command, context: context, moment: moment, said: said) }
     }
 
     /// Runs a command and returns the final reply (used for delegation and loops).
@@ -385,6 +424,7 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         conversationID = "c-" + UUID().uuidString.prefix(8).lowercased()
         title = ""; transcript = []; messages = []; costUSD = 0; created = Date(); lastActivity = .distantPast
+        talkSeen = .distantPast
         keepWarm?.cancel(); lastBody = nil
         loadOverrides()
         if let carry {
@@ -417,6 +457,7 @@ final class AgentSession: ObservableObject, Identifiable {
     /// Opens a saved conversation so the next message continues it.
     func open(_ id: String) {
         guard !isBusy, let c = ConversationStore.shared.load(id, agentID: agent.id) else { return }
+        talkSeen = .distantPast
         conversationID = c.meta.id; title = c.meta.title; transcript = c.transcript; messages = c.messages
         created = c.meta.created; steps = []; finalText = ""; note = ""; liveText = ""; costUSD = 0
         lastActivity = Date()
@@ -490,6 +531,8 @@ final class AgentSession: ObservableObject, Identifiable {
             SendOnce.ended(hand: hand.key)
         }
         if p == .done || p == .failed {
+            for t in talk { SharedTalk.shared.result(t, from: agent.id, (p == .done ? "" : "(didn't finish) ") + (rehearsing ? "(dry run) " : "") + finalText) }
+            talk = []
             completions.forEach { $0.resume(returning: finalText) }
             completions.removeAll()
             CrewLink.shared.ended(self, ok: p == .done)
@@ -535,7 +578,7 @@ final class AgentSession: ObservableObject, Identifiable {
 
     private var maxSteps: Int { goal != nil ? 300 : 80 }
 
-    private func loop(_ command: String, context: String?) async {
+    private func loop(_ command: String, context: String?, moment: Task<ScreenMoment, Never>, said: String?) async {
         let crewNow = CrewLink.shared.tracks(self) ? CrewLink.shared.board(for: CrewLink.key(self), canMessage: !isSubtask) : nil
         let dryNote = rehearsing ? DryRun.note : rehearsed ? DryRun.over : nil
         rehearsed = rehearsing
@@ -545,7 +588,8 @@ final class AgentSession: ObservableObject, Identifiable {
         let apiKey = Settings.shared.key(forModel: effectiveModel)
         trace(String(format: "keychain %.2fs", Date().timeIntervalSince(tStart)), nil)
         // Fast path: Apple's on-device model answers simple standalone messages itself (~0.3 s, free, private).
-        if apiKey != nil, !isSubtask, goal == nil, resumingRun == nil, attachments.isEmpty, origin.isEmpty, context == nil, messages.isEmpty {
+        if apiKey != nil, !isSubtask, goal == nil, resumingRun == nil, attachments.isEmpty, origin.isEmpty, context == nil, messages.isEmpty,
+           said == nil || !SharedTalk.leansBack(command) {
             let t0 = Date()
             if let local = await LocalModel.fastReply(command, style: Personality.shared.compactStyle) {
                 completeLocally(command, answer: local, note: String(format: "Answered on-device · %.1f s", Date().timeIntervalSince(t0)))
@@ -562,10 +606,15 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         let settings = Settings.shared
         let tWorld = Date()
-        var world = WorldState.shared.snapshot()
+        let seen = await moment.value
+        if Task.isCancelled { return }
+        var world = seen.world
+        if ScreenMoment.points(command), let p = seen.pointing { world += "\npointing_at: " + p; SharedTalk.shared.about(talk.first, p) }
         if let m = Personality.shared.moment { world += "\n" + m + (viaVoice ? " · speaking aloud" : "") }
-        let recent = MemoryStore.shared.recentActivity(for: agent)
+        // The record of what was just said covers the newest of these.
+        let recent = MemoryStore.shared.recentActivity(for: agent, limit: said == nil ? 8 : 4)
         if !recent.isEmpty { world += "\nrecent_crew_activity:\n\(recent)" }
+        if let said { world += "\n" + said }
         trace(String(format: "world state %.2fs", Date().timeIntervalSince(tWorld)), nil)
         // Pin the system prompt for this conversation (see `pinned`).
         let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)|\(Personality.shared.signature)"
@@ -752,9 +801,8 @@ final class AgentSession: ObservableObject, Identifiable {
                 finalText = plain ? error.localizedDescription : "Couldn't reach \(Settings.provider(of: model).label) — \(error.localizedDescription)"
                 setPhase(.failed); return
             }
-            // Let queued stream events land, then wait for every tool that started mid-stream.
+            // Every event was handed over before the stream returned; now wait for the tools that started mid-stream.
             await Task.yield()
-            try? await Task.sleep(nanoseconds: 20_000_000)
             closeThought(exec)
             await exec.chain?.value
             for t in exec.parallel { await t.value }
@@ -782,6 +830,8 @@ final class AgentSession: ObservableObject, Identifiable {
             if toolUses.isEmpty {
                 if stop == "pause_turn" { continue }
                 // Something arrived while the model was answering (a steer, a finished helper): keep going.
+                while looking > 0, !Task.isCancelled { try? await Task.sleep(nanoseconds: 10_000_000) }
+                if Task.isCancelled { return }
                 if !inbox.isEmpty { appendUser(drainInbox()); continue }
                 let reply = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 if liveProfile != nil, !isSubtask, goal == nil {
@@ -1455,7 +1505,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "files": return "folder"
         case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js": return "globe"
         case "load_skill": return "book.closed"
-        case "delegate", "spawn_subagents": return "person.2.wave.2"
+        case "delegate", "spawn_subagents", "squad": return "person.2.wave.2"
         case "schedule_loop", "list_loops", "cancel_loop", "create_task", "list_tasks", "update_task", "run_task", "delete_task", "show_task_board": return "rectangle.3.group"
         case "save_workflow": return "square.stack.3d.up"
         case "screenshot", "zoom": return "viewfinder"

@@ -28,7 +28,7 @@ enum Tools {
         if computerToolsetMembers.contains(name) || ["press_keys", "act", "point_at"].contains(name) { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
-        case "spawn_subagents", "delegate", "subagents", "team_up", "crew": return "agents"
+        case "spawn_subagents", "delegate", "subagents", "team_up", "crew", "squad": return "agents"
         case "str_replace_based_edit_tool": return "files"
         case "run_applescript": return "applescript"
         case "ax_snapshot", "ax_act", "menu": return "ui"
@@ -144,6 +144,7 @@ enum Tools {
                 defs.append(tool("delegate",
                                  "Hand a self-contained task to a crew member, who works on it in the background in their own session (visible to the user) while you keep going; they report back with a <subagent_result>. wait=true blocks until they finish instead. Give a complete brief: they don't see this conversation.",
                                  ["agent": ["type": "string", "enum": crew], "task": ["type": "string"], "wait": ["type": "boolean"]], required: ["agent", "task"]))
+                if ctx.session?.groupID == nil { defs.append(SquadHands.toolDefinition) }
             }
         }
         if !ctx.isSubtask {
@@ -471,6 +472,7 @@ enum Tools {
             if computerToolsetMembers.contains(name) || name == "press_keys" { return await runComputer(name, input) }
             if name == "act" { return await Act.run(input, ctx: ctx) }
             if name == "point_at" { return await Pointing.run(input, ctx: ctx) }
+            if name == "squad" { return await SquadHands.shared.run(input, ctx: ctx) }
             if name == "crew" { return await CrewLink.shared.run(input, ctx: ctx) }
             return Outcome(content: "Unknown tool \(name)", isError: true, summary: "Unknown tool \(name)")
         }

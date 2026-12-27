@@ -30,23 +30,31 @@ final class AnthropicClient: @unchecked Sendable {
         case toolInputDelta(id: String, json: String)
     }
 
-    private let session: URLSession = {
+    /// One for the whole squad: agents that start together share the connection that was opened for the first of them.
+    private static let session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 300
         c.timeoutIntervalForResource = 900
         return URLSession(configuration: c)
     }()
 
-    private var lastWarm = Date.distantPast
+    private var session: URLSession { Self.session }
+
+    private static let lastWarm = OSAllocatedUnfairLock<[String: Date]>(initialState: [:])
     /// Opens the connection to the API ahead of a request (DNS, TCP, TLS), so the request that follows starts
     /// streaming sooner. Free: it carries no key and no tokens.
-    func preconnect() {
-        guard Date().timeIntervalSince(lastWarm) > 20 else { return }
-        lastWarm = Date()
-        var req = URLRequest(url: URL(string: "https://api.anthropic.com/")!)
+    static func preconnect(openAI: Bool = false) {
+        let host = openAI ? "api.openai.com" : "api.anthropic.com"
+        let due = lastWarm.withLock { w in
+            guard Date().timeIntervalSince(w[host] ?? .distantPast) > 20 else { return false }
+            w[host] = Date()
+            return true
+        }
+        guard due else { return }
+        var req = URLRequest(url: URL(string: "https://\(host)/")!)
         req.httpMethod = "HEAD"
         req.timeoutInterval = 5
-        session.dataTask(with: req).resume()
+        (openAI ? OpenAIClient.session : session).dataTask(with: req).resume()
     }
 
     /// Optional features turned off for the rest of the process if the API rejects them.

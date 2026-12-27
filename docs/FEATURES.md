@@ -84,7 +84,7 @@ Esc closes the voice pill without sending anything.
 - **Live mode** (⌃⌥L): SquadDive keeps listening and acts on each thing you say, without a key press.
 - **Instant commands:** scrolling, keys and shortcuts, switching tabs, clicking where the pointer is, typing a few words, and
   opening an app, folder or website run in milliseconds without a model, from voice, Live mode or the command bar. Anything
-  else goes to the agent.
+  else goes to the agent. Change your mind halfway ("open Safari, actually open Notes") and only the last part happens.
 - **A microphone that isn't working** is named, and switching headphones while you talk doesn't lose what you said.
 - **Spoken replies in the reply's own language**, and speech recognition in 25 European languages.
 - **Chats and canvas** (⌃⌥F): every agent's conversations with full history and search, file attachments, and a canvas with
@@ -131,6 +131,16 @@ Esc closes the voice pill without sending anything.
   and a small box asks what to do there. You can also drop files on an agent in the dock.
 - **Drop a group:** hold ⇧ while you drag to gather agents in a tray, then drop the tray. They get a group chat for that
   file, folder or window, split the work, and one of them gives you the joint answer.
+- **The same by voice, or typed in the command bar:** "Put Maya and Atlas in the basket", "Take Maya out", "Empty the basket",
+  "Drop them on this folder", "Maya and Atlas, take the Invoices folder and find the totals". No model is asked, so it happens
+  as soon as you stop talking, and you see the agents go there. "This" is what your pointer was on when you said it, or what's
+  selected. Things you name are looked for in Finder, your open windows and tabs, and then your home folder. If several fit,
+  you're asked which one; if none does, the words go to the agents or to Friday.
+- **Several agents from one sentence:** "Maya, add up the invoices. Atlas, draw the chart." starts both at once. "Atlas, draw a
+  chart from Maya's numbers" waits for Maya and starts with the result.
+- **They know what you said to the others:** "Iris, do the same for the other one" works, because each agent gets the last things
+  you said to the rest of the squad, what they were about and what came of them. Agents with private memory keep theirs to
+  themselves.
 - **Working together:** agents see what the others are doing, message each other, and spin up temporary helpers that work in
   parallel.
 - **Tasks** (⌃⌥T): one list to assign work, schedule it, or make it recur. Agents add to it too.

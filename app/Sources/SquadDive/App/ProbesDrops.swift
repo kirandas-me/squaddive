@@ -237,7 +237,7 @@ extension Probes {
         try? (((try? String(contentsOf: f, encoding: .utf8)) ?? "") + s).write(to: f, atomically: true, encoding: .utf8)
     }
 
-    @MainActor private static func record(_ r: CGRect, finderTitle: String, to dir: URL) async {
+    @MainActor static func record(_ r: CGRect, finderTitle: String, to dir: URL) async {
         let me = ProcessInfo.processInfo.processIdentifier
         while !Task.isCancelled {
             let next = Date().addingTimeInterval(1.0 / 15)

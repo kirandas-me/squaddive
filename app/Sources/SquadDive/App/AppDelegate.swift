@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hud: HUDController!
     private var dock: DockController!
     private var bubble: DropBubbleController!
+    /// What was under the pointer when push-to-talk began.
+    private let spoken = ScreenMoment.Taking()
     private let ptt = PushToTalk()
     private var statusItem: NSStatusItem!
     private var approvalKey: UInt32?
@@ -50,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         bubble = DropBubbleController()
         bubble.onRun = { agent, target, prompt in
-            CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: false, context: target.contextLine, attachments: target.paths)
+            CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: false, context: target.contextLine, attachments: target.paths, about: target.place)
         }
         bubble.onRunGroup = { members, target, prompt in
             GroupChats.shared.start(members: members, target: GroupTarget(target), request: prompt, show: !BackgroundMode.shared.isOn)
@@ -62,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Pour.shared.dockWindow = { [weak self] in self?.dock.panel.windowNumber }
         hud.pressed = { [weak self] in self?.dock.pressed }
         AgentCursors.shared.homeOf = { [weak self] in self?.dock.orbCenter($0) }
+        SquadHands.shared.dock = dock; SquadHands.shared.bubble = bubble
         dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
         dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
         dock.onGroupDrop = { [weak self] members, target, point in self?.bubble.open(team: members, target: target, at: point) }
@@ -97,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Voice: hold Right ⌥ anywhere. If a drop bubble is open, the words go to that agent and target.
         // While Live mode is on it already hears everything, so push-to-talk stays out of its way.
-        ptt.onStart = { guard !LiveMode.shared.isOn else { return }; WakeWord.shared.pause(); VoiceEngine.shared.start() }
+        ptt.onStart = { [weak self] in guard !LiveMode.shared.isOn else { return }; self?.spoken.hear("this"); WakeWord.shared.pause(); VoiceEngine.shared.start() }
         ptt.onStop = { submit in guard !LiveMode.shared.isOn else { return }; VoiceEngine.shared.stop(submit: submit); WakeWord.shared.resume() }
         Takeover.shared.install()
         Gateway.shared.start()
@@ -116,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         voiceWatch = VoiceEngine.shared.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.crewChanged() }
         VoiceEngine.shared.onTranscript = { [weak self] text in
             guard let self else { return }
+            let moment = self.spoken.take(for: text)
             if ChatWindowController.shared.isKey {
                 let c = ChatWindowController.shared
                 c.draft = c.draft.isEmpty ? text : c.draft + " " + text
@@ -126,9 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 GroupChats.shared.start(members: members, target: GroupTarget(t), request: text, show: !BackgroundMode.shared.isOn)
             } else if self.bubble.isOpen, let a = self.bubble.agent, let t = self.bubble.target {
                 self.bubble.close()
-                CommandRouter.handle(text, explicitAgent: a, viaVoice: true, context: t.contextLine, attachments: t.paths)
+                CommandRouter.handle(text, explicitAgent: a, viaVoice: true, context: t.contextLine, attachments: t.paths, about: t.place)
             } else {
-                CommandRouter.handle(text, explicitAgent: nil, viaVoice: true)
+                CommandRouter.handle(text, explicitAgent: nil, viaVoice: true, moment: moment)
             }
         }
 
@@ -177,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return m
     }
 
-    func applicationWillTerminate(_ notification: Notification) { MCPHub.shared.stopAll() }
+    func applicationWillTerminate(_ notification: Notification) { MCPHub.shared.stopAll(); ConversationStore.shared.flush() }
 
     /// Approval and stop hotkeys exist only while needed, so they never steal keystrokes otherwise.
     private func crewChanged() {

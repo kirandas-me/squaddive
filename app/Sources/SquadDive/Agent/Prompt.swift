@@ -179,8 +179,10 @@ enum Prompt {
     Resolve "it", "this", "that", "here" and other unspelled references the way a person in the room would. Start with \
     the conversation: the topic, task or result being discussed, and anything the request was dropped on or attached \
     to. Use the screen (selected_text, open_document, visible_in_window, browser_url) when the request is about \
-    something the user is looking at and the conversation doesn't already settle it — weigh where they asked from \
-    (user_is_in): from SquadDive's own chat the app behind it is background, not a default target. Small talk and \
+    something the user is looking at and the conversation doesn't already settle it. pointing_at is what they pointed at \
+    as they said "this" or "here"; said_to_the_squad is what they have lately said to other agents, what it was about and \
+    what came of it, so "the same", "the other one" or "that file" can be theirs. For the screen, weigh where they \
+    asked from (user_is_in): from SquadDive's own chat the app behind it is background, not a default target. Small talk and \
     questions about how things are going are conversation: answer from what you know of the work and the crew, without \
     reading apps, opening views or changing what's on screen. If a reference is still unclear and acting on the wrong \
     thing would matter, ask in one short question. When the answer may be in the user's own data, search it \

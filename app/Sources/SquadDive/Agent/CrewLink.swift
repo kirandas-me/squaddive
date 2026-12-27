@@ -35,6 +35,9 @@ final class CrewLink {
 
     static func key(_ s: AgentSession) -> String { s.isSubtask ? "\(s.agent.id)#\(ObjectIdentifier(s).hashValue)" : s.agent.id }
 
+    /// Agents told to start once others are done: agent id → its part, and who it waits for.
+    var waits: [String: (task: String, after: String)] = [:]
+
     // MARK: Feed
 
     func began(_ s: AgentSession, task: String) {
@@ -122,6 +125,9 @@ final class CrewLink {
     }
 
     private func lines(excluding me: String?) -> [String] {
+        waits.filter { $0.key != me }.sorted { $0.key < $1.key }.compactMap { id, w in
+            Crew.shared.agents.first { $0.id == id }.map { "- \($0.name): starts on “\(Self.clip(w.task, 160))” when \(w.after) is done" }
+        } +
         entries.values
             .filter { $0.key != me && ($0.working || Date().timeIntervalSince($0.updated) < 900) }
             .sorted { $0.updated > $1.updated }
