@@ -91,7 +91,7 @@ struct InstantTests {
     func questions(_ reply: String, _ asks: Bool) { #expect(AgentSession.asks(reply) == asks) }
 
     @MainActor @Test func refusalsAreWordedForTheUser() {
-        #expect(LiveInstant.explain(PrivateApps.error("Notes")) == "You keep Notes private, so nothing was done. Change that in Settings › Access.")
+        #expect(LiveInstant.explain(PrivateApps.error("Notes")) == "You keep Notes private, so nothing was done. Change that in Settings › Mac permissions.")
         for e in [PrivateApps.error(nil), PrivateApps.coveredError, OffLimits.promptError, OffLimits.passwordError] {
             #expect(!LiveInstant.explain(e).contains("the user") && !LiveInstant.explain(e).contains("agents"))
         }

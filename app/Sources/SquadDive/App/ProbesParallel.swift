@@ -4,7 +4,7 @@ import AppKit
 /// only read, after a fixed delay. Probes run real agents against it, so scheduling can be measured and requests can be read
 /// without a model, a key or a cost.
 final class StandInModel: @unchecked Sendable {
-    struct Seen { var at: Date; var agent: String; var turn: Int; var user: String }
+    struct Seen { var at: Date; var agent: String; var turn: Int; var user: String; var all: String }
 
     private let lock = NSLock()
     private var seen: [Seen] = []
@@ -15,6 +15,11 @@ final class StandInModel: @unchecked Sendable {
     /// Replaces the default tool call for a run, by what the user asked (name, input).
     var tool: @Sendable (String, Int) -> (String, [String: Any]) = { _, _ in ("bash", ["command": "sleep 0.05; ls /System/Library | head -40"]) }
 
+    /// Replaces the default answer, by what the user asked.
+    var reply: @Sendable (String) -> String? = { _ in nil }
+    /// Requests to answer with this error before it works again.
+    var fails: (count: Int, status: Int, message: String) = (0, 500, "")
+
     var requests: [Seen] { lock.withLock { seen } }
     func forget() { lock.withLock { seen.removeAll() } }
 
@@ -23,6 +28,12 @@ final class StandInModel: @unchecked Sendable {
     @MainActor func install() async -> Bool {
         UserDefaults.standard.setVolatileDomain(["model": "custom/stand-in", "autoExtract": false, "autoFallback": false, "speakReplies": false,
                                                  "localModel.fast": false, "keepWarmMinutes": 0, "trust": "autonomous"], forName: UserDefaults.argumentDomain)
+        let ids = ["cheap", "balanced", "smart", Settings.shared.model]
+        return await connect() && ids.map(Settings.shared.resolve).allSatisfy { $0 == "custom/stand-in" }
+    }
+
+    /// Listens, for agents whose own model is "custom/stand-in".
+    @MainActor func connect() async -> Bool {
         guard ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("✗ FAILED run with a scratch data folder"); return false }
         for port in UInt16(28_410)...28_430 {
             if let s = try? HTTPServer(port: port, handler: { [weak self] in await self?.answer($0) ?? .text("") }) {
@@ -31,8 +42,7 @@ final class StandInModel: @unchecked Sendable {
                 s.stop()
             }
         }
-        let ids = ["cheap", "balanced", "smart", Settings.shared.model].map(Settings.shared.resolve)
-        return server != nil && ids.allSatisfy { $0 == "custom/stand-in" }
+        return server != nil
     }
 
     func stop() { server?.stop(); server = nil }
@@ -47,15 +57,21 @@ final class StandInModel: @unchecked Sendable {
         let asked = messages.lastIndex { $0["role"] as? String == "user" } ?? 0
         let turn = messages[asked...].filter { $0["role"] as? String == "tool" }.count
         let user = text(messages[asked])
-        lock.withLock { seen.append(Seen(at: now, agent: agent, turn: turn, user: user)) }
+        let failure: (Int, String)? = lock.withLock {
+            seen.append(Seen(at: now, agent: agent, turn: turn, user: user, all: messages.dropFirst().map(text).joined(separator: "\n")))
+            guard fails.count > 0 else { return nil }
+            fails.count -= 1
+            return (fails.status, fails.message)
+        }
         try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
+        if let failure { return .json(["error": ["message": failure.1]], status: failure.0) }
         var delta: [String: Any] = ["role": "assistant"]
         let calls = turn < toolTurns && body["tools"] != nil
         if calls {
             let (name, input) = tool(user, turn)
             let args = String(decoding: (try? JSONSerialization.data(withJSONObject: input)) ?? Data(), as: UTF8.self)
             delta["tool_calls"] = [["index": 0, "id": "call_\(UUID().uuidString.prefix(8))", "type": "function", "function": ["name": name, "arguments": args]]]
-        } else { delta["content"] = "Finished: \(agent) has the result." }
+        } else { delta["content"] = reply(user) ?? "Finished: \(agent) has the result." }
         let chunks: [[String: Any]] = [
             ["id": "x", "choices": [["index": 0, "delta": delta]]],
             ["id": "x", "choices": [["index": 0, "delta": [String: Any](), "finish_reason": calls ? "tool_calls" : "stop"]],

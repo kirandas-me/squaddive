@@ -61,11 +61,11 @@ enum SelfTest {
         if AXIsProcessTrusted() {
             for app in ["Finder", "Google Chrome", "Slack"] {
                 let t0 = Date()
-                let out = AX.snapshot(appQuery: app, options: .init())
+                let out = await AX.snapshot(appQuery: app, options: .init())
                 line("ax_snapshot \(app): \(Int(Date().timeIntervalSince(t0) * 1000)) ms — \(out.split(separator: "\n").first ?? "")")
             }
             let t0 = Date()
-            let menu = AX.pickMenu(appQuery: "Finder", path: ["Go", "Nope"])
+            let menu = await AX.pickMenu(appQuery: "Finder", path: ["Go", "Nope"])
             line("menu probe \(Int(Date().timeIntervalSince(t0) * 1000)) ms → \(menu.prefix(120))")
         } else {
             line("ax_*: skipped (grant Accessibility to SquadDive.app)")

@@ -4,7 +4,7 @@ import SwiftUI
 /// Background mode: agents keep working, but nothing they do pops up — no HUD pills, no canvas or window jumping
 /// forward, no agent-driven view switching. Results land in the chat, the dashboard and notifications instead.
 /// What you start yourself (push-to-talk, the command bar, "Hey SquadDive" feedback, alarms you set) still shows.
-/// Toggle: crew dock (moon button), menu bar, Settings › General, or ⌃⌥B.
+/// Toggle: crew dock (moon button), menu bar, Settings › Advanced › On screen, or ⌃⌥B.
 @MainActor
 final class BackgroundMode: ObservableObject {
     static let shared = BackgroundMode()

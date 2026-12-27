@@ -93,7 +93,7 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
 
     init(file: URL) {
         self.file = file
-        entries = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
+        entries = SafeStore.load(file) { $0.map() } ?? [:]
     }
 
     private func entry(_ p: Provider) -> Entry? { lock.withLock { entries[p.rawValue] } }
@@ -107,7 +107,7 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
         }
         guard saved.1 else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? saved.0?.write(to: file, options: .atomic)
+        SafeStore.write(saved.0, to: file)
         DispatchQueue.main.async { self.objectWillChange.send(); Settings.shared.objectWillChange.send() }
     }
 
@@ -568,4 +568,9 @@ final class ModelCatalog: ObservableObject, @unchecked Sendable {
         }
         return nil
     }
+}
+
+extension ModelCatalog.Entry: Kept {
+    static var blank: Self { .init() }
+    static var needs: [String] { [] }
 }

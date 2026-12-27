@@ -1,0 +1,29 @@
+{
+  "2026-12-20": {
+    "nova": {
+      "byModel": {},
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "calls": 1,
+      "cost": 0,
+      "input": 10,
+      "output": 5,
+      "searches": 0,
+      "unpriced": {
+        "custom/local": 1
+      }
+    },
+    "pip": {
+      "byModel": {
+        "claude-opus-5-6": 0.12
+      },
+      "cacheRead": 400,
+      "cacheWrite": 100,
+      "calls": 3,
+      "cost": 0.12,
+      "input": 900,
+      "output": 120,
+      "searches": 1
+    }
+  }
+}

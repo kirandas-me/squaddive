@@ -226,10 +226,12 @@ enum Act {
             if Task.isCancelled { run.stopped = true; return false }
         }
         let t0 = Date()
+        if let pid = run.pid { await OwnHands.answered(pid) }
         var err = ready(step, run)
         if err == nil {
+            await look(for: step, run)
             let sending = SendOnce.begin(step, run)
-            err = await performStep(step, run)
+            if step["open"] != nil { await Front.keep(for: 4, { !Front.isMe($0) }) { err = await performStep(step, run) } } else { err = await performStep(step, run) }
             run.lastStep = Date()
             if let sending { if err == nil { run.sent.append(sending) } else { SendOnce.undo(sending) } }
             if !run.background { SeenScreen.acted() }
@@ -241,11 +243,27 @@ enum Act {
         return true
     }
 
+    /// Finds what a step names beside the main thread, so the lookups that follow have it at once.
+    private static func look(for step: [String: Any], _ run: Run) async {
+        guard let pid = run.pid ?? frontPID(), OffLimits.appError(pid: pid) == nil else { return }
+        for k in ["click", "double_click", "right_click", "into", "at"] {
+            if let q = step[k] as? String, !q.trimmingCharacters(in: .whitespaces).isEmpty { await ElementFinder.prepare(q, pid: pid, window: run.window) }
+        }
+    }
+
+    /// The agent's cursor gets there first, then the press happens, like any hand.
+    private static func lead(to p: CGPoint?, _ run: Run) async {
+        guard let p, let pid = run.pid else { return }
+        let t = AgentCursors.shared.lead(Hand.current, to: p, pid: pid)
+        if t > 0 { try? await Task.sleep(nanoseconds: UInt64(t * 1_000_000_000)) }
+    }
+
     /// A dry run's step: the cursor goes to what the step would touch and says so. The app stays as it is, so a target
     /// that only an earlier step would have brought up isn't there yet; that is noted, not an error.
     private static func rehearse(_ s: [String: Any], _ run: Run) async -> Bool {
         if s["wait"] != nil { run.done += 1; return true }
         if run.done == 0, let e = ready(s, run) { run.failed = e; return false }
+        await look(for: s, run)
         let verbs = [("click", "clicked", "click"), ("double_click", "double-clicked", "double-click"), ("right_click", "right-clicked", "right-click")]
         let target = verbs.lazy.compactMap { s[$0.0] }.first ?? s["into"] ?? s["at"] ?? (s["drag"] as? [Any])?.first
         let found = target.flatMap { locate($0, run) }
@@ -284,7 +302,7 @@ enum Act {
             run.window = w.id; run.page = page
         }
         if let want = run.wanted {
-            guard let w = AppWindows.match(want, in: all, prefer: held?.id) else {
+            guard let w = HeldWindows.find(want, in: all, pid: pid) else {
                 return "\(app) has no window “\(want)”. Its windows: \(AppWindows.names(all))"
             }
             if w.id != held?.id { hold(w) } else { run.window = w.id; run.page = held?.page }
@@ -393,11 +411,17 @@ enum Act {
         await takeKeyboard(pid)
         run.hasKeyboard = true
         defer { run.hasKeyboard = false; releaseKeyboard(pid) }
+        // The window takes keys and presses from where it is; the front stays the user's.
+        if let app = run.app { await WindowKeys.wake(app, id) }
         func has() -> Bool {
             guard let f = AppWindows.focused(pid: pid) else { return true }
             return f == id || !run.known.contains(f) || over(id, pid: pid).contains(f)
         }
-        if has() { return await body() }
+        if has() {
+            let err = await body()
+            await taken(pid)
+            return err
+        }
         let shared = run.app?.isActive ?? false
         if shared { _ = await Takeover.shared.yield() }
         let before = AppWindows.focused(pid: pid)
@@ -405,11 +429,44 @@ enum Act {
             return "another \(run.appName ?? "app") window has the keyboard and wouldn't give it up, so nothing was done"
         }
         let err = await body()
+        await taken(pid)
         if shared, let before, AppWindows.focused(pid: pid) == id {
             try? await Task.sleep(nanoseconds: 150_000_000)
             _ = await giveKeyboard(to: before, pid: pid)
         }
         return err
+    }
+
+    /// Waits until an app has read what was sent to it when somebody else is next: its keyboard mustn't move on before.
+    private static func taken(_ pid: pid_t) async {
+        guard keyboard[pid]?.isEmpty == false else { return }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        await OwnHands.answered(pid)
+    }
+
+    /// Writes straight into the window's own field while another agent, or the user, has the app's keyboard in another of its
+    /// windows. Nil when it takes the keyboard after all.
+    private static func writeBeside(_ text: String, _ run: Run) async -> String?? {
+        guard let pid = run.pid, let id = run.window, !run.hasKeyboard, keyboard[pid] != nil || AppWindows.focused(pid: pid) != id,
+              OffLimits.appError(pid: pid) == nil else { return nil }
+        await WindowKeys.learn(id, pid: pid)
+        guard let el = WindowKeys.field(in: id) else { return nil }
+        let body = String(text.reversed().drop { $0 == "\n" }.reversed()), returns = text.count - body.count
+        guard !body.isEmpty, !body.contains("\t"), (AX.attr(el, kAXRoleAttribute) as String?) == kAXTextAreaRole || !body.contains("\n") else { return nil }
+        let before: String? = AX.attr(el, kAXValueAttribute)
+        if !(await OwnHands.write(body, into: el, pid: pid, window: id, hand: Hand.current)) {
+            guard (AX.attr(el, kAXValueAttribute) as String?) != before else { return nil }
+            return .some("only part of the text went in; read the field before going on")
+        }
+        run.notes.append("typed \(text.count) characters")
+        guard returns > 0 else { return .some(nil) }
+        // A Return may send something, so it goes in as the key it is.
+        return .some(await withKeyboard(run) {
+            AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            for _ in 0..<returns { Input.press(combo: "Return", toPid: pid) }
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            return nil
+        })
     }
 
     /// A press just outside the window moves the app's keyboard there without reaching anything in it or changing which
@@ -442,6 +499,8 @@ enum Act {
             return await click(target, button: button, count: count, flags: flags, run)
         }
         if let text = s["type"] as? String {
+            if let into = s["into"], run.background, let el = locate(into, run)?.element { WindowKeys.writes(in: run.window, el) }
+            if s["into"] == nil, let done = await writeBeside(text, run) { return done }
             return await withKeyboard(run) {
                 if let into = s["into"] {
                     guard let f = locate(into, run) else { return missing(into, run) }
@@ -465,7 +524,7 @@ enum Act {
         }
         if let d = s["drag"] as? [Any], d.count == 2, let a = point(d[0], run), let b = point(d[1], run) {
             if !run.background, let e = OffLimits.pointError(at: a) { return e }
-            return await withKeyboard(run) { await landing(at: a, run) { drag(from: a, to: b, flags: flags, run) } }
+            return await withKeyboard(run) { await landing(at: a, run) { await drag(from: a, to: b, flags: flags, run) } }
         }
         if let target = s["open"] as? String { return open(target, run) }
         if let ms = (s["wait"] as? Int) ?? (s["wait"] as? Double).map({ Int($0) }) {
@@ -478,6 +537,7 @@ enum Act {
     private static func pressKey(_ combo: String, times: Int, _ run: Run) async -> String? {
         if let e = OffLimits.keyboardError(pid: run.pid, text: combo.count == 1) { return e }
         AgentCursor.show(.key(combo), pid: run.pid)
+        if WindowKeys.leaves(combo) { WindowKeys.writes(in: run.window, nil) }
         let times = max(1, min(times, 100))
         for i in 0..<times {
             // Keys about two frames apart, so an app that animates after each one doesn't drop the next.
@@ -486,6 +546,7 @@ enum Act {
             defer { Input.lastKey = Date() }
             if !run.background, let e = await KeyboardGuard.check() { return "\(e), so \(i == 0 ? "nothing was pressed" : "it stopped after \(i) of \(times) presses")" }
             defer { if !run.background { KeyboardGuard.pressed(combo) } }
+            if times == 1, let e = await openWithKeys(combo, run) { return e.isEmpty ? nil : e }
             guard Input.press(combo: combo, toPid: run.pid) else {
                 // A lone character the key table doesn't name is typed as itself.
                 if combo.count == 1 { if let e = await typeText(combo, run) { return e }; continue }
@@ -495,8 +556,43 @@ enum Act {
         return nil
     }
 
+    /// Shortcuts that put the cursor somewhere or open a panel. Pressing one again when nothing came of it does no harm.
+    private static let opening: Set<String> = ["cmd+f", "command+f", "cmd+l", "command+l", "cmd+o", "command+o", "cmd+p", "command+p", "cmd+,", "command+,", "cmd+alt+f", "cmd+shift+f"]
+
+    /// Some apps let such a shortcut pass while they're in the background, and what is typed next would go nowhere. When
+    /// nothing came of it, the app gets it again in front for a moment. Nil when this isn't one of those; empty when it's done.
+    private static func openWithKeys(_ combo: String, _ run: Run) async -> String? {
+        guard opening.contains(combo.lowercased().replacingOccurrences(of: " ", with: "")), let app = run.app, let pid = run.pid, !app.isActive else { return nil }
+        let look = await tinyFilter(pid: pid, window: run.window)
+        var before: [UInt8]?
+        if let look { before = await sample(look) }
+        func place() -> (AXUIElement?, Int) { (AX.attr(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute), AppWindows.open(pid: pid).count) }
+        let (field, windows) = place()
+        func came() async -> Bool {
+            for _ in 0..<4 {
+                try? await Task.sleep(nanoseconds: 110_000_000)
+                let (f, w) = place()
+                if w != windows { return true }
+                if let f, field.map({ !CFEqual($0, f) }) ?? true { return true }
+                if let look, let before, let g = await sample(look), differs(before, g) { return true }
+            }
+            return false
+        }
+        guard Input.press(combo: combo, toPid: pid) else { return "unknown key '\(combo)'" }
+        if await came() { return "" }
+        guard await Front.borrow(app, { try? await Task.sleep(nanoseconds: 60_000_000); Input.press(combo: combo, toPid: pid); try? await Task.sleep(nanoseconds: 60_000_000) }) else {
+            return "\(combo) does nothing while \(run.appName ?? "the app") is in the background, and macOS wouldn't bring it forward just now; click the field or button instead"
+        }
+        let note = "brought \(run.appName ?? "the app") forward for a moment"
+        if !run.notes.contains(note) { run.notes.append(note) }
+        return ""
+    }
+
     private static func missing(_ v: Any, _ run: Run) -> String {
-        run.pid == nil && v is String ? OffLimits.appError(pid: frontPID()) ?? "couldn't find \(describe(v))" : "couldn't find \(describe(v))"
+        if run.pid == nil, v is String, let e = OffLimits.appError(pid: frontPID()) { return e }
+        // What is there instead saves the next look.
+        let names = v is String ? (run.pid ?? frontPID()).map { ElementFinder.names(pid: $0, window: run.window) } ?? [] : []
+        return "couldn't find \(describe(v))" + (names.isEmpty ? "" : " (what is there: \(names.joined(separator: ", ")))")
     }
 
     private static func describe(_ v: Any) -> String { (v as? String).map { "“\($0)”" } ?? "\(v)" }
@@ -540,11 +636,10 @@ enum Act {
     private static func click(_ target: Any, button: CGMouseButton, count: Int, flags: CGEventFlags, _ run: Run) async -> String? {
         guard let f = locate(target, run) else { return missing(target, run) }
         // A named button in a background app: press it directly, which works even when its window is covered.
-        if run.background, button == .left, count == 1, flags.isEmpty, let el = f.element, ElementFinder.pressable.contains(f.role),
-           AX.press(el) {
-            run.notes.append("pressed “\(f.label.prefix(40))”")
+        await lead(to: f.point, run)
+        if run.background, button == .left, count == 1, flags.isEmpty, let el = f.element, ElementFinder.pressable.contains(f.role) {
             AgentCursor.show(.click, at: f.point, pid: run.pid, label: f.label)
-            return nil
+            if await AX.pressing(el) { run.notes.append("pressed “\(f.label.prefix(40))”"); return nil }
         }
         if run.background, let el = f.element, ElementFinder.textRoles.contains(f.role), button == .left, count == 1 {
             await focus(el, run: run, center: f.point)
@@ -563,18 +658,20 @@ enum Act {
             Input.click(at: p, button: button, count: count, flags: flags, label: label); return nil
         }
         let shown: HandAction = button == .right ? .rightClick : count > 1 ? .doubleClick : .click
+        await lead(to: p, run)
         // A window that isn't in front ignores most first clicks, so a single click on a control goes through
         // accessibility: press a button, focus a field, open a context menu.
         if count == 1, flags.isEmpty, let el = element(at: p, pid: pid, window: run.window) {
             let role: String = AX.attr(el, kAXRoleAttribute) ?? ""
             let name = [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? role
             let title = name == role ? label : name
-            if button == .left, ElementFinder.pressable.contains(role), AX.press(el) {
+            if button == .left, ElementFinder.pressable.contains(role), await AX.pressing(el) {
                 AgentCursor.show(.click, at: p, pid: pid, label: title)
                 run.notes.append("pressed “\(name.prefix(40))”"); return nil
             }
             if button == .left, ElementFinder.textRoles.contains(role),
                AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
+                WindowKeys.writes(in: run.window, el)
                 AgentCursor.show(.click, at: p, pid: pid, label: title)
                 run.notes.append("focused “\(name.prefix(40))”"); return nil
             }
@@ -589,6 +686,8 @@ enum Act {
         default: (.leftMouseDown, .leftMouseUp)
         }
         AgentCursor.show(shown, at: p, pid: pid, label: label)
+        // Whatever this puts the cursor in, it's no longer the field from before.
+        WindowKeys.writes(in: run.window, nil)
         return await withKeyboard(run) {
             let wid = hit(p, run)
             return await landing(at: p, run) {
@@ -609,10 +708,10 @@ enum Act {
     /// nothing, the app comes forward for a moment and gets it again. Controls are never pressed twice: they have an
     /// element of their own, a drawn document only its scroll area. Returns why the press couldn't be made, so that what
     /// follows (typing, mostly) doesn't go to the wrong place.
-    private static func landing(at p: CGPoint, _ run: Run, _ send: () -> Void) async -> String? {
+    private static func landing(at p: CGPoint, _ run: Run, _ send: () async -> Void) async -> String? {
         guard let app = run.app, !app.isActive, let el = element(at: p, pid: app.processIdentifier, window: run.window),
-              isDrawn(role: AX.attr(el, kAXRoleAttribute)), let look = await tinyFilter(pid: app.processIdentifier, window: run.window) else { send(); return nil }
-        guard let before = await sample(look) else { send(); return nil }
+              isDrawn(role: AX.attr(el, kAXRoleAttribute)), let look = await tinyFilter(pid: app.processIdentifier, window: run.window) else { await send(); return nil }
+        guard let before = await sample(look) else { await send(); return nil }
         // An app that takes a moment to draw what the press did must not get it twice.
         func changed() async -> Bool {
             for _ in 0..<3 {
@@ -622,8 +721,12 @@ enum Act {
             return false
         }
         if !needsFront.contains(app.processIdentifier) {
-            send()
+            await send()
             if await changed() { return nil }
+            // A press where the cursor already is changes nothing either: an awake window that has its document in hand took it.
+            if let id = run.window, WindowKeys.isAwake(app.processIdentifier, id),
+               let f: AXUIElement = AX.attr(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute),
+               AppWindows.id(of: f) == id, (AX.attr(f, kAXRoleAttribute) as String?).map({ isDrawn(role: $0) || ElementFinder.textRoles.contains($0) }) == true { return nil }
         }
         var landed = await Front.borrow(app, send)
         if !landed {
@@ -639,7 +742,7 @@ enum Act {
     }
 
     /// Whether the element under a point is only the frame around something the app draws itself.
-    static func isDrawn(role: String?) -> Bool { role == "AXScrollArea" || role == "AXLayoutArea" }
+    nonisolated static func isDrawn(role: String?) -> Bool { role == "AXScrollArea" || role == "AXLayoutArea" }
 
     /// The app's own element at a screen point, even when another app covers it. With several of the app's windows on
     /// top of each other, only the one in `window` counts.
@@ -654,15 +757,16 @@ enum Act {
         return nil
     }
 
-    private static func drag(from a: CGPoint, to b: CGPoint, flags: CGEventFlags, _ run: Run) {
+    private static func drag(from a: CGPoint, to b: CGPoint, flags: CGEventFlags, _ run: Run) async {
         guard let pid = run.pid else { KeyboardGuard.clicked(at: a); Input.drag(from: a, to: b, flags: flags); return }
+        await lead(to: a, run)
         AgentCursor.show(.drag(from: a), at: b, pid: pid)
         let wid = hit(a, run)
         post(.leftMouseDown, at: a, button: .left, clicks: 1, flags: flags, pid: pid, window: wid)
         for i in 1...12 {
             let t = CGFloat(i) / 12
             post(.leftMouseDragged, at: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), button: .left, flags: flags, pid: pid, window: wid)
-            usleep(8_000)
+            try? await Task.sleep(nanoseconds: 16_000_000)
         }
         post(.leftMouseUp, at: b, button: .left, clicks: 1, flags: flags, pid: pid, window: wid)
     }
@@ -681,6 +785,8 @@ enum Act {
 
     private static func focus(_ el: AXUIElement, run: Run, center: CGPoint?) async {
         if run.background {
+            await lead(to: center, run)
+            WindowKeys.writes(in: run.window, el)
             if AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) != .success, let c = center {
                 _ = await click(at: c, button: .left, count: 1, flags: [], run)
             } else {
@@ -699,27 +805,26 @@ enum Act {
     /// Returns why nothing was typed.
     private static func typeText(_ text: String, _ run: Run) async -> String? {
         if let e = OffLimits.keyboardError(pid: run.pid, text: true) { return e }
-        AgentCursor.show(.type, pid: run.pid)
-        guard let pid = run.pid else { return await KeyboardGuard.type(text) }
+        guard let pid = run.pid else { AgentCursor.show(.type); return await KeyboardGuard.type(text) }
+        let home = run.window
+        AgentCursor.show(.type, at: await OwnHands.aside { Caret.point(pid: pid, window: home) }, pid: pid)
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.4)
         let field: AXUIElement? = AX.attr(appEl, kAXFocusedUIElementAttribute)
         let role: String? = field.flatMap { AX.attr($0, kAXRoleAttribute) }
         let before: String? = field.flatMap { AX.attr($0, kAXValueAttribute) }
         let caret = field.flatMap(selection)
-        // One character per event: apps that read keys themselves (calculators, games, terminals) take only the
-        // first character of a multi-character event.
-        // The short pauses also let the rest of SquadDive (other agents, the cursors) draw while a long text goes in.
         // The Returns at the end wait until the text is in: a chat field empties itself on Return, which would look like
         // text that never arrived, and putting it in again would send it twice.
         let body = String(text.reversed().drop { $0 == "\n" }.reversed())
         func finish() { for _ in 0..<(text.count - body.count) { Input.press(combo: "Return", toPid: pid) } }
-        for (i, ch) in body.enumerated() {
-            if i % 12 == 11 { try? await Task.sleep(nanoseconds: 2_000_000) }
-            if ch == "\n" { Input.press(combo: "Return", toPid: pid) }
-            else if ch == "\t" { Input.press(combo: "Tab", toPid: pid) }
-            else { Input.type(String(ch), toPid: pid) }
-        }
+        let hand = Hand.current
+        let eye = body.count < 8 ? nil : run.window.map { w in Task { @MainActor in await OwnHands.follow(pid: pid, window: w, hand: hand) } }
+        await OwnHands.type(body, pid: pid, window: run.window, hand: hand)
+        // The field to go on in, should somebody else have the app's keyboard by then.
+        if text.contains("\t") { WindowKeys.writes(in: run.window, nil) }
+        else if let field, let id = run.window, ElementFinder.textRoles.contains(role ?? ""), AppWindows.id(of: field) == id { WindowKeys.writes(in: id, field) }
+        eye?.cancel()
         guard !body.isEmpty, let field, let before, ElementFinder.textRoles.contains(role ?? "") else { finish(); return nil }
         // Typing over a selected word with the same word leaves the value as it was, so the caret counts too. A busy app
         // can take a while to read its keys; inserting before it does would enter the text twice.
@@ -746,7 +851,8 @@ enum Act {
         if let why = PrivateApps.opening(target) { return why }
         if !run.background { KeyboardGuard.loosen() }
         let ws = NSWorkspace.shared
-        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = !run.background
+        let front = !run.background && !Front.isTheirs
+        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = front
         let appURL = run.app?.bundleURL
         let path = (target as NSString).expandingTildeInPath
         if let url = URL(string: target), let scheme = url.scheme, scheme.count > 1, !target.hasPrefix("/") {
@@ -755,18 +861,18 @@ enum Act {
         }
         if FileManager.default.fileExists(atPath: path) {
             let f = URL(fileURLWithPath: path)
-            if let appURL { ws.open([f], withApplicationAt: appURL, configuration: cfg) } else { ws.open(f) }
+            if let appURL { ws.open([f], withApplicationAt: appURL, configuration: cfg) } else { ws.open(f, configuration: cfg) }
             return nil
         }
         if let a = runningApp(target) {
-            if !run.background { a.activate() }
+            if front { a.activate() }
             return nil
         }
         guard let url = ws.urlForApplication(withBundleIdentifier: target) ?? Tools.findApp(named: target) else {
             return "couldn't find an app, file or URL named '\(target)'"
         }
         if let why = PrivateApps.refusal(app: url) { return why }
-        ws.openApplication(at: url, configuration: UserApps.opening(url, activates: !run.background))
+        ws.openApplication(at: url, configuration: UserApps.opening(url, activates: front))
         return nil
     }
 
@@ -804,7 +910,12 @@ enum Act {
         e.postToPid(pid)
     }
 
-    private static func tag(_ e: CGEvent, window: CGWindowID?, at p: CGPoint) {
+    /// One click at a screen point that goes to an app's window whatever covers it, without moving the user's pointer.
+    static func press(at p: CGPoint, pid: pid_t, window: CGWindowID?) {
+        for t in [CGEventType.leftMouseDown, .leftMouseUp] { post(t, at: p, button: .left, clicks: 1, flags: [], pid: pid, window: window) }
+    }
+
+    static func tag(_ e: CGEvent, window: CGWindowID?, at p: CGPoint) {
         e.setIntegerValueField(.eventSourceUserData, value: Input.marker)
         if let w = window {
             e.setIntegerValueField(windowUnder, value: Int64(w))
@@ -892,7 +1003,7 @@ enum Act {
         return (try? await Sight.picture(filter, cfg)).flatMap(grid)
     }
 
-    private static func tinyFilter(pid: pid_t?, window: CGWindowID?) async -> Sight.Filter? {
+    static func tinyFilter(pid: pid_t?, window: CGWindowID?) async -> Sight.Filter? {
         guard let content = try? await Sight.content(onScreenOnly: pid == nil) else { return nil }
         if let pid {
             guard let wid = window ?? AppWindows.list(pid: pid).first?.id,
@@ -906,12 +1017,14 @@ enum Act {
     static let gridW = 96, gridH = 60
 
     /// A small grayscale sample of an image, for cheap change detection.
-    static func grid(_ cg: CGImage) -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: gridW * gridH)
-        guard let ctx = CGContext(data: &out, width: gridW, height: gridH, bitsPerComponent: 8, bytesPerRow: gridW,
+    static func grid(_ cg: CGImage) -> [UInt8] { grid(cg, gridW, gridH) }
+
+    nonisolated static func grid(_ cg: CGImage, _ w: Int, _ h: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return out }
         ctx.interpolationQuality = .low
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: gridW, height: gridH))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         return out
     }
 
@@ -942,8 +1055,8 @@ enum Act {
 /// a role word (field, button, link, tab, menu, checkbox) narrows the kind, and an ordinal picks among equals.
 @MainActor
 enum ElementFinder {
-    static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
-    static let pressable: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXLink", "AXCheckBox", "AXRadioButton",
+    nonisolated static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+    nonisolated static let pressable: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXLink", "AXCheckBox", "AXRadioButton",
                                          "AXTab", "AXMenuItem", "AXMenuBarItem", "AXDisclosureTriangle"]
     private static let roleWords: [String: Set<String>] = [
         "field": textRoles, "box": textRoles, "input": textRoles, "textbox": textRoles, "searchbox": textRoles, "bar": textRoles,
@@ -956,7 +1069,7 @@ enum ElementFinder {
                                                   "fifth": 5, "5th": 5, "sixth": 6, "6th": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10, "last": -1]
     private static let stop: Set<String> = ["the", "a", "an", "on", "in", "of", "to", "at", "for", "that", "this", "it", "one", "item",
                                            "element", "named", "called", "labeled", "labelled", "with", "page", "screen", "window"]
-    private static let interactive: Set<String> = textRoles.union(pressable).union(["AXCell", "AXRow", "AXStaticText", "AXImage", "AXSlider", "AXIncrementor", "AXHeading"])
+    nonisolated private static let interactive: Set<String> = textRoles.union(pressable).union(["AXCell", "AXRow", "AXStaticText", "AXImage", "AXSlider", "AXIncrementor", "AXHeading"])
 
     static func words(_ s: String) -> [String] {
         s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { w in
@@ -969,36 +1082,72 @@ enum ElementFinder {
     struct Candidate { let el: AXUIElement; let role: String; let label: String; let frame: CGRect }
 
     static func find(_ description: String, pid: pid_t, window: CGWindowID? = nil) -> Act.Found? {
-        let ws = words(description)
-        var kinds: Set<String>?
-        var ordinal: Int?
-        var want: [String] = []
-        for w in ws {
-            if let o = ordinals[w] { ordinal = o; continue }
-            if let r = roleWords[w] { kinds = (kinds ?? []).union(r); continue }
-            if !stop.contains(w) { want.append(w) }
-        }
-        let quoted = description.lowercased().trimmingCharacters(in: .whitespaces)
+        let w = Wanted(description), key = place(pid, window)
+        // `prepare` has only just looked: what it found is what there is.
+        if let c = cache[key], Date().timeIntervalSince(c.checked) < 0.4 { return pick(from: c.list, w).map(found) }
         // A walk of a big UI (a web page) can take most of a second; steps in a row reuse it while the app's
         // windows are unchanged and the element picked from it is still where it was.
-        let sig = "\(window ?? 0)|" + signature(pid: pid)
-        if let c = cache, c.pid == pid, c.sig == sig, Date().timeIntervalSince(c.at) < 4,
-           let hit = pick(from: c.list, want: want, kinds: kinds, ordinal: ordinal, quoted: quoted), stillThere(hit) {
-            return found(hit)
-        }
+        let sig = signature(pid: pid)
+        if let c = cache[key], c.sig == sig, Date().timeIntervalSince(c.at) < 4, let hit = pick(from: c.list, w), stillThere(hit) { return found(hit) }
         let all = candidates(pid: pid, window: window)
-        cache = (pid, sig, Date(), all)
-        guard let hit = pick(from: all, want: want, kinds: kinds, ordinal: ordinal, quoted: quoted) else { return nil }
-        return found(hit)
+        keep(all, sig, key)
+        return pick(from: all, w).map(found)
     }
 
-    private static var cache: (pid: pid_t, sig: String, at: Date, list: [Candidate])?
+    /// Looks for a control beside the main thread and remembers what it saw, so that `find` answers at once.
+    static func prepare(_ description: String, pid: pid_t, window: CGWindowID?) async {
+        let w = Wanted(description), key = place(pid, window), old = cache[key]
+        let hit = old.flatMap { Date().timeIntervalSince($0.at) < 4 ? pick(from: $0.list, w) : nil }
+        AX.enableWebAccessibility(pid: pid)
+        let (sig, new) = await OwnHands.aside { () -> (String, [Candidate]?) in
+            let sig = signature(pid: pid)
+            if let hit, old?.sig == sig, stillThere(hit) { return (sig, nil) }
+            return (sig, walk(pid: pid, window: window))
+        }
+        if let new { keep(new, sig, key) } else { cache[key]?.checked = Date() }
+    }
+
+    /// What a description asks for: words in the name, kinds of control, and which one of several.
+    private struct Wanted {
+        var want: [String] = [], kinds: Set<String>?, ordinal: Int?, quoted: String
+        @MainActor init(_ description: String) {
+            quoted = description.lowercased().trimmingCharacters(in: .whitespaces)
+            for w in words(description) {
+                if let o = ordinals[w] { ordinal = o; continue }
+                if let r = roleWords[w] { kinds = (kinds ?? []).union(r); continue }
+                if !stop.contains(w) { want.append(w) }
+            }
+        }
+    }
+
+    private static func place(_ pid: pid_t, _ window: CGWindowID?) -> String { "\(pid)|\(window ?? 0)" }
+
+    private static func keep(_ list: [Candidate], _ sig: String, _ key: String) {
+        cache = cache.filter { Date().timeIntervalSince($0.value.at) < 4 }
+        cache[key] = Seen(sig: sig, at: Date(), checked: Date(), list: list)
+    }
+
+    /// The controls there are, by name, fields first: enough to choose from, not the whole page.
+    static func names(pid: pid_t, window: CGWindowID?) -> [String] {
+        let all = (cache[place(pid, window)].flatMap { Date().timeIntervalSince($0.at) < 4 ? $0.list : nil } ?? candidates(pid: pid, window: window)).filter { $0.role != "AXStaticText" && $0.role != "AXHeading" }
+        var out: [String] = []
+        for c in all.filter({ textRoles.contains($0.role) }) + all.filter({ !textRoles.contains($0.role) }) {
+            let n = c.label.isEmpty ? "a text field without a name" : "“\(c.label.prefix(30))”"
+            if !out.contains(n) { out.append(n) }
+            if out.count == 14 { break }
+        }
+        return out
+    }
+
+    private struct Seen { var sig: String; var at: Date; var checked: Date; var list: [Candidate] }
+    /// One for each window somebody works in, so agents don't throw out what another has just read.
+    private static var cache: [String: Seen] = [:]
 
     /// Drops the remembered element list (after the app's UI may have changed in ways the signature misses).
-    static func forget() { cache = nil }
+    static func forget() { cache = [:] }
 
     /// Which windows the app has and which is focused: a cheap check that the remembered elements are current.
-    private static func signature(pid: pid_t) -> String {
+    nonisolated private static func signature(pid: pid_t) -> String {
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.3)
         let wins = (AX.attr(appEl, kAXWindowsAttribute) as [AXUIElement]?) ?? []
@@ -1008,7 +1157,7 @@ enum ElementFinder {
         return "\(wins.count)|\(title)|\(kids)|\(focused.map { CFHash($0) } ?? 0)"
     }
 
-    private static func stillThere(_ c: Candidate) -> Bool {
+    nonisolated private static func stillThere(_ c: Candidate) -> Bool {
         guard let pv: AXValue = AX.attr(c.el, kAXPositionAttribute) else { return false }
         var p = CGPoint.zero
         AXValueGetValue(pv, .cgPoint, &p)
@@ -1020,7 +1169,8 @@ enum ElementFinder {
         return Act.Found(point: center, element: pick.el, label: pick.label, role: pick.role)
     }
 
-    private static func pick(from all: [Candidate], want: [String], kinds: Set<String>?, ordinal: Int?, quoted: String) -> Candidate? {
+    private static func pick(from all: [Candidate], _ w: Wanted) -> Candidate? {
+        let (want, kinds, ordinal, quoted) = (w.want, w.kinds, w.ordinal, w.quoted)
         var scored: [(Candidate, Double)] = []
         for c in all {
             if let kinds, !kinds.contains(c.role) { continue }
@@ -1053,9 +1203,14 @@ enum ElementFinder {
     }
 
     static func candidates(pid: pid_t, window: CGWindowID?) -> [Candidate] {
+        _ = AX.enableWebAccessibility(pid: pid)
+        return walk(pid: pid, window: window)
+    }
+
+    /// Reads the app's controls. From any thread: a big page takes most of a second.
+    nonisolated private static func walk(pid: pid_t, window: CGWindowID?) -> [Candidate] {
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.5)
-        _ = AX.enableWebAccessibility(pid: pid)
         var roots: [AXUIElement] = []
         if let w: AXUIElement = AX.attr(appEl, kAXFocusedWindowAttribute) { roots.append(w) }
         for w in (AX.attr(appEl, kAXWindowsAttribute) as [AXUIElement]? ?? []) where !roots.contains(where: { CFEqual($0, w) }) { roots.append(w) }
@@ -1067,7 +1222,7 @@ enum ElementFinder {
             }
             roots.sort { a, b in AppWindows.id(of: a) == window && AppWindows.id(of: b) != window }
         }
-        var out: [Candidate] = []
+        var out: [Candidate] = [], rest: [([AXUIElement], Int)] = []
         var seen = 0
         let t0 = Date()
         func walk(_ el: AXUIElement, depth: Int) {
@@ -1084,6 +1239,8 @@ enum ElementFinder {
                 if label.isEmpty, textRoles.contains(role), let t: AXUIElement = AX.attr(el, kAXTitleUIElementAttribute) {
                     label = (AX.attr(t, kAXValueAttribute) as String?) ?? ""
                 }
+                // A search field with something in it often has no name left to go by.
+                if textRoles.contains(role), (AX.attr(el, kAXSubroleAttribute) as String?) == kAXSearchFieldSubrole, !label.lowercased().contains("search") { label += label.isEmpty ? "Search" : " Search" }
                 if !label.isEmpty || textRoles.contains(role) {
                     var frame = CGRect.zero
                     if let pv: AXValue = AX.attr(el, kAXPositionAttribute), let sv: AXValue = AX.attr(el, kAXSizeAttribute) {
@@ -1097,9 +1254,15 @@ enum ElementFinder {
                     }
                 }
             }
-            if let kids: [AXUIElement] = AX.attr(el, kAXChildrenAttribute) { for k in kids { walk(k, depth: depth + 1) } }
+            if let kids: [AXUIElement] = AX.attr(el, kAXChildrenAttribute) {
+                let (now, later) = AX.split(kids, of: el, role: role)
+                for k in now { walk(k, depth: depth + 1) }
+                if !later.isEmpty { rest.append((later, depth + 1)) }
+            }
         }
         for r in roots { walk(r, depth: 0) }
+        // Rows that are scrolled out of sight, once everything in sight has been read.
+        for (kids, depth) in rest { for k in kids { walk(k, depth: depth) } }
         return out
     }
 }

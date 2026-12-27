@@ -1,6 +1,5 @@
-import AVFoundation
+import AppKit
 import Combine
-import FluidAudio
 import os
 
 /// Natural back-and-forth voice, on top of the wake listener:
@@ -9,7 +8,7 @@ import os
 ///   speakers is recognised as echo (by comparing the transcript with what it just said) and ignored.
 /// - "Stop" / "never mind" stop it talking; "cancel" also stops the run.
 /// - Streaming speech: a spoken request's reply is read sentence by sentence while it is still being written.
-/// - Voice ID: optionally answer only to the owner's voice (CAM++ speaker embeddings, fully on-device).
+/// - Whose voice it is: see `VoiceID`.
 @MainActor
 final class VoiceConversation: ObservableObject {
     static let shared = VoiceConversation()
@@ -163,114 +162,5 @@ final class VoiceConversation: ObservableObject {
             let s = lines.joined(separator: " ").trimmingCharacters(in: .whitespaces)
             return s.isEmpty ? [] : [s]
         }
-    }
-}
-
-// MARK: - Voice ID
-
-/// Recognises the owner's voice from a 192-d CAM++ embedding (on-device). Enrol by speaking a few requests;
-/// with "only my voice" on, the wake listener ignores everyone else.
-@MainActor
-final class VoiceID: ObservableObject {
-    static let shared = VoiceID()
-
-    @Published private(set) var status = "Not set up"
-    @Published private(set) var enrolling = 0          // samples still needed while enrolling
-    @Published private(set) var lastScore: Float?
-
-    private var embedder: CampPlusEmbedder?
-    private var loading: Task<CampPlusEmbedder?, Never>?
-    private var print: [Float]?
-    private var samples: [[Float]] = []
-    static let needed = 4
-    static let threshold: Float = 0.62
-
-    var onlyOwner: Bool { UserDefaults.standard.bool(forKey: "voice.onlyOwner") }
-    func setOnlyOwner(_ on: Bool) { UserDefaults.standard.set(on, forKey: "voice.onlyOwner"); objectWillChange.send() }
-    var isEnrolled: Bool { print != nil }
-
-    private var file: URL { Brand.dataDir.appendingPathComponent("voiceprint.json") }
-
-    private init() {
-        if let d = try? Data(contentsOf: file), let v = try? JSONDecoder().decode([Float].self, from: d), v.count == CampPlusEmbedder.embeddingDim {
-            print = v; status = "Your voice is enrolled"
-        }
-    }
-
-    func load() async -> CampPlusEmbedder? {
-        if let embedder { return embedder }
-        if loading == nil {
-            loading = Task { try? await CampPlusEmbedder.load() }
-        }
-        embedder = await loading?.value
-        if embedder == nil { status = "Voice model couldn't load (needs a network connection the first time)" }
-        return embedder
-    }
-
-    /// 192-d embedding of an utterance (any sample rate).
-    func embed(_ samples: [Float], rate: Double) async -> [Float]? {
-        guard samples.count > Int(rate * 0.6), let e = await load() else { return nil }
-        let audio = rate == 16_000 ? samples : Self.resample(samples, from: rate, to: 16_000)
-        return try? await e.embed(audio: audio)
-    }
-
-    func startEnrolment() {
-        samples = []; enrolling = Self.needed
-        status = "Say “Hey \(Crew.chiefName), …” \(Self.needed) times in your normal voice"
-        Task { _ = await load() }
-    }
-
-    func reset() {
-        print = nil; samples = []; enrolling = 0; lastScore = nil
-        try? FileManager.default.removeItem(at: file)
-        status = "Not set up"
-    }
-
-    /// Feeds every wake utterance. Returns false if "only my voice" is on and this isn't the owner.
-    func check(_ samples: [Float], rate: Double) async -> Bool {
-        if enrolling > 0 {
-            if let v = await embed(samples, rate: rate) {
-                self.samples.append(v); enrolling -= 1
-                if enrolling == 0 { finishEnrolment() }
-                else { status = "Got it — \(enrolling) more" }
-            }
-            return true
-        }
-        guard onlyOwner, let p = print else { return true }
-        guard let v = await embed(samples, rate: rate) else { return true }   // fail open if the model is missing
-        let s = Self.cosine(v, p)
-        lastScore = s
-        return s >= Self.threshold
-    }
-
-    private func finishEnrolment() {
-        guard !samples.isEmpty else { return }
-        var mean = [Float](repeating: 0, count: samples[0].count)
-        for v in samples { for i in v.indices { mean[i] += v[i] } }
-        let n = max(sqrt(mean.reduce(0) { $0 + $1 * $1 }), 1e-9)
-        mean = mean.map { $0 / n }
-        print = mean
-        try? JSONEncoder().encode(mean).write(to: file, options: .atomic)
-        status = "Your voice is enrolled"
-    }
-
-    nonisolated static func cosine(_ a: [Float], _ b: [Float]) -> Float {
-        guard a.count == b.count, !a.isEmpty else { return 0 }
-        var d: Float = 0, na: Float = 0, nb: Float = 0
-        for i in a.indices { d += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
-        return d / max(sqrt(na) * sqrt(nb), 1e-9)
-    }
-
-    nonisolated static func resample(_ x: [Float], from: Double, to: Double) -> [Float] {
-        guard from != to, !x.isEmpty else { return x }
-        let n = Int(Double(x.count) * to / from)
-        var out = [Float](repeating: 0, count: n)
-        let step = from / to
-        for i in 0..<n {
-            let p = Double(i) * step
-            let j = Int(p), f = Float(p - Double(j))
-            out[i] = j + 1 < x.count ? x[j] * (1 - f) + x[j + 1] * f : x[min(j, x.count - 1)]
-        }
-        return out
     }
 }

@@ -22,12 +22,16 @@ struct ScreenMoment: Sendable {
         /// The words so far. The first "this" or "here" settles the moment; a "that" only until one of those comes.
         func hear(_ words: String) {
             if words.isEmpty { frozen = nil; firm = false; return }
+            if frozen == nil { PointedAt.shared.forget() }
             guard !firm else { return }
             let this = words.contains(#/(?i)\b(this|these|here)\b/#)
             guard this || frozen == nil && ScreenMoment.points(words) else { return }
             firm = this
             let at = WorldState.shared.pointer()
-            frozen = Task { await WorldState.shared.moment(for: words, pointer: at) }
+            let taken = Task { await WorldState.shared.moment(for: words, pointer: at) }
+            frozen = taken
+            // The bar says what "this" turned out to be.
+            Task { PointedAt.shared.found(await taken.value) }
         }
 
         /// The moment `words` were said, and a clean slate for the next ones.
@@ -120,8 +124,9 @@ extension WorldState {
     }
 
     /// The same as `snapshot`, without making anyone else wait: only what macOS answers at once is read here.
-    func reading() async -> String {
-        let chat = inChat, app = lastUserApp, rest = surroundings()
+    /// Without `app` it leaves out what is in the app they came from.
+    func reading(app wanted: Bool = true) async -> String {
+        let chat = inChat, app = wanted ? lastUserApp : nil, rest = surroundings()
         var lines = [Self.clock()]
         if chat { lines.append(Self.chatNote) }
         if let app { lines += await ScreenReader.shared.lines(for: app, key: chat ? "app_behind_squaddive" : "frontmost_app") }

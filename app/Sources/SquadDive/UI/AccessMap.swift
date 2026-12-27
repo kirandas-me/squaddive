@@ -121,15 +121,47 @@ final class AccessModel: ObservableObject {
                 && !PrivateApps.hides($0.bundleIdentifier)
         }
         let probes: [(String, String, NSImage?)] = apps.map { ($0.bundleIdentifier!, $0.localizedName ?? $0.bundleIdentifier!, $0.icon) }
-        let results = await Task.detached(priority: .utility) { () -> [(String, State)] in
-            probes.map { ($0.0, Self.automationState($0.0, ask: false)) }
-        }.value
-        let byID = Dictionary(results, uniquingKeysWith: { a, _ in a })
-        automation = probes.map { AutomationGrant(id: $0.0, name: $0.1, icon: $0.2, state: byID[$0.0] ?? .notAsked) }
+        let ids = probes.map(\.0)
+        let byID = await OwnHands.aside { () -> [String: State] in
+            var out: [String: State] = [:]
+            // While macOS has a question open no lookup is answered, so one that isn't stands for the rest.
+            for id in ids { guard let s = Self.automation(id) else { break }; out[id] = s }
+            return out
+        }
+        let before = Dictionary(automation.map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
+        automation = probes.map { AutomationGrant(id: $0.0, name: $0.1, icon: $0.2, state: byID[$0.0] ?? before[$0.0] ?? .notAsked) }
             .sorted { ($0.state == .granted ? 0 : $0.state == .missing ? 1 : 2, $0.name) < ($1.state == .granted ? 0 : $1.state == .missing ? 1 : 2, $1.name) }
     }
 
-    nonisolated static func automationState(_ bundleID: String, ask: Bool) -> State {
+    /// One lookup or question at a time per app; everybody who wants to know waits for the same one.
+    private final class Lookup: @unchecked Sendable {
+        let done = DispatchGroup()
+        var state = State.notAsked
+        static let lock = NSLock()
+        nonisolated(unsafe) static var open: [String: Lookup] = [:]
+    }
+
+    /// Whether SquadDive may script an app; nil when macOS doesn't say in time. It answers at once, except while it has
+    /// a permission question open, about any app: then every lookup waits until the user has answered it.
+    nonisolated static func automation(_ bundleID: String, ask: Bool = false, within limit: TimeInterval = 0.6) -> State? {
+        let key = (ask ? "?" : "") + bundleID
+        Lookup.lock.lock()
+        let mine = Lookup.open[key] ?? {
+            let l = Lookup()
+            l.done.enter()
+            Lookup.open[key] = l
+            Thread.detachNewThread {
+                l.state = automationState(bundleID, ask: ask)
+                Lookup.lock.lock(); Lookup.open[key] = nil; Lookup.lock.unlock()
+                l.done.leave()
+            }
+            return l
+        }()
+        Lookup.lock.unlock()
+        return mine.done.wait(timeout: .now() + limit) == .success ? mine.state : nil
+    }
+
+    private nonisolated static func automationState(_ bundleID: String, ask: Bool) -> State {
         let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
         guard let desc = target.aeDesc else { return .notAsked }
         let st = AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, ask)
@@ -153,7 +185,7 @@ final class AccessModel: ObservableObject {
         if g.state == .missing { Self.openPane("Privacy_Automation"); return }
         let id = g.id
         Task {
-            _ = await Task.detached { Self.automationState(id, ask: true) }.value
+            _ = await OwnHands.aside { Self.automation(id, ask: true, within: 120) }
             await refreshAutomation()
         }
     }

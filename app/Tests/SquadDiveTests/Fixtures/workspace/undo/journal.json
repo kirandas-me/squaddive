@@ -1,0 +1,16 @@
+[
+  {
+    "agentName": "Pip",
+    "at": "2026-12-20T09:00:00Z",
+    "id": "u1",
+    "ops": [
+      {
+        "backup": "/Users/you/backup.md",
+        "kind": "modified",
+        "path": "/Users/you/notes.md"
+      }
+    ],
+    "title": "Summarise the paper",
+    "undone": false
+  }
+]

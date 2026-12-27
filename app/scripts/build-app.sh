@@ -62,6 +62,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>SquadDive</string><key>CFBundleURLSchemes</key><array><string>squaddive</string></array></dict></array>
   <key>NSAppleEventsUsageDescription</key><string>SquadDive controls apps on your behalf when you ask it to.</string>
   <key>NSMicrophoneUsageDescription</key><string>SquadDive listens while you hold the push-to-talk key, or for its wake word when you turn that on.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>SquadDive uses the town you are in when you choose “Use my location”, for things like the weather. It stays on this Mac.</string>
+  <key>NSLocationUsageDescription</key><string>SquadDive uses the town you are in when you choose “Use my location”, for things like the weather. It stays on this Mac.</string>
   <key>NSCameraUsageDescription</key><string>SquadDive uses the camera only when something you asked for needs it.</string>
   <key>NSContactsUsageDescription</key><string>SquadDive shows names instead of numbers for your Messages conversations.</string>
   <key>NSScreenCaptureUsageDescription</key><string>SquadDive looks at the screen when an app can't be read directly.</string>

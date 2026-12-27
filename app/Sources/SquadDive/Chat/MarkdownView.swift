@@ -155,6 +155,7 @@ enum MD {
             a[run.range].foregroundColor = Color(nsColor: .systemTeal)
             a[run.range].backgroundColor = DS.ink.opacity(0.07)
         }
+        for run in a.runs where run.inlinePresentationIntent?.contains(.strikethrough) == true { a[run.range].foregroundColor = DS.ink3 }
         for run in a.runs where run.link != nil { a[run.range].foregroundColor = DS.accent }
         return a
     }
@@ -193,6 +194,8 @@ struct MarkdownView: View {
     var fontSize: CGFloat = 14
     /// false: hug the content (chat bubbles) instead of taking the full width.
     var fill = true
+    /// Between the lines of a paragraph.
+    var leading: CGFloat = 3
 
     var body: some View {
         let blocks = MD.blocks(text)
@@ -211,7 +214,7 @@ struct MarkdownView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .paragraph(let t):
-            Text(MD.inline(t)).font(.system(size: fontSize)).lineSpacing(3)
+            Text(MD.inline(t)).font(.system(size: fontSize)).lineSpacing(leading)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         case .list(let items):
             VStack(alignment: .leading, spacing: 5) {
@@ -238,11 +241,11 @@ struct MarkdownView: View {
                 }
             }
         case .quote(let t):
-            HStack(spacing: 10) {
-                Capsule().fill(DS.lineStrong).frame(width: 2)
-                Text(MD.inline(t)).font(.system(size: fontSize)).foregroundStyle(DS.ink2)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
+            // The bar is as tall as the words: beside them in a stack it would take all the room there is.
+            Text(MD.inline(t)).font(.system(size: fontSize)).foregroundStyle(DS.ink2)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Capsule().fill(DS.lineStrong).frame(width: 2) }
         case .code(let lang, let code, _):
             CodeBlockView(language: lang, code: code, fontSize: max(11, fontSize - 2))
         case .table(let header, let rows, let align):

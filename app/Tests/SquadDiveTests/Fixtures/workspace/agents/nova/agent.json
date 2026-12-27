@@ -1,0 +1,11 @@
+{
+  "aliases": [],
+  "call": "Hey Nova",
+  "color": "#5CADFF",
+  "icon": "circle.hexagongrid.fill",
+  "id": "nova",
+  "isChief": true,
+  "name": "Nova",
+  "privateMemory": false,
+  "role": "Leads the squad."
+}

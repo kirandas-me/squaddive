@@ -4,7 +4,7 @@ import Foundation
 extension Probes {
     /// `--google-probe`: email/calendar/tasks/contacts through Google's official MCP servers, against the real
     /// endpoints. Without a connected account it checks reachability, the not-signed-in path and the OAuth plumbing
-    /// (loopback redirect → Google's real token endpoint). With one connected (Settings › Extensions › Google) it also makes
+    /// (loopback redirect → Google's real token endpoint). With one connected (Connectors › Google) it also makes
     /// real read-only calls and prints only counts.
     @MainActor static func google() async {
         print("— Google account —")
@@ -143,7 +143,7 @@ extension Probes {
 
         // 8. Live, when the user's account is connected.
         guard GoogleAccount.shared.connected else {
-            print("   (Google account not connected — sign in under Settings › Extensions › Google, then rerun for live calls)")
+            print("   (Google account not connected — sign in under Connectors › Google, then rerun for live calls)")
             return
         }
         GoogleAccount.shared.installServers(); MCPHub.shared.sync()

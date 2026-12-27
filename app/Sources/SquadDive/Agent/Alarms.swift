@@ -18,6 +18,11 @@ struct Alarm: Codable, Identifiable, Equatable {
     var created = Date()
 }
 
+extension Alarm: Kept {
+    static var blank: Self { .init(title: "", due: Date()) }
+    static var needs: [String] { ["id", "title", "due"] }
+}
+
 /// Fires reminders and alarms while SquadDive runs (it lives in the menu bar). Stored in ~/.squaddive/alarms.json.
 @MainActor
 final class Alarms: ObservableObject {
@@ -36,13 +41,12 @@ final class Alarms: ObservableObject {
     }
 
     func load() {
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: file), let a = try? dec.decode([Alarm].self, from: d) { alarms = a }
+        alarms = SafeStore.list(file)
     }
 
     private func save() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
-        try? enc.encode(alarms).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(alarms), to: file)
     }
 
     var upcoming: [Alarm] { alarms.filter(\.enabled).sorted { $0.due < $1.due } }
@@ -50,6 +54,13 @@ final class Alarms: ObservableObject {
     @discardableResult
     func add(_ a: Alarm) -> Alarm { alarms.append(a); save(); return a }
     func remove(_ id: String) { alarms.removeAll { $0.id == id }; save() }
+    /// An agent left the crew: what it was to do at a time is the lead's now.
+    func handOver(from id: String) {
+        guard alarms.contains(where: { $0.agent != nil }) else { return }
+        for i in alarms.indices where alarms[i].agent.flatMap({ Crew.shared.agent(named: $0) })?.id == id { alarms[i].agent = nil }
+        save()
+    }
+
     func update(_ id: String, _ change: (inout Alarm) -> Void) {
         guard let i = alarms.firstIndex(where: { $0.id == id }) else { return }
         change(&alarms[i]); save()
@@ -95,7 +106,7 @@ final class Alarms: ObservableObject {
         sound?.loops = true
         sound?.play()
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in if self?.ringing?.id == a.id { self?.stopRinging() } }
-        guard NSApp != nil, Bundle.main.bundlePath.hasSuffix(".app") else { return }
+        guard NSApp != nil, Brand.isTheApp else { return }
         ringPanel?.close()
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 150), styleMask: [.titled, .nonactivatingPanel, .hudWindow, .utilityWindow], backing: .buffered, defer: false)
         panel.title = Brand.appName

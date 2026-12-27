@@ -21,7 +21,7 @@ final class CommandBarController: ObservableObject {
     }
 
     init() {
-        panel = PanelFactory.make(KeyPanel.self, root: CommandBarView(controller: self), size: NSSize(width: 760, height: 120))
+        panel = PanelFactory.make(KeyPanel.self, root: CommandBarView(controller: self), size: NSSize(width: CommandBarView.width + 2 * CommandBarView.margin, height: 120))
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
     }
 
@@ -31,7 +31,7 @@ final class CommandBarController: ObservableObject {
     func toggle() { visible ? hide() : show() }
 
     /// The bar itself, inside the margin its shadow needs.
-    private var body: NSRect { panel.frame.insetBy(dx: 20, dy: 20) }
+    private var body: NSRect { panel.frame.insetBy(dx: CommandBarView.margin, dy: CommandBarView.margin) }
     /// The agent in the dock it came out of, and goes back to.
     private var home = AgentProfile(id: "", name: "", color: "", icon: "", role: "")
 
@@ -49,13 +49,13 @@ final class CommandBarController: ObservableObject {
         clickAway.watch(panel) { [weak self] in self?.hide() }      // what was typed is still there next time
         let reveal = { [panel] in NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.2; panel?.animator().alphaValue = 1 } }
         // It takes the keyboard at once; the glass only decides when it shows.
-        if !Pour.shared.out("bar", from: Pour.shared.spout(home.id), to: { [weak self] in self?.body ?? .zero }, corner: 26, tint: home.glow, landed: reveal) { reveal() }
+        if !Pour.shared.out("bar", from: Pour.shared.spout(home.id), to: { [weak self] in self?.body ?? .zero }, corner: 30, tint: home.glow, landed: reveal) { reveal() }
     }
 
     func hide() {
         guard visible else { return }
         clickAway.stop()
-        Pour.shared.back("bar", from: body, to: Pour.shared.spout(home.id), corner: 26, tint: home.glow)
+        Pour.shared.back("bar", from: body, to: Pour.shared.spout(home.id), corner: 30, tint: home.glow)
         withAnimation(.easeIn(duration: 0.14)) { visible = false }
         NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.14; panel.animator().alphaValue = 0 },
                                              completionHandler: { [weak self] in
@@ -76,7 +76,7 @@ final class CommandBarController: ObservableObject {
         guard size.height > 10 else { return }
         var f = panel.frame
         let top = f.maxY
-        f.size = NSSize(width: 760, height: ceil(size.height))
+        f.size = NSSize(width: CommandBarView.width + 2 * CommandBarView.margin, height: ceil(size.height))
         f.origin.y = top - f.size.height
         panel.setFrame(PanelFactory.clamp(f), display: true, animate: false)
     }
@@ -201,90 +201,70 @@ enum CommandRouter {
     }
 }
 
+/// The voice bar's twin for typing: who gets it, what they should do, and what the last command came to.
 struct CommandBarView: View {
+    static let width: CGFloat = 590, margin: CGFloat = 30
     @ObservedObject var controller: CommandBarController
     @ObservedObject var crew = Crew.shared
     @ObservedObject var settings = Settings.shared
     @FocusState private var focused: Bool
 
-    private let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+    private let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
 
     var body: some View {
         let session = controller.session
-        let routed = controller.target ?? (controller.text.isEmpty ? nil : crew.route(controller.text).0)
-        let tint = routed?.glow ?? DS.accent
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 14) {
-                    Button { VoiceEngine.shared.toggle(); controller.hide() } label: {
-                        SquadDiveOrb(phase: session.isBusy ? session.phase : .idle, size: 34)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Click to talk (or hold Right ⌥)")
-                    if let a = routed, !a.isChief || controller.target != nil {
-                        AgentMark(agent: a, size: 12)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(Color.primary.opacity(0.08)))
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                    ZStack(alignment: .leading) {
-                        if controller.text.isEmpty {
-                            ShimmerText(text: controller.target.map { "What should \($0.name) do?" } ?? "What should I do?  ·  try \(Crew.shared.exampleName.map { "“\($0), …” or " } ?? "")/goal",
-                                        font: .system(size: 22, weight: .light),
-                                        active: true, base: Color.primary.opacity(0.38))
-                                .allowsHitTesting(false)
-                        }
-                        TextField("", text: $controller.text)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 22, weight: .light))
-                            .foregroundStyle(.primary)
-                            .focused($focused)
-                            .onSubmit { controller.submit() }
-                            .onExitCommand { controller.hide() }
-                    }
-                    Spacer(minLength: 8)
-                    HStack(spacing: 6) {
-                        Text(SidebarFooter.modelName(settings.resolve(routed?.model ?? settings.model)))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(DS.ink2)
-                        Keycap(text: "↩")
-                    }
+        let agent = controller.target ?? (controller.text.isEmpty ? crew.chief : crew.route(controller.text).0)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Button { VoiceEngine.shared.toggle(); controller.hide() } label: {
+                    AgentAvatar(agent: agent, phase: session.isBusy ? session.phase : .idle, size: 34)
+                        .id(agent.id).transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
-                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: routed?.id)
-
-                if !controller.slashMatches.isEmpty {
-                    Rectangle().fill(LinearGradient(colors: [.clear, Color.primary.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 0.8)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(controller.slashMatches, id: \.0) { m in
-                            Button { controller.text = "/\(m.0) " } label: {
-                                HStack(spacing: 10) {
-                                    Text("/\(m.0)").font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(DS.accent)
-                                    Text(m.1).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(1)
-                                    Spacer()
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
-                } else if !session.steps.isEmpty || !session.finalText.isEmpty {
-                    Rectangle().fill(LinearGradient(colors: [.clear, Color.primary.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 0.8)
-                    RecentRunView(session: session)
-                        .padding(.horizontal, 18).padding(.vertical, 12)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
+                .buttonStyle(.plain)
+                .help("Talk instead (or hold Right ⌥)").accessibilityLabel("Talk to \(agent.name)")
+                TextField("What should \(agent.name) do?", text: $controller.text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 17, weight: .medium)).tracking(-0.3)
+                    .foregroundStyle(DS.ink)
+                    .focused($focused)
+                    .onSubmit { controller.submit() }
+                    .onExitCommand { controller.hide() }
+                Text(SidebarFooter.modelName(settings.resolve(agent.model ?? settings.model)))
+                    .font(.system(size: 12)).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
+                Button { controller.submit() } label: { SendDisc(symbol: "arrow.up", enabled: !controller.text.isEmpty) }
+                    .buttonStyle(.plain).disabled(controller.text.isEmpty).help("Send (↩)").accessibilityLabel("Send")
             }
-            .frame(width: 720)
-            .glass(shape, tint: tint)
-            .overlay(BorderBeam(shape: shape, intensity: session.isBusy ? 0.6 : 0, speed: 0.3))
-            .scaleEffect(controller.visible ? 1 : 0.965)
-            .opacity(controller.visible ? 1 : 0)
-            .blur(radius: controller.visible ? 0 : 6)
+            .frame(minHeight: 44)
+            .padding(.leading, 18).padding([.trailing, .vertical], 13)
+            .animation(Motion.snap, value: agent.id)
+
+            if !controller.slashMatches.isEmpty {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(controller.slashMatches, id: \.0) { m in
+                        Button { controller.text = "/\(m.0) " } label: {
+                            HStack(spacing: 10) {
+                                Text("/\(m.0)").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.accent)
+                                Text(m.1).font(.system(size: 13)).foregroundStyle(DS.ink2).lineLimit(1)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, 66).padding(.trailing, 20).padding(.bottom, 18)
+            } else if !session.steps.isEmpty || !session.finalText.isEmpty {
+                RecentRunView(session: session)
+                    .padding(.leading, 66).padding(.trailing, 20).padding(.bottom, 18)
+                    .transition(.opacity)
+            }
         }
-        .padding(20)
+        .frame(width: Self.width)
+        .glass(shape)
+        .overlay(BorderBeam(shape: shape, intensity: session.isBusy ? 0.6 : 0, speed: 0.3))
+        .scaleEffect(controller.visible ? 1 : 0.965)
+        .opacity(controller.visible ? 1 : 0)
+        .padding(Self.margin)
         .fixedSize()
         .reportSize { controller.resize(to: $0) }
         .onChange(of: controller.visible) { _, v in

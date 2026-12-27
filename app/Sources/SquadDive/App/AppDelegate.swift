@@ -51,11 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ChatWindowController.shared.pour(from: agent.id) { $0.show(agent: agent, conversation: s?.isSubtask == false ? nil : s?.conversationID) }
         }
         bubble = DropBubbleController()
-        bubble.onRun = { agent, target, prompt in
-            CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: false, context: target.contextLine, attachments: target.paths, about: target.place)
+        bubble.onRun = { [weak self] agent, target, prompt in
+            CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: self?.bubble.spoken == true, context: target.contextLine, attachments: target.paths, about: target.place)
         }
         bubble.onRunGroup = { members, target, prompt in
-            GroupChats.shared.start(members: members, target: GroupTarget(target), request: prompt, show: !BackgroundMode.shared.isOn)
+            // The box itself shows how it goes; the chat is one click away.
+            GroupChats.shared.start(members: members, target: GroupTarget(target), request: prompt, show: false)
         }
         GroupChats.shared.onShow = { g in ChatWindowController.shared.showGroup(g.id) }
         dock = DockController()
@@ -74,7 +75,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Ripple.play(at: m, tint: NSColor(DS.accent))
             self?.bubble.open(agent: agent, target: .dropped(urls), at: m, from: agent.id)
         }
-        dock.onNewAgent = { ChatWindowController.shared.pour(from: "tool.new") { $0.go(.agents) } }
+        dock.onNewAgent = { Welcome.shared.show(.another) }
+        dock.onDashboard = { ChatWindowController.shared.pour(from: "tool.board") { $0.go(.dashboard) } }
+        dock.railFrames = { ChatWindowController.shared.railFrames }
+        Welcome.shared.dockAside = { [weak self] away in self?.welcoming = away; self?.railCheck() }
+        ChatWindowController.shared.onFront = { [weak self] _ in self?.railCheck() }
+        ChatWindowController.shared.onCarry = { [weak self] in self?.dock.orbDragChanged($0) }
+        ChatWindowController.shared.onLetGo = { [weak self] in self?.dock.orbDragEnded($0, home: $1) }
+        Welcome.shared.home = { ChatWindowController.shared.railCenter($0) }
+        Welcome.shared.open = { ChatWindowController.shared.show(agent: $0) }
         dock.onBoard = { ChatWindowController.shared.pour(from: "tool.tasks") { $0.go(.tasks) } }
         dock.onChat = { [weak self] agent in
             // Out of the chats button when that was clicked, or out of the agent whose menu it was.
@@ -88,14 +97,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Crew.shared.onPhaseChange = { [weak self] _, _ in self?.crewChanged() }
 
-        // Work a crash, quit or reboot interrupted picks up where it left off (Settings › Resume interrupted work).
+        // Work a crash, quit or reboot interrupted picks up where it left off (Settings › Advanced › Resume interrupted work).
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             let interrupted = RunLedger.shared.takeInterrupted()
-            guard Settings.shared.resumeInterrupted else { return }
-            for e in interrupted {
+            for e in interrupted where Settings.shared.resumeInterrupted {
                 guard let agent = Crew.shared.agents.first(where: { $0.id == e.agentID }) else { continue }
                 Crew.shared.session(for: agent).resume(e)
             }
+            // Then whoever was waiting for something: helpers and replies that were cut off, and waits that can go on.
+            Waiters.shared.rearm(without: Expectations.shared.settleAfterRestart())
         }
 
         // Voice: hold Right ⌥ anywhere. If a drop bubble is open, the words go to that agent and target.
@@ -104,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ptt.onStop = { submit in guard !LiveMode.shared.isOn else { return }; VoiceEngine.shared.stop(submit: submit); WakeWord.shared.resume() }
         Takeover.shared.install()
         Gateway.shared.start()
+        SleepWatch.shared.start()
         // Personal layer: dashboard widgets, reminders/alarms, people, and the proactive heartbeat.
         People.shared.load()
         Dashboard.shared.start()
@@ -112,9 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PersonalIndexer.shared.start()
         Proactive.shared.start()
         AwayMode.shared.start()
-        // Hands-free: "Hey SquadDive" / "Hey <agent>" (Settings › General › Voice).
+        // Hands-free: "Hey SquadDive" / "Hey <agent>" (Settings › Voices).
         // A new Mac is asked for the microphone in setup, with the switch for this next to it, not out of nowhere.
-        if !SetupWindow.isDue { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() } }
+        if !Welcome.isDue { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WakeWord.shared.start() } }
         ptt.install()
         voiceWatch = VoiceEngine.shared.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.crewChanged() }
         VoiceEngine.shared.onTranscript = { [weak self] text in
@@ -124,13 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let c = ChatWindowController.shared
                 c.draft = c.draft.isEmpty ? text : c.draft + " " + text
                 c.send()
-            } else if self.bubble.isOpen, self.bubble.isGroup, let t = self.bubble.target {
-                let members = self.bubble.team
-                self.bubble.close()
-                GroupChats.shared.start(members: members, target: GroupTarget(t), request: text, show: !BackgroundMode.shared.isOn)
-            } else if self.bubble.isOpen, let a = self.bubble.agent, let t = self.bubble.target {
-                self.bubble.close()
-                CommandRouter.handle(text, explicitAgent: a, viaVoice: true, context: t.contextLine, attachments: t.paths, about: t.place)
+            } else if self.bubble.isOpen {
+                self.bubble.submit(text, spoken: true)
             } else {
                 CommandRouter.handle(text, explicitAgent: nil, viaVoice: true, moment: moment)
             }
@@ -157,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
         }
         Updater.shared.start()
-        if SetupWindow.isDue { SetupWindow.shared.show() }
+        if Welcome.isDue { Welcome.shared.show() }
     }
 
     /// squaddive:// links from other apps.
@@ -205,12 +211,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cancelKey = Hotkeys.shared.register(keyCode: kVK_Escape, modifiers: Int(optionKey)) {
                     if VoiceEngine.shared.isActive { VoiceEngine.shared.cancel(); return }
                     if let s = Crew.shared.oldestAwaitingApproval { s.resolveApproval(false) }
+                    else if ChatWindowController.shared.isFront, ChatWindowController.shared.stopWhatShows() {}
                     else { Crew.shared.busySessions.last?.cancel() }
                 }
             }
         } else if let k = cancelKey { Hotkeys.shared.unregister(k); cancelKey = nil }
         updateStatusIcon()
     }
+
+    /// The dock steps aside for the window, which has the same rail, and for a first run.
+    private var welcoming = false
+    private func railCheck() { dock.setAside(welcoming || ChatWindowController.shared.isFront) }
 
     // MARK: Menu bar
 

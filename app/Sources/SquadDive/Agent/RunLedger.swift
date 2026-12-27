@@ -1,5 +1,10 @@
 import Foundation
 
+extension RunLedger.Entry: Kept {
+    static var blank: Self { .init(id: "", agentID: "", conversationID: "", command: "", origin: "", startedAt: Date(), updatedAt: .distantPast) }
+    static var needs: [String] { ["id", "agentID", "conversationID", "command"] }
+}
+
 /// Records every agent run that is in progress, so work interrupted by a crash, a quit or a reboot can resume on
 /// the next launch. An entry is written when a run starts and removed when it finishes or the user stops it; whatever
 /// is still listed at launch was interrupted. (Board tasks are tracked by their own status; see TaskBoard.start.)
@@ -31,13 +36,12 @@ final class RunLedger {
     private func load() {
         guard !loaded else { return }
         loaded = true
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: file), let e = try? dec.decode([Entry].self, from: d) { entries = e }
+        entries = SafeStore.list(file)
     }
 
     private func save() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .prettyPrinted
-        try? enc.encode(entries).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(entries), to: file)
     }
 
     func begin(_ e: Entry) {

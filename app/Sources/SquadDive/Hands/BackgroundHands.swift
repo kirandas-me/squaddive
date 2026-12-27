@@ -25,7 +25,7 @@ enum BackgroundHands {
             let content = try await Sight.content(desktop: false, onScreenOnly: false)
             let pid = app.processIdentifier, all = AppWindows.open(pid: pid), held = HeldWindows.get(pid)
             let want = (input["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let pick = want.map { AppWindows.match($0, in: all, prefer: held?.id) } ?? (all.first { $0.id == held?.id } ?? all.first)
+            let pick = want.map { HeldWindows.find($0, in: all, pid: pid) } ?? (all.first { $0.id == held?.id } ?? all.first)
             if pick == nil, let want, !all.isEmpty {
                 return Tools.Outcome(content: "Error: \(app.localizedName ?? q) has no window “\(want)”. Its windows: \(AppWindows.names(all)).", isError: true, summary: "No such window")
             }

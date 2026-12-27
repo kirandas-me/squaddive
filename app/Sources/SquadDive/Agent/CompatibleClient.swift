@@ -585,7 +585,7 @@ final class CompatibleClient: @unchecked Sendable {
         if body["max_tokens"] as? Int == 0 { return ["content": [], "usage": [:], "_model": id] }
         let p = Settings.provider(of: id)
         guard let base = ModelCatalog.shared.base(p), !ModelCatalog.bare(id).isEmpty, !["smart", "balanced", "cheap"].contains(ModelCatalog.bare(id)) else {
-            throw APIError(status: APIError.plain, message: "\(p.label) hasn't listed its models yet. Press Check in Settings › General › Brain.")
+            throw APIError(status: APIError.plain, message: "\(p.label) hasn't listed its models yet. Press Check in Settings › AI model.")
         }
         let structured = (body["output_config"] as? [String: Any])?["format"] != nil
         var attempt = 0, changes = 0

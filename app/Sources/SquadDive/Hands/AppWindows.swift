@@ -63,6 +63,8 @@ enum AppWindows {
         return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
     }
 
+    /// On the main thread only: from any other, macOS can hold this and the drawing of SquadDive's own windows up against each
+    /// other for half a second.
     static func frame(of id: CGWindowID) -> CGRect? {
         (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?.first.flatMap(rect)
     }
@@ -71,11 +73,11 @@ enum AppWindows {
 
     private typealias GetWindow = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
     /// The only exact link between an accessibility element and its window. Not public, so everything copes without it.
-    private static let getWindow: GetWindow? =
+    nonisolated private static let getWindow: GetWindow? =
         dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow").map { unsafeBitCast($0, to: GetWindow.self) }
 
     /// The window an element belongs to.
-    static func id(of el: AXUIElement) -> CGWindowID? {
+    nonisolated static func id(of el: AXUIElement) -> CGWindowID? {
         var id: CGWindowID = 0
         guard let getWindow, getWindow(el, &id) == .success, id != 0 else { return nil }
         return id
@@ -184,6 +186,27 @@ enum HeldWindows {
     static func get(_ pid: pid_t) -> Held? { held[hand]?[pid] }
     static func window(hand: String, pid: pid_t) -> CGWindowID? { held[hand]?[pid]?.id }
     static func set(_ pid: pid_t, _ h: Held?) { held[hand, default: [:]][pid] = h }
+
+    /// What windows were called before. Apps rename a new document once there's something in it, and the agent in it still
+    /// knows it by the first name. Not kept for browsers: there another title is another page.
+    private static var former: [CGWindowID: Set<String>] = [:]
+
+    static func find(_ want: String, in all: [AppWindows.Window], pid: pid_t) -> AppWindows.Window? {
+        let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+        if id != "com.apple.Safari", Browser.chromium[id] == nil {
+            if former.count > 400 { former = former.filter { k, _ in all.contains { $0.id == k } } }
+            for w in all where !w.title.isEmpty { former[w.id, default: []].insert(w.title.lowercased()) }
+        }
+        return AppWindows.match(want, in: all, prefer: get(pid)?.id) ?? renamed(want, in: all, former: former, prefer: get(pid)?.id)
+    }
+
+    nonisolated static func renamed(_ want: String, in all: [AppWindows.Window], former: [CGWindowID: Set<String>], prefer: CGWindowID?) -> AppWindows.Window? {
+        let q = want.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hits = all.filter { former[$0.id]?.contains(q) == true }
+        // Two windows that once had the same name can't be told apart by it.
+        return hits.first { $0.id == prefer } ?? (hits.count == 1 ? hits.first : nil)
+    }
+
     /// A new request from the user is about what they have in front of them now.
     static func letGo(hand: String) { held[hand] = nil }
 

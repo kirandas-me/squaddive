@@ -727,12 +727,12 @@ extension Probes {
                             "remind me to call mom", "play some jazz", "turn on do not disturb", "email the team that the meeting moved",
                             "book a table for two", "what's the latest news", "is it going to rain", "clean up the downloads folder"]
         var leaked: [String] = []
-        for q in mustEscalate { if let a = await LocalModel.fastReply(q) { leaked.append("\(q) → \(a.prefix(60))") } }
+        for q in mustEscalate { if let a = await LocalModel.fastReply(q, name: "Juno") { leaked.append("\(q) → \(a.prefix(60))") } }
         check(leaked.isEmpty, "everything that needs tools, data, facts or numbers goes to Claude\(leaked.isEmpty ? "" : ": \(leaked)")")
         var local = 0
         let t0 = Date()
         for q in ["hey, thanks a lot!", "translate 'see you tomorrow' into Spanish", "rewrite this more politely: send me the file now", "write a haiku about rain", "good morning", "what's a synonym for happy"] {
-            let a = await LocalModel.fastReply(q)
+            let a = await LocalModel.fastReply(q, name: "Juno")
             print("   \(q) → \(a.map { "on-device: \($0.replacingOccurrences(of: "\n", with: " ").prefix(70))" } ?? "Claude")")
             if a != nil { local += 1 }
         }
@@ -856,7 +856,7 @@ extension Probes {
         print("   next reply: \(hello.prefix(140))")
         check(hello.contains("Captain"), "the next conversation uses it")
         UserDefaults.standard.set(true, forKey: "localModel.fast")
-        if LocalModel.available, let local = await LocalModel.fastReply("Hi!", style: p.compactStyle) {
+        if LocalModel.available, let local = await LocalModel.fastReply("Hi!", name: "Juno", style: p.compactStyle) {
             print("   on-device: \(local.prefix(120))")
             check(local.contains("Captain"), "the on-device fast path follows it too")
         }

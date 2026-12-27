@@ -2,7 +2,7 @@ import AppKit
 import FluidAudio
 
 /// `SquadDive --doctor` (add `--json` for other programs): what is ready on this Mac and what isn't, each with the next
-/// step. The same report is behind "Copy diagnostics" in Settings › Access. It only looks: nothing is changed and macOS is
+/// step. The same report is behind "Copy diagnostics" in Settings › Mac permissions. It only looks: nothing is changed and macOS is
 /// never made to ask anything. There is nothing personal in it: no names, paths, keys or chats.
 @MainActor
 enum Doctor {
@@ -146,7 +146,7 @@ enum Doctor {
         guard have.isEmpty else { return Check(id: "key", title: "Model", state: .ok, detail: "\(have.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))) key saved") }
         guard others.isEmpty else { return Check(id: "key", title: "Model", state: .ok, detail: "\(others.joined(separator: ", ")) set up") }
         return Check(id: "key", title: "Model", state: .missing, detail: onDevice ? "No API key, only simple questions work" : "No API key",
-                     next: "Add an Anthropic, OpenAI or Gemini key in \(Brand.appName) › Settings › General.")
+                     next: "Add an Anthropic, OpenAI or Gemini key in \(Brand.appName) › Settings › AI model.")
     }
 
     private static func microphone() -> Check {
@@ -168,7 +168,7 @@ enum Doctor {
         let sayReady = switch voice.engine { case .phonon, .system: true; case .kokoro: Speaker.shared.state(of: .kokoro) == .ready; case .gemini: google }
         let missing = [hearReady ? nil : hear.name, sayReady ? nil : voice.engine.name].compactMap { $0 }
         return Check(id: "speech-engines", title: "Listening, speaking", state: missing.isEmpty ? .ok : .note, detail: "\(hear.name), \(voice.label)",
-                     next: missing.isEmpty ? nil : "\(missing.joined(separator: " and ")) can't be used yet, so another one steps in. Look under \(Brand.appName) › Settings › General.")
+                     next: missing.isEmpty ? nil : "\(missing.joined(separator: " and ")) can't be used yet, so another one steps in. Look under \(Brand.appName) › Settings › Advanced › Speech engines.")
     }
 
     /// Looks at the folder, or at the closest one above it that exists, since the app makes it when it first runs.

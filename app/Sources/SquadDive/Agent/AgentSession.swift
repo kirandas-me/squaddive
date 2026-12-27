@@ -64,8 +64,14 @@ final class AgentSession: ObservableObject, Identifiable {
     let id = UUID()
     @Published var agent: AgentProfile
     let isSubtask: Bool
+    /// When the user last asked for something here; helpers and work that started by itself were never waited for.
+    private(set) var askedAt = Date.distantPast
     /// Set when this session is one member's seat in a group chat.
     var groupID: String?
+    /// The thread with one contact in another app (Telegram, iMessage…), apart from the agent's own chat.
+    var isChannel = false
+    /// The agent's own chat with the user.
+    var isMain: Bool { !isSubtask && groupID == nil && !isChannel }
 
     @Published var phase: Phase = .idle { didSet { if phase != oldValue { AgentCursors.shared.phase(id.uuidString, phase) } } }
     @Published var steps: [Step] = []
@@ -180,6 +186,10 @@ final class AgentSession: ObservableObject, Identifiable {
     /// Text that arrived while the agent was working: user steers and background events
     /// (finished helpers, fired waiters). Delivered after the current tool batch.
     private var inbox: [(id: UUID, text: String)] = []
+    /// The run's request, until it is in `messages`.
+    private var unsent: String?
+    /// The user answered an open approval with something else. Until the agent has read it, nothing more is asked of them.
+    private var corrected = false
     /// Steers whose screen is still being read; the run doesn't end under them.
     private var looking = 0
     /// What the current run was told, in the squad's shared record, and up to when this conversation has seen that record.
@@ -188,13 +198,15 @@ final class AgentSession: ObservableObject, Identifiable {
     /// What the user had in front of them when they last spoke to this agent.
     private(set) var moment: Task<ScreenMoment, Never>?
     /// Events for another conversation of this agent, or that arrived while busy elsewhere; run once idle.
-    private var pendingWakes: [(conversationID: String, text: String, display: String)] = []
+    private var pendingWakes: [(conversationID: String, text: String, display: String, saved: (() -> Void)?)] = []
 
     /// A message typed while the agent is busy steers the current run (after the current step) instead of waiting.
     /// `moment`: what the user had in front of them when they said it; "this" in a steer is about that, not about the start.
-    func steer(_ text: String, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil, about: String? = nil) {
+    /// `byUser`: false when another agent or a guest says it, who has no say in what the user is being asked.
+    func steer(_ text: String, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, byUser: Bool = true) {
         guard isBusy else { run(text, attachments: attachments, keepThread: true, moment: moment, about: about); return }
         transcript.append(ChatItem(role: .user, text: text, attachments: attachments))
+        askedAt = isSubtask ? .distantPast : Date()
         var t = "<user_steer>\n\(text)\n</user_steer>"
         if !attachments.isEmpty { t += "\nAttached files:\n" + attachments.map { "- \($0)" }.joined(separator: "\n") }
         if let about { t += "\nThis is about: \(about)" }
@@ -207,6 +219,9 @@ final class AgentSession: ObservableObject, Identifiable {
         // The words are in line at once; what was on the screen joins them when it has been read.
         let slot = UUID()
         inbox.append((slot, t))
+        // Said instead of a yes or no, it is the answer: the action they were asked about must not run on a later Yes.
+        if byUser, phase == .awaitingApproval, !Self.agrees(text) { corrected = true; resolveApproval(false) }
+        saveConversation()
         guard let moment, ScreenMoment.points(text) else { return }
         self.moment = moment
         let entry = talk.last
@@ -221,24 +236,125 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     /// A background event (a helper finished, a waiter fired). Joins the current run if it is working on that
-    /// conversation; otherwise wakes the agent in the conversation the event belongs to.
-    func deliver(_ text: String, display: String, conversationID cid: String) {
+    /// conversation; otherwise wakes the agent in the conversation the event belongs to. `saved` is called once the words are
+    /// on disk with that conversation.
+    func deliver(_ text: String, display: String, conversationID cid: String, saved: (() -> Void)? = nil) {
         if isBusy {
-            if cid == conversationID { inbox.append((UUID(), text)); addStep(icon: "bell", title: display, state: .ok) }
-            else { pendingWakes.append((cid, text, display)) }
+            if cid == conversationID {
+                inbox.append((UUID(), text)); addStep(icon: "bell", title: display, state: .ok); saveConversation()
+                ConversationStore.shared.afterSaving(saved)
+            } else { pendingWakes.append((cid, text, display, saved)) }
             return
         }
-        wake(cid, text: text, display: display)
+        wake(cid, text: text, display: display, saved: saved)
     }
 
-    private func wake(_ cid: String, text: String, display: String) {
+    private func wake(_ cid: String, text: String, display: String, saved: (() -> Void)?) {
         if cid != conversationID { open(cid) }
         run(text, origin: origin.isEmpty ? "Wake" : origin, keepThread: true, display: "⏰ " + display)
+        saveConversation()
+        ConversationStore.shared.afterSaving(saved)
+    }
+
+    /// Puts words in a conversation without waking the agent: they are read with its next message. `shown` is what the user sees.
+    func leave(_ text: String, shown: String, conversationID cid: String, saved: (() -> Void)? = nil) {
+        if isBusy, cid == conversationID { deliver(text, display: shown, conversationID: cid, saved: saved); return }
+        if cid != conversationID, !isBusy, messages.isEmpty, transcript.isEmpty {
+            open(cid)
+            if transcript.isEmpty, isMain, !cleared, let last = ConversationStore.shared.lastChat(agent.id) { open(last.id) }
+        }
+        let item = ChatItem(role: .assistant, text: shown)
+        if cid != conversationID, let c = ConversationStore.shared.load(cid, agentID: agent.parentID ?? agent.id) {
+            ConversationStore.shared.save(id: cid, agentID: c.meta.agentID, title: c.meta.title, created: c.meta.created, origin: c.meta.origin,
+                                          transcript: c.transcript + [item], messages: Self.settled(c.messages, unread: [text]))
+        } else if isBusy {
+            deliver(text, display: shown, conversationID: conversationID, saved: saved); return
+        } else {
+            transcript.append(item)
+            messages = Self.settled(messages, unread: [text])
+            saveConversation()
+        }
+        ConversationStore.shared.afterSaving(saved)
+    }
+
+    private(set) var cameBack = false
+    private var held = ""
+
+    /// Answers this run finished before more came in and it went on. They are part of its reply: the model counts them as said.
+    private var answers: [(step: UUID?, text: String)] = []
+    /// The part of the reply that hasn't been spoken yet, when there is more to it.
+    private var closing = ""
+
+    private func isDone(_ t: String) -> Bool { liveProfile != nil && t.range(of: #"^\W*DONE\W*$"#, options: .regularExpression) != nil }
+
+    /// `spoken`: an answer that came before it and has been said aloud already.
+    private func keepAnswer(_ t: String, after spoken: String?) {
+        if let spoken { answers.append((nil, spoken)) }
+        guard !t.isEmpty, !isDone(t), !(cameBack && t.contains("[SILENT]")) else { liveText = ""; held = ""; return }
+        // It stays in view meanwhile, as one of the steps.
+        let before = steps.last?.id
+        flushText()
+        answers.append((steps.last?.id == before ? nil : steps.last?.id, t))
+        guard speaksAloud else { return }
+        if liveProfile != nil {
+            VoiceConversation.shared.replyStarted(agent: agent)
+            Speaker.shared.say(t, as: agent)
+        } else { for s in speech.flush() { Speaker.shared.enqueue(s, as: agent) } }
+    }
+
+    /// The reply of a run that is over: what it answered on the way, then its last words.
+    private func whole(_ last: String) -> String {
+        guard !answers.isEmpty else { return last }
+        let shown = Set(answers.compactMap(\.step))
+        steps.removeAll { shown.contains($0.id) }
+        let end = cameBack && last.contains("[SILENT]") || isDone(last) ? "" : last
+        let all = (answers.map(\.text) + [end]).filter { !$0.isEmpty }
+        answers = []; closing = end; liveSpoke = liveSpoke || end.isEmpty
+        return all.joined(separator: "\n\n")
     }
 
     private func drainInbox() -> [[String: Any]] {
-        defer { inbox.removeAll() }
+        defer { inbox.removeAll(); corrected = false }
         return inbox.map { ["type": "text", "text": $0.text] }
+    }
+
+    /// Whether the user only said yes, which leaves an open approval for them to give.
+    nonisolated static func agrees(_ text: String) -> Bool {
+        let t = text.lowercased().filter { $0.isLetter || $0 == " " }.split(separator: " ").joined(separator: " ")
+        return ["yes", "y", "yep", "yeah", "yup", "ok", "okay", "sure", "approve", "approved", "go", "go ahead", "do it", "yes please", "yes go ahead", "yes do it", "please do", "sounds good"].contains(t)
+    }
+
+    /// A run ended with words nobody has read: they stay in the conversation, so the next turn starts with them.
+    private func keepUnread() {
+        let words = [unsent].compactMap { $0 } + inbox.map(\.text)
+        unsent = nil; corrected = false; inbox.removeAll()
+        messages = Self.settled(messages, unread: words)
+    }
+
+    /// The history as the model may be sent it, with `unread` at its end: no tool call without a result, no empty turn, and
+    /// never two turns by the same side in a row.
+    nonisolated static func settled(_ messages: [[String: Any]], unread: [String]) -> [[String: Any]] {
+        var out = messages, add: [[String: Any]] = []
+        if let last = out.last, last["role"] as? String == "assistant" {
+            let said = last["content"] as? [[String: Any]] ?? []
+            if said.isEmpty { out[out.count - 1]["content"] = [["type": "text", "text": "(no answer)"]] }
+            add = cutOff(said, "Interrupted before the result was recorded — this action may or may not have happened.")
+        }
+        add += unread.map { ["type": "text", "text": $0] }
+        guard !add.isEmpty else { return out }
+        if let last = out.last, last["role"] as? String == "user" {
+            out[out.count - 1]["content"] = (last["content"] as? [[String: Any]] ?? []) + add
+        } else { out.append(["role": "user", "content": add]) }
+        return out
+    }
+
+    /// Results for the tool calls in a turn that never got one.
+    nonisolated private static func cutOff(_ said: [[String: Any]], _ why: String) -> [[String: Any]] {
+        said.filter { $0["type"] as? String == "tool_use" }.map { u in
+            var r: [String: Any] = ["type": "tool_result", "tool_use_id": u["id"] as? String ?? "", "is_error": true, "content": why]
+            if let ts = u["toolset_name"] { r["toolset_name"] = ts }
+            return r
+        }
     }
 
     private func flushPendingWakes() {
@@ -248,7 +364,7 @@ final class AgentSession: ObservableObject, Identifiable {
         let same = pendingWakes.filter { $0.conversationID == w.conversationID }
         pendingWakes.removeAll { $0.conversationID == w.conversationID }
         let text = ([w.text] + same.map(\.text)).joined(separator: "\n\n")
-        wake(w.conversationID, text: text, display: same.isEmpty ? w.display : "\(same.count + 1) events")
+        wake(w.conversationID, text: text, display: same.isEmpty ? w.display : "\(same.count + 1) events") { ([w] + same).forEach { $0.saved?() } }
     }
 
     /// Whether a reply says what the agent is about to do, rather than giving a result.
@@ -283,8 +399,16 @@ final class AgentSession: ObservableObject, Identifiable {
             }
             return
         }
-        // Quick commands continue the thread for 5 minutes; the chat window always keeps it.
-        if resuming == nil, asGoal || (!keepThread && Date().timeIntervalSince(lastActivity) > 300) { startNewConversation() }
+        // Quick commands continue the thread for 5 minutes; the chat window always keeps it. After that, and after a restart, the
+        // user still sees one chat, so the agent takes the end of it along.
+        earlier = nil; continued = false
+        if resuming == nil {
+            let idle = !keepThread && Date().timeIntervalSince(lastActivity) > 300, fresh = messages.isEmpty && transcript.isEmpty
+            if asGoal { startNewConversation() }
+            else if isMain, ConversationStore.chatOrigins.contains(origin) { if fresh ? !cleared : idle || messages.isEmpty || reopened && origin != "Wake" { continueTalk() } }
+            else if idle { startNewConversation() }
+        }
+        reopened = false
         resumingRun = resuming
         self.attachments = attachments
         if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: resuming?.command ?? command) }
@@ -295,10 +419,11 @@ final class AgentSession: ObservableObject, Identifiable {
         showsNotice = false
         speech = VoiceConversation.SentenceChunker()
         self.origin = origin
+        askedAt = isSubtask || !origin.isEmpty || resuming != nil ? .distantPast : Date()
         lastCommand = resuming?.command ?? command
         CrewLink.shared.began(self, task: display ?? lastCommand)
-        steps.removeAll(); finalText = ""; note = ""; liveText = ""; offers = []; liveSpoke = false
-        inbox.removeAll()
+        steps.removeAll(); finalText = ""; note = ""; liveText = ""; held = ""; offers = []; liveSpoke = false; answers = []; closing = ""
+        unsent = command
         if let objective = resuming?.goalObjective {
             goal = Goal(objective: objective, file: Self.goalFile(for: objective))
         } else {
@@ -324,6 +449,7 @@ final class AgentSession: ObservableObject, Identifiable {
                                          goalObjective: goal?.objective, origin: origin, startedAt: startedAt, updatedAt: Date(),
                                          resumes: (resuming?.resumes ?? -1) + 1, dryRun: rehearsing ? true : nil))
         }
+        limitWaited = false
         SendOnce.began(hand: hand.key, ledger: !isSubtask && liveProfile == nil ? gid : nil, resumed: resuming?.sent ?? [])
         // What was said to the others comes before this, so it's taken down first.
         let said = isSubtask || !origin.isEmpty && groupID == nil ? nil : SharedTalk.shared.block(for: agent, conversation: conversationID, since: talkSeen)
@@ -344,12 +470,30 @@ final class AgentSession: ObservableObject, Identifiable {
         }
     }
 
+    /// The agent returns to this chat by itself, once whatever it is doing is over.
+    @discardableResult
+    func comeBack(_ text: String, display: String) async -> String {
+        while isBusy { _ = await withCheckedContinuation { c in completions.append(c) } }
+        let before = costUSD
+        cameBack = true
+        run(text, origin: "Wake", keepThread: true, display: "⏰ " + display)
+        let reply = await withCheckedContinuation { c in
+            if isBusy { completions.append(c) } else { c.resume(returning: finalText) }
+        }
+        cameBack = false
+        Heartbeat.shared.charge(max(0, costUSD - before))
+        return reply
+    }
+
     func cancel() {
         task?.cancel()
         resolveApproval(false)
         if let turn { keepPartial(turn, "Stopped by the user.") }
         if isBusy { finalText = "Stopped."; setPhase(.failed) }
     }
+
+    /// Its agent left the crew: it stops, and nothing wakes it again.
+    func retire() { pendingWakes = []; cancel(); inbox = [] }
 
     /// One `act` call of an agent outside the app (see `Outside`), through the same gate, guards and log as the crew's own.
     /// The run stays open between calls, so what it does is one run in Activity, with one Stop.
@@ -413,8 +557,65 @@ final class AgentSession: ObservableObject, Identifiable {
 
     func reset() { cancel(); startNewConversation(); steps.removeAll(); finalText = ""; note = ""; liveText = ""; goal = nil; setPhase(.idle) }
 
+    /// The end of the talk so far, for a run whose conversation doesn't hold it.
+    private var earlier: String?
+    /// This run goes on with a talk from before, so its words may lean on that.
+    private var continued = false
+    /// The conversation was read back from disk and nothing was said in it since.
+    private var reopened = false
+    /// A new conversation was asked for, so nothing from before belongs in it.
+    private var cleared = false
+
+    /// Goes on with the agent's last talk with the user. A short one is simply opened again. A long one would cost its whole
+    /// length to send once more, so a new conversation starts with the end of it.
+    private func continueTalk() {
+        if messages.isEmpty, transcript.isEmpty {
+            guard let last = ConversationStore.shared.lastChat(agent.id) else { return }
+            open(last.id)
+        }
+        guard !transcript.isEmpty else { return }
+        continued = true
+        if !messages.isEmpty, Self.weight(messages) <= 48_000 { return }
+        let end = Self.recap(transcript, unread: Self.unread(messages))
+        if !messages.isEmpty { startNewConversation() }
+        earlier = end
+    }
+
+    /// Roughly how many characters a history is.
+    nonisolated static func weight(_ o: Any) -> Int {
+        switch o {
+        case let s as String: return s.utf8.count
+        case let a as [Any]: return a.reduce(0) { $0 + weight($1) }
+        case let d as [String: Any]: return d.values.reduce(0) { $0 + weight($1) }
+        default: return 1
+        }
+    }
+
+    /// Words at the end of a history that the agent never answered.
+    nonisolated private static func unread(_ messages: [[String: Any]]) -> [String] {
+        guard let last = messages.last, last["role"] as? String == "user" else { return [] }
+        return (last["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.filter { !$0.hasPrefix("<context>") }
+    }
+
+    /// The last few things said, newest kept first when room runs out.
+    nonisolated static func recap(_ items: [ChatItem], unread: [String] = []) -> String {
+        var lines: [String] = [], room = 8000
+        for i in items.reversed() where i.role != .notice && !i.text.isEmpty {
+            let most = min(room, lines.count < 2 ? 3000 : 800)
+            guard most > 40, lines.count < 12 else { break }
+            var l = (i.role == .user ? "User: " : "You: ") + (i.text.count > most ? i.text.prefix(most) + "…" : i.text)
+            if !i.attachments.isEmpty { l += "\n(files: \(i.attachments.joined(separator: ", ")))" }
+            lines.append(l); room -= l.count
+        }
+        var out = "<earlier_conversation>\nThe end of your talk with the user before this message; they still see it above. What they say now may be about it. search_chats has all of it.\n"
+            + lines.reversed().joined(separator: "\n\n")
+        if !unread.isEmpty { out += "\n\nYou haven't answered this yet:\n" + String(unread.joined(separator: "\n").suffix(8000)) }
+        return out + "\n</earlier_conversation>"
+    }
+
     /// Starts a fresh conversation (the previous one is already saved).
     func startNewConversation() {
+        cleared = true
         // A model or effort picked for a chat that never got a message carries into the new one.
         let carry = messages.isEmpty ? (model: modelOverride, effort: effortOverride) : nil
         if carry != nil, carry?.model != nil || carry?.effort != nil {
@@ -460,7 +661,7 @@ final class AgentSession: ObservableObject, Identifiable {
         talkSeen = .distantPast
         conversationID = c.meta.id; title = c.meta.title; transcript = c.transcript; messages = c.messages
         created = c.meta.created; steps = []; finalText = ""; note = ""; liveText = ""; costUSD = 0
-        lastActivity = Date()
+        lastActivity = Date(); cleared = false; reopened = true
         keepWarm?.cancel(); lastBody = nil
         loadOverrides()
     }
@@ -480,15 +681,24 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     private func saveConversation() {
+        // Words still in line are saved with it, so quitting or a crash doesn't take them either.
         ConversationStore.shared.save(id: conversationID, agentID: agent.parentID ?? agent.id, title: title, created: created,
                                       origin: isSubtask ? (origin.isEmpty ? "Delegated" : origin) : origin,
-                                      transcript: transcript, messages: messages)
+                                      transcript: transcript, messages: unsent == nil && inbox.isEmpty ? messages : Self.settled(messages, unread: [unsent].compactMap { $0 } + inbox.map(\.text)))
     }
 
     /// Adds this run's outcome to the transcript and saves the conversation.
     private func recordOutcome() {
         guard recordTurn else { return }
         recordTurn = false
+        // Coming back and finding nothing to say leaves no trace in the chat.
+        if cameBack, finalText.contains("[SILENT]") {
+            if let i = transcript.lastIndex(where: { $0.role == .user }), transcript[i].text.hasPrefix("⏰ ") {
+                transcript.removeSubrange(i...)
+                saveConversation(); dismissHUD()
+                return
+            }
+        }
         let records = steps.map {
             ChatItem.StepRecord(icon: $0.icon, title: $0.title, ok: $0.state == .ok, ms: $0.ms, kind: $0.kind.rawValue, tool: $0.tool,
                                 input: $0.input.map { String($0.prefix(3000)) }, output: $0.output.map { String($0.prefix(4000)) },
@@ -507,6 +717,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if !isSubtask, goal == nil, !rehearsing {
             Learning.review(agent: agent, request: lastCommand, previous: previousExchange, outcome: finalText, steps: steps.map(\.title))
             previousExchange = "User: \(lastCommand.prefix(1500))\nAgent: \(finalText.prefix(1500))"
+            if phase == .done, groupID == nil { SecondLook.after(self, request: lastCommand, reply: finalText, steps: steps) }
         }
     }
 
@@ -528,6 +739,7 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         if p == .done || p == .failed {
             audit("end", title: p == .done ? "Finished" : "Failed", output: String(finalText.prefix(4000)), ok: p == .done)
+            keepUnread()
             recordOutcome()
             if let gid = undoGroupID { RunLedger.shared.end(gid) }
             SendOnce.ended(hand: hand.key)
@@ -584,21 +796,21 @@ final class AgentSession: ObservableObject, Identifiable {
         let crewNow = CrewLink.shared.tracks(self) ? CrewLink.shared.board(for: CrewLink.key(self), canMessage: !isSubtask) : nil
         let dryNote = rehearsing ? DryRun.note : rehearsed ? DryRun.over : nil
         rehearsed = rehearsing
-        let parts = [dryNote, context, GroupChats.shared.contextBlock(for: self), crewNow].compactMap { $0 }
+        let parts = [dryNote, context, earlier, GroupChats.shared.contextBlock(for: self), crewNow].compactMap { $0 }
         let context: String? = parts.isEmpty ? nil : parts.joined(separator: "\n")
         let tStart = Date()
         let apiKey = Settings.shared.key(forModel: effectiveModel)
         trace(String(format: "keychain %.2fs", Date().timeIntervalSince(tStart)), nil)
         // Fast path: Apple's on-device model answers simple standalone messages itself (~0.3 s, free, private).
-        if apiKey != nil, !isSubtask, goal == nil, resumingRun == nil, attachments.isEmpty, origin.isEmpty, context == nil, messages.isEmpty,
-           said == nil || !SharedTalk.leansBack(command) {
+        if apiKey != nil, !isSubtask, goal == nil, resumingRun == nil, attachments.isEmpty, origin.isEmpty, context == nil || parts.count == 1 && earlier != nil,
+           messages.isEmpty || continued, !continued || command.split(separator: " ").count > 3, said == nil && !continued || !SharedTalk.leansBack(command) {
             let t0 = Date()
-            if let local = await LocalModel.fastReply(command, style: Personality.shared.compactStyle) {
+            if let local = await LocalModel.fastReply(command, name: agent.name, style: Personality.shared.compactStyle) {
                 completeLocally(command, answer: local, note: String(format: "Answered on-device · %.1f s", Date().timeIntervalSince(t0)))
                 return
             }
         }
-        guard let key = apiKey else {
+        guard var key = apiKey else {
             if LocalModel.available, let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac. You have no tools; say so if the request needs them.") {
                 completeLocally(command, answer: local, note: "No API key — answered by the on-device model")
                 return
@@ -619,7 +831,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if let said { world += "\n" + said }
         trace(String(format: "world state %.2fs", Date().timeIntervalSince(tWorld)), nil)
         // Pin the system prompt for this conversation (see `pinned`).
-        let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)|\(Personality.shared.signature)"
+        let pinKey = "\(conversationID)|\(goal != nil)|\(Extensions.shared.skills.count)|\(MCPHub.shared.summary.count)|\(Personality.shared.signature)|\(AboutYou.shared.signature)"
         let mem = Prompt.memorySnapshot(for: agent)
         var memoryNote = ""
         if let p = pinned, p.key == pinKey {
@@ -642,17 +854,7 @@ final class AgentSession: ObservableObject, Identifiable {
         var userContent: [[String: Any]] = [["type": "text", "text": "<context>\n\(world)\(context.map { "\n\($0)" } ?? "")\(viaVoice && liveProfile == nil ? "\nThis request was spoken: reply in 1–3 plain sentences that read well aloud (no tables or code blocks)." : "")\(memoryNote)\n</context>"]]
         if resumingRun != nil {
             // Close any tool calls the restart cut off, then explain the situation.
-            if let last = messages.last, last["role"] as? String == "assistant" {
-                let open = (last["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "tool_use" }
-                if !open.isEmpty {
-                    appendUser(open.map { u in
-                        var r: [String: Any] = ["type": "tool_result", "tool_use_id": u["id"] as? String ?? "", "is_error": true,
-                                                "content": "Interrupted by a restart before the result was recorded — this action may or may not have happened."]
-                        if let ts = u["toolset_name"] { r["toolset_name"] = ts }
-                        return r
-                    })
-                }
-            }
+            messages = Self.settled(messages, unread: [])
             userContent.append(["type": "text", "text": command])
         } else if let g = goal {
             userContent.append(["type": "text", "text": "<goal>\n\(g.objective)\n</goal>\nWork autonomously until this goal is achieved and verified. Start by stating success criteria and a short plan with update_goal."])
@@ -661,6 +863,7 @@ final class AgentSession: ObservableObject, Identifiable {
             userContent.append(["type": "text", "text": command])
         }
         appendUser(userContent)
+        unsent = nil
         checkpoint()
         // The user's app comes back to the front only when a tool is about to work on the screen (see runTool),
         // so a reply that needs no screen leaves the window the user is in alone.
@@ -671,6 +874,7 @@ final class AgentSession: ObservableObject, Identifiable {
         let effort = liveProfile?.effort ?? effortOverride ?? agent.effort ?? (goal != nil ? "medium" : settings.effort)
         var nudges = 0
         var drops = 0     // connections lost in a row
+        var alive = Date() // when the model was last heard from
         // Live mode: a run that stops gets one "finish it or say DONE" check, re-armed whenever it acts again.
         var liveChecked = false
         var liveReply = ""
@@ -704,12 +908,16 @@ final class AgentSession: ObservableObject, Identifiable {
             runLog.info("agent \(self.agent.name, privacy: .public): model call (\(model, privacy: .public))")
             defer { runLog.info("agent \(self.agent.name, privacy: .public): step done in \(Int(Date().timeIntervalSince(tAPI) * 1000))ms") }
             do {
+                if !trouble.isEmpty { throw trouble.removeFirst() }
                 resp = try await client.stream(body, apiKey: key) { [weak self] ev in
                     guard let self else { return }
                     switch ev {
                     case .textDelta(let t):
                         if exec.thought != nil { self.closeThought(exec); exec.thinking = "" }
-                        self.liveText += t
+                        // "[SILENT]" is a word between the agent and the app: it is never shown on its way in.
+                        let all = self.held + t
+                        if self.cameBack, self.liveText.isEmpty, "[SILENT]".hasPrefix(all.prefix(8)) { self.held = all; return }
+                        self.held = ""; self.liveText += all
                         if self.speaksAloud, self.liveProfile == nil {
                             let sentences = self.speech.feed(t)
                             if !sentences.isEmpty, self.speech.emitted == sentences.count { VoiceConversation.shared.replyStarted(agent: self.agent) }
@@ -785,6 +993,24 @@ final class AgentSession: ObservableObject, Identifiable {
                     model = next
                     continue
                 }
+                // The Mac slept through the request, and its network may still be on its way back.
+                if AnthropicClient.lost(error), SleepWatch.shared.justWoke(since: alive) {
+                    liveText = ""
+                    if steps.last?.title != Self.sleptTitle { addStep(icon: "powersleep", title: Self.sleptTitle, state: .ok) }
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    if Task.isCancelled { return }
+                    continue
+                }
+                // Nobody is watching, and the plan says when it can be used again: wait for that, once.
+                if case CodexPlanClient.PlanError.usageLimit(let resets?) = error, unattended, !limitWaited {
+                    limitWaited = true
+                    if await waitForLimit(until: resets, model: model) {
+                        model = settings.resolve(effectiveModel); key = settings.key(forModel: effectiveModel) ?? key
+                        liveText = ""
+                        continue
+                    }
+                    if Task.isCancelled { return }
+                }
                 // The connection was lost halfway through the answer: what ran is on record, so go on from there.
                 if AnthropicClient.dropped(error), drops < 2 {
                     drops += 1; liveText = ""
@@ -810,7 +1036,7 @@ final class AgentSession: ObservableObject, Identifiable {
             for t in exec.parallel { await t.value }
             // Stopped meanwhile: the turn is on record, and the conversation may have gone on without this run.
             if Task.isCancelled { return }
-            turn = nil; drops = 0
+            turn = nil; drops = 0; alive = Date()
             trace(String(format: "model turn %.2fs", Date().timeIntervalSince(tAPI)), resp["usage"] as? [String: Any])
 
             lastActivity = Date()
@@ -834,12 +1060,12 @@ final class AgentSession: ObservableObject, Identifiable {
                 // Something arrived while the model was answering (a steer, a finished helper): keep going.
                 while looking > 0, !Task.isCancelled { try? await Task.sleep(nanoseconds: 10_000_000) }
                 if Task.isCancelled { return }
-                if !inbox.isEmpty { appendUser(drainInbox()); continue }
                 let reply = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !inbox.isEmpty { keepAnswer(reply, after: liveChecked ? liveReply : nil); liveChecked = false; appendUser(drainInbox()); continue }
                 if liveProfile != nil, !isSubtask, goal == nil {
                     // Carried out what was asked and has nothing to say: finish quietly, no reply and no check.
                     if reply.isEmpty || reply.range(of: #"^\W*DONE\W*$"#, options: .regularExpression) != nil {
-                        finalText = ""; note = ""; liveText = ""
+                        finalText = whole(""); note = ""; liveText = ""
                         setPhase(.done); finishTurn(); return
                     }
                     if !liveChecked, !reply.hasSuffix("?") {
@@ -853,7 +1079,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         // An answer that doesn't promise more work is the end of the turn; only a reply that announces
                         // what it will do next gets a check that it was actually done (a model call saved per answer).
                         guard Self.announcesWork(reply) else {
-                            finalText = reply; note = ""; liveText = ""
+                            finalText = whole(reply); note = ""; liveText = ""
                             setPhase(.done); finishTurn(); return
                         }
                         appendUser([["type": "text", "text": "<live_check>If the user's request is not fully done yet, carry on now without asking. If it is done, or you need something only the user can give, reply with just DONE.</live_check>"]])
@@ -865,7 +1091,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         let rest = reply.replacingOccurrences(of: #"^\W*DONE\W*"#, with: "", options: .regularExpression)
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         if !rest.isEmpty { liveSpoke = false }
-                        finalText = !rest.isEmpty ? rest : liveReply
+                        finalText = whole(!rest.isEmpty ? rest : liveReply)
                         note = ""; liveText = ""
                         setPhase(.done); finishTurn(); return
                     }
@@ -878,7 +1104,7 @@ final class AgentSession: ObservableObject, Identifiable {
                     appendUser([["type": "text", "text": "Keep going toward the goal. If it is truly achieved, verify it and call complete_goal with evidence. If you are blocked on something only the user can do, call complete_goal with status \"blocked\" and say exactly what is needed."]])
                     continue
                 }
-                finalText = reply.isEmpty ? (goal?.outcome != nil ? (goal?.progress.last ?? "Done.") : "Done.") : reply
+                finalText = whole(reply).ifEmpty(goal?.outcome != nil ? (goal?.progress.last ?? "Done.") : "Done.")
                 note = ""
                 setPhase(goal?.outcome == "blocked" ? .failed : .done)
                 finishTurn()
@@ -912,8 +1138,35 @@ final class AgentSession: ObservableObject, Identifiable {
         setPhase(.failed)
     }
 
+    private static let sleptTitle = "The Mac was asleep — picking up where it stopped"
+
+    /// Work the user isn't waiting in front of: scheduled tasks, goals and helpers. The board tries its own refreshes again.
+    private var unattended: Bool { goal != nil || isSubtask && !origin.hasPrefix("Dashboard ·") }
+    private var limitWaited = false
+    /// What the next requests run into (tests).
+    var trouble: [Error] = []
+    /// Until when this run waits for the plan's limit to reset.
+    private(set) var limitedUntil: Date?
+
+    /// Waits for the limit to reset. The run stays open meanwhile, on the board and in the ledger, so a restart picks it up like
+    /// any other and Stop ends it. Picking another model ends the wait too. False when it was stopped.
+    func waitForLimit(until: Date, model: String) async -> Bool {
+        limitedUntil = until
+        defer { limitedUntil = nil }
+        let text = "The ChatGPT limit is used up. Going on when it resets, \(CodexPlanClient.when(until))"
+        addStep(icon: "hourglass", title: text, state: .ok)
+        note = text
+        while Date() < until.addingTimeInterval(5), !Task.isCancelled, Settings.shared.resolve(effectiveModel) == model {
+            if !isSubtask, let gid = undoGroupID { RunLedger.shared.touch(gid) }
+            try? await Task.sleep(nanoseconds: UInt64(min(30, max(0.05, until.addingTimeInterval(5).timeIntervalSinceNow)) * 1e9))
+        }
+        note = ""
+        return !Task.isCancelled
+    }
+
     private func completeLocally(_ command: String, answer: String, note: String) {
-        appendUser([["type": "text", "text": command]])
+        unsent = nil
+        appendUser([earlier, command].compactMap { $0 }.map { ["type": "text", "text": $0] })
         messages.append(["role": "assistant", "content": [["type": "text", "text": answer]]])
         addStep(icon: "cpu", title: note, state: .ok)
         finalText = answer; liveText = ""; self.note = ""
@@ -932,7 +1185,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if speaksAloud, liveProfile != nil {
             if !finalText.isEmpty, !liveSpoke {
                 VoiceConversation.shared.replyStarted(agent: agent)
-                Speaker.shared.say(finalText, as: agent)
+                Speaker.shared.say(closing.ifEmpty(finalText), as: agent)
             }
         } else if speaksAloud {
             if speech.emitted == 0 {
@@ -1116,6 +1369,8 @@ final class AgentSession: ObservableObject, Identifiable {
                     // Steps only run early once it's known where they go: an app named after them waits for the tool run.
                     guard a.parser.appKnown, let r = Act.makeRun(appName: a.parser.app, window: a.parser.window) else { a.halted = true; continue }
                     guard !Hand.$current.withValue(self.hand, operation: { Act.unclearWindow(r) }) else { a.halted = true; continue }
+                    // The mouse and keyboard are the user's while they work: the tool run sorts out whose turn it is.
+                    guard r.background || !Front.$asked.withValue(self.askedAt, operation: { Front.isTheirs }) else { a.halted = true; continue }
                     a.run = r
                     r.dry = self.trust == .dryRun
                     if !r.background, !r.dry {
@@ -1135,7 +1390,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 case .dryRun: r.dry = true
                 case .ask, .deny: a.halted = true; continue
                 }
-                await Hand.$current.withValue(self.hand) { _ = await Act.perform(step, r) }
+                await Front.$asked.withValue(self.askedAt) { await Hand.$current.withValue(self.hand) { _ = await Act.perform(step, r) } }
                 if let i = a.stepIndex { self.updateStep(i, title: "\(r.appName.map { "Acting in \($0)" } ?? "Acting") · \(r.done) step\(r.done == 1 ? "" : "s")", state: .running, ms: 0) }
             }
         }
@@ -1244,6 +1499,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 Act.streamed[id] = nil
                 addStep(icon: "xmark.circle.fill", title: "Declined: \(what)", state: .blocked)
                 if toolset != nil { exec.computerBatchFailed = true }
+                if corrected { return fail("Not done: when asked about this action, the user said something else instead (see their message). Do what they say now. If this action is still needed afterwards, ask again.") }
                 return fail("The user declined this action. Do not retry it; continue another way or stop and explain.")
             }
             input["_approved"] = true
@@ -1292,7 +1548,16 @@ final class AgentSession: ObservableObject, Identifiable {
             if WorldState.shared.reactivateUserApp() { try? await Task.sleep(nanoseconds: 150_000_000) }
         }
         // You outrank the agent: while you're using the mouse or keyboard, screen actions wait for you to let go.
-        if !isSubtask, drives, Takeover.shared.userActive {
+        // Working at the same time as you, an agent has its own way in: inside an app, by name.
+        let alongside = drives && Front.$asked.withValue(askedAt) { Front.isTheirs }
+        if alongside {
+            updateStep(stepIndex, title: "You have control — continuing when you pause", state: .running, ms: 0)
+            guard await Takeover.shared.letGo() else {
+                updateStep(stepIndex, title: "Left the mouse and keyboard to you", state: .ok, ms: 0)
+                return fail(Task.isCancelled ? "Stopped." : "Not done: the user is working with the mouse and keyboard themselves, in another app. Do this inside the app it is about instead, by naming it: `act` with `app`, `ax_act`, `menu`, or a script without keystrokes. That runs alongside them.")
+            }
+            updateStep(stepIndex, title: Self.pendingTitle(name, input, working: helpersAtWork), state: .running, ms: 0)
+        } else if !isSubtask, drives, Takeover.shared.userActive {
             updateStep(stepIndex, title: "You have control — continuing when you pause", state: .running, ms: 0)
             _ = await Takeover.shared.yield()
             if Task.isCancelled { return fail("Stopped.") }
@@ -1315,7 +1580,7 @@ final class AgentSession: ObservableObject, Identifiable {
         defer { runLog.info("tool end \(name, privacy: .public) \(Int(Date().timeIntervalSince(t0) * 1000))ms") }
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
-            : await Hand.$current.withValue(hand) { await Tools.run(name, input, ctx: tools) }
+            : await Front.$asked.withValue(askedAt) { await Hand.$current.withValue(hand) { await Tools.run(name, input, ctx: tools) } }
         if out.isError, let sending { SendOnce.undo(sending) }
         if name != "act", !Self.screenTools.contains(name), !DryRun.readsOnly(name, input) { Hand.$current.withValue(hand) { KeyboardGuard.loosen() } }
         if !out.isError, Tools.computerToolsetMembers.contains(name), !["screenshot", "zoom", "cursor_position", "wait"].contains(name) {
@@ -1424,13 +1689,14 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     func askApproval(_ a: Approval) async -> Bool {
-        await withCheckedContinuation { c in
+        if corrected || Task.isCancelled { return false }
+        return await withCheckedContinuation { c in
             approvalContinuation = c
             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { approval = a }
             setPhase(.awaitingApproval)
             NSSound(named: "Tink")?.play()
             if BackgroundMode.shared.isOn {
-                Tools.notify(title: "\(agent.name) needs your OK", body: "Open \(Brand.appName) to approve or decline (background mode is on).", speak: false)
+                Tools.notify(title: "\(agent.name) needs your OK", body: "Open \(Brand.appName) to approve or decline (background mode is on).", speak: false, from: agent)
             }
         }
     }

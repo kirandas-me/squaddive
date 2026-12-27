@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › General › Brain: the user's ChatGPT plan, OpenRouter, and models on their own Mac or server. One provider at a time.
+/// Settings › AI model: the user's ChatGPT plan, OpenRouter, and models on their own Mac or server. One provider at a time.
 struct OtherModels: View {
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var catalog = ModelCatalog.shared
@@ -136,7 +136,7 @@ struct ModelToggles: View {
     }
 }
 
-/// Settings › General › Brain: the Gemini key, beside the Anthropic and OpenAI ones.
+/// Settings › AI model: the Gemini key, beside the Anthropic and OpenAI ones.
 struct GeminiKey: View {
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var catalog = ModelCatalog.shared

@@ -179,7 +179,7 @@ struct TaskRow: View {
         }
         if task.recurrence != nil {
             Toggle("", isOn: Binding(get: { task.enabled }, set: { var t = task; t.enabled = $0; board.update(t) }))
-                .labelsHidden().toggleStyle(.switch).controlSize(.mini).help(task.enabled ? "Pause this repeating task" : "Resume this repeating task")
+                .toggleStyle(SquadSwitch(alone: true)).help(task.enabled ? "Pause this repeating task" : "Resume this repeating task")
         } else if task.status == .done || task.status == .failed {
             Text(task.updatedAt, format: .relative(presentation: .named)).font(.system(size: 11)).foregroundStyle(DS.ink3)
         }

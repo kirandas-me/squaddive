@@ -44,8 +44,8 @@ enum Pointing {
         var seen = WindowSight.look(pid: pid, at: p, window: run.window)
         if !seen.onScreen || seen.covered || found.role == "AXMenuBarItem" && app?.isActive != true, ctx.session?.trust != .dryRun {
             if let w = run.window.flatMap({ AppWindows.element($0, pid: pid) }) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
-            app?.activate()
-            for _ in 0..<20 where app?.isActive != true { try? await Task.sleep(nanoseconds: 25_000_000) }
+            if !Front.isTheirs { app?.activate() }
+            for _ in 0..<20 where app?.isActive != true && !Front.isTheirs { try? await Task.sleep(nanoseconds: 25_000_000) }
             try? await Task.sleep(nanoseconds: 150_000_000)
             seen = WindowSight.look(pid: pid, at: p, window: run.window)
             if !vague, let el, let now = AX.frame(of: el) { frame = now }

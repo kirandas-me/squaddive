@@ -221,6 +221,11 @@ struct Routine: Codable, Identifiable, Equatable {
     }
 }
 
+extension Routine: Kept {
+    static var blank: Self { .init(id: "", name: "") }
+    static var needs: [String] { ["id", "name", "steps"] }
+}
+
 @MainActor
 final class Routines: ObservableObject {
     static let shared = Routines()
@@ -232,10 +237,9 @@ final class Routines: ObservableObject {
 
     func load() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         all = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "json" }
-            .compactMap { try? dec.decode(Routine.self, from: Data(contentsOf: $0)) }
+            .compactMap { SafeStore.load($0) { $0.record() } }
             .sorted { $0.updated > $1.updated }
     }
 
@@ -243,7 +247,7 @@ final class Routines: ObservableObject {
         var r = r; r.updated = Date()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(r).write(to: dir.appendingPathComponent("\(r.id).json"), options: .atomic)
+        SafeStore.write(try? enc.encode(r), to: dir.appendingPathComponent("\(r.id).json"))
         all.removeAll { $0.id == r.id }; all.insert(r, at: 0)
     }
 
@@ -423,12 +427,12 @@ final class Routines: ObservableObject {
                     log.append("✓ \(i + 1). Return"); bg += 1; HandsStats.shared.record(background: true); break
                 }
                 await bringForward(a)
-                if let lastTarget { AX.makeMain(lastTarget); AXUIElementSetAttributeValue(lastTarget, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+                if let lastTarget { await AX.makeMain(lastTarget); AXUIElementSetAttributeValue(lastTarget, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
                 guard Input.press(combo: combo) else { return fail(i, "Unknown key \(combo).") }
                 log.append("✓ \(i + 1). Pressed \(combo)"); usedScreen += 1; HandsStats.shared.record(background: false)
             case "menu":
-                let r = AX.pickMenu(appQuery: s.app ?? s.appName, path: s.path ?? [])
-                guard r == "OK" else { return fail(i, r) }
+                let r = await AX.pickMenu(appQuery: s.app ?? s.appName, path: s.path ?? [])
+                guard r.hasPrefix("OK") else { return fail(i, r) }
                 log.append("✓ \(i + 1). \(s.summary)"); bg += 1; HandsStats.shared.record(background: true)
             case "script":
                 let res = await ScriptRunner.runApart(fill(s.text ?? ""), language: .appleScript)

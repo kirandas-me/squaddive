@@ -33,8 +33,6 @@ enum UIDemo {
         let t = Teach.shared
         t.preview(.watching); await wait(1.0)
         await winShot(t.panelWindowNumber, "33-teach-watching.png")
-        t.nameDraft = "File weekly receipts"; t.preview(.naming(suggested: "File weekly receipts")); await wait(0.8)
-        await winShot(t.panelWindowNumber, "34-teach-naming.png")
         t.preview(.saved(routineID: "x", name: "File weekly receipts", steps: 9, inputs: 1)); await wait(0.8)
         await winShot(t.panelWindowNumber, "35-teach-saved.png")
         t.hide()
@@ -120,8 +118,8 @@ enum UIDemo {
             let t = Teach.shared
             t.preview(.watching); await wait(0.8)
             await shot(panelFrame(t.panelWindowNumber).insetBy(dx: -20, dy: -20), "\(mode)-panel-teach.png")
-            t.nameDraft = "File weekly receipts"; t.preview(.naming(suggested: "File weekly receipts")); await wait(0.8)
-            await shot(panelFrame(t.panelWindowNumber).insetBy(dx: -20, dy: -20), "\(mode)-panel-teach-naming.png")
+            t.preview(.saved(routineID: "x", name: "File weekly receipts", steps: 9, inputs: 1)); await wait(0.8)
+            await shot(panelFrame(t.panelWindowNumber).insetBy(dx: -20, dy: -20), "\(mode)-panel-teach-saved.png")
             t.hide()
         }
         chat.close()
@@ -149,7 +147,7 @@ enum UIDemo {
     /// Every page except Chats, with each tab as its own shot.
     static var places: [(String, Destination)] {
         [("dashboard", .init(route: .dashboard)), ("tasks", .init(route: .tasks)), ("memory", .init(route: .memory, memory: .knowledge)),
-         ("people", .init(route: .memory, memory: .people)), ("agents", .init(route: .agents)),
+         ("people", .init(route: .memory, memory: .people)), ("agents", .init(route: .chat, details: true)), ("connectors", .init(route: .connectors)),
          ("activity", .init(route: .activity, activity: .runs)), ("files", .init(route: .activity, activity: .files))]
             + SettingsTab.allCases.map { ($0 == .general ? "settings" : $0.rawValue.lowercased(), .init(route: .settings, settings: $0)) }
     }
@@ -237,17 +235,17 @@ enum UIDemo {
                 chat.go(place); await wait(name == "memory" ? 4 : name == "dashboard" ? 2.2 : 1.4)
                 await winShot("\(mode)-\(name).png")
             }
+            if want("board") { await BoardDemo.board(mode, shot: winShot) }
+            if want("group") { await BoardDemo.group(mode, shot: winShot) }
+            if want("connectors") {
+                await BoardDemo.connectors(mode) { w, name in
+                    do { try await captureWindow(w.windowNumber, to: dir.appendingPathComponent(name)); print("saved \(name)") } catch { print("capture \(name) failed: \(error.localizedDescription)") }
+                }
+            }
             if want("general") {
                 // Settings › General is longer than the window: a picture for each screenful.
                 chat.go(.settings, settingsTab: .general); await wait(2)
                 for i in 0...5 { scrollMain(to: Double(i) / 5); await wait(0.6); await winShot("\(mode)-general-\(i + 1).png") }
-            }
-            if want("editor") {
-                // An agent's options open in a popover, so for a picture they get a window.
-                let w = NSWindow(contentViewController: NSHostingController(rootView: AgentOptions(agent: maya).frame(height: 440).background(DS.page)))
-                w.isReleasedWhenClosed = false; w.orderFront(nil); await wait(1)
-                do { try await captureWindow(w.windowNumber, to: dir.appendingPathComponent("\(mode)-editor.png")); print("saved \(mode)-editor.png") } catch { print("capture editor failed: \(error.localizedDescription)") }
-                w.close()
             }
             if want("chat") {
                 chat.show(agent: maya); chat.go(.chat)
@@ -272,7 +270,7 @@ enum UIDemo {
                 await winShot("\(mode)-chat-thinking.png")
                 mayaSession.steps = []; mayaSession.phase = .idle
             }
-            // Settings › Extensions: the lists, a service in each state, and a skill.
+            // Connectors: the lists, a service in each state, and a skill.
             if want("extensions") {
                 let nav = ExtensionsNav.shared, c = Connections.shared
                 func at(_ place: ExtensionsPage.Place, _ name: String, tab: ExtensionsPage.Tab = .connectors, query: String = "", wait s: Double = 1.0, scroll: Double? = nil) async {
@@ -282,7 +280,7 @@ enum UIDemo {
                     await winShot("\(mode)-ext-\(name).png")
                 }
                 MCPHub.shared.sync()
-                chat.go(.settings, settingsTab: .extensions); await wait(1.5)
+                chat.go(.connectors); await wait(1.5)
                 await at(.list, "connectors", wait: 1.5)
                 await at(.list, "connectors-end", scroll: 1)
                 await at(.list, "search", query: "mail", wait: 3)
@@ -329,16 +327,6 @@ enum UIDemo {
                 await winShot("\(mode)-webpage-cards.png")
                 for (name, _) in snippets + Self.webPages { dash.remove(name) }
                 for w in cards { _ = dash.add(w) }
-            }
-            if want("setup") {
-                for i in 0..<4 {
-                    SetupWindow.shared.show(step: i); await wait(1.0)
-                    if let w = SetupWindow.shared.window {
-                        do { try await captureWindow(w.windowNumber, to: dir.appendingPathComponent("\(mode)-setup-\(i + 1).png")); print("saved \(mode)-setup-\(i + 1).png") }
-                        catch { print("capture setup failed: \(error.localizedDescription)") }
-                    }
-                }
-                SetupWindow.shared.window?.close()
             }
             if want("groupchat") {
                 let room = GroupChats.shared.start(members: [maya, atlas, iris], target: GroupTarget(target), request: nil)
@@ -625,10 +613,10 @@ enum UIDemo {
         await winShot("12-tasks.png")
         chat.go(.memory); await wait(1.0)
         await winShot("14-memory.png")
-        chat.go(.agents); await wait(1.0)
+        chat.go(Destination(route: .chat, details: true)); await wait(1.0)
         await winShot("10-agents.png")
-        for (i, t) in [SettingsTab.extensions, .usage, .channels, .vault].enumerated() {
-            chat.go(.settings, settingsTab: t); await wait(t == .extensions ? 3 : 1)
+        for (i, t) in [SettingsTab.usage, .channels, .vault].enumerated() {
+            chat.go(.settings, settingsTab: t); await wait(1)
             await winShot("\(15 + i)-\(t.rawValue.lowercased()).png")
         }
         // Personal layer — seeded only into a scratch data folder, never the user's real one.
@@ -652,6 +640,32 @@ enum UIDemo {
     }
 
     /// `SquadDive --demo-trust` (scratch SQUADDIVE_DATA_DIR only): approval card with an action preview, the Activity page, Personality settings.
+    /// The first run at the size of its design, one picture per moment.
+    static func welcome() async {
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots/welcome", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Crew.shared.load()
+        let w = Welcome.shared, size = NSSize(width: 1240, height: 820)
+        func shot(_ name: String) async {
+            try? await Task.sleep(for: .seconds(1.2))
+            guard let n = w.window?.windowNumber else { return }
+            do { try await captureWindow(n, to: dir.appendingPathComponent(name + ".png")); print("saved \(name)") } catch { print("\(name): \(error.localizedDescription)") }
+        }
+        AboutYou.shared.set { $0 = .init() }
+        w.pose(.name, size: size, you: "Alex"); await shot("02-your-name")
+        w.pose(.about, size: size, you: "Alex"); await shot("03-about-empty")
+        AboutYou.shared.set { $0.age = 34; $0.gender = "Woman"; $0.place = "Lisbon, Portugal" }
+        w.pose(.name, size: size, you: "Alex"); try? await Task.sleep(for: .seconds(0.3))
+        w.pose(.about, size: size, you: "Alex"); await shot("04-about-full")
+        w.pose(.agent, size: size, you: "Alex", agent: "Nova"); await shot("05-agent-name")
+        w.pose(.call, size: size, agent: "Nova"); await shot("06-call")
+        w.pose(.call, size: size, agent: "Nova", teaching: 1, said: 3); await shot("07-say")
+        w.pose(.call, size: size, agent: "Nova", teaching: 3); await shot("07b-known")
+        w.pose(.brain, size: size, agent: "Nova", teaching: 3); await shot("08-brain")
+        w.pose(.access, size: size, agent: "Nova", teaching: 3); await shot("09-allowed")
+        w.window?.close()
+    }
+
     static func trust() async {
         Spend.shared.samplesOnly = true
         guard ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("needs SQUADDIVE_DATA_DIR"); return }
@@ -798,7 +812,7 @@ enum UIDemo {
         print("saved \(url.lastPathComponent)")
     }
 
-    private static func capture(_ rect: NSRect, to url: URL) async throws {
+    static func capture(_ rect: NSRect, to url: URL) async throws {
         let screen = NSScreen.screens.first { $0.frame.intersects(rect) } ?? NSScreen.main!
         let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -806,7 +820,8 @@ enum UIDemo {
         // Only this process's windows (panels plus the neutral backdrop): nothing else on the screen ends up in docs images.
         // By window, not by app: an app filter matches the bundle ID, so it would include the user's own running SquadDive.
         let mine = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, including: mine)
+        let others = content.windows.filter { w in !mine.contains { $0.windowID == w.windowID } }
+        let filter = SCContentFilter(display: display, excludingWindows: others)
         let r = rect.insetBy(dx: -12, dy: -12).intersection(screen.frame)
         let local = CGRect(x: r.minX - screen.frame.minX, y: screen.frame.maxY - r.maxY, width: r.width, height: r.height)
         let cfg = SCStreamConfiguration()

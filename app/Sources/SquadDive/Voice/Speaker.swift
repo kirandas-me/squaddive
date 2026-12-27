@@ -32,6 +32,8 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var queue = SpeechQueue()
     /// Whose voice is being tried out, for the button that started it.
     @Published private(set) var trying: String?
+    /// The sentence being said, and whose it is (nobody's while a voice is tried out).
+    @Published private(set) var saying: (agent: String, text: String)?
     /// What was said recently, so the wake listener can tell SquadDive's own voice (echo) from the user's.
     private(set) var recent: [(at: Date, text: String)] = []
     private(set) var lastSpoke = Date.distantPast
@@ -336,6 +338,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 while !Task.isCancelled, stand == nil ? self.macIsSpeaking : self.pending > 0 { try? await Task.sleep(nanoseconds: 40_000_000) }
                 if Task.isCancelled { break }
                 self.recent.append((Date(), text))
+                self.saying = (owner, text)
                 self.recent.removeAll { $0.at < Date().addingTimeInterval(-90) }
                 if let stand { self.speakSystem(text, stand); continue }
                 var said = false

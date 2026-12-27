@@ -21,7 +21,7 @@ final class SquadHands {
     private var choice: Choice?
     private(set) var lastTeam: (ids: [String], at: Date)?
 
-    var basket: [AgentProfile] { dock?.basket ?? [] }
+    var basket: [AgentProfile] { dock.map { $0.trayShown ? $0.basket : [] } ?? [] }
 
     // MARK: Words
 
@@ -74,10 +74,10 @@ final class SquadHands {
     /// Where the basket goes when there is none yet: beside the dock, towards the middle of the screen.
     private var spot: NSPoint {
         guard let dock else { return .zero }
-        if let b = dock.basketPanel, b.isVisible, !dock.basket.isEmpty { return b.frame.center }
+        if let b = dock.basketPanel, dock.trayShown, !dock.basket.isEmpty { return b.frame.center }
         let f = dock.frame
         guard dock.isVisible, let s = NSScreen.screens.first(where: { $0.frame.intersects(f) }) ?? NSScreen.main else { return NSScreen.main?.visibleFrame.center ?? .zero }
-        return dock.vertical ? NSPoint(x: f.midX > s.frame.midX ? f.minX - 170 : f.maxX + 170, y: f.midY)
+        return dock.vertical ? NSPoint(x: f.midX > s.frame.midX ? f.minX - 340 : f.maxX + 60, y: f.midY)
                              : NSPoint(x: f.midX, y: f.midY > s.frame.midY ? f.minY - 90 : f.maxY + 90)
     }
 
@@ -98,7 +98,7 @@ final class SquadHands {
     func takeOut(_ members: [AgentProfile]) -> String {
         guard let dock else { return "The dock isn't there." }
         for m in members where dock.basket.contains(where: { $0.id == m.id }) { dock.removeFromBasket(m) }
-        let line = dock.basket.isEmpty ? "The group is empty" : "In the group: \(GroupChats.list(dock.basket.map(\.name)))"
+        let line = dock.basket.isEmpty || !dock.trayShown ? "The group is empty" : "In the group: \(GroupChats.list(dock.basket.map(\.name)))"
         done(line)
         return line
     }
@@ -150,7 +150,7 @@ final class SquadHands {
     /// Agents go onto a target as if dropped there: with a request they start on it at once, without one the drop box asks.
     func put(_ members: [AgentProfile], on t: DropTarget, request: String?, spoken: Bool = false, moment: Task<ScreenMoment, Never>? = nil, pointer: CGPoint? = nil) {
         guard let dock, let lead = members.first else { return }
-        let fromBasket = !dock.basket.isEmpty && Set(members.map(\.id)) == Set(dock.basket.map(\.id))
+        let fromBasket = dock.trayShown && !dock.basket.isEmpty && Set(members.map(\.id)) == Set(dock.basket.map(\.id))
         let start = fromBasket ? dock.basketPanel?.frame.center : dock.orbCenter(lead.id)
         let end = Self.landing(t, pointer: pointer ?? WorldState.shared.pointer())
         if members.count > 1 { lastTeam = (members.map(\.id), Date()) }
@@ -161,8 +161,11 @@ final class SquadHands {
             if members.count > 1 {
                 let g = GroupChats.shared.start(members: members, target: GroupTarget(t), request: request, show: !spoken && !BackgroundMode.shared.isOn, moment: moment)
                 g.announce = spoken
+                WorkBadges.shared.show(members, on: t) { [weak g] in g?.liveSession($0.id) }
             } else {
+                DropNotes.shared.landed(lead, in: t)
                 CommandRouter.handle(request, explicitAgent: lead, viaVoice: spoken, context: t.contextLine, attachments: t.paths, moment: moment, about: t.place)
+                WorkBadges.shared.show([lead], on: t) { Crew.shared.session(for: $0) }
             }
         } else {
             let p = end ?? spot
@@ -304,7 +307,9 @@ final class SquadHands {
         let waiting = parts.filter { !$0.after.isEmpty }
         for p in waiting {
             guard let a = agents(p.who).first else { continue }
-            CrewLink.shared.waits[a.id] = (p.text, GroupChats.list(agents(p.after).map(\.name)))
+            let first = GroupChats.list(agents(p.after).map(\.name)), s = Crew.shared.session(for: a)
+            CrewLink.shared.waits[a.id] = (p.text, first)
+            if let seat = Seat(s) { Expectations.shared.add(Expected(id: "part>\(a.id)", kind: "part", seat: seat, from: first, asked: p.text)) }
         }
         done(parts.map { p in GroupChats.list(agents(p.who).map(\.name)) + (p.after.isEmpty ? "" : " after \(GroupChats.list(agents(p.after).map(\.name)))") }.joined(separator: " · "))
         guard !waiting.isEmpty else { return }
@@ -319,6 +324,8 @@ final class SquadHands {
                     left.removeAll { $0 == p }
                     guard let a = agents(p.who).first else { continue }
                     CrewLink.shared.waits[a.id] = nil
+                    // From here on the run itself is on record, or the user hears that it won't start.
+                    defer { Expectations.shared.settle("part>\(a.id)") }
                     let from = p.after.compactMap { results[$0] }
                     guard from.allSatisfy(\.ok) else {
                         // Whoever they waited for was stopped or failed: starting anyway would build on nothing.
@@ -340,7 +347,7 @@ final class SquadHands {
 
 extension DockController {
     /// Whether agents may be seen moving by themselves: not with Reduce Motion, in Background Mode, or while a drag is on.
-    private var mayFly: Bool { Pour.shared.allowed() && isVisible && !BackgroundMode.shared.isOn && draggingAgent == nil && ghost == nil }
+    private var mayFly: Bool { Pour.shared.allowed() && isVisible && !BackgroundMode.shared.isOn && draggingAgent == nil && ghost == nil && !trayCarried }
 
     /// Agents lifted off the dock or the basket with no hand under them.
     func flight(_ members: [AgentProfile], from start: NSPoint?, grouping: Bool = false, over t: DropTarget? = nil) -> HUDPanel? {
@@ -375,7 +382,7 @@ extension DockController {
     }
 
     private func flash(_ t: DropTarget, _ lead: AgentProfile) {
-        guard t.frame.width > 1, draggingAgent == nil, ghost == nil else { return }
+        guard t.frame.width > 1, draggingAgent == nil, ghost == nil, !trayCarried else { return }
         hoveredTarget = t
         showHighlight(t, agent: lead)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in

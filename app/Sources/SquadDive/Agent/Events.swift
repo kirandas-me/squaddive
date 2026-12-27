@@ -116,7 +116,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         }
         nudges.append(n); save()
         Activity.shared.post(title: title, body: body)
-        if Bundle.main.bundlePath.hasSuffix(".app") {
+        if Brand.isTheApp {
             let c = UNMutableNotificationContent()
             c.title = title; c.body = body; c.sound = .default; c.categoryIdentifier = "nudge"
             c.userInfo = ["nudge": n.id]
@@ -136,10 +136,16 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let id = response.notification.request.content.userInfo["nudge"] as? String
+        let info = response.notification.request.content.userInfo
+        let id = info["nudge"] as? String, from = info["agent"] as? String
         let action = response.actionIdentifier
         await MainActor.run {
-            guard let id else { ChatWindowController.shared.show(); return }
+            guard let id else {
+                guard action != UNNotificationDismissActionIdentifier else { return }
+                // To whoever sent it.
+                if let a = Crew.shared.agents.first(where: { $0.id == from }) { ChatWindowController.shared.show(agent: a) } else { ChatWindowController.shared.show() }
+                return
+            }
             switch action {
             case "useless": Proactive.shared.record(id, outcome: "useless")
             case UNNotificationDismissActionIdentifier: Proactive.shared.record(id, outcome: "dismissed")
@@ -229,7 +235,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let now = Int(Date().timeIntervalSince1970)
         guard let since = UserDefaults.standard.object(forKey: key) as? Int else {
             if GoogleAccount.shared.connected { UserDefaults.standard.set(now, forKey: key) }   // first run: start from now
-            status["mail"] = GoogleAccount.shared.connected ? "Watching Gmail from now" : "Google account not connected (Settings › Extensions › Google)"
+            status["mail"] = GoogleAccount.shared.connected ? "Watching Gmail from now" : "Google account not connected (Connectors › Google)"
             return
         }
         let r = await GoogleAccount.shared.call("gmail", "search_threads",
@@ -480,19 +486,30 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
     private struct State: Codable { var nudges: [Nudge]; var digest: [Nudge] }
 
     private func load() {
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("nudges.json")), let s = try? dec.decode(State.self, from: d) { nudges = s.nudges; digest = s.digest }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("watches.json")), let w = try? dec.decode([Watch].self, from: d) { watches = w }
+        if let s: State = SafeStore.load(dir.appendingPathComponent("nudges.json"), salvage: { r in
+            r.list("nudges").flatMap { nudges in r.list("digest").map { State(nudges: nudges, digest: $0) } }
+        }) { nudges = s.nudges; digest = s.digest }
+        watches = SafeStore.list(dir.appendingPathComponent("watches.json"))
     }
 
     private func save() {
         if nudges.count > 500 { nudges.removeFirst(nudges.count - 500) }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(State(nudges: nudges, digest: digest)).write(to: dir.appendingPathComponent("nudges.json"), options: .atomic)
+        SafeStore.write(try? enc.encode(State(nudges: nudges, digest: digest)), to: dir.appendingPathComponent("nudges.json"))
     }
 
     private func saveWatches() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(watches).write(to: dir.appendingPathComponent("watches.json"), options: .atomic)
+        SafeStore.write(try? enc.encode(watches), to: dir.appendingPathComponent("watches.json"))
     }
+}
+
+extension Proactive.Nudge: Kept {
+    static var blank: Self { .init(kind: "", title: "", body: "", delivered: "digest") }
+    static var needs: [String] { ["kind", "title"] }
+}
+
+extension Proactive.Watch: Kept {
+    static var blank: Self { .init(name: "", command: "", condition: "changes") }
+    static var needs: [String] { ["id", "name", "command", "condition"] }
 }

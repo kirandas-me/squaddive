@@ -79,8 +79,7 @@ enum HandAction: Equatable, Sendable {
 /// Call sites in the input code use this. Safe from any thread; does nothing when cursors are off.
 enum AgentCursor {
     /// `at` is a global point, origin top-left. Without one the cursor goes to the text caret (typing) or stays put.
-    static func show(_ action: HandAction, at p: CGPoint? = nil, pid: pid_t? = nil, label: String = "") {
-        let hand = Hand.current
+    static func show(_ action: HandAction, at p: CGPoint? = nil, pid: pid_t? = nil, label: String = "", by hand: Hand? = Hand.current) {
         DispatchQueue.main.async { AgentCursors.shared.act(hand, action, at: p, pid: pid, label: label) }
     }
 }
@@ -184,7 +183,7 @@ final class AgentCursors: NSObject, ObservableObject {
         place.text = String(action.text(label: Self.tidy(label)).prefix(showing ? 40 : 34))
         if let pid { place.pid = pid }
         var point = p
-        if point == nil, action.writes { point = Caret.point(pid: pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier) }
+        if point == nil, action.writes { point = Caret.point(pid: pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier, window: pid.flatMap { HeldWindows.window(hand: hand.key, pid: $0) }) }
         // The window the agent is working in, not whichever one of the app's lies on top there.
         let target = WindowSight.look(pid: pid, at: point ?? (moved ? nil : place.point), window: pid.flatMap { HeldWindows.window(hand: hand.key, pid: $0) })
         if pid == nil { place.pid = target.pid }
@@ -208,6 +207,18 @@ final class AgentCursors: NSObject, ObservableObject {
         c.go(action, to: to, text: place.text)
         runLink()
     }
+
+    /// Sends the agent's cursor ahead to where it is about to press, and says how long it takes to get there. Zero when
+    /// nobody can see it: then nothing waits for it.
+    func lead(_ hand: Hand?, to p: CGPoint, pid: pid_t) -> Double {
+        guard enabled, !BackgroundMode.shared.isOn, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let hand else { return 0 }
+        act(hand, .point, at: p, pid: pid, label: "")
+        guard let c = cursors[hand.key], !c.model.hidden, !c.model.covered else { return 0 }
+        return min(0.6, c.remaining)
+    }
+
+    /// Whether somebody can see the agent's cursor.
+    func isOut(_ hand: Hand?) -> Bool { hand.flatMap { cursors[$0.key] }.map { !$0.model.hidden } ?? false }
 
     /// Work in the agents' own browser has no window to point at; it shows in the dashboard's live view.
     func ownBrowser(_ who: Hand?, _ action: HandAction, at p: CGPoint?, viewport: CGSize, label: String) {
@@ -294,10 +305,14 @@ final class AgentCursors: NSObject, ObservableObject {
                 let p = CGPoint(x: at.x + seen.frame.minX - place.frame.minX, y: at.y + seen.frame.minY - place.frame.minY)
                 place.frame = seen.frame; place.point = p; places[key] = place
                 c.jump(to: p)
-            } else if case .type = place.action, now.timeIntervalSince(place.at) < 2.4, let caret = Caret.point(pid: place.pid),
-                      hypot(caret.x - at.x, caret.y - at.y) > 6 {
-                place.point = caret; places[key] = place
-                c.go(.type, to: caret, text: place.text); runLink()
+            } else if case .type = place.action, now.timeIntervalSince(place.at) < 2.4, let pid = place.pid, pid != AgentBrowser.shared.shownPID {
+                let window = place.windowID
+                Task { @MainActor in
+                    guard let caret = await OwnHands.aside({ Caret.point(pid: pid, window: window) }), var p = places[key], p.at == place.at, p.pid == pid,
+                          let c = cursors[key], !c.flying, hypot(caret.x - at.x, caret.y - at.y) > 6 else { return }
+                    p.point = caret; places[key] = p
+                    c.go(.type, to: caret, text: p.text); runLink()
+                }
             }
         }
         if cursors.isEmpty, places.isEmpty { timer?.invalidate(); timer = nil }
@@ -319,6 +334,12 @@ final class AgentCursors: NSObject, ObservableObject {
         var leaving: Date?
         var flying: Bool { flight != nil || !queue.isEmpty }
 
+        /// Seconds until it has got where it was sent.
+        var remaining: Double {
+            let now = flight.map { max(0, $0.start + $0.duration - CACurrentMediaTime()) } ?? 0
+            return now + Double(queue.count) * 0.12
+        }
+
         static let size = NSSize(width: 560, height: 150)
 
         struct Flight { let from, control, to: CGPoint; let start: CFTimeInterval; let duration: Double; let action: HandAction; let text: String }
@@ -326,7 +347,7 @@ final class AgentCursors: NSObject, ObservableObject {
         init(hand: Hand, start: CGPoint) {
             self.hand = hand
             pos = start
-            model = CursorModel(name: hand.name, tint: Color(nsColor: NSColor(Color(hex: hand.color) ?? Palette.cyan).carryingWhite))
+            model = CursorModel(name: hand.name, tint: Color(nsColor: NSColor(Color(hex: hand.color) ?? Palette.cyan).deep))
             panel = PanelFactory.make(HUDPanel.self, root: CursorView(m: model), size: Self.size)
             panel.ignoresMouseEvents = true
             panel.level = .popUpMenu
@@ -344,6 +365,11 @@ final class AgentCursors: NSObject, ObservableObject {
             goingHome = false
             model.shown = true
             if case .drag(let from) = action { queue.append((.point, from, "")) }
+            // Along with text being typed it only ever heads for the newest place, or it would trail behind.
+            if action == .type {
+                queue.removeAll { $0.action == .type }
+                if let f = flight, f.action == .type { flight = nil }
+            }
             queue.append((action, p, text))
             // An agent that acts faster than the eye: skip to its latest moves rather than falling behind.
             if queue.count > 5 { queue.removeFirst(queue.count - 5) }
@@ -356,7 +382,7 @@ final class AgentCursors: NSObject, ObservableObject {
             model.text = ""
             model.shown = false
             let to = home ?? CGPoint(x: pos.x, y: pos.y + 26)
-            flight = Flight(from: pos, control: Self.bend(pos, to), to: to, start: CACurrentMediaTime(), duration: home == nil ? 0.35 : 0.6, action: .point, text: "")
+            flight = Flight(from: pos, control: Self.bend(pos, to), to: to, start: CACurrentMediaTime(), duration: home == nil ? 0.35 : 0.85, action: .point, text: "")
         }
 
         func jump(to p: CGPoint) { pos = p; place() }
@@ -366,6 +392,7 @@ final class AgentCursors: NSObject, ObservableObject {
             let m = queue.removeFirst()
             let d = hypot(m.to.x - pos.x, m.to.y - pos.y)
             var t = d < 3 ? 0 : min(0.52, 0.16 + d / 3000)
+            if m.action == .type, d < 90 { t = min(t, 0.13) }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { t = 0 }
             t /= 1 + 0.7 * Double(queue.count)
             flight = Flight(from: pos, control: Self.bend(pos, m.to), to: m.to, start: CACurrentMediaTime(), duration: t, action: m.action, text: m.text)
@@ -375,7 +402,7 @@ final class AgentCursors: NSObject, ObservableObject {
         func step() -> Bool {
             guard let f = flight else { return false }
             let t = f.duration <= 0 ? 1 : min(1, (CACurrentMediaTime() - f.start) / f.duration)
-            let e = t * t * t * (10 - 15 * t + 6 * t * t)          // minimum jerk: how a hand moves
+            let e = Self.ease.value(at: t)          // away slowly, there softly: how a hand moves
             let u = 1 - e
             pos = CGPoint(x: u * u * f.from.x + 2 * u * e * f.control.x + e * e * f.to.x,
                           y: u * u * f.from.y + 2 * u * e * f.control.y + e * e * f.to.y)
@@ -388,6 +415,8 @@ final class AgentCursors: NSObject, ObservableObject {
             next()
             return flight != nil
         }
+
+        private static let ease = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.45, y: 0.05), endControlPoint: UnitPoint(x: 0.2, y: 1))
 
         /// A slight arc, like a wrist turning, always to the same side.
         private static func bend(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
@@ -455,12 +484,17 @@ enum WindowSight {
 
 /// The text caret of an app's focused field, so the cursor writes where the words appear.
 enum Caret {
-    @MainActor
-    static func point(pid: pid_t?) -> CGPoint? {
+    /// Safe from any thread; asks the app, so it takes as long as the app takes to answer.
+    /// With `window`, the field an agent writes in there counts, whichever window of the app has the keyboard.
+    static func point(pid: pid_t?, window: CGWindowID? = nil) -> CGPoint? {
         guard let pid, AXIsProcessTrusted() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
-        guard let el: AXUIElement = AX.attr(app, kAXFocusedUIElementAttribute) else { return nil }
+        let own = WindowKeys.known(in: window)
+        guard let el = own ?? AX.attr(app, kAXFocusedUIElementAttribute) else { return nil }
+        // Another window of the app has the keyboard: that caret is somebody else's. A sheet or pop-over of this one isn't.
+        if own == nil, let window, let id = AppWindows.id(of: el), id != window, let w: AXUIElement = AX.attr(el, kAXWindowAttribute),
+           (AX.attr(w, kAXSubroleAttribute) as String?) == kAXStandardWindowSubrole { return nil }
         AXUIElementSetMessagingTimeout(el, 0.12)
         if let range: AXValue = AX.attr(el, kAXSelectedTextRangeAttribute) {
             var out: CFTypeRef?
@@ -504,7 +538,7 @@ final class CursorModel: ObservableObject {
         if a != .point || !t.isEmpty { text = t; symbol = a.symbol }
         guard a.presses else { return }
         pressed = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { self.pressed = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { self.pressed = false }
     }
 }
 
@@ -518,16 +552,16 @@ struct CursorView: View {
             Color.clear
             CursorArrow()
                 .fill(m.tint)
-                .overlay(CursorArrow().stroke(.white, style: StrokeStyle(lineWidth: 1.7, lineJoin: .round)))
-                .frame(width: 21, height: 23)
-                .shadow(color: .black.opacity(0.28), radius: 2.5, y: 1.5)
+                .overlay(CursorArrow().stroke(.white, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round)))
+                .frame(width: 22, height: 24)
+                .shadow(color: .black.opacity(0.28), radius: 3, y: 3)
                 .opacity(m.covered ? 0.5 : 1)
-                .scaleEffect(m.pressed ? 0.78 : 1, anchor: .topLeading)
-                .animation(.spring(response: 0.16, dampingFraction: 0.6), value: m.pressed)
-                .offset(x: w / 2 - 1, y: h / 2 - 1)
+                .scaleEffect(m.pressed ? 0.72 : 1, anchor: .topLeading)
+                .animation(.easeInOut(duration: 0.13), value: m.pressed)
+                .offset(x: w / 2 - 2, y: h / 2 - 2)
             CursorPill(m: m)
                 .frame(width: w / 2 - 20, alignment: m.left ? .trailing : .leading)
-                .offset(x: m.left ? 6 : w / 2 + 14, y: m.up ? h / 2 - 34 : h / 2 + 21)
+                .offset(x: m.left ? 8 : w / 2 + 13, y: m.up ? h / 2 - 30 : h / 2 + 15)
                 .animation(.spring(response: 0.3, dampingFraction: 0.85), value: m.left)
                 .animation(.spring(response: 0.3, dampingFraction: 0.85), value: m.up)
         }
@@ -540,7 +574,7 @@ struct CursorView: View {
     }
 }
 
-/// "Maya  ⌨ typing in Subject". The name stays; what it's doing opens beside it and closes again.
+/// "Maya  typing in Subject". The name stays; what it's doing opens beside it and closes again.
 struct CursorPill: View {
     @ObservedObject var m: CursorModel
 
@@ -554,6 +588,7 @@ struct CursorPill: View {
     }
 
     var body: some View {
+        let shape = Self.shape(left: m.left, up: m.up)
         HStack(spacing: 6) {
             Text(m.name).font(.system(size: 12, weight: .semibold))
             if let note {
@@ -568,13 +603,19 @@ struct CursorPill: View {
             }
         }
         .foregroundStyle(ink)
-        .padding(.horizontal, 9).padding(.vertical, 4.5)
-        .background {
-            Capsule(style: .continuous).fill(m.tint.opacity(m.covered ? 0.8 : 1))
-                .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-        }
+        .padding(.horizontal, 10).padding(.top, 3).padding(.bottom, 4)
+        .background { shape.fill(m.tint.opacity(m.covered ? 0.8 : 1)).shadow(color: .black.opacity(0.28), radius: 3, y: 3) }
         .fixedSize()
         .animation(.spring(response: 0.3, dampingFraction: 0.82), value: note?.text)
+    }
+}
+
+extension CursorPill {
+    /// Round, but for the corner next to the arrow.
+    static func shape(left: Bool, up: Bool) -> UnevenRoundedRectangle {
+        func r(_ l: Bool, _ u: Bool) -> CGFloat { l == left && u == up ? 4 : 12 }
+        return UnevenRoundedRectangle(topLeadingRadius: r(false, false), bottomLeadingRadius: r(false, true),
+                                      bottomTrailingRadius: r(true, true), topTrailingRadius: r(true, false), style: .continuous)
     }
 }
 
@@ -596,17 +637,12 @@ struct ThinkingDots: View {
     }
 }
 
+/// The tip is 2 in from the top left of 22 × 24.
 struct CursorArrow: Shape {
     func path(in r: CGRect) -> Path {
-        let sx = r.width / 21, sy = r.height / 23
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * sx, y: r.minY + y * sy) }
+        let points: [(CGFloat, CGFloat)] = [(2, 2), (8, 20), (11.5, 12.5), (19, 9)]
         var path = Path()
-        path.move(to: p(1.2, 1.2))
-        path.addLine(to: p(19.6, 8.7))
-        path.addQuadCurve(to: p(19.5, 10.6), control: p(21.2, 9.5))
-        path.addLine(to: p(12.2, 12.9))
-        path.addLine(to: p(8.7, 20.4))
-        path.addQuadCurve(to: p(6.8, 20.2), control: p(7.6, 22.2))
+        path.addLines(points.map { CGPoint(x: r.minX + $0.0 * r.width / 22, y: r.minY + $0.1 * r.height / 24) })
         path.closeSubpath()
         return path
     }

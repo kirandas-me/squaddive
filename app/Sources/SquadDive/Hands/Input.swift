@@ -78,10 +78,21 @@ enum Input {
 
     // MARK: Keyboard
 
+    /// One piece of text as a key press to an app's process. No modifiers, whatever the user holds down.
+    static func send(_ text: [UniChar], from source: CGEventSource?, toPid pid: pid_t) {
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            e?.flags = []
+            e?.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
+            e?.setIntegerValueField(.eventSourceUserData, value: marker)
+            e?.postToPid(pid)
+        }
+    }
+
     /// Types arbitrary Unicode text into whatever has keyboard focus.
     /// With `pid`, the keystrokes go straight to that app's process, so it needn't be in front.
     static func type(_ text: String, toPid pid: pid_t? = nil) {
-        lastPost = Date()
+        if pid == nil { lastPost = Date() }
         var chunk: [UniChar] = []
         func flush() {
             guard !chunk.isEmpty else { return }
@@ -110,7 +121,7 @@ enum Input {
     /// Presses a `+`-joined combo, e.g. "cmd+shift+4", "super+space", "Return", "alt+Tab".
     @discardableResult
     static func press(combo: String, repeatCount: Int = 1, toPid pid: pid_t? = nil) -> Bool {
-        lastPost = Date()
+        if pid == nil { lastPost = Date() }
         let parts = combo.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let keyName = parts.last, let code = keyCode(keyName) else { return false }
         var flags: CGEventFlags = []

@@ -192,7 +192,7 @@ enum Policy {
                 let does = "Use " + (input["_does"] as? String ?? tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " › "))
                 // What the person chose for this tool comes before the trust setting.
                 switch input["_rule"] as? String {
-                case "off": return .deny("The user turned this tool off in Settings › Extensions.")
+                case "off": return .deny("The user turned this tool off in Connectors.")
                 case "ask": return .ask(does)
                 case "allow": return .allow
                 default: break

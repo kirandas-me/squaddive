@@ -44,6 +44,7 @@ extension Tools {
                   "run_at": ["type": "string"], "every_minutes": ["type": "integer"], "daily_at": ["type": "string"],
                   "weekdays": ["type": "array", "items": ["type": "integer"]],
                   "run_now": ["type": "boolean", "description": "start it immediately (needs an agent)"],
+                  "follow_up": ["type": "boolean", "description": "your own follow-up: at `run_at` you come back to this chat with this brief, instead of a separate run"],
                   "check_script": ["type": "string", "description": "optional shell pre-check for recurring monitors: its output is passed to the agent; exit non-zero or print {\"wakeAgent\": false} last to skip the run at zero cost"]],
                  required: ["title"]),
             tool("list_tasks", "List tasks with ids, status, assignee and schedule.",
@@ -79,6 +80,11 @@ extension Tools {
             t.priority = TaskItem.Priority(rawValue: input["priority"] as? String ?? "normal") ?? .normal
             if let err = TaskBoard.applySchedule(&t, input) { return Outcome(content: "Error: \(err)", isError: true, summary: "Task not created") }
             t.createdBy = ctx.agent.name
+            if input["follow_up"] as? Bool == true {
+                guard t.runAt != nil else { return Outcome(content: "Error: a follow-up needs run_at.", isError: true, summary: "Follow-up not set") }
+                t.followUp = true
+                t.agentID = ctx.agent.parentID ?? ctx.agent.id
+            }
             if let c = input["check_script"] as? String, !c.isEmpty { t.checkScript = c }
             board.add(t)
             if input["run_now"] as? Bool == true, t.agentID != nil { board.run(t.id) }

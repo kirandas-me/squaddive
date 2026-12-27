@@ -1,6 +1,11 @@
 import Foundation
 import UserNotifications
 
+extension Spend.Bucket: Kept {
+    static var blank: Self { .init() }
+    static var needs: [String] { [] }
+}
+
 /// Every model call's cost, by day, agent and model — and the budgets that cap it.
 /// Totals live in ~/.squaddive/spend.json; each call is also appended to ~/.squaddive/spend.jsonl.
 @MainActor
@@ -34,11 +39,11 @@ final class Spend: ObservableObject {
     private var log: URL { Brand.dataDir.appendingPathComponent("spend.jsonl") }
     private var warned: Set<String> = []
 
-    private init() {
+    init() {
         monthlyBudget = d.double(forKey: "budgetMonthly")
         dailyBudget = d.double(forKey: "budgetDaily")
         hardStop = d.object(forKey: "budgetHardStop") as? Bool ?? true
-        if let data = try? Data(contentsOf: file), let v = try? JSONDecoder().decode([String: [String: Bucket]].self, from: data) { days = v }
+        days = SafeStore.load(file) { $0.maps() } ?? [:]
     }
 
     static func dayKey(_ date: Date = Date()) -> String {
@@ -171,11 +176,12 @@ final class Spend: ObservableObject {
             guard warned.insert("\(key)-\(level)").inserted else { continue }
             let what = key.hasPrefix("day") ? "daily budget" : key.hasPrefix("month") ? "monthly budget" : "\(Crew.shared.agents.first { $0.id == root }?.name ?? root)'s budget"
             let body = String(format: "$%.2f of $%.2f %@ used.", spent, cap, what) + (level == "over" ? (hardStop ? " Agents are paused until it resets or you raise it." : "") : "")
-            guard Bundle.main.bundlePath.hasSuffix(".app") else { continue }
+            guard Brand.isTheApp else { continue }
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
             let content = UNMutableNotificationContent()
             content.title = level == "over" ? "Budget reached" : "80% of budget used"
             content.body = body
+            if key.hasPrefix(root) { content.userInfo = ["agent": root] }
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key + level, content: content, trigger: nil))
         }
     }

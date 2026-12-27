@@ -20,7 +20,7 @@ enum TestEnv {
         guard Crew.shared.agents.isEmpty else { return }
         Crew.shared.load()
         starters = Crew.shared.agents.map(\.name)
-        for a in Crew.samples { Crew.shared.save(a) }
+        for a in [Crew.sampleChief] + Crew.samples { Crew.shared.save(a) }
         Crew.shared.load()
     }
 }
@@ -31,9 +31,10 @@ struct AgentTests {
 
     // MARK: Crew
 
-    @Test func newUsersStartWithFridayAlone() {
-        #expect(TestEnv.starters == ["Friday"])
-        #expect(Crew.shared.chief.name == "Friday")
+    /// Nobody is made up for a new user: they name the first agent themselves.
+    @Test func newUsersStartWithNobody() {
+        #expect(TestEnv.starters.isEmpty)
+        #expect(Crew.shared.chief.name == "Juno")
         #expect(Brand.dataDir.path.hasPrefix(TestEnv.dataDir.path))
     }
 
@@ -45,14 +46,16 @@ struct AgentTests {
         #expect(a.soul.hasPrefix("# Mary Ann — Web Operator") && a.role == Crew.roles[0].does)
         #expect(crew.route("Mary Ann, open the site") == (a, "open the site"))
         #expect(crew.route("hey Mary, open the site") == (a, "open the site"))
-        crew.rename(a.id, to: "Juno")
-        a = try #require(crew.agent(named: "Juno"))
-        #expect(a.soul.hasPrefix("# Juno — Web Operator") && a.id == "maryann" && crew.agent(named: "Mary") == nil)
+        crew.rename(a.id, to: "Rhea")
+        a = try #require(crew.agent(named: "Rhea"))
+        #expect(a.soul.hasPrefix("# Rhea — Web Operator") && a.id == "maryann" && crew.agent(named: "Mary") == nil)
+        // The first agent is the user's to name too.
         crew.rename(crew.chief.id, to: "Bob")
-        #expect(crew.chief.name == "Friday")
+        #expect(crew.chief.name == "Bob" && crew.chief.id == "juno")
+        crew.rename(crew.chief.id, to: "Juno")
     }
 
-    @Test("Names nobody could be called by, or that are taken, are refused", arguments: ["", "  ", "42", "maya", "Maya Lee", "Friday", "SquadDive", "A name that goes on and on and on"])
+    @Test("Names nobody could be called by, or that are taken, are refused", arguments: ["", "  ", "42", "maya", "Maya Lee", "Juno", "SquadDive", "A name that goes on and on and on"])
     func badNames(_ name: String) { #expect(Crew.shared.problem(withName: name) != nil) }
 
     @Test func goodNames() {
@@ -74,7 +77,7 @@ struct AgentTests {
         ("Maya, find the pricing terms", "Maya", "find the pricing terms"),
         ("hey Atlas run the tests", "Atlas", "run the tests"),
         ("Irris: open the site", "Iris", "open the site"),
-        ("what's on my calendar", "Friday", "what's on my calendar"),
+        ("what's on my calendar", "Juno", "what's on my calendar"),
     ])
     func routing(_ said: String, _ agent: String, _ rest: String) {
         let (a, r) = Crew.shared.route(said)
@@ -129,8 +132,8 @@ struct AgentTests {
     // MARK: Pages
 
     @Test("Names people use open the right page", arguments: [
-        ("dashboard", "Dashboard"), ("board", "Tasks"), ("goals", "Tasks"), ("people", "People"), ("files", "Files"), ("audit", "Runs"),
-        ("extensions", "Extensions"), ("channels", "Channels"), ("vault", "Vault"), ("usage", "Usage"), ("crew", "Agents"),
+        ("dashboard", "Board"), ("board", "Board"), ("task board", "Tasks"), ("goals", "Tasks"), ("people", "People"), ("files", "Files"), ("audit", "Runs"),
+        ("extensions", "Connectors"), ("channels", "Messages from other apps"), ("vault", "Passwords and secrets"), ("access", "Mac permissions"), ("usage", "Usage"), ("crew", "Agents"),
     ])
     func destinations(_ said: String, _ label: String) { #expect(Destination.named(said)?.label == label) }
 
@@ -154,9 +157,11 @@ struct AgentTests {
           {"channel":"telegram","handle":"42","name":"B","owner":true,"paired":"2026-01-01T00:00:00Z"}]}
         """
         try Data(saved.utf8).write(to: TestEnv.dataDir.appendingPathComponent("gateway.json"))
-        Gateway.shared.load()
-        #expect(Gateway.shared.enabled.isEmpty)
-        #expect(Gateway.shared.contacts.map(\.channel) == ["telegram"])
+        // One of its own: the shared one is what other tests are signing in through at the same time.
+        let gateway = Gateway()
+        gateway.load()
+        #expect(gateway.enabled.isEmpty)
+        #expect(gateway.contacts.map(\.channel) == ["telegram"])
     }
 
     // MARK: Prompts and tools

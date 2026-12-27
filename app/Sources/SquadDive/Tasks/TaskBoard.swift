@@ -59,6 +59,8 @@ struct TaskItem: Identifiable, Codable, Equatable {
     /// Optional shell pre-check for scheduled runs. Its output is handed to the agent; if it exits non-zero or its
     /// last line is `{"wakeAgent": false}`, the run is skipped without calling the model (cheap monitoring).
     var checkScript: String? = nil
+    /// Set by an agent for itself: when it is due, the agent comes back to its own chat, and then it is gone from here.
+    var followUp: Bool? = nil
 
     var isScheduled: Bool { nextRun != nil }
 
@@ -90,6 +92,11 @@ struct TaskItem: Identifiable, Codable, Equatable {
         if cal.isDateInTomorrow(d) { return "tomorrow \(time)" }
         return d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
     }
+}
+
+extension TaskItem: Kept {
+    static var blank: Self { .init(title: "") }
+    static var needs: [String] { ["id", "title"] }
 }
 
 /// The board: persistent tasks in ~/.squaddive/tasks.json, a scheduler that runs due tasks with their agent,
@@ -135,15 +142,14 @@ final class TaskBoard: ObservableObject {
 
     // MARK: Persistence
 
-    private func load() {
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let data = try? Data(contentsOf: file), let t = try? dec.decode([TaskItem].self, from: data) { tasks = t }
+    func load() {
+        tasks = SafeStore.list(file)
     }
 
     private func save() {
         guard persist else { return }
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]; enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(tasks).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(tasks), to: file)
     }
 
     private func migrateLegacyLoops() {
@@ -177,6 +183,13 @@ final class TaskBoard: ObservableObject {
         t.updatedAt = Date()
         if t.status != .running && t.status != .needsYou { normalize(&t) }
         tasks[i] = t; save()
+    }
+
+    /// An agent left the crew: its tasks are the lead's now.
+    func handOver(from id: String, to lead: String) {
+        guard tasks.contains(where: { $0.agentID == id }) else { return }
+        for i in tasks.indices where tasks[i].agentID == id { tasks[i].agentID = lead }
+        save()
     }
 
     func remove(_ id: String) { live[id]?.cancel(); tasks.removeAll { $0.id == id }; save() }
@@ -256,7 +269,8 @@ final class TaskBoard: ObservableObject {
 
     private func tick() {
         let now = Date()
-        let running = tasks.filter { $0.status == .running || $0.status == .needsYou }.count
+        // One that waits for a usage limit to reset does nothing meanwhile, so it doesn't hold up the rest.
+        let running = tasks.filter { ($0.status == .running || $0.status == .needsYou) && live[$0.id]?.limitedUntil == nil }.count
         var slots = maxConcurrent - running
         for t in tasks.sorted(by: { ($0.priority == .high ? 0 : 1, $0.nextRun ?? .distantFuture) < ($1.priority == .high ? 0 : 1, $1.nextRun ?? .distantFuture) })
         where slots > 0 && t.enabled && t.status == .scheduled && (t.nextRun ?? .distantFuture) <= now {
@@ -292,6 +306,17 @@ final class TaskBoard: ObservableObject {
         if let i = tasks.firstIndex(where: { $0.id == id }) { tasks[i] = t }
         save()
 
+        if t.followUp == true {
+            let s = Crew.shared.session(for: agent)
+            live[id] = s
+            Task {
+                await s.comeBack(SecondLook.reminder(t), display: t.title)
+                self.live[id] = nil
+                self.tasks.removeAll { $0.id == id }
+                self.save()
+            }
+            return nil
+        }
         let session = Crew.shared.subtaskSession(for: agent)
         live[id] = session
         session.$phase.sink { [weak self] p in self?.phaseChanged(id, p) }.store(in: &bag)
@@ -324,6 +349,12 @@ final class TaskBoard: ObservableObject {
                 if !out.isEmpty { brief += "\n\n<check_output>\n\(out.suffix(8000))\n</check_output>" }
             }
             var result = await session.runAndWait(brief, origin: "Task · \(t.title.prefix(24))")
+            // Nobody watches these, so what is off is put right before it is handed in.
+            if session.phase == .done, let f = await SecondLook.check(agent: agent, request: brief, reply: result, steps: session.steps), !f.problem.isEmpty {
+                let fixed = await session.runAndWait(SecondLook.correction(f.problem) + "\nThen give the whole result again as it should be handed in.",
+                                                     origin: "Task · \(t.title.prefix(24))", keepThread: true)
+                if session.phase == .done, !fixed.contains("[SILENT]") { result = fixed }
+            }
             if recurring, result.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("[SILENT]") || result.contains("[SILENT]") {
                 session.dismissHUD()
                 result = "(no update)"

@@ -1,0 +1,21 @@
+[
+  {
+    "aliases": [
+      "Addie"
+    ],
+    "birthday": "03-12",
+    "created": "2026-12-20T09:00:00Z",
+    "details": "Likes tea",
+    "email": "ada@example.com",
+    "handles": {
+      "telegram": "ada"
+    },
+    "id": "p1",
+    "name": "Ada Example",
+    "photos": [
+      "1.jpg"
+    ],
+    "relation": "sister",
+    "updated": "2026-12-20T09:00:00Z"
+  }
+]

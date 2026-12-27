@@ -21,6 +21,9 @@ import Testing
     }
 
     @Test @MainActor func liveCommands() {
+        // The first agent's name, whatever the user chose, works like the app's.
+        let before = LiveInstant.names.withLock { n in let b = n; n = ["friday"]; return b }
+        defer { LiveInstant.names.withLock { $0 = before } }
         #expect(LiveMode.isSignOff("Goodbye Friday."))
         #expect(LiveInstant.steps(for: "Friday, next tab")?.first?["key"] as? String == "ctrl+tab")
         #expect(WakeWord.findWake(in: "Ask the squad about the dive", names: ["squaddive"]) == nil)

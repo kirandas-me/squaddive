@@ -20,7 +20,7 @@ final class AgentVoices {
 
     init(file: URL) {
         self.file = file
-        given = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: [String: String]].self, from: $0) } ?? [:]
+        given = SafeStore.load(file) { _ in nil } ?? [:]
     }
 
     /// The voices of everyone without a pick, among `pool`. `set` names the pool: an engine, or a language's macOS voices.
@@ -32,7 +32,7 @@ final class AgentVoices {
             given[set] = now
             let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? e.encode(given).write(to: file, options: .atomic)
+            SafeStore.write(try? e.encode(given), to: file)
         }
         return now
     }

@@ -105,13 +105,13 @@ enum Offers {
         }
     }
 
-    /// Opens a service's own page in Settings › Extensions. Once it's connected there, the work that needed it goes on.
+    /// Opens a service's own page in Connectors. Once it's connected there, the work that needed it goes on.
     static func openConnector(_ id: String, _ session: AgentSession?) {
         ExtensionsNav.shared.tab = .connectors
         ExtensionsNav.shared.open(.service(id))
         let name = Connector.find(id)?.name ?? id
         Connections.shared.then[id] = { [weak session] in if let session { followUp(session, "I connected \(name). Carry on with what you were doing.") } }
-        ChatWindowController.shared.go(.settings, settingsTab: .extensions)
+        ChatWindowController.shared.go(.connectors)
     }
 
     private static func followUp(_ session: AgentSession?, _ text: String) {

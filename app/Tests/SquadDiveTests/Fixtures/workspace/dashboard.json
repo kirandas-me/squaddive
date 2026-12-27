@@ -1,0 +1,43 @@
+{
+  "token": "made-up-token",
+  "widgets": [
+    {
+      "created": "2026-12-20T09:00:00Z",
+      "data": "{\"items\":[{\"done\":false,\"text\":\"Pack\"}]}",
+      "id": "todo",
+      "kind": "checklist",
+      "size": "m",
+      "title": "To-do",
+      "updated": "2026-12-21T09:30:00Z"
+    },
+    {
+      "accent": "#5CADFF",
+      "actions": [
+        {
+          "agent": "pip",
+          "label": "More",
+          "prompt": "Find more"
+        }
+      ],
+      "cols": 2,
+      "created": "2026-12-20T09:00:00Z",
+      "data": "{\"items\":[]}",
+      "error": "Offline",
+      "icon": "newspaper",
+      "id": "feed",
+      "kind": "list",
+      "lastRefresh": "2026-12-21T09:30:00Z",
+      "owner": "pip",
+      "rows": 2,
+      "size": "l",
+      "source": {
+        "agent": "pip",
+        "every": 7200,
+        "prompt": "Pick 8 items",
+        "type": "agent"
+      },
+      "title": "My feed",
+      "updated": "2026-12-21T09:30:00Z"
+    }
+  ]
+}

@@ -109,6 +109,9 @@ Esc closes the voice pill without sending anything.
   and keyboard as the fallback.
 - **Background hands:** agents act in an app's window without bringing it forward or moving your pointer, so you can keep
   working.
+- **A keyboard for every window:** several agents can type at the same moment, even in windows of the same app. This uses macOS
+  calls Apple doesn't document. Where an app won't take keys in the background, the agent borrows the front for a moment, and
+  what you type meanwhile is kept and passed on to your app.
 - **Browser and web:** control tabs and pages in your own browser; SquadDive's own headless Chrome (separate profile) for
   research and automation, with screenshots and PDF export; web search and fetch.
 - **Their own window:** each agent keeps to the window and browser tab it's working in, even when you bring another one to
@@ -174,7 +177,7 @@ Esc closes the voice pill without sending anything.
   changed. You get the steps they would take.
 - **Show me how:** ask an agent to show you instead of doing it. Its cursor goes to the right place and can circle, highlight
   or draw an arrow, one step at a time. It never clicks. The mark goes when you click the target, or after 45 seconds.
-- **Private apps:** apps you add in Settings › Access are left out of every picture and recording, and agents can't read them or
+- **Private apps:** apps you add in Settings › Mac permissions are left out of every picture and recording, and agents can't read them or
   work in them. Password managers, Keychain Access and macOS password and permission windows always are.
 - **Nothing sent twice:** when a run is cut off after something went out, the agent knows, and the same step is held back.
 - **Lost connections:** a model that goes silent is asked again after a minute, and an answer cut off halfway is picked up from what
@@ -204,7 +207,7 @@ Esc closes the voice pill without sending anything.
 
 ### Extensible
 
-- **Connectors:** 77 services in Settings › Extensions, each with its own page. Most sign in through your browser; the others take
+- **Connectors:** 77 services in Connectors, each with its own page. Most sign in through your browser; the others take
   a key, or an app you create once at the service, with the steps shown.
   - **Several accounts** for the same service. Name them, switch one off, or sign in again; agents see which account is which.
   - **What agents may do:** automatic, ask first, always allow or off, for a group of tools or a single one.

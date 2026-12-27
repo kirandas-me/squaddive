@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings › General › Voice: what listens, what speaks, and when SquadDive listens at all.
+// Settings › Voices: what listens, what speaks, and when SquadDive listens at all.
 
 /// One engine in a list: pick it, or download it first.
 struct EngineRow: View {
@@ -93,12 +93,10 @@ struct VoiceSettings: View {
                 }
                 if let why = engines.fellBack { note("\(settings.hearingEngine.name) couldn't read the last phrase, so Parakeet did: \(why)") }
                 if settings.hearingEngine != .parakeet {
-                    Hint("\(settings.hearingEngine.name) reads what you say to an agent: push-to-talk, requests after “Hey \(Crew.chiefName)”, and each finished turn in Live mode. Parakeet still spots the wake phrase and shows the words while you talk.")
+                    Hint("\(settings.hearingEngine.name) reads what you say to an agent: push-to-talk, requests after “Hey \(Crew.shared.chief.name)”, and each finished turn in Live mode. Parakeet still spots the wake phrase and shows the words while you talk.")
                 }
                 SpeechLanguagePicker()
                 Hint("Hold Right ⌥ anywhere, speak, release. Start with an agent's name to address them.")
-                Hairline()
-                WakeSettings()
                 Hairline()
                 LiveModeSettings()
             }
@@ -122,13 +120,11 @@ struct VoiceSettings: View {
                     }
                     .pill("Voice")
                     Button(speaker.speaking ? "Stop" : "Preview") {
-                        speaker.speaking ? speaker.stop() : speaker.tryOut(speaker.standard, "Hi, I'm \(Crew.chiefName). I found three receipts and sorted them by date.", id: "standard")
+                        speaker.speaking ? speaker.stop() : speaker.tryOut(speaker.standard, "Hi, I'm \(Crew.shared.chief.name). I found three receipts and sorted them by date.", id: "standard")
                     }
                     .disabled(engines.speaking[now.engine] != .ready)
                 }
                 if let why = speaker.fellBack { note("The last reply was spoken by a macOS voice: \(why)") }
-                Hairline()
-                SquadVoices()
             }
         }
         .onAppear { engines.refresh() }
@@ -315,25 +311,29 @@ struct WakeSettings: View {
     @ObservedObject private var wake = WakeWord.shared
     @ObservedObject private var convo = VoiceConversation.shared
     @ObservedObject private var voiceID = VoiceID.shared
+    @ObservedObject private var crew = Crew.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Wake word: say “Hey \(Crew.chiefName)” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
+            Toggle("Wake word: say “Hey \(Crew.shared.chief.name)” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
             if case .unavailable(let why) = wake.state { Hint(why) }
             else if let p = wake.problem { Hint(p) }
             else if wake.enabled {
                 Hint("Always listening, on this Mac only. It works with Siri and Dictation off. \(wake.detail)")
                 if !wake.lastHeard.isEmpty { Hint("Last heard: “\(wake.lastHeard)”") }
             }
-            Toggle("Conversation mode: after a spoken reply, keep listening ~8 s for a follow-up without “Hey \(Crew.chiefName)”. Talk over \(Brand.appName) to interrupt; say “stop” to silence it or “cancel” to stop the task", isOn: Binding(get: { convo.enabled }, set: { convo.setEnabled($0) }))
-            HStack(spacing: 10) {
-                Text("Voice ID: \(voiceID.status)").font(.system(size: 12.5))
-                Spacer()
-                if voiceID.enrolling > 0 { ProgressView().controlSize(.small) }
-                Button(voiceID.isEnrolled ? "Re-train my voice" : "Train my voice") { voiceID.startEnrolment() }
-                if voiceID.isEnrolled { Button("Forget") { voiceID.reset() } }
+            Toggle("Conversation mode: after a spoken reply, keep listening ~8 s for a follow-up without “Hey \(Crew.shared.chief.name)”. Talk over \(Brand.appName) to interrupt; say “stop” to silence it or “cancel” to stop the task", isOn: Binding(get: { convo.enabled }, set: { convo.setEnabled($0) }))
+            ForEach(voiceID.people) { p in
+                HStack(spacing: 10) {
+                    Text(voiceID.name(of: p)).font(.system(size: 12.5, weight: .medium))
+                    Text(crew.agents.filter { p.calls[$0.id] != nil }.map(\.name).formatted(.list(type: .and))).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(1)
+                    Spacer()
+                    Button("Forget") { voiceID.forget(p.id) }.buttonStyle(.pill(.quiet, small: true)).accessibilityLabel("Forget \(voiceID.name(of: p))'s voice")
+                }
             }
-            Toggle("Only respond to my voice (ignore other people and the TV)", isOn: Binding(get: { voiceID.onlyOwner }, set: { voiceID.setOnlyOwner($0) }))
+            if !voiceID.isEnrolled { Hint("Nobody has taught an agent their voice yet. Open an agent's details to do that.") }
+            if !voiceID.status.isEmpty { Hint(voiceID.status) }
+            Toggle("Answer only the voices it knows (ignores other people and the TV)", isOn: Binding(get: { voiceID.onlyOwner }, set: { voiceID.setOnlyOwner($0) }))
                 .disabled(!voiceID.isEnrolled)
             if let s = voiceID.lastScore { Hint(String(format: "Last match: %.2f (needs %.2f)", s, VoiceID.threshold)) }
         }

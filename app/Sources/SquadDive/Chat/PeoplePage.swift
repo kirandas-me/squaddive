@@ -21,7 +21,7 @@ struct PeoplePage: View {
             if people.people.isEmpty {
                 VStack(spacing: 12) {
                     IconTile(symbol: "person.2", size: 44)
-                    Text("Tell \(Crew.chiefName) about the people in your life").text(.heading)
+                    Text("Tell \(Crew.shared.chief.name) about the people in your life").text(.heading)
                     Text("Add friends and family with how they relate to you and anything worth knowing. Agents use it when a name comes up. You can also just tell an agent about someone.")
                         .font(.system(size: 12.5)).foregroundStyle(DS.ink2).multilineTextAlignment(.center).frame(maxWidth: 520)
                     Button { editing = Person(name: "") } label: { Label("Add person", systemImage: "plus") }.buttonStyle(.pill(.primary)).padding(.top, 4)

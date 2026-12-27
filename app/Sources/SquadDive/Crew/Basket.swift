@@ -1,53 +1,64 @@
 import AppKit
 import SwiftUI
 
-/// The group tray: ⇧-drag agents out of the dock to collect them, then drag the tray onto a folder, file, tab or window
-/// (or press Chat) to start a group chat where they work on it together.
+/// The tray: hold ⇧ while letting an agent go and it waits here for others. Then drag the tray onto a folder, file or window, or
+/// press Chat, and they work on it together.
 extension DockController {
     func overBasket(_ p: NSPoint) -> Bool {
-        guard let b = basketPanel, b.isVisible, !basket.isEmpty else { return false }
-        return b.frame.insetBy(dx: 10, dy: 10).contains(p)
+        guard trayShown, !basket.isEmpty, let b = basketPanel else { return false }
+        let m = 14 - BasketView.margin
+        return b.frame.insetBy(dx: -m, dy: -m).contains(p)
     }
 
     /// `after`: a beat before the agent is taken in, when several come at once.
     func addToBasket(_ agent: AgentProfile, at m: NSPoint, ghost g: HUDPanel?, after: TimeInterval = 0) {
-        let fresh = basketPanel?.isVisible != true || basket.isEmpty
+        let fresh = !trayShown || basket.isEmpty
+        trayJoined = fresh ? nil : agent.id
         if !basket.contains(where: { $0.id == agent.id }) {
-            withAnimation(Motion.arrive) { basket.append(agent) }
+            withAnimation(fresh ? nil : Motion.bump) { basket.append(agent) }
         }
         if basketPanel == nil {
-            let p = PanelFactory.make(HUDPanel.self, root: BasketView(controller: self), size: NSSize(width: 260, height: 130))
+            let p = PanelFactory.make(HUDPanel.self, root: BasketView(controller: self), size: NSSize(width: 360, height: 128))
             p.level = .statusBar
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             PanelFactory.onContentSize(p) { [weak self, weak p] s in
-                guard let p, s.width > 10 else { return }
-                var f = p.frame
-                let top = f.maxY
-                f.size = NSSize(width: ceil(s.width), height: ceil(s.height))
-                f.origin.y = top - f.height
-                p.setFrame(PanelFactory.clamp(f), display: true)
-                _ = self
+                guard let p, self?.trayCarried == false else { return }
+                Self.fit(p, s)
             }
             basketPanel = p
         }
         guard let b = basketPanel else { return }
         if fresh {
-            let s = b.frame.size
-            b.setFrame(PanelFactory.clamp(NSRect(x: m.x - s.width / 2, y: m.y - s.height / 2, width: s.width, height: s.height)), display: true)
-            b.alphaValue = 0
+            let s = b.contentView?.fittingSize ?? b.frame.size, edge = BasketView.margin
+            let screen = (NSScreen.screens.first { NSMouseInRect(m, $0.frame, false) } ?? NSScreen.main)?.visibleFrame ?? b.frame
+            // The face stays where it was let go: the first one in the tray is 40 in from its end.
+            let x = min(m.x - 40, screen.maxX - 420), top = m.y + 38
+            b.setFrame(PanelFactory.clamp(NSRect(x: x - edge, y: top + edge - s.height, width: s.width, height: s.height)), display: true)
+            b.alphaValue = 1
             b.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; b.animator().alphaValue = 1 }
+            withAnimation(Motion.pop) { trayShown = true }
         }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         guard let g else { return }
-        let far = hypot(g.frame.midX - b.frame.midX, g.frame.midY - b.frame.midY) > 80
+        let far = hypot(g.frame.midX - b.frame.midX, g.frame.midY - b.frame.midY) > 220
+        if !far { g.orderOut(nil); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + after) {
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = far ? 0.42 : 0.3
+                ctx.duration = 0.42
                 g.animator().alphaValue = 0
                 g.animator().setFrame(NSRect(x: b.frame.midX - 15, y: b.frame.midY - 15, width: 30, height: 30), display: true)
             }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
         }
+    }
+
+    /// Grows a panel from its top left corner.
+    static func fit(_ p: NSPanel, _ s: CGSize) {
+        guard s.width > 10, s.height > 10 else { return }
+        var f = p.frame
+        let top = f.maxY
+        f.size = NSSize(width: ceil(s.width), height: ceil(s.height))
+        f.origin.y = top - f.height
+        p.setFrame(PanelFactory.clamp(f), display: true)
     }
 
     func removeFromBasket(_ agent: AgentProfile) {
@@ -56,144 +67,141 @@ extension DockController {
     }
 
     func clearBasket() {
-        basket = []
-        guard let b = basketPanel else { return }
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; b.animator().alphaValue = 0 },
-                                            completionHandler: { Task { @MainActor in b.orderOut(nil) } })
+        guard let b = basketPanel, trayShown else { basket = []; return }
+        withAnimation(.easeOut(duration: 0.18)) { trayShown = false }
+        trayCarried = false; trayOver = nil; trayTakes = false; basketMoveOrigin = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            // Someone may have been let go here in the meantime.
+            guard let self, !self.trayShown else { return }
+            b.orderOut(nil)
+            self.basket = []
+        }
     }
 
     func openBasketChat() {
+        guard trayShown, !basket.isEmpty else { return }
         let members = basket
-        guard members.count >= 1 else { return }
         clearBasket()
         onGroupChat?(members)
     }
 
-    // Moving the basket by its grip.
-    func basketMoveChanged() {
-        guard let b = basketPanel else { return }
-        let m = pointer()
-        if basketMoveOrigin == nil { basketMoveOrigin = (m, b.frame.origin) }
-        guard let o = basketMoveOrigin else { return }
-        b.setFrameOrigin(NSPoint(x: o.panel.x + m.x - o.mouse.x, y: o.panel.y + m.y - o.mouse.y))
-    }
-
-    func basketMoveEnded() { basketMoveOrigin = nil }
-
-    // Dragging the tray's agents onto a target.
+    // MARK: Carrying the tray onto something
 
     func basketDragChanged() {
-        guard let lead = basket.first else { return }
+        guard let lead = basket.first, let b = basketPanel else { return }
         let m = pointer()
-        if ghost == nil {
-            lift(basket)
+        if basketMoveOrigin == nil {
+            basketMoveOrigin = (m, b.frame.origin)
+            withAnimation(.easeInOut(duration: 0.25)) { trayCarried = true }
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        carry(to: m)
+        guard let o = basketMoveOrigin else { return }
+        b.setFrameOrigin(NSPoint(x: o.panel.x + m.x - o.mouse.x, y: o.panel.y + m.y - o.mouse.y))
         guard Date().timeIntervalSince(lastProbe) > 0.06 else { return }
         lastProbe = Date()
-        let t = overOwnPanels(m) ? nil : TargetDetector.target(at: m.cgPoint)
+        let t = onRail(m) ? nil : TargetDetector.target(at: m.cgPoint)
         if t != hoveredTarget {
-            hoveredTarget = t
+            hoveredTarget = t; trayOver = t
             showHighlight(t, agent: lead)
             if t != nil { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
         }
     }
 
     func basketDragEnded() {
-        guard let lead = basket.first else { return }
-        let m = pointer()
-        let target = overOwnPanels(m) ? nil : (TargetDetector.target(at: m.cgPoint) ?? hoveredTarget)
+        guard let lead = basket.first, let b = basketPanel else { return }
+        let m = pointer(), target = onRail(m) ? nil : (TargetDetector.target(at: m.cgPoint) ?? hoveredTarget)
         showHighlight(nil, agent: lead)
-        hoveredTarget = nil
-        guard let g = ghost else { return }
-        ghost = nil
-        if let target {
-            let members = basket
-            settle(g, at: m, tint: basket.count > 1 ? DS.accentNS : lead.nsTint)
-            clearBasket()
-            onGroupDrop?(members, target, m)
-        } else {
-            let home = basketPanel?.frame ?? panel.frame
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.3
-                g.animator().alphaValue = 0
-                g.animator().setFrameOrigin(NSPoint(x: home.midX - g.frame.width / 2, y: home.midY - g.frame.height / 2))
-            }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+        hoveredTarget = nil; trayOver = nil; basketMoveOrigin = nil
+        withAnimation(.easeInOut(duration: 0.25)) { trayCarried = false }
+        guard let target else {
+            // It waits where it was let go.
+            b.setFrame(PanelFactory.clamp(b.frame), display: true)
+            return
         }
+        let members = basket
+        Ripple.play(at: m, tint: members.count > 1 ? DS.accentNS : lead.nsTint)
+        clearBasket()
+        onGroupDrop?(members, target, m)
     }
 
-    private func overOwnPanels(_ m: NSPoint) -> Bool {
-        panel.frame.insetBy(dx: -8, dy: -8).contains(m) || (basketPanel?.isVisible == true && basketPanel!.frame.contains(m))
-    }
-
-    /// Test hook: fills the basket with these agents near the dock.
-    func demoBasket(_ agents: [AgentProfile]) {
-        let p = NSPoint(x: panel.frame.minX - 170, y: panel.frame.midY)
+    /// Test hook: fills the tray with these agents next to the dock.
+    func demoBasket(_ agents: [AgentProfile], at p: NSPoint? = nil) {
+        let p = p ?? NSPoint(x: panel.frame.midX > (NSScreen.main?.frame.midX ?? 0) ? panel.frame.minX - 400 : panel.frame.maxX + 60, y: panel.frame.midY)
         for a in agents { addToBasket(a, at: p, ghost: nil) }
     }
 }
 
-/// The tray: who's in the group, a way to talk to them, and nothing else. Drag the faces onto something to hand it over.
+/// Who is in it, what to do next, and nothing else.
 struct BasketView: View {
+    static let margin: CGFloat = 26
     @ObservedObject var controller: DockController
-    @State private var hover = false
-    @State private var over: String?
-    @State private var dragging = false
 
     var body: some View {
-        let team = controller.basket
-        HStack(spacing: 12) {
-            HStack(spacing: 11) {
-                HStack(spacing: hover ? 6 : -9) {
-                    ForEach(Array(team.enumerated()), id: \.element.id) { i, a in face(a).zIndex(Double(team.count - i)) }
+        let team = controller.basket, shape = Capsule(style: .continuous)
+        HStack(spacing: 13) {
+            HStack(spacing: 13) {
+                HStack(spacing: -13) {
+                    ForEach(team) { a in
+                        AgentAvatar(agent: a, size: 46)
+                            .onTapGesture { controller.removeFromBasket(a) }
+                            .help("Take \(a.name) out")
+                            .transition(controller.trayJoined == a.id ? .joins : .opacity)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(team.count > 3 ? "\(team.count) agents" : team.map(\.name).joined(separator: ", ")).text(.bodyMedium)
-                    Text(team.count < 2 ? "⇧-drag another one here" : "Drag onto anything").font(.system(size: 11)).foregroundStyle(DS.ink2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(GroupChats.list(team.map(\.name))).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(DS.ink)
+                        .contentTransition(.identity).fixedSize()
+                    Text(controller.trayOver?.name ?? Self.next(team.count)).font(.system(size: 12)).foregroundStyle(DS.ink2)
+                        .truncationMode(.middle).frame(maxWidth: 300, alignment: .leading).fixedSize()
                 }
                 .lineLimit(1)
             }
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                .onChanged { _ in dragging = true; controller.basketDragChanged() }
-                .onEnded { _ in dragging = false; controller.basketDragEnded() })
-            Hairline(vertical: true).frame(height: 24)
-            HStack(spacing: 2) {
-                Button { controller.openBasketChat() } label: { Image(systemName: "bubble.left.and.bubble.right") }
-                    .buttonStyle(.icon(30)).help("Open a group chat").accessibilityLabel("Open a group chat")
-                Button { controller.clearBasket() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.icon(30)).help("Clear the group").accessibilityLabel("Clear the group")
+            if team.count > 1 {
+                Button("Chat") { controller.openBasketChat() }.buttonStyle(ChipButton()).help("Open a group chat").transition(.opacity)
             }
+            RoundButton(symbol: "xmark", label: "Clear") { controller.clearBasket() }
         }
-        .padding(.leading, 16).padding(.trailing, 9).padding(.vertical, 9)
-        .overlay(alignment: .leading) {
-            Grip(vertical: false)
-                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { _ in controller.basketMoveChanged() }
-                    .onEnded { _ in controller.basketMoveEnded() })
-                .opacity(hover ? 1 : 0)
-                .offset(x: 1)
-        }
-        .glass(Capsule(style: .continuous))
-        .opacity(dragging ? 0.45 : 1)
-        .onHover { h in withAnimation(Motion.snap) { hover = h; if !h { over = nil } } }
-        .padding(18)
+        .padding(.leading, 15).padding(.trailing, 12).frame(height: 76)
+        .glass(shape)
+        .overlay(shape.inset(by: -2.5).strokeBorder(DS.accent, lineWidth: 2.5).opacity(controller.trayTakes ? 1 : 0))
+        .contentShape(shape)
+        .gesture(DragGesture(minimumDistance: 7, coordinateSpace: .global)
+            .onChanged { _ in controller.basketDragChanged() }
+            .onEnded { _ in controller.basketDragEnded() })
+        .scaleEffect(controller.trayCarried ? 0.9 : controller.trayTakes ? 1.04 : 1)
+        .modifier(PanelPop(shown: controller.trayShown))
+        .padding(Self.margin)
         .fixedSize()
-        .animation(Motion.arrive, value: team.map(\.id))
+        .animation(Motion.bump, value: team.map(\.id))
     }
 
-    private func face(_ a: AgentProfile) -> some View {
-        AgentAvatar(agent: a, size: 34)
-            .background(Circle().fill(DS.tile).padding(-2))
-            .overlay(alignment: .topTrailing) {
-                Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(DS.page)
-                    .frame(width: 14, height: 14).background(Circle().fill(DS.ink))
-                    .offset(x: 3, y: -3)
-                    .opacity(over == a.id ? 1 : 0).scaleEffect(over == a.id ? 1 : 0.5)
-            }
-            .onHover { h in withAnimation(Motion.snap) { over = h ? a.id : (over == a.id ? nil : over) } }
-            .onTapGesture { controller.removeFromBasket(a) }
-            .help("Take \(a.name) out")
-            .transition(.scale(scale: 0.4).combined(with: .opacity))
+    static func next(_ count: Int) -> String { count > 1 ? "Drop on a folder, file or window" : "Hold ⇧ and bring another" }
+}
+
+/// The small blue button: 30 high.
+struct ChipButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 16).frame(height: 30)
+            .background(Capsule(style: .continuous).fill(DS.accent)).contentShape(Capsule())
+            .opacity(enabled ? c.isPressed ? 0.8 : 1 : 0.4)
+    }
+}
+
+/// A plain word that acts, next to the blue button.
+struct WordButton: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View { Word(configuration: c) }
+    private struct Word: View {
+        let configuration: Configuration
+        @State private var hover = false
+        var body: some View {
+            configuration.label.font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.ink2)
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover ? DS.well : .clear))
+                .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.6 : 1)
+                .onHover { hover = $0 }
+        }
     }
 }

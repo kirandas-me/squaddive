@@ -54,7 +54,7 @@ final class AwayMode: ObservableObject {
     }
 
     var statusLine: String {
-        guard let t = target else { return "No phone paired yet. Pair Telegram or Messages as the owner in Settings › Channels." }
+        guard let t = target else { return "No phone paired yet. Pair Telegram or Messages as the owner in Settings › Advanced › Messages from other apps." }
         return "\(away ? "Away" : "At the Mac") · phone: \(Gateway.label(t.channel))\(lastError.map { " · last error: \($0)" } ?? "")"
     }
 

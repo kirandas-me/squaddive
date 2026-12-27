@@ -10,6 +10,8 @@ struct AgentAvatar: View {
     var colored: Bool = true
     /// The dock's livelier face: see `AgentMonogram.orbMotion`.
     var orbMotion: Bool = false
+    /// The letter in the agent's colour though it isn't working: it has just learned something.
+    var lit: Bool = false
 
     var body: some View {
         if let path = agent.avatar, FileManager.default.fileExists(atPath: path) {
@@ -19,28 +21,36 @@ struct AgentAvatar: View {
                 .clipShape(Circle())
                 .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
                 .overlay(WorkArc(active: busy, tint: phase == .awaitingApproval ? DS.amber : agent.face, width: size >= 32 ? 2 : 1.4, gap: size >= 32 ? 4 : 2.2))
-        } else if size <= 64 {
-            AgentMonogram(agent: agent, phase: phase, size: size, orbMotion: orbMotion)
         } else {
-            SquadDiveOrb(phase: phase, size: size, tint: agent.tint, colored: colored)
+            AgentMonogram(agent: agent, phase: phase, size: size, orbMotion: orbMotion, lit: lit)
         }
     }
 }
 
+extension AgentProfile {
+    /// The agent's colour for its cursor, and for its name in a line of text on a light background.
+    var deep: Color { Color(nsColor: nsTint.deep) }
+}
+
 extension NSColor {
     /// This colour, darkened just enough that a white letter on it is easy to read (contrast 3:1).
-    var carryingWhite: NSColor {
+    var carryingWhite: NSColor { carryingWhite(3) }
+
+    /// Deep enough for small white text on it, and to be small text on white (contrast 5:1).
+    var deep: NSColor { carryingWhite(5, saturation: 0.8) }
+
+    private func carryingWhite(_ contrast: CGFloat, saturation: CGFloat = 0.62) -> NSColor {
         guard let c = usingColorSpace(.sRGB) else { return self }
         func linear(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         // Pale colours need body before depth, or they turn grey on the way down.
-        if s > 0.15 { s = max(s, 0.62) }
+        if s > 0.15 { s = max(s, saturation) }
         var out = NSColor(hue: h, saturation: s, brightness: b, alpha: 1)
         while b > 0.3 {
             out = NSColor(hue: h, saturation: s, brightness: b, alpha: 1).usingColorSpace(.sRGB) ?? out
             let l = 0.2126 * linear(out.redComponent) + 0.7152 * linear(out.greenComponent) + 0.0722 * linear(out.blueComponent)
-            if 1.05 / (l + 0.05) >= 3 { break }
+            if 1.05 / (l + 0.05) >= contrast { break }
             b -= 0.02
         }
         return out
@@ -70,43 +80,19 @@ enum Silver {
 }
 
 /// An agent's face: its initial in silver pixels on a black disc. While it works the pixels take its colour, the same as its
-/// cursor's, and fly apart into the orb; they come back when it is done. Waiting for an answer shows the letter, still lit, so you
-/// see who is asking.
+/// cursor's, and fly apart into a turning globe; they come back when it is done. Waiting for an answer shows the letter, still lit,
+/// so you see who is asking.
 struct AgentMonogram: View {
     let agent: AgentProfile
     var phase: AgentSession.Phase = .idle
     var size: CGFloat = 20
-    /// Add a glow while working, and a small wave through the letter now and then (the dock).
     var orbMotion: Bool = false
-
-    private var form: FaceForm {
-        switch phase {
-        case .thinking: return .orb(.solving)
-        case .acting: return .orb(.working)
-        default: return .letter(agent.name.uppercased().first ?? "?")
-        }
-    }
+    var lit: Bool = false
 
     var body: some View {
-        let busy = phase == .thinking || phase == .acting || phase == .awaitingApproval
-        let live = phase == .awaitingApproval ? DS.amber : agent.face
-        ZStack {
-            Circle().fill(Silver.disc)
-                .overlay(Circle().strokeBorder(Silver.rim, lineWidth: size >= 32 ? 1 : 0.75))
-            ZStack {
-                Rectangle().fill(Silver.letter)
-                Rectangle().fill(agent.lit).opacity(busy ? 1 : 0)
-            }
-            .mask { PixelFaceView(form: form, size: size, lively: orbMotion) }
-            WorkArc(active: busy, tint: live, width: size >= 32 ? 2 : 1.4, gap: size >= 32 ? 4 : 2.2)
-        }
-        .frame(width: size, height: size)
-        .background {
-            if busy && orbMotion {
-                Circle().fill(live.opacity(0.45)).padding(-size * 0.08).blur(radius: size * 0.2).transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.3), value: phase)
+        let works = phase == .thinking || phase == .acting, asks = phase == .awaitingApproval
+        HeroFace(name: agent.name, globe: works, tint: works || asks || lit ? agent.nsTint.glowingOnBlack : nil, arc: works ? .turning : asks ? .resting : nil, disc: 0.86)
+            .frame(width: size, height: size)
     }
 }
 

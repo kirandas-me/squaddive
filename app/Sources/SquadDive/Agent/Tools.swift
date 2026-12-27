@@ -249,7 +249,10 @@ enum Tools {
     static func run(_ name: String, _ input: [String: Any], ctx: ToolContext) async -> Outcome {
         if let why = PrivateApps.refusal(tool: name, input: input) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
         switch name {
-        case "bash": return await runBash(input, ctx: ctx)
+        case "bash":
+            var out = Outcome(content: "", summary: "")
+            await Front.keep(Front.named(in: input["command"] as? String ?? "", shell: true)) { out = await runBash(input, ctx: ctx) }
+            return out
         case "str_replace_based_edit_tool":
             if let refused = GroupChats.shared.editGuard(input, ctx: ctx) { return refused }
             return editFile(input, ctx: ctx)
@@ -259,7 +262,9 @@ enum Tools {
 
         case "run_applescript":
             let lang: ScriptRunner.Language = (input["language"] as? String) == "javascript" ? .javaScript : .appleScript
-            let r = await ScriptRunner.runApart(input["script"] as? String ?? "", language: lang)
+            let script = input["script"] as? String ?? ""
+            var r = ScriptRunner.Result(ok: false, output: "", ms: 0)
+            await Front.keep(Front.named(in: script, shell: false)) { r = await ScriptRunner.runApart(script, language: lang) }
             let first = (input["script"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
             return Outcome(content: r.output.isEmpty ? "OK" : r.output, isError: !r.ok, summary: "\(lang == .javaScript ? "JXA" : "AppleScript") · \(first.prefix(60)) · \(r.ms) ms")
 
@@ -269,7 +274,7 @@ enum Tools {
             o.query = input["query"] as? String
             o.window = (input["window"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             o.maxNodes = min(input["max_nodes"] as? Int ?? 350, 1500)
-            let out = AX.snapshot(appQuery: input["app"] as? String, options: o)
+            let out = await AX.snapshot(appQuery: input["app"] as? String, options: o)
             return Outcome(content: out, isError: out.hasPrefix("Error"), summary: "Read UI · " + (out.split(separator: "\n").first.map(String.init) ?? ""))
 
         case "ax_act":
@@ -279,7 +284,7 @@ enum Tools {
             // Remember what a field held before SquadDive changes it, so Rewind can put it back.
             var before: (AXUIElement, String)?
             if action == "set_value" || action == "insert_text", let el = AX.element(id: id), let v = OffLimits.value(of: el) { before = (el, v) }
-            let out = AX.act(id: id, action: action, value: input["value"] as? String)
+            let out = await AX.act(id: id, action: action, value: input["value"] as? String)
             let ok = !(out.hasPrefix("Error") || out.hasPrefix("Denied"))
             if ok, let (el, old) = before {
                 let app = AX.pid(of: el).flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "an app"
@@ -290,11 +295,14 @@ enum Tools {
 
         case "menu":
             let path = input["path"] as? [String] ?? []
-            let out = AX.pickMenu(appQuery: input["app"] as? String, path: path)
+            let out = await AX.pickMenu(appQuery: input["app"] as? String, path: path)
             return Outcome(content: out, isError: out.hasPrefix("Error"), summary: "Menu › " + path.joined(separator: " › "))
 
         case "open":
-            var out = openTarget(input["target"] as? String ?? "", withApp: input["with_app"] as? String)
+            let behind = Front.isTheirs
+            var out = Outcome(content: "", summary: "Open")
+            // Some apps come forward when they open something, whatever they were asked.
+            await Front.keep(for: 6, { !Front.isMe($0) }) { out = openTarget(input["target"] as? String ?? "", withApp: input["with_app"] as? String, behind: behind) }
             if !out.isError, let launched = launchedAppURL {
                 // Launching is asynchronous: wait until the app is running and has a window so the next step can use it.
                 let deadline = Date().addingTimeInterval(6)
@@ -304,10 +312,11 @@ enum Tools {
                     if let r = ready, r.isFinishedLaunching, AX.focusedWindowTitle(pid: r.processIdentifier) != nil || !AXIsProcessTrusted() { break }
                     try? await Task.sleep(nanoseconds: 60_000_000)
                 }
-                if let r = ready { r.activate(); out.content = "\(out.content) (running, frontmost)" }
+                if let r = ready { if !behind { r.activate() }; out.content = "\(out.content) (running\(behind ? "" : ", frontmost"))" }
                 else { out.content = "\(out.content) (still launching)" }
             }
             launchedAppURL = nil
+            if behind, !out.isError { out.content = "\(out.content). The user is working in another app, so it opened behind that: work in it by naming it (`act`, `ax_snapshot`, `see_window`)." }
             return out
 
         case "clipboard":

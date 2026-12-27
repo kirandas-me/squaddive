@@ -242,7 +242,7 @@ final class MCPClient: @unchecked Sendable {
                     }
                 }
                 needsAuth = true
-                let fix = GoogleAccount.handles(config.url ?? "") ? "connect_account with server \"google\" (or Settings › Extensions › Google)" : "the Sign in button or the connect_account tool"
+                let fix = GoogleAccount.handles(config.url ?? "") ? "connect_account with server \"google\" (or Connectors › Google)" : "the Sign in button or the connect_account tool"
                 return ([["type": "text", "text": "needs sign-in — \(config.name) is not connected to the user's account. Connect it with \(fix), then retry."]], true)
             }
             if t.contains("insufficient authentication scopes") || t.contains("access_token_scope_insufficient") {
@@ -306,8 +306,8 @@ final class MCPClient: @unchecked Sendable {
             // A plain "forbidden" is about this one request; only a challenge asks for a (wider) sign-in.
             if code == 401 || h?.value(forHTTPHeaderField: "WWW-Authenticate") != nil || (token == nil && !hasAuthHeader) {
                 needsAuth = true
-                if hasAuthHeader || token?.isKey == true { throw MCPError("unauthorized (\(code)) — the key for \(config.name) was rejected. The user can replace it in Settings › Extensions") }
-                throw MCPError("needs sign-in (\(code)) — connect it with " + (GoogleAccount.handles(s) ? "connect_account with server \"google\" (or Settings › Extensions › Google)" : "the Sign in button or the connect_account tool"))
+                if hasAuthHeader || token?.isKey == true { throw MCPError("unauthorized (\(code)) — the key for \(config.name) was rejected. The user can replace it in Connectors") }
+                throw MCPError("needs sign-in (\(code)) — connect it with " + (GoogleAccount.handles(s) ? "connect_account with server \"google\" (or Connectors › Google)" : "the Sign in button or the connect_account tool"))
             }
             throw MCPError("the service refused this (HTTP 403): \(Self.reason(data))")
         }

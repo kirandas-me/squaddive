@@ -19,6 +19,11 @@ struct FileRecord: Codable, Identifiable, Equatable {
     var exists: Bool { FileManager.default.fileExists(atPath: path) }
 }
 
+extension FileRecord: Kept {
+    static var blank: Self { .init(path: "", agentID: "", agentName: "", created: false, firstAt: Date(), lastAt: Date()) }
+    static var needs: [String] { ["path", "agentID"] }
+}
+
 /// Every file agents produce, kept across launches so anything made earlier can be found and opened again —
 /// in the canvas, in Finder, or in its own app — together with the chat that made it.
 ///
@@ -35,8 +40,7 @@ final class FileHistory: ObservableObject {
     private let limit = 5000
 
     init() {
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let data = try? Data(contentsOf: file), let r = try? dec.decode([FileRecord].self, from: data) { records = r }
+        records = SafeStore.list(file)
     }
 
     func records(conversation id: String) -> [FileRecord] { records.filter { $0.conversationID == id } }
@@ -138,7 +142,7 @@ final class FileHistory: ObservableObject {
     func save() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
-        try? enc.encode(records).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(records), to: file)
     }
 
     // MARK: Filters

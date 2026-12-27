@@ -45,7 +45,7 @@ final class WakeWord: ObservableObject {
     var isHeard: Bool { if case .heard = state { return true }; return false }
     var isListening: Bool { if case .listening = state { return true }; return isHeard }
 
-    /// On by default: "always listening" is the expected behaviour. Turn off in Settings › Voice.
+    /// On by default: "always listening" is the expected behaviour. Turn off in Settings › Voices.
     var enabled: Bool { UserDefaults.standard.object(forKey: "wakeWord") as? Bool ?? true }
 
     func setEnabled(_ on: Bool) {
@@ -55,11 +55,21 @@ final class WakeWord: ObservableObject {
 
     /// Wake names: "squaddive" plus whatever every crew agent is called (lower-case → display name).
     private var names: [String: String] {
-        var out: [String: String] = ["squaddive": Crew.shared.agents.first(where: \.isChief)?.name ?? Crew.chiefName]
+        var out: [String: String] = ["squaddive": Crew.shared.chief.name]
         for a in Crew.shared.agents where !a.id.hasPrefix("plugin-") {
             for call in a.calls { out[Self.norm(Substring(call))] = a.name }
+            out[Self.byWords(a.id)] = a.name
         }
         return out
+    }
+    private static func byWords(_ agentID: String) -> String { "call:" + agentID }
+
+    /// The words people chose to call each agent by, and what the speech model writes for them.
+    private var phrases: [(words: [String], key: String)] {
+        Crew.shared.agents.flatMap { a -> [(words: [String], key: String)] in
+            let taught = VoiceID.shared.whoTaught(a.id).compactMap { $0.calls[a.id] }.flatMap { [$0.phrase] + $0.heard }
+            return ([a.call].compactMap { $0 } + taught).map { (Self.words(in: $0).map(\.1), Self.byWords(a.id)) }.filter { !$0.words.isEmpty }
+        }
     }
 
     func start() {
@@ -237,7 +247,9 @@ final class WakeWord: ObservableObject {
         lastHeard = String(text.suffix(100))
         Self.log.info("wake: heard \(text.count) chars")
         let table = names
-        var hit = Self.findWake(in: text, names: Array(table.keys))
+        let names = table.keys.filter { !$0.hasPrefix("call:") }, phrases = phrases
+        func find(_ s: String) -> (end: String.Index, key: String)? { Self.findWake(in: s, names: names) ?? Self.findCall(in: s, phrases: phrases) }
+        var hit = find(text)
         let convo = VoiceConversation.shared
 
         // It is for an agent, so the engine picked in Settings reads it properly.
@@ -245,7 +257,7 @@ final class WakeWord: ObservableObject {
         if engine != .parakeet, hit != nil || awaiting.map({ $0.until > Date() }) ?? false || convo.isAttentive, convo.classify(text) != .echo {
             do {
                 let better = try await VoiceEngine.shared.transcribe(samples, rate: rate, language: SpeechLanguage.picked, by: engine)
-                let again = Self.findWake(in: better, names: Array(table.keys))
+                let again = find(better)
                 if hit == nil || again != nil { if !better.isEmpty { text = better; hit = again } }
                 else if let h = hit, text[h.end...].filter(\.isLetter).count >= 3, let rest = Self.after(name: table[h.key] ?? h.key, in: better) {
                     // It wrote "hey" its own way, but the name is there.
@@ -290,8 +302,10 @@ final class WakeWord: ObservableObject {
             return
         }
         guard let hit else { return }
-        guard await VoiceID.shared.check(samples, rate: rate) else {
-            Self.log.info("wake: wake phrase, but not the owner's voice — ignored")
+        // Called without a "hey", which is how people talk about somebody too: it has to be a voice that taught this agent.
+        let by = hit.key.hasPrefix("call:") ? String(hit.key.dropFirst(5)) : nil
+        guard await VoiceID.shared.check(samples, rate: rate, taught: by.flatMap { VoiceID.shared.whoTaught($0).isEmpty ? nil : $0 }) else {
+            Self.log.info("wake: wake phrase, but not a voice that may use it — ignored")
             return
         }
         let agent = table[hit.key]
@@ -355,8 +369,8 @@ final class WakeWord: ObservableObject {
         return distance(heard, name) <= 1
     }
 
-    /// Finds "hey/hi/ok/okay <name>" (punctuation ignored) in a transcript; returns where the request starts.
-    nonisolated static func findWake(in text: String, names: [String]) -> (end: String.Index, key: String)? {
+    /// The words of a transcript in lower-case letters, and where each one is.
+    nonisolated static func words(in text: String) -> [(Range<String.Index>, String)] {
         var words: [(Range<String.Index>, String)] = []
         var i = text.startIndex
         // Chinese or Japanese can follow a name without a space, so a word also ends at its punctuation and where the script changes.
@@ -367,9 +381,35 @@ final class WakeWord: ObservableObject {
             while i < text.endIndex, !gap(text[i]), i == s || VoiceConversation.isUnspaced(text[i]) == VoiceConversation.isUnspaced(text[s]) { i = text.index(after: i) }
             if s < i { let w = norm(text[s..<i]); if !w.isEmpty { words.append((s..<i, w)) } }
         }
-        let leads: Set<String> = ["hey", "hi", "ok", "okay", "hay", "heyy", "yo"]
+        return words
+    }
+
+    /// Finds the words somebody chose at the start of a transcript, after no more than an "um" or an "okay".
+    nonisolated static func findCall(in text: String, phrases: [(words: [String], key: String)]) -> (end: String.Index, key: String)? {
+        let said = words(in: text), fillers: Set<String> = ["um", "uh", "ah", "oh", "so", "ok", "okay", "and", "well"]
+        // What follows a name in a sentence about somebody ("Nova is late", "Friday works for me") unless there is a pause.
+        let about: Set<String> = ["is", "isnt", "was", "wasnt", "has", "had", "and", "or", "works", "said", "says", "would", "will", "wont", "might", "s",
+                                  "morning", "afternoon", "evening", "night", "at", "the", "sounds", "seems", "looks", "then", "to", "through", "before", "after", "by", "it", "if"]
+        for start in said.indices.prefix(2) {
+            if start == 1, !fillers.contains(said[0].1) { break }
+            // The longest one that fits: "Nova two" before "Nova".
+            for p in phrases.sorted(by: { $0.words.count > $1.words.count }) {
+                let end = start + p.words.count
+                guard end <= said.count, zip(said[start..<end], p.words).allSatisfy({ matches($0.0.1, $0.1) }) else { continue }
+                let stop = said[end - 1].0.upperBound, paused = text[..<stop].last.map { ",.!?，。！？、:;—".contains($0) } ?? false
+                if end < said.count, !paused, about.contains(said[end].1) { continue }
+                return (stop, p.key)
+            }
+        }
+        return nil
+    }
+
+    /// Finds "hey/hi/ok/okay <name>" (punctuation ignored) in a transcript; returns where the request starts.
+    nonisolated static func findWake(in text: String, names: [String]) -> (end: String.Index, key: String)? {
+        let words = words(in: text)
+        let leads: Set<String> = ["hey", "hi", "hello", "ok", "okay", "hay", "heyy", "yo"]
         // "Okay, Friday works for me" is about the day, so a name like that takes a clear "hey" and no guessing.
-        let days: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], calling: Set<String> = ["hey", "heyy", "hay", "hi"]
+        let days: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], calling: Set<String> = ["hey", "heyy", "hay", "hi", "hello"]
         var best: (String.Index, String)?
         for k in words.indices where leads.contains(words[k].1) && k + 1 < words.count {
             let one = words[k + 1].1
@@ -415,6 +455,11 @@ final class WakeTap: @unchecked Sendable {
     private var peak: Float = 0
     private var utterances = 0
     private var watch = MicrophoneWatch()
+    private var _level = 0.0
+    /// How loud it is now, 0…1.
+    var level: Double { lock.lock(); defer { lock.unlock() }; return _level }
+    /// What has been said of the utterance that isn't over yet.
+    func soFar() -> (samples: [Float], rate: Double)? { lock.lock(); defer { lock.unlock() }; return inSpeech ? (current, rate) : nil }
     /// Whether the microphone delivers any sound. One that does may go silent for minutes in a quiet room.
     var microphone: MicrophoneWatch.Reading { lock.lock(); defer { lock.unlock() }; return watch.reading(patience: 12, gap: 300) }
     func rewatch() { lock.lock(); watch.restart(); lock.unlock() }
@@ -434,7 +479,9 @@ final class WakeTap: @unchecked Sendable {
     func configure(rate r: Double) { lock.lock(); rate = r; lock.unlock(); reset() }
     func reset() { lock.lock(); preroll = []; current = []; inSpeech = false; loudRun = 0; quiet = 0; lock.unlock() }
 
-    static let tapBlock: AVAudioNodeTapBlock = { buf, _ in WakeTap.shared.process(buf) }
+    static let tapBlock: AVAudioNodeTapBlock = shared.block
+    /// Hands what an engine's microphone delivers to this tap.
+    var block: AVAudioNodeTapBlock { { [self] buf, _ in process(buf) } }
 
     func process(_ buf: AVAudioPCMBuffer) {
         guard let ch = buf.floatChannelData?[0] else { return }
@@ -448,6 +495,7 @@ final class WakeTap: @unchecked Sendable {
         lock.lock()
         _last = Date()
         watch.heard(rms: rms)
+        _level = _level * 0.55 + min(1, Double(rms) * 14) * 0.45
         guard _enabled else { lock.unlock(); return }
         r = rate
         peak = max(peak, rms)

@@ -77,15 +77,15 @@ final class AnthropicClient: @unchecked Sendable {
         body["model"] = model
         let p = Settings.provider(of: model)
         if p == .openai {
-            guard let k = s.openAIKey else { throw APIError(status: 401, message: "No OpenAI API key. Add one in Settings › Brain.") }
+            guard let k = s.openAIKey else { throw APIError(status: 401, message: "No OpenAI API key. Add one in Settings › AI model.") }
             return .openai(key: k)
         }
         if p.isOther {
-            guard let k = s.key(for: p) else { throw APIError(status: APIError.plain, message: "\(p.label) isn't set up. Add it in Settings › General › Brain.") }
+            guard let k = s.key(for: p) else { throw APIError(status: APIError.plain, message: "\(p.label) isn't set up. Add it in Settings › AI model.") }
             return p == .chatgpt ? .plan : .compatible(key: k)
         }
         guard let k = (apiKey?.isEmpty == false ? apiKey : nil) ?? s.apiKey else {
-            throw APIError(status: 401, message: "No Anthropic API key. Add one in Settings › Brain.")
+            throw APIError(status: 401, message: "No Anthropic API key. Add one in Settings › AI model.")
         }
         return .anthropic(key: k)
     }
@@ -394,6 +394,12 @@ final class AnthropicClient: @unchecked Sendable {
     static func dropped(_ error: Error) -> Bool {
         guard let e = error as? URLError else { return false }
         return [.timedOut, .networkConnectionLost, .cannotParseResponse, .badServerResponse].contains(e.code)
+    }
+
+    /// Lost on the way or not even started because there is no network: both happen when a Mac wakes up.
+    static func lost(_ error: Error) -> Bool {
+        dropped(error) || [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed, .internationalRoamingOff, .dataNotAllowed]
+            .contains((error as? URLError)?.code ?? .unknown)
     }
 
     private func backoff(_ attempt: Int, _ retryAfter: Double?) async throws {

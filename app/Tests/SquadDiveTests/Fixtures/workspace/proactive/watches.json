@@ -1,0 +1,13 @@
+[
+  {
+    "command": "echo 5",
+    "condition": "< 4",
+    "id": "w1",
+    "lastCheck": "2026-12-21T09:30:00Z",
+    "lastValue": "5",
+    "minutes": 15,
+    "name": "Price",
+    "repeats": false,
+    "then": "Buy it"
+  }
+]

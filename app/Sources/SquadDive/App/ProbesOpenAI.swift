@@ -89,7 +89,7 @@ extension Probes {
             check(s.resolve("gpt-6.2-sol") == "gpt-6.2-sol" && s.resolve("claude-haiku-5-5") == "claude-haiku-5-5", "each model runs on its own provider")
         }
 
-        guard hasO else { line("· no OpenAI key (OPENAI_API_KEY in .env, or Settings › Brain): skipping the live OpenAI checks"); return }
+        guard hasO else { line("· no OpenAI key (OPENAI_API_KEY in .env, or Settings › AI model): skipping the live OpenAI checks"); return }
 
         // 4. Live calls.
         let client = AnthropicClient()

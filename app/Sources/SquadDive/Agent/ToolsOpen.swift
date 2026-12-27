@@ -4,31 +4,31 @@ extension Tools {
     @MainActor static var launchedAppURL: URL?
 
     @MainActor
-    static func openTarget(_ target: String, withApp: String?) -> Outcome {
+    static func openTarget(_ target: String, withApp: String?, behind: Bool = false) -> Outcome {
         let ws = NSWorkspace.shared
         let expanded = (target as NSString).expandingTildeInPath
         let appURL: URL? = withApp.flatMap { name in
             ws.urlForApplication(withBundleIdentifier: name) ?? findApp(named: name)
         }
         if let why = PrivateApps.refusal(app: appURL) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
-        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = !behind
 
         if let url = URL(string: target), let scheme = url.scheme, scheme.count > 1, !target.hasPrefix("/") {
-            if let appURL { ws.open([url], withApplicationAt: appURL, configuration: cfg) } else { ws.open(url) }
+            if let appURL { ws.open([url], withApplicationAt: appURL, configuration: cfg) } else { ws.open(url, configuration: cfg) }
             return Outcome(content: "Opened \(target)", summary: "Open \(target.prefix(60))")
         }
         if FileManager.default.fileExists(atPath: expanded) {
             let f = URL(fileURLWithPath: expanded)
-            if let appURL { ws.open([f], withApplicationAt: appURL, configuration: cfg) } else { ws.open(f) }
+            if let appURL { ws.open([f], withApplicationAt: appURL, configuration: cfg) } else { ws.open(f, configuration: cfg) }
             return Outcome(content: "Opened \(expanded)", summary: "Open \((expanded as NSString).lastPathComponent)")
         }
         if let running = AX.app(named: target), running.bundleURL?.lastPathComponent.lowercased().contains(target.lowercased().replacingOccurrences(of: ".app", with: "")) ?? false || running.localizedName?.lowercased() == target.lowercased() {
-            running.activate()
-            return Outcome(content: "Activated \(running.localizedName ?? target)", summary: "Switch to \(running.localizedName ?? target)")
+            if !behind { running.activate() }
+            return Outcome(content: "\(behind ? "Already running:" : "Activated") \(running.localizedName ?? target)", summary: "Switch to \(running.localizedName ?? target)")
         }
         if let url = ws.urlForApplication(withBundleIdentifier: target) ?? findApp(named: target) {
             if let why = PrivateApps.refusal(app: url) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
-            ws.openApplication(at: url, configuration: UserApps.opening(url, activates: true))
+            ws.openApplication(at: url, configuration: UserApps.opening(url, activates: !behind))
             launchedAppURL = url
             return Outcome(content: "Launched \(url.deletingPathExtension().lastPathComponent)", summary: "Launch \(url.deletingPathExtension().lastPathComponent)")
         }

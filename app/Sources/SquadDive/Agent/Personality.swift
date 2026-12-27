@@ -109,7 +109,7 @@ final class Personality: ObservableObject {
     }
 }
 
-/// Settings › Personality.
+/// Settings › Advanced › Personality.
 struct PersonalitySettings: View {
     @ObservedObject var p = Personality.shared
     var body: some View {
@@ -118,10 +118,6 @@ struct PersonalitySettings: View {
             row("Length", Personality.lengthLevels, $p.length)
             row("Formality", Personality.formalityLevels, $p.formality)
             row("Warmth", Personality.warmthLevels, $p.warmth)
-            HStack {
-                Text("Call me").frame(width: 80, alignment: .leading)
-                TextField("your name or a nickname (optional)", text: $p.callMe).textFieldStyle(.tile).frame(maxWidth: 260)
-            }
             Toggle("Adapt to the moment (time of day, calls, when you're away)", isOn: $p.adapt)
             VStack(alignment: .leading, spacing: 4) {
                 Text("In your own words").font(.system(size: 12))
@@ -129,7 +125,7 @@ struct PersonalitySettings: View {
                     .scrollContentBackground(.hidden).padding(6)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Palette.well))
             }
-            Hint("Applies to every agent from the next message; an agent's own tone (Agents page) wins. You can also just tell \(Crew.chiefName) — “be funnier”, “keep it short”.")
+            Hint("Applies to every agent from the next message; an agent's own tone wins. You can also just tell \(Crew.shared.chief.name) — “be funnier”, “keep it short”.")
         }
     }
 

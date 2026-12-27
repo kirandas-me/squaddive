@@ -121,11 +121,13 @@ extension Probes {
         fflush(stdout)
     }
 
-    @MainActor private static func frame(_ i: Int, to dir: URL, bundles: [String]) async {
+    @MainActor static func frame(_ i: Int, to dir: URL, bundles: [String], also: [pid_t] = []) async {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { return }
         let me = ProcessInfo.processInfo.processIdentifier
-        let shown = content.windows.filter { $0.owningApplication?.processID == me || bundles.contains($0.owningApplication?.bundleIdentifier ?? "") }
+        // Not a SquadDive the user has open themselves.
+        let mine = Bundle.main.bundleIdentifier
+        let shown = content.windows.filter { $0.owningApplication?.processID == me || also.contains($0.owningApplication?.processID ?? 0) || $0.owningApplication?.bundleIdentifier != mine && bundles.contains($0.owningApplication?.bundleIdentifier ?? "") }
         let cfg = SCStreamConfiguration()
         cfg.width = d.width; cfg.height = d.height; cfg.showsCursor = false
         guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: shown), configuration: cfg) else { return }

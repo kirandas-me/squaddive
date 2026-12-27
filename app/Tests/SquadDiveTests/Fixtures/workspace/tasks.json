@@ -1,0 +1,47 @@
+[
+  {
+    "agentID": "pip",
+    "checkScript": "echo ok",
+    "createdAt": "2026-12-20T09:00:00Z",
+    "createdBy": "nova",
+    "enabled": true,
+    "history": [
+      {
+        "at": "2026-12-21T09:30:00Z",
+        "costUSD": 0.01,
+        "ok": true,
+        "result": "Sent",
+        "undoGroup": "u2"
+      }
+    ],
+    "id": "t-morning",
+    "lastResult": "Sent",
+    "nextRun": "2026-12-28T08:00:00Z",
+    "notes": "Five lines",
+    "priority": "normal",
+    "recurrence": {
+      "dailyAt": "08:00",
+      "weekdays": [
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    },
+    "status": "scheduled",
+    "title": "Morning news",
+    "updatedAt": "2026-12-21T09:30:00Z"
+  },
+  {
+    "createdAt": "2026-12-20T09:00:00Z",
+    "enabled": true,
+    "history": [],
+    "id": "t-milk",
+    "notes": "",
+    "priority": "high",
+    "status": "inbox",
+    "title": "Buy milk",
+    "updatedAt": "2026-12-20T09:00:00Z"
+  }
+]

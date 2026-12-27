@@ -57,7 +57,7 @@ enum LocalModel {
 
     /// The fast path: an answer, or nil to hand the message to Claude. Three gates — no numbers, no words about the
     /// user's world or the present, and the on-device classifier says plain text is the whole answer.
-    static func fastReply(_ command: String, style: String = "") async -> String? {
+    static func fastReply(_ command: String, name: String, style: String = "") async -> String? {
         guard available, fastPathEnabled else { return nil }
         let c = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard c.count >= 2, c.count <= 400 else { return nil }
@@ -67,7 +67,7 @@ enum LocalModel {
         if needsClaude.firstMatch(in: outside, range: NSRange(outside.startIndex..., in: outside)) != nil { return nil }
         guard let verdict = try? await respond("Message: \(c)", instructions: classifier, temperature: 0),
               verdict.uppercased().contains("TEXT"), !verdict.uppercased().contains("ACT") else { return nil }
-        guard let out = try? await respond(c, instructions: "You are \(Crew.chiefName), a personal assistant. Reply in plain text." + (style.isEmpty ? " Be warm and brief." : " " + style), temperature: 0.3) else { return nil }
+        guard let out = try? await respond(c, instructions: "You are \(name), a personal assistant. Reply in plain text." + (style.isEmpty ? " Be warm and brief." : " " + style), temperature: 0.3) else { return nil }
         let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = t.lowercased()
         let hedges = ["i can't", "i cannot", "i don't have access", "i do not have access", "as an ai", "i'm unable", "i am unable",

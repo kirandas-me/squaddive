@@ -1,6 +1,6 @@
 import AppKit
 
-/// Apps the user keeps to themselves: password managers, plus any app they add in Settings › Access. Agents can't see
+/// Apps the user keeps to themselves: password managers, plus any app they add in Settings › Mac permissions. Agents can't see
 /// them, read them or work in them. Pictures leave them out in `Sight`; everything else asks here.
 enum PrivateApps {
     struct App: Codable, Hashable, Identifiable {
@@ -34,7 +34,7 @@ enum PrivateApps {
             if at != read.at {
                 if at == nil { read = (nil, []) }
                 // A list that can't be read keeps what was known: forgetting it would open those apps up.
-                else if let d = try? Data(contentsOf: file), let l = try? JSONDecoder().decode([App].self, from: d) { read = (at, l) }
+                else if let l: [App] = SafeStore.load(file, aside: false, salvage: { $0.list() }) { read = (at, l) }
             }
             return read.apps
         }
@@ -43,7 +43,9 @@ enum PrivateApps {
     static func save(_ apps: [App]) {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
-        try? enc.encode(apps).write(to: file, options: .atomic)
+        // Until now a list that can't be read was left alone; what is in it is kept before it is replaced.
+        _ = SafeStore.list(file) as [App]
+        SafeStore.write(try? enc.encode(apps), to: file)
     }
 
     /// Adds the app at `url`. Returns why not, if it can't be.
@@ -157,7 +159,7 @@ enum PrivateApps {
     /// Why a script or shell command mustn't run, or nil.
     static func refusal(script text: String) -> String? {
         if let a = mention(in: text, of: all) { return error(a.name) }
-        if text.contains(file.lastPathComponent) { return "only the user decides which apps are private, in Settings › Access" }
+        if text.contains(file.lastPathComponent) { return "only the user decides which apps are private, in Settings › Mac permissions" }
         // It would take in every window, private ones too.
         if text.range(of: #"(^|[\s;&|/("'`])screencapture(?=$|[\s;&|)"'`])"#, options: .regularExpression) != nil {
             return "use the screen_capture tool for pictures and recordings of the screen: it leaves out the apps the user keeps private"
@@ -180,7 +182,7 @@ enum PrivateApps {
         case "str_replace_based_edit_tool":
             guard text("command") != "view", let p = text("path") else { return nil }
             let path = URL(fileURLWithPath: (p as NSString).expandingTildeInPath).resolvingSymlinksInPath().path
-            return path == file.resolvingSymlinksInPath().path ? "only the user decides which apps are private, in Settings › Access" : nil
+            return path == file.resolvingSymlinksInPath().path ? "only the user decides which apps are private, in Settings › Mac permissions" : nil
         case "act": return app(Act.appName(input["app"]))
         case "ax_snapshot", "menu": return text("app") == nil ? refusal(WorldState.shared.lastUserApp) : app(text("app"))
         case "see_window", "screen_capture": return app(text("app"))
@@ -205,4 +207,9 @@ extension PrivateApps.App {
         let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         return file.isEmpty || file == name ? [name] : [name, file]
     }
+}
+
+extension PrivateApps.App: Kept {
+    static var blank: Self { .init(id: "", name: "", path: "") }
+    static var needs: [String] { ["id"] }
 }

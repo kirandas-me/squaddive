@@ -177,6 +177,9 @@ So you can talk the way you would to someone sitting next to you.
 They keep track of their own windows too. Bring another window to the front, cover theirs, or switch tabs, and they stay on the
 right one. If it changed since they last saw it, they look again before they click.
 
+Each agent has a pointer and a keyboard of its own for every window it works in. Several can type and click at the same moment,
+while you go on working in another window with yours.
+
 ### And watch them work
 
 <p align="center">
@@ -318,7 +321,7 @@ SquadDive is built for autonomy, with a few guard rails that hold in every mode:
 - **A vault for secrets.** Passwords and keys live in the Keychain. Agents can fill them into fields or pass them to commands
   as `$VAULT_NAME`, but never see the values. Typing anything else into a password field is refused.
 - **Private apps.** Password managers, Keychain Access and macOS password and permission windows are left out of every picture and
-  recording, and agents can't read them or work in them. Add any other app in Settings › Access.
+  recording, and agents can't read them or work in them. Add any other app in Settings › Mac permissions.
 - **Nothing sent twice, nothing typed in the wrong place.** If a run is cut off after something went out, the agent is held back from
   sending it again. If another window comes to the front, typing on your screen stops.
 - **An audit log** of every action, approval and result, with undo and replay.
@@ -381,7 +384,7 @@ mode exists.
 **How do I update?** SquadDive tells you when there is a new version and installs it when you say so. It checks the download first and
 waits until your agents are done. The one-line installer works too. Your agents, memory and settings stay.
 
-**Something isn't working.** Settings › Access › Copy diagnostics gives you a report without keys or personal content to paste into an issue.
+**Something isn't working.** Settings › Mac permissions › Copy diagnostics gives you a report without keys or personal content to paste into an issue.
 
 **Windows, Linux or Intel Macs?** Not supported. SquadDive is built on macOS accessibility, AppleScript and on-device speech.
 

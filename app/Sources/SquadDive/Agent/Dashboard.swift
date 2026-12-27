@@ -62,6 +62,11 @@ struct DashAction: Codable, Equatable, Hashable {
     var agent: String? = nil
 }
 
+extension DashWidget: Kept {
+    static var blank: Self { .init(id: "", title: "", kind: "") }
+    static var needs: [String] { ["id", "title", "kind"] }
+}
+
 /// The user's dashboard: empty by default; agents add widgets with the `dashboard` tool, the HTTP API
 /// (`/api/widgets`), the `SquadDive --mcp` server, or webhooks. Stored in ~/.squaddive/dashboard.json.
 @MainActor
@@ -82,7 +87,7 @@ final class Dashboard: ObservableObject {
         "list": #"{"items": [{"title", "subtitle"?, "detail"?, "time"? (ISO 8601), "icon"? (SF Symbol), "badge"?, "url"?, "image"? (URL)}]}"#,
         "events": #"{"items": [{"title", "start" (ISO 8601), "end"?, "location"?, "note"?, "badge"?, "url"?}]} — calendar, meetings, flights, hotels, trips"#,
         "checklist": #"{"items": [{"text", "done": bool}]} — todos; the user ticks items"#,
-        "metric": #"{"value", "label"?, "unit"?, "delta"? (e.g. "-12%"), "trend"? [numbers], "note"?}"#,
+        "metric": #"{"value", "label"?, "unit"?, "delta"? (e.g. "-12%"), "note"?, "trend"? [numbers, oldest first], "style"? "line"|"bar", "labels"? [one per trend number], "marks"? ["ok"|"slow"|"bad"|"none", one per run, shown instead of a trend]}"#,
         "chart": #"{"series": [numbers], "labels"? [strings], "style": "line"|"bar", "unit"?}"#,
         "kv": #"{"rows": [{"key", "value"}]}"#,
         "counter": #"{"value": n, "goal"?: n, "unit"?: "glasses", "label"?, "reset": "daily"|"never"} — the user taps + / −"#,
@@ -144,19 +149,22 @@ final class Dashboard: ObservableObject {
         load()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in Task { @MainActor in Dashboard.shared.tick() } }
+        // What came due while the Mac slept is fetched when it's back, whatever went wrong before.
+        SleepWatch.shared.onWake.append { Dashboard.shared.retryAt = [:]; Dashboard.shared.tick() }
         tick()
     }
 
     func load() {
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: file), let s = try? dec.decode(Stored.self, from: d) { widgets = s.widgets; apiToken = s.token }
+        if let s: Stored = SafeStore.load(file, salvage: { r in r.list("widgets").map { Stored(widgets: $0, token: r.value("token") ?? "") } }) {
+            widgets = s.widgets; apiToken = s.token
+        }
         if apiToken.isEmpty { apiToken = Gateway.newToken(); save() }
     }
 
     private func save() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
-        try? enc.encode(Stored(widgets: widgets, token: apiToken)).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(Stored(widgets: widgets, token: apiToken)), to: file)
         chmod(file.path, 0o600)
     }
 
@@ -177,7 +185,7 @@ final class Dashboard: ObservableObject {
     }
 
     @discardableResult
-    func addRecipe(_ r: Recipe, prompt: String? = nil, every: Int? = nil, owner: String? = nil) -> DashWidget {
+    func addRecipe(_ r: Recipe, prompt: String? = nil, every: Int? = nil, owner: String? = nil, at position: Int? = nil) -> DashWidget {
         var w = DashWidget(id: "", title: r.title, kind: r.kind, size: r.size, icon: r.icon, owner: owner, data: r.data)
         let p = (prompt ?? r.prompt).trimmingCharacters(in: .whitespacesAndNewlines)
         if !p.isEmpty { w.source = DashSource(type: "agent", prompt: p, every: every) }
@@ -185,7 +193,7 @@ final class Dashboard: ObservableObject {
             Alarms.shared.add(Alarm(title: "Drink water", note: "Tap + on the Water widget", due: Alarms.nextWindowStart(after: Date(), window: [9, 21], step: 60),
                                     repeatRule: "every:60", window: [9, 21]))
         }
-        return add(w)
+        return add(w, at: position)
     }
 
     func update(_ id: String, _ change: (inout DashWidget) -> Void) {
@@ -261,6 +269,17 @@ final class Dashboard: ObservableObject {
 
     func repeats(_ w: DashWidget) -> Bool { interval(w) != nil }
 
+    /// After a failed refresh: how many in a row, and when to try again. The tile keeps the time of its last good data.
+    private var failures: [String: Int] = [:]
+    var retryAt: [String: Date] = [:]
+
+    /// How long to wait after the nth failure in a row: soon at first, then longer, and never longer than the usual interval.
+    /// An agent refresh costs a model call, so it gets one early try, and none when only the user can fix it.
+    nonisolated static func retryDelay(_ n: Int, every: TimeInterval, agent: Bool, needsUser: Bool = false) -> TimeInterval {
+        if needsUser { return every }
+        return min(every, agent ? (n < 2 ? 300 : every) : 60 * pow(2, Double(min(n, 10) - 1)))
+    }
+
     func tick() {
         let today = MemoryStore.dayFormatter.string(from: Date())
         for w in widgets {
@@ -269,7 +288,8 @@ final class Dashboard: ObservableObject {
                 patchData(w.id, ["value": 0, "day": today])
             }
             guard let every = interval(w), !refreshing.contains(w.id) else { continue }
-            if let last = w.lastRefresh, Date().timeIntervalSince(last) < every { continue }
+            if let again = retryAt[w.id] { if Date() < again { continue } }
+            else if let last = w.lastRefresh, Date().timeIntervalSince(last) < every { continue }
             // Agent refreshes cost money: only while there's an API key and the budget allows.
             if w.source?.type == "agent", !Settings.shared.hasAnyKey || Spend.shared.blocked(agentID: w.owner ?? "") != nil { continue }
             Task { await refresh(w.id) }
@@ -299,15 +319,78 @@ final class Dashboard: ObservableObject {
             } else {
                 return "This widget has no source; set its data directly."
             }
-            setData(w.id, out)
+            // It may have been edited or taken off the board meanwhile.
+            guard let now = widget(w.id), now.kind == w.kind else { return "\(w.title) changed meanwhile." }
+            let before = w.dataObject, current = now.dataObject
+            if w.kind == "weather", before["location"] as? String != current["location"] as? String {
+                Task { await refresh(w.id) }
+                return "\(w.title) changed meanwhile."
+            }
+            let fresh = Self.normalize(out, kind: w.kind)
+            guard Self.shows(fresh, kind: w.kind) else { throw SourceError(errorDescription: "The refresh came back with nothing to show.") }
+            setData(w.id, Self.keepingEdits(fresh, kind: w.kind, before: before, now: current))
+            failures[w.id] = nil; retryAt[w.id] = nil
             return "Refreshed \(w.title)."
         } catch {
-            update(w.id) { $0.error = error.localizedDescription; $0.lastRefresh = Date() }
+            // The data that was there stays, with what went wrong next to it.
+            let n = (failures[w.id] ?? 0) + 1
+            failures[w.id] = n
+            if let every = interval(w) {
+                retryAt[w.id] = Date().addingTimeInterval(Self.retryDelay(n, every: every, agent: w.source?.type == "agent", needsUser: (error as? SourceError)?.needsUser == true))
+            }
+            update(w.id) { $0.error = error.localizedDescription }
             return "Refresh failed: \(error.localizedDescription)"
         }
     }
 
-    private struct SourceError: LocalizedError { let errorDescription: String? }
+    private struct SourceError: LocalizedError { let errorDescription: String?; var needsUser = false }
+
+    /// Whether data has what its kind can't be drawn without. An empty list is an answer (no meetings today); no list is not.
+    nonisolated static func shows(_ d: [String: Any], kind: String) -> Bool {
+        func filled(_ k: String) -> Bool { (d[k] as? String).map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? (d[k] is NSNumber) }
+        switch kind {
+        case "list", "events", "checklist": return d["items"] is [Any]
+        case "kv": return d["rows"] is [Any]
+        case "chart": return (d["series"] as? [Any])?.isEmpty == false
+        case "metric", "counter", "progress": return filled("value") || (d["marks"] as? [Any])?.isEmpty == false || (d["trend"] as? [Any])?.isEmpty == false
+        case "markdown", "notes": return filled("text")
+        case "html": return filled("html")
+        case "countdown": return filled("target")
+        case "image": return filled("url") || filled("path")
+        case "weather": return d["current"] is [String: Any]
+        default: return !d.isEmpty
+        }
+    }
+
+    /// Fresh data with what the user did on the tile while it was being fetched: ticks, new lines, counts, text, an answer.
+    nonisolated static func keepingEdits(_ fresh: [String: Any], kind: String, before: [String: Any], now: [String: Any]) -> [String: Any] {
+        var out = fresh
+        func changed(_ k: String) -> Bool { (before[k] as? NSObject) != (now[k] as? NSObject) }
+        for k in ["needsYou", "outcome"] + (kind == "counter" ? ["value", "day"] : kind == "notes" ? ["text"] : []) where changed(k) { out[k] = now[k] }
+        guard kind == "checklist", changed("items"), var items = out["items"] as? [[String: Any]] else { return out }
+        func text(_ i: [String: Any]) -> String { i["text"] as? String ?? i["title"] as? String ?? "" }
+        func ticks(_ d: [String: Any]) -> [String: Bool] {
+            Dictionary((d["items"] as? [[String: Any]] ?? []).map { (text($0), $0["done"] as? Bool ?? false) }, uniquingKeysWith: { a, _ in a })
+        }
+        let was = ticks(before), current = ticks(now)
+        for i in items.indices { if let done = current[text(items[i])], done != was[text(items[i])] { items[i]["done"] = done } }
+        let there = Set(items.map(text))
+        items += (now["items"] as? [[String: Any]] ?? []).filter { was[text($0)] == nil && !there.contains(text($0)) }
+        out["items"] = items
+        return out
+    }
+
+    /// An agent left the crew: its tiles are the lead's to keep up now.
+    func handOver(from id: String, to lead: String) {
+        let crew = Crew.shared
+        func its(_ name: String?) -> Bool { name.flatMap { crew.agent(named: $0) }?.id == id }
+        for i in widgets.indices {
+            if widgets[i].owner == id { widgets[i].owner = lead }
+            if its(widgets[i].source?.agent) { widgets[i].source?.agent = nil; widgets[i].owner = lead }
+            widgets[i].actions = widgets[i].actions?.map { var a = $0; if its(a.agent) { a.agent = nil }; return a }
+        }
+        save()
+    }
 
     private func runAgent(_ w: DashWidget, _ s: DashSource) async throws -> Any {
         let crew = Crew.shared
@@ -330,7 +413,7 @@ final class Dashboard: ObservableObject {
         let fix = session.offers.first
         if let fix { update(w.id) { $0.fix = fix } }
         let obj = Self.extractJSON(reply)
-        if let blocked = (obj as? [String: Any])?["_blocked"] as? String { throw SourceError(errorDescription: blocked) }
+        if let blocked = (obj as? [String: Any])?["_blocked"] as? String { throw SourceError(errorDescription: blocked, needsUser: true) }
         guard let obj else {
             throw SourceError(errorDescription: fix.map { "\($0.title) — needed before this widget can load." } ?? "Agent didn't return JSON: \(reply.prefix(160))")
         }
@@ -369,7 +452,7 @@ final class Dashboard: ObservableObject {
         switch Policy.check(tool: name, input: Tools.annotate(name, args.filter { !AgentSession.ownKeys.contains($0.key) }), trust: trust) {
         case .allow: break
         case .deny(let why): throw SourceError(errorDescription: why)
-        case .ask: throw SourceError(errorDescription: "“\(t.label)” needs your OK each time, so a card can't run it by itself. Set it to Always allow in Settings › Extensions to use it here.")
+        case .ask: throw SourceError(errorDescription: "“\(t.label)” needs your OK each time, so a card can't run it by itself. Set it to Always allow in Connectors to use it here.")
         case .dryRun: throw SourceError(errorDescription: "Not refreshed: this is a dry run.")
         }
         let r = try await client.call(t.name, arguments: args)
@@ -418,14 +501,16 @@ final class Dashboard: ObservableObject {
             out["lat"] = la; out["lon"] = lo; out["resolved"] = place
             out["place"] = [f["name"] as? String, f["country_code"] as? String].compactMap { $0 }.joined(separator: ", ")
         }
-        let url = "https://api.open-meteo.com/v1/forecast?latitude=\(lat!)&longitude=\(lon!)&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=5"
+        let url = "https://api.open-meteo.com/v1/forecast?latitude=\(lat!)&longitude=\(lon!)&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m&hourly=precipitation_probability,temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=5"
         let (d, _) = try await URLSession.shared.data(from: URL(string: url)!)
         guard let w = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { throw SourceError(errorDescription: "Weather service didn't answer.") }
         out["current"] = w["current"]; out["daily"] = w["daily"]
+        // Two days are enough for the hours ahead.
+        if let h = w["hourly"] as? [String: [Any]] { out["hourly"] = h.mapValues { Array($0.prefix(48)) } }
         return out
     }
 
-    static func weatherSymbol(_ code: Int) -> (String, String) {
+    nonisolated static func weatherSymbol(_ code: Int) -> (String, String) {
         switch code {
         case 0: return ("sun.max.fill", "Clear")
         case 1, 2: return ("cloud.sun.fill", "Partly cloudy")
@@ -547,9 +632,9 @@ extension Tools {
                       "tool": ["type": "string"], "args": ["type": "object"],
                       "every": ["type": "integer", "description": "seconds between refreshes (min 60). On an agent source, set it only if the user wants it kept up to date"]]],
                   "prompt": ["type": "string"],
-                  "actions": ["type": "array", "description": "buttons on the widget that run an agent prompt. Only add ones tied to what the widget shows and useful now (e.g. Rebook on a delayed flight, Book on a fare that dropped); no generic Refresh/Check buttons. Clear them (empty array) when they stop being relevant.",
+                  "actions": ["type": "array", "description": "buttons on the widget that run an agent prompt. Only add ones tied to what the widget shows and useful now (e.g. Rebook on a delayed flight, Book on a fare that dropped); no generic Refresh/Check buttons. Clear them (empty array) when they stop being relevant. When the user has to decide something, set data.needsYou to true and say what in data.text; the first button is then the one you suggest.",
                               "items": ["type": "object", "properties": ["label": ["type": "string"], "prompt": ["type": "string"], "agent": ["type": "string"]], "required": ["label", "prompt"]]],
-                  "position": ["type": "integer"]],
+                  "position": ["type": "integer", "description": "place on the page, 0 is first (where new widgets go)"]],
                  required: ["action"]),
             tool("notify",
                  "Tell the user something now, outside the chat: a macOS notification (and optionally spoken aloud). For time-sensitive nudges — a meeting in 10 minutes, a fare drop, a reply that came in. Don't spam: one notification per real event.",
@@ -598,7 +683,7 @@ extension Tools {
             let repeatEvery = (input["source"] as? [String: Any])?["every"] as? Int
             if let rid = input["recipe"] as? String {
                 guard let r = Dashboard.recipes.first(where: { $0.id == rid }) else { return fail("No recipe \(rid).") }
-                var w = d.addRecipe(r, prompt: input["prompt"] as? String, every: repeatEvery, owner: agent?.id)
+                var w = d.addRecipe(r, prompt: input["prompt"] as? String, every: repeatEvery, owner: agent?.id, at: input["position"] as? Int ?? 0)
                 if let t = input["title"] as? String { d.update(w.id) { $0.title = t }; w.title = t }
                 if let data = input["data"] as? [String: Any] { d.patchData(w.id, data) }
                 return Outcome(content: "Added \(w.title) [\(w.id)].", summary: "Dashboard · added \(w.title)")
@@ -615,7 +700,8 @@ extension Tools {
             w.source = source(input["source"])
             if w.source == nil, let p = input["prompt"] as? String, !p.isEmpty { w.source = DashSource(type: "agent", prompt: p, every: repeatEvery) }
             w.actions = actions(input["actions"])
-            let added = d.add(w, at: input["position"] as? Int)
+            // What was just asked for goes where the user looks first.
+            let added = d.add(w, at: input["position"] as? Int ?? 0)
             return Outcome(content: "Added \(added.title) [\(added.id)]\(added.source != nil ? (d.repeats(added) ? "; it refreshes on its own from its \(added.source!.type) source" : "; it refreshes when the user asks") : "").",
                            summary: "Dashboard · added \(added.title)")
         case "update", "set_data":
@@ -660,12 +746,18 @@ extension Tools {
     static func notify(title: String, body: String, speak: Bool, from agent: AgentProfile? = nil) {
         Activity.shared.post(title: title, body: body)
         if speak { Speaker.shared.tell("\(title). \(body)", as: agent ?? Crew.shared.chief) }
-        guard Bundle.main.bundlePath.hasSuffix(".app") else { print("[notify] \(title): \(body)"); return }
+        guard Brand.isTheApp else { print("[notify] \(title): \(body)"); return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let c = UNMutableNotificationContent()
         c.title = title; c.body = body; c.sound = .default
+        if let agent { c.userInfo = ["agent": agent.parentID ?? agent.id] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
+}
+
+extension Activity.Item: Kept {
+    static var blank: Self { .init(title: "", body: "") }
+    static var needs: [String] { ["title"] }
 }
 
 /// A short in-app log of notifications agents sent (shown on the dashboard, and read by the heartbeat so it doesn't repeat itself).
@@ -677,15 +769,14 @@ final class Activity: ObservableObject {
     private var file: URL { Brand.dataDir.appendingPathComponent("notifications.json") }
 
     init() {
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: file), let i = try? dec.decode([Item].self, from: d) { items = i }
+        items = SafeStore.list(file)
     }
 
     func post(title: String, body: String) {
         items.append(Item(title: title, body: body))
         if items.count > 100 { items.removeFirst(items.count - 100) }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(items).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(items), to: file)
     }
 
     func recent(_ n: Int) -> String {

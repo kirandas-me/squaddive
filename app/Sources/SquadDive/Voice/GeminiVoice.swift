@@ -22,7 +22,7 @@ enum GeminiVoice {
     }
 
     private static func key() throws -> String {
-        guard let k = Settings.shared.key(for: .gemini), !k.isEmpty else { throw Failure(message: "Add a Gemini key under Settings › Brain first.") }
+        guard let k = Settings.shared.key(for: .gemini), !k.isEmpty else { throw Failure(message: "Add a Gemini key under Settings › AI model first.") }
         return k
     }
 

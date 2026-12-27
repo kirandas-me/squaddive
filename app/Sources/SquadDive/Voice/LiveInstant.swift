@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Plain direct commands that need no model and no key: scrolling, a key or shortcut, switching tabs and windows,
 /// clicking where the pointer is, typing a few words, opening an app, a folder or a website. However they arrive (Live
@@ -80,7 +81,7 @@ enum LiveInstant {
         case OffLimits.passwordError: return "That's a password field, so nothing was typed."
         case PrivateApps.coveredError: return "That window belongs to an app you keep private, so nothing was done."
         case let e where e.hasPrefix("the user keeps "):
-            return "You keep \(e.dropFirst("the user keeps ".count).components(separatedBy: " private").first ?? "that app") private, so nothing was done. Change that in Settings › Access."
+            return "You keep \(e.dropFirst("the user keeps ".count).components(separatedBy: " private").first ?? "that app") private, so nothing was done. Change that in Settings › Mac permissions."
         default: return error.prefix(1).uppercased() + error.dropFirst() + "."
         }
     }
@@ -235,10 +236,12 @@ enum LiveInstant {
 
     // MARK: Words around a command
 
-    private static let leads = ["hey friday", "friday", "squaddive", "squad dive", "please", "now", "ok", "okay", "and", "then"]
+    private static let leads = ["squaddive", "squad dive", "please", "now", "ok", "okay", "and", "then", "hey", "hello"]
+    /// What the agent that hears Live is called, in lower case.
+    static let names = OSAllocatedUnfairLock(initialState: [String]())
 
     private static func withoutLead(_ s: String) -> String {
-        for lead in leads where s.lowercased().hasPrefix(lead) {
+        for lead in names.withLock({ $0 }) + leads where s.lowercased().hasPrefix(lead) {
             let rest = s.dropFirst(lead.count)
             guard let next = rest.first, !next.isLetter, !next.isNumber else { continue }
             return withoutLead(String(rest.drop { !$0.isLetter && !$0.isNumber }))

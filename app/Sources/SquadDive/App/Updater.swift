@@ -216,7 +216,7 @@ private struct UpdateCard: View {
     }
 }
 
-/// The switch in Settings › General.
+/// The switch in Settings › Advanced › Updates.
 struct UpdateSettings: View {
     @ObservedObject var updater = Updater.shared
     var body: some View {

@@ -38,7 +38,7 @@ enum UserApps {
             && arguments.contains { $0.hasPrefix("--user-data-dir=") && $0.hasSuffix("/browser-profile") }
     }
 
-    private static func arguments(of pid: pid_t) -> [String] {
+    static func arguments(of pid: pid_t) -> [String] {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid], size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
         var buf = [UInt8](repeating: 0, count: size)

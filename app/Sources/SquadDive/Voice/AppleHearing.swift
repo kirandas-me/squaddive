@@ -54,7 +54,7 @@ enum AppleHearing {
         guard #available(macOS 26.0, *) else { throw problem("Apple's recogniser needs macOS 26.") }
         guard let l = locale(for: language, offered: await DictationTranscriber.supportedLocales) else { throw problem("Apple's recogniser doesn't know this language.") }
         guard await DictationTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == l.identifier(.bcp47) }) else {
-            throw problem("macOS hasn't downloaded this language yet. Settings › General has it.")
+            throw problem("macOS hasn't downloaded this language yet. Settings › Advanced › Speech engines has it.")
         }
         let m = module(l), analyzer = SpeechAnalyzer(modules: [m])
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [m]) else { throw problem("Apple's recogniser isn't ready.") }

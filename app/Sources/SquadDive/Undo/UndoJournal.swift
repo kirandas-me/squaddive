@@ -51,6 +51,11 @@ struct UndoGroup: Codable, Identifiable, Equatable {
     var undone = false
 }
 
+extension UndoGroup: Kept {
+    static var blank: Self { .init(id: "", agentName: "", title: "") }
+    static var needs: [String] { ["id", "ops"] }
+}
+
 /// Records file changes made by agents and reverses them on request.
 /// - File-editor edits are recorded directly (with backups taken before the change).
 /// - Shell commands run with wrappers for rm/mv/cp/mkdir that log each change first; `rm` moves to the Trash.
@@ -66,14 +71,13 @@ final class UndoJournal: ObservableObject {
     func start() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         installShims()
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let data = try? Data(contentsOf: file), let g = try? dec.decode([UndoGroup].self, from: data) { groups = g }
+        groups = SafeStore.list(file)
     }
 
     private func save() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         if groups.count > 100 { groups.removeFirst(groups.count - 100) }
-        try? enc.encode(groups).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(groups), to: file)
     }
 
     // MARK: Recording

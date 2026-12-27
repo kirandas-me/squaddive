@@ -1,87 +1,201 @@
 import AppKit
 import SwiftUI
 
-/// A group chat: the user and several agents. Messages from everyone, and each member's live work underneath.
+/// A group chat: the user and several agents in one conversation, and who is on what beside it.
 struct GroupChatView: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var room: GroupChat
     @ObservedObject var crew = Crew.shared
+    /// Members whose steps the user opened.
+    @State private var opened: Set<String> = []
+    @State private var atEnd = true
+
+    private var said: [GroupMessage] { Array(room.messages.drop { $0.kind == .notice }) }
+    private var hasParts: Bool { !room.parts.isEmpty }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Hairline()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if !room.messages.contains(where: { $0.kind != .notice }) { emptyState }
-                        ForEach(Array(room.messages.enumerated()), id: \.element.id) { i, m in
-                            let follows = i > 0 && m.kind != .user && m.kind != .notice && room.messages[i - 1].from == m.from
-                                && room.messages[i - 1].kind != .notice
-                            GroupMessageRow(message: m, room: room, follows: follows).id(m.id).padding(.top, follows ? -10 : 0)
-                        }
-                        ForEach(room.members.filter { room.liveSession($0.id)?.isBusy == true }) { a in
-                            if let s = room.liveSession(a.id) { GroupLiveRow(session: s).id("live-\(a.id)") }
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(.horizontal, 32).padding(.vertical, 24)
-                    .frame(maxWidth: 800)
-                    .frame(maxWidth: .infinity)
-                }
-                .onChange(of: room.messages.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 0) {
+                conversation
+                GroupComposer(controller: controller, room: room)
             }
-            GroupComposer(controller: controller, room: room)
+            .overlay(alignment: .top) { GroupPill(controller: controller, room: room).padding(.top, 12) }
+            .padding(.trailing, hasParts ? 276 : 0)
+            if hasParts {
+                GroupParts(room: room, opened: $opened)
+                    .frame(width: 268).padding(14)
+                    .transition(.pop(.trailing))
+            }
         }
+        .animation(Motion.slide, value: hasParts)
         .dropDestination(for: URL.self) { urls, _ in controller.attach(urls.filter(\.isFileURL)); return true }
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            AvatarStack(members: room.members, size: 22, surface: DS.page) { room.liveSession($0.id)?.phase ?? .idle }
-                .help("\(room.name(room.leadID)) leads")
-            Text(room.title).text(.bodyMedium).lineLimit(1)
-            if let t = room.target { Chip(text: t.label, symbol: t.symbol).help(t.context) }
-            Spacer()
-            let cost = room.members.compactMap { room.liveSession($0.id)?.costUSD }.reduce(0, +)
-            if cost > 0 { Text(String(format: "$%.3f", cost)).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink3) }
-            if room.busy {
-                Button { GroupChats.shared.stop(room) } label: { Label("Stop all", systemImage: "stop.fill") }
-                    .buttonStyle(.pill(.secondary, small: true))
+    @ViewBuilder private var conversation: some View {
+        if said.isEmpty && !room.busy {
+            empty.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            GeometryReader { g in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 15) {
+                            let all = said
+                            ForEach(Array(all.enumerated()), id: \.element.id) { i, m in
+                                let follows = i > 0 && m.kind != .user && m.kind != .notice && all[i - 1].from == m.from && all[i - 1].kind != .notice && all[i - 1].to == m.to
+                                GroupMessageRow(message: m, room: room, follows: follows) { address(m.from) }
+                                    .padding(.top, follows ? -8 : 0).transition(.riseUp)
+                            }
+                            ForEach(room.members) { a in
+                                if let s = room.liveSession(a.id) {
+                                    GroupLiveRow(session: s, room: room, open: opened.contains(a.id)) { toggle(a.id) }
+                                }
+                            }
+                        }
+                        .frame(maxWidth: 716)
+                        .animation(Motion.row, value: room.messages.count)
+                        .padding(.top, 66).padding(.horizontal, 28).padding(.bottom, 10)
+                        .frame(maxWidth: .infinity, minHeight: g.size.height, alignment: .bottom)
+                        .id("all")
+                        .watchesEnd($atEnd, of: g.size.height)
+                    }
+                    .coordinateSpace(name: EndWatch.space)
+                    .scrollIndicators(.never)
+                    .defaultScrollAnchor(.bottom)
+                    .overlay(alignment: .bottom) { ZStack { if !atEnd { ToEnd { atEnd = true; withAnimation(Motion.soft) { proxy.scrollTo("all", anchor: .bottom) } } } }.animation(Motion.snap, value: atEnd) }
+                    .onChange(of: room.messages.count) { _, _ in
+                        if room.messages.last?.from == "you" { atEnd = true }
+                        if controller.isFront { controller.saw(room.id) }
+                        if atEnd { withAnimation(Motion.allowed ? Motion.soft : nil) { proxy.scrollTo("all", anchor: .bottom) } }
+                    }
+                }
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 26 / max(80, g.size.height)),
+                                             .init(color: .black, location: 74 / max(80, g.size.height)), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
             }
-            if !controller.canvasVisible { CanvasToggle(controller: controller, conversationIDs: Array(room.conversations.values)) }
         }
-        .padding(.horizontal, 18).frame(height: 44).padding(.top, 8)
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            AvatarStack(members: room.members, size: 40, surface: DS.page)
-            Text(GroupChats.list(room.members.map(\.name))).text(.title)
-            Text("Say what they should do together, or @ one of them.").font(.system(size: 13)).foregroundStyle(DS.ink2)
+    private var empty: some View {
+        VStack(spacing: 18) {
+            HStack(spacing: -14) {
+                ForEach(Array(room.members.enumerated()), id: \.element.id) { i, a in
+                    Button { address(a.id) } label: { LargeFace(agent: a, size: 72) }.buttonStyle(.plain)
+                        .help("Talk to \(a.name)").risesIn(Motion.stagger(i))
+                }
+            }
+            Text("\(GroupChats.list(room.members.map(\.name))) are here. What’s the job?")
+                .font(.system(size: 23, weight: .medium)).tracking(-0.6).lineSpacing(1)
+            Text("Say everything at once. Each thing goes to one of them, and they sort out the rest together.")
+                .font(.system(size: 13.5)).foregroundStyle(DS.ink2).lineSpacing(3)
+            if let t = room.target { Chip(text: t.label, symbol: t.symbol).help(t.context) }
         }
-        .frame(maxWidth: .infinity).padding(.top, 90)
+        .multilineTextAlignment(.center).foregroundStyle(DS.ink)
+        .frame(maxWidth: 440).padding(.bottom, 20).padding(.top, 40)
+    }
+
+    private func toggle(_ id: String) { withAnimation(Motion.row) { if opened.remove(id) == nil { opened.insert(id) } } }
+
+    /// Starts a message to one of them.
+    private func address(_ id: String) {
+        let call = "@\(room.name(id)) "
+        if !controller.draft.hasPrefix(call) { controller.draft = call + controller.draft }
     }
 }
 
-/// A member's run in progress, shown under the messages (steps, approvals), like the live turn in a normal chat.
-private struct GroupLiveRow: View {
-    @ObservedObject var session: AgentSession
-    @State private var hover = false
+/// An agent's letter at a size where `AgentAvatar` would show the orb.
+private struct LargeFace: View {
+    let agent: AgentProfile
+    var size: CGFloat
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AgentAvatar(agent: session.agent, phase: session.phase, size: 26)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(session.agent.name).text(.bodyMedium)
-                    Button("Stop") { session.cancel() }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(DS.ink3)
-                        .opacity(hover ? 1 : 0).accessibilityLabel("Stop \(session.agent.name)")
+        if agent.avatar.map(FileManager.default.fileExists(atPath:)) == true { AgentAvatar(agent: agent, size: size) } else { AgentMonogram(agent: agent, size: size) }
+    }
+}
+
+// MARK: Name
+
+/// Who the group is, floating over the conversation. A click offers what can be done with the group itself.
+private struct GroupPill: View {
+    @ObservedObject var controller: ChatWindowController
+    @ObservedObject var room: GroupChat
+    @State private var naming = false
+    @State private var title = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        let faces = FaceCluster(members: room.members).scaleEffect(0.72).frame(width: 32, height: 30)
+        Group {
+            if naming {
+                HStack(spacing: 9) {
+                    faces
+                    TextField("Name", text: $title).textFieldStyle(.plain).frame(width: 170).focused($typing)
+                        .onSubmit(rename).onExitCommand { naming = false }.onChange(of: typing) { _, on in if !on { rename() } }
                 }
-                LiveTurnView(session: session)
+                .modifier(PillShape())
+            } else {
+                Menu {
+                    if let t = room.target { Section { Label(t.label, systemImage: t.symbol) } }
+                    Button("Rename…") { title = room.title; naming = true; typing = true }
+                    Button(controller.canvasVisible ? "Hide Files" : "Show Files") { withAnimation(Motion.soft) { controller.canvasVisible.toggle() } }
+                    if room.busy { Button("Stop Everyone") { GroupChats.shared.stop(room) } }
+                    let cost = room.members.compactMap { room.liveSession($0.id)?.costUSD }.reduce(0, +)
+                    if cost > 0 { Section { Text(String(format: "Used $%.2f since it was opened", cost)) } }
+                } label: {
+                    HStack(spacing: 9) { faces; Text(room.title).lineLimit(1).frame(maxWidth: 260).fixedSize() }
+                        .modifier(PillShape())
+                }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+                .help("\(room.name(room.leadID)) leads")
             }
         }
-        .onHover { hover = $0 }
+        .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(DS.ink)
+    }
+
+    private func rename() {
+        guard naming else { return }
+        naming = false
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { GroupChats.shared.rename(room, to: t) }
+    }
+
+    private struct PillShape: ViewModifier {
+        func body(content: Content) -> some View {
+            content.padding(.leading, 8).padding(.trailing, 13).frame(height: 38).glass(Capsule(style: .continuous)).contentShape(Capsule())
+        }
+    }
+}
+
+// MARK: Messages
+
+/// A member at work. The dots show while it writes; a question it has for the user, or steps the user opened, show in full.
+private struct GroupLiveRow: View {
+    @ObservedObject var session: AgentSession
+    @ObservedObject var room: GroupChat
+    var open: Bool
+    var toggle: () -> Void
+
+    /// Its part already says it is working, so the conversation only shows it when there is something to see.
+    private var listed: Bool { room.parts.contains { $0.agentID == session.agent.id && $0.state == .going } }
+
+    var body: some View {
+        let asks = session.approval != nil || !session.offers.isEmpty
+        if session.isBusy, asks || open || !session.liveText.isEmpty || !listed {
+            HStack(alignment: .top, spacing: 12) {
+                AgentAvatar(agent: session.agent, phase: session.phase, size: 30)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Button(action: toggle) { Text(session.agent.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DS.ink) }
+                            .buttonStyle(.plain).help(open ? "Hide the steps" : "Show the steps")
+                        if open {
+                            Button("Stop") { session.cancel() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(DS.ink2)
+                                .accessibilityLabel("Stop \(session.agent.name)")
+                        }
+                    }
+                    if asks || open { LiveTurnView(session: session) } else { TypingDots() }
+                }
+                .padding(.top, 3)
+                Spacer(minLength: 0)
+            }
+            .transition(.riseUp)
+        }
     }
 }
 
@@ -90,85 +204,244 @@ struct GroupMessageRow: View {
     @ObservedObject var room: GroupChat
     /// Continues the message above it from the same agent, so the face and name aren't repeated.
     var follows = false
+    /// Starts an answer to whoever said it.
+    var address: () -> Void = {}
 
     var body: some View {
         switch message.kind {
         case .notice:
-            Text(message.text).font(.system(size: 11.5)).foregroundStyle(DS.ink3).multilineTextAlignment(.center)
+            Text(message.text).font(.system(size: 12)).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
         case .user:
-            HStack {
-                Spacer(minLength: 80)
-                VStack(alignment: .trailing, spacing: 6) {
-                    if !message.attachments.isEmpty { AttachmentChips(paths: message.attachments) }
-                    MarkdownView(text: message.text, fontSize: 14, fill: false)
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous).fill(DS.board))
+            VStack(alignment: .trailing, spacing: 6) {
+                if !message.attachments.isEmpty { GroupFiles(paths: message.attachments) }
+                bubble
+            }
+            .frame(maxWidth: 530, alignment: .trailing).frame(maxWidth: .infinity, alignment: .trailing)
+        case .post, .reply:
+            HStack(alignment: .top, spacing: 12) {
+                Button(action: address) { face }.buttonStyle(.plain).disabled(agent == nil).help("Answer \(room.name(message.from))")
+                    .opacity(follows ? 0 : 1).frame(height: follows ? 1 : 30, alignment: .top)
+                VStack(alignment: .leading, spacing: 0) {
+                    if !follows {
+                        HStack(spacing: 5) {
+                            Text(room.name(message.from)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DS.ink)
+                            if let to = message.to, !to.isEmpty { Text("to \(GroupChats.list(to.map(room.name)))").font(.system(size: 12.5)).foregroundStyle(DS.ink2) }
+                        }
+                        .leaded(12.5)
+                        .help(message.at.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    MarkdownView(text: message.text, fontSize: 13.5, leading: Leading.spare(13.5)).padding(.vertical, Leading.spare(13.5) / 2)
+                    let files = message.attachments + PathFinder.paths(in: message.text).filter { !message.attachments.contains($0) }
+                    if !files.isEmpty { GroupFiles(paths: files).padding(.top, 9) }
+                }
+                .padding(.top, follows ? 0 : 3)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var agent: AgentProfile? { Crew.shared.agents.first { $0.id == message.from } }
+
+    @ViewBuilder private var face: some View {
+        if let agent { AgentAvatar(agent: agent, size: 30) } else { Circle().fill(DS.board).frame(width: 30, height: 30) }
+    }
+
+    @ViewBuilder private var bubble: some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 5, topTrailingRadius: 18, style: .continuous)
+        if let shares = message.shares, shares.count > 1 {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(shares.enumerated()), id: \.offset) { _, s in
+                    HStack(spacing: 10) {
+                        if let a = Crew.shared.agents.first(where: { $0.id == s.agentID }) { AgentAvatar(agent: a, size: 22) } else { Circle().fill(DS.well).frame(width: 22, height: 22) }
+                        Text(s.text).font(.system(size: 13.5)).leaded(13.5).foregroundStyle(DS.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .ignore).accessibilityLabel("\(room.name(s.agentID)): \(s.text)")
                 }
             }
-        case .post, .reply:
-            let agent = Crew.shared.agents.first { $0.id == message.from }
-            HStack(alignment: .top, spacing: 12) {
-                Group { if let agent { AgentAvatar(agent: agent, size: 26) } else { Circle().fill(DS.board).frame(width: 26, height: 26) } }
-                    .opacity(follows ? 0 : 1).frame(height: follows ? 1 : 26, alignment: .top)
-                VStack(alignment: .leading, spacing: 5) {
-                    if !follows {
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Text(room.name(message.from)).text(.bodyMedium)
-                            Text(message.at.formatted(date: .omitted, time: .shortened)).font(.system(size: 11)).foregroundStyle(DS.ink3)
+            .padding(.leading, 12).padding(.trailing, 16).padding(.vertical, 12).background(shape.fill(DS.board))
+        } else {
+            MarkdownView(text: message.text, fontSize: 13.5, fill: false, leading: Leading.spare(13.5)).padding(.horizontal, 15).padding(.vertical, 9 + Leading.spare(13.5) / 2).background(shape.fill(DS.board))
+        }
+    }
+}
+
+/// Files in a message. A click opens one beside the chat.
+private struct GroupFiles: View {
+    var paths: [String]
+    var remove: ((String) -> Void)?
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(paths, id: \.self) { p in
+                HStack(spacing: 7) {
+                    Button { CanvasModel.shared.open(p) } label: {
+                        HStack(spacing: 7) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 16, height: 16)
+                            Text((p as NSString).lastPathComponent).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).frame(maxWidth: 240).fixedSize()
                         }
+                        .contentShape(Rectangle())
                     }
-                    MarkdownView(text: message.text, fontSize: 14)
-                    let files = PathFinder.paths(in: message.text)
-                    if !files.isEmpty { AttachmentChips(paths: files) }
+                    .buttonStyle(.plain).help(p)
+                    if let remove {
+                        Button { remove(p) } label: { LineIcon(.close, size: 11).foregroundStyle(DS.ink2).iconHitArea(18) }.buttonStyle(.plain).help("Remove").accessibilityLabel("Remove \((p as NSString).lastPathComponent)")
+                    }
                 }
+                .padding(.leading, 11).padding(.trailing, remove == nil ? 13 : 7).frame(height: 30)
+                .background(Capsule().fill(DS.tile).shadow(color: .black.opacity(0.04), radius: 1, y: 1))
+                .overlay(Capsule().strokeBorder(DS.lineStrong, lineWidth: 0.5))
             }
         }
     }
 }
 
+// MARK: Who's on what
+
+private struct GroupParts: View {
+    @ObservedObject var room: GroupChat
+    @Binding var opened: Set<String>
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Who’s on what").font(.system(size: 12.5, weight: .semibold)).leaded(12.5).foregroundStyle(DS.ink).padding(.horizontal, 11)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(room.parts) { p in
+                        if let a = room.members.first(where: { $0.id == p.agentID }) {
+                            Group {
+                                if let s = room.liveSession(a.id) { LivePart(session: s, room: room, part: p) } else { PartTile(room: room, part: p, agent: a, phase: .idle, begun: false) }
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { withAnimation(Motion.row) { if opened.remove(a.id) == nil, p.state == .going { opened.insert(a.id) } } }
+                            .accessibilityAddTraits(p.state == .going ? .isButton : [])
+                            .transition(.riseUp)
+                        }
+                    }
+                }
+                .background(GeometryReader { g in Color.clear.preference(key: PartsHeight.self, value: g.size.height) })
+            }
+            .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: height > 0 ? height : nil)
+            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+        }
+        .padding(.top, 14).padding(.horizontal, 5).padding(.bottom, 5)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(DS.board))
+        .onPreferenceChange(PartsHeight.self) { height = $0 }
+        .animation(Motion.row, value: room.parts)
+        .accessibilityElement(children: .contain).accessibilityLabel("Who’s on what")
+    }
+}
+
+private struct PartsHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct LivePart: View {
+    @ObservedObject var session: AgentSession
+    @ObservedObject var room: GroupChat
+    var part: GroupPart
+    var body: some View {
+        PartTile(room: room, part: part, agent: session.agent, phase: session.phase, begun: !session.steps.isEmpty || !session.liveText.isEmpty)
+    }
+}
+
+private struct PartTile: View {
+    @ObservedObject var room: GroupChat
+    var part: GroupPart
+    var agent: AgentProfile
+    var phase: AgentSession.Phase
+    var begun: Bool
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        let going = part.state == .going, waits = going && room.waitingFor[agent.id] != nil
+        let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
+        HStack(spacing: 11) {
+            AgentAvatar(agent: agent, phase: going && !waits ? phase : .idle, size: 30)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(part.title).font(.system(size: 13, weight: .medium)).leaded(13).foregroundStyle(DS.ink).lineLimit(1)
+                Text(room.line(for: part, phase: phase, begun: begun)).font(.system(size: 12)).leaded(12).foregroundStyle(DS.ink2).lineLimit(1).contentTransition(.opacity)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                switch part.state {
+                case .done: DoneMark().transition(.scale(scale: 0.4).combined(with: .opacity))
+                case .stopped: LineIcon(.close, size: 14).foregroundStyle(DS.ink3).frame(width: 20, height: 20)
+                case .going where waits: WaitMark().frame(width: 20, height: 20)
+                case .going: JobRing(tint: agent.face)
+                }
+            }
+            .animation(Motion.bump, value: part.state)
+        }
+        .padding(.leading, 10).padding(.trailing, 13).padding(.vertical, 11)
+        .background(shape.fill(DS.tile)).overlay(shape.strokeBorder(DS.line, lineWidth: max(0.5, 1 / scale)))
+        .help(part.text)
+        .accessibilityElement(children: .combine).accessibilityLabel("\(agent.name): \(part.title), \(room.line(for: part, phase: phase, begun: begun))")
+    }
+}
+
+// MARK: Composer
+
+/// Where the group is spoken to. Several sentences become several parts, each with the member who gets it.
 private struct GroupComposer: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var room: GroupChat
     @ObservedObject var voice = VoiceEngine.shared
+    @State private var moved: [Int: Int] = [:]
+    @Environment(\.displayScale) private var scale
     @FocusState private var focused: Bool
 
+    /// More sentences than this read as one long message, which everyone gets whole.
+    private static let most = 8
+    private var parts: [WorkSplit.Part] {
+        let all = WorkSplit.parts(controller.draft, among: room.members, moved: moved)
+        return (2...Self.most).contains(all.count) ? all : []
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !controller.pendingAttachments.isEmpty { AttachmentChips(paths: controller.pendingAttachments) }
-            TextField("Message the group, or @ one of them", text: $controller.draft, axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...10)
-                .focused($focused)
-                .onSubmit { controller.send() }
-            HStack(spacing: 6) {
-                Button { pickFiles() } label: { Image(systemName: "plus") }.buttonStyle(.icon(28)).help("Attach files")
-                Menu {
-                    ForEach(room.members) { a in Button(a.name) { controller.draft = "@\(a.name) " + controller.draft; focused = true } }
-                } label: { Image(systemName: "at") }
-                    .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon(28)).fixedSize().help("Talk to one of them").accessibilityLabel("Talk to one of them")
-                Spacer()
-                Button { voice.toggle() } label: { Image(systemName: voice.state == .listening ? "waveform" : "mic") }
-                    .buttonStyle(.icon(28, active: voice.state == .listening)).help("Talk (or hold Right ⌥)")
-                if room.busy {
-                    Button { GroupChats.shared.stop(room) } label: { SendDisc(symbol: "stop.fill", enabled: true) }.buttonStyle(.plain)
-                        .help("Stop everyone")
+        let split = parts
+        VStack(spacing: 0) {
+            if !split.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(split) { p in
+                        PartRow(agent: room.members[p.member], text: p.text) { withAnimation(Motion.snap) { moved[p.id] = (p.member + 1) % room.members.count }; focused = true }
+                    }
                 }
-                let empty = controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty
-                Button { controller.send() } label: { SendDisc(symbol: "arrow.up", enabled: !empty) }
-                    .buttonStyle(.plain)
-                    .disabled(controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help(room.busy ? "Send — working members get it after their current step" : "Send")
+                .padding(.bottom, 5)
+                .overlay(alignment: .bottom) { Rectangle().fill(DS.line).frame(height: max(0.5, 1 / scale)) }
+                .padding(.bottom, 4)
             }
+            if !controller.pendingAttachments.isEmpty {
+                GroupFiles(paths: controller.pendingAttachments) { p in controller.pendingAttachments.removeAll { $0 == p } }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 5).padding(.top, 3).padding(.bottom, 7)
+            }
+            HStack(alignment: .bottom, spacing: 3) {
+                ComposerIcon(icon: .plus, label: "Add files", action: pickFiles)
+                TextField("Give them something to do, or several things", text: $controller.draft, axis: .vertical)
+                    .textFieldStyle(.plain).font(.system(size: 13.5)).lineLimit(1...8).focused($focused)
+                    .padding(.horizontal, 6).padding(.vertical, 9).onSubmit(send)
+                if room.busy { RoundButton(symbol: "stop.fill", label: "Stop everyone", size: 36) { GroupChats.shared.stop(room) }.transition(.scale(scale: 0.6).combined(with: .opacity)) }
+                ComposerIcon(icon: .talk, label: "Talk", on: voice.state != .idle) { voice.toggle() }
+                LiveButton()
+            }
+            .frame(minHeight: 38)
         }
-        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 9)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(DS.tile)
-            .shadow(color: .black.opacity(focused ? 0.08 : 0.05), radius: focused ? 18 : 10, y: 4))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(focused ? DS.lineStrong : DS.line, lineWidth: 1))
-        .animation(Motion.snap, value: focused)
-        .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
-        .frame(maxWidth: 840)
+        .animation(Motion.row, value: split.count).animation(Motion.snap, value: room.busy)
+        .composerBox()
+        .contentShape(Rectangle()).onTapGesture { focused = true }
+        .padding(.top, 6).padding(.horizontal, 28).padding(.bottom, 18)
+        .frame(maxWidth: .infinity)
+        .onChange(of: controller.draft) { _, t in if t.isEmpty { moved = [:] } }
         .onAppear { focused = true }
+    }
+
+    private func send() {
+        let split = parts, text = controller.draft.trimmingCharacters(in: .whitespacesAndNewlines), files = controller.pendingAttachments
+        guard !text.isEmpty || !files.isEmpty else { return }
+        controller.draft = ""; controller.pendingAttachments = []; moved = [:]
+        GroupChats.shared.post(text, to: room, attachments: files, shares: split.map { GroupShare(agentID: room.members[$0.member].id, text: $0.text) })
+        focused = true
     }
 
     private func pickFiles() {
@@ -176,51 +449,5 @@ private struct GroupComposer: View {
         p.allowsMultipleSelection = true
         p.canChooseDirectories = true
         if p.runModal() == .OK { controller.attach(p.urls) }
-    }
-}
-
-/// A group in the sidebar.
-struct GroupRow: View {
-    @ObservedObject var room: GroupChat
-    @ObservedObject var controller: ChatWindowController
-    @State private var hover = false
-    @State private var renaming = false
-    @State private var newTitle = ""
-
-    var body: some View {
-        let active = controller.route == .chat && controller.groupID == room.id
-        VStack(alignment: .leading, spacing: 2) {
-            if renaming {
-                TextField("Title", text: $newTitle, onCommit: { GroupChats.shared.rename(room, to: newTitle); renaming = false })
-                    .textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium))
-            } else {
-                HStack(spacing: 6) {
-                    HStack(spacing: -1) { ForEach(room.members) { a in AgentAvatar(agent: a, size: 14) } }
-                    Text(room.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(active ? DS.ink : DS.ink.opacity(0.85)).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if room.busy { StatusDot(color: DS.accent, pulse: true, size: 6) }
-                }
-            }
-            Text(preview).font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(1)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { SidebarPick(on: active, hover: hover) }
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
-        .onTapGesture { controller.showGroup(room.id) }
-        .contextMenu {
-            Button("Rename") { newTitle = room.title; renaming = true }
-            if room.busy { Button("Stop Everyone") { GroupChats.shared.stop(room) } }
-            Button("Delete", role: .destructive) {
-                if controller.groupID == room.id { controller.groupID = nil }
-                GroupChats.shared.delete(room)
-            }
-        }
-    }
-
-    private var preview: String {
-        guard let m = room.messages.last(where: { $0.kind != .notice }) else { return GroupChats.list(room.members.map(\.name)) }
-        return "\(room.name(m.from)): \(m.text.replacingOccurrences(of: "\n", with: " "))"
     }
 }

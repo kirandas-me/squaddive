@@ -6,10 +6,12 @@ import WebKit
 final class WebPage: WKWebView, WKNavigationDelegate {
     /// A bare snippet sits on the card around it, so it has no paper of its own while it can be read there.
     private let snippet: Bool
+    /// Made by an agent for a card, not a page somebody is browsing.
+    private let widget: Bool
     private var settled = false
 
-    init(snippet: Bool = false, store: WKWebsiteDataStore = .default()) {
-        self.snippet = snippet
+    init(snippet: Bool = false, widget: Bool = false, store: WKWebsiteDataStore = .default()) {
+        self.snippet = snippet; self.widget = widget
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = store
         cfg.preferences.isElementFullscreenEnabled = true
@@ -32,6 +34,19 @@ final class WebPage: WKWebView, WKNavigationDelegate {
         // The app switched between light and dark: what was decided for the other one no longer holds.
         guard settled, appearance == nil else { return }
         check(after: 0.3)
+    }
+
+    /// A link somebody clicks on a widget opens in their browser; the widget stays what it is.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let url = action.request.url, let out = Self.leaves(url, clicked: action.navigationType == .linkActivated, newWindow: action.targetFrame == nil, widget: widget) else { return .allow }
+        NSWorkspace.shared.open(out)
+        return .cancel
+    }
+
+    /// The address to open outside, or nil when the page itself should go there.
+    static func leaves(_ url: URL, clicked: Bool, newWindow: Bool, widget: Bool) -> URL? {
+        guard clicked, widget || newWindow, ["http", "https", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -119,7 +134,7 @@ struct HTMLWidget: NSViewRepresentable {
     private var whole: Bool { html.lowercased().contains("<html") }
 
     func makeNSView(context: Context) -> WebPage {
-        let v = WebPage(snippet: !whole, store: .nonPersistent())
+        let v = WebPage(snippet: !whole, widget: true, store: .nonPersistent())
         v.show(html: page)
         context.coordinator.last = html
         return v

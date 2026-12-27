@@ -22,6 +22,12 @@ struct VaultEntry: Codable, Identifiable, Hashable {
     static let kinds = ["password", "api_key", "card", "note"]
 }
 
+extension VaultEntry: Kept {
+    static var blank: Self { .init(name: "") }
+    // Empty limits mean "anywhere" and "every agent", so an entry that lost its limits is left out rather than opened up.
+    static var needs: [String] { ["name", "sites", "agents"] }
+}
+
 /// Confidential information agents can *use* but never *read*: SquadDive fills a password into a field, or passes an
 /// API key to a command as an environment variable, and scrubs the value out of anything the model sees.
 @MainActor
@@ -33,7 +39,7 @@ final class Vault: ObservableObject {
     /// Values read this session, kept only in memory so outputs can be redacted.
     private var known: [String: String] = [:]
 
-    private init() { load() }
+    init() { load() }
 
     static func normalize(_ name: String) -> String {
         let up = name.uppercased().map { $0.isLetter || $0.isNumber ? $0 : "_" }
@@ -46,15 +52,13 @@ final class Vault: ObservableObject {
     }
 
     private func load() {
-        guard let d = try? Data(contentsOf: indexURL) else { return }
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        entries = (try? dec.decode([VaultEntry].self, from: d)) ?? []
+        entries = SafeStore.list(indexURL)
     }
 
     private func persist() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
-        try? enc.encode(entries).write(to: indexURL, options: .atomic)
+        SafeStore.write(try? enc.encode(entries), to: indexURL)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: indexURL.path)
     }
 
@@ -110,7 +114,7 @@ final class Vault: ObservableObject {
     /// Channel credentials (bot tokens) for SquadDive's own connections. Never passed to a model.
     func secretForGateway(_ name: String) -> String? { entry(name) != nil ? value(Vault.normalize(name)) : nil }
 
-    /// Shows a value to the user after Touch ID / password. Used by Settings › Vault only.
+    /// Shows a value to the user after Touch ID / password. Used by Settings › Advanced › Passwords and secrets only.
     func reveal(_ name: String) async -> String? {
         let ctx = LAContext()
         var err: NSError?
@@ -216,7 +220,7 @@ final class Vault: ObservableObject {
             let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, secret as CFString)
             if err != .success {
                 // Secure fields often refuse AXValue: type it instead.
-                AX.makeMain(el)
+                await AX.makeMain(el)
                 try? await Task.sleep(nanoseconds: 120_000_000)
                 let focused: AXUIElement? = pid.flatMap { AX.attr(AXUIElementCreateApplication($0), kAXFocusedUIElementAttribute) }
                 guard let pid, let focused, CFEqual(focused, el), AX.hasKeyboard(el, pid: pid) else {
@@ -250,7 +254,7 @@ final class Vault: ObservableObject {
 
     func describe(for agent: AgentProfile) -> String {
         let mine = entries.filter { usable($0, by: agent) }
-        guard !mine.isEmpty else { return "The vault is empty. The user adds items in Settings › Vault; you can store new ones with action=save." }
+        guard !mine.isEmpty else { return "The vault is empty. The user adds items in Settings › Advanced › Passwords and secrets; you can store new ones with action=save." }
         return mine.map { e in
             var s = "• \(e.name) [\(e.kind)]"
             if let u = e.username, !u.isEmpty { s += " user=\(u)" }

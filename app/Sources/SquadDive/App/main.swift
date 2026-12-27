@@ -9,6 +9,9 @@ if CommandLine.arguments.contains("--mcp") { MCPServer.run() }
 if CommandLine.arguments.contains("--doctor") { Doctor.answerForItself() }
 if CommandLine.arguments.dropFirst().first == ScriptRunner.flag { MainActor.assumeIsolated { ScriptRunner.serve(CommandLine.arguments.dropFirst(2).first) } }
 
+// Letters as thin as they were drawn: on a normal-density display macOS otherwise thickens them, most of all light ones on dark.
+if UserDefaults.standard.object(forKey: "AppleFontSmoothing") == nil { UserDefaults.standard.set(0, forKey: "AppleFontSmoothing") }
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let args = CommandLine.arguments
@@ -188,9 +191,14 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
-    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--key-probe", Probes.keys), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect), ("--capture-probe", Probes.capture), ("--index-probe", Probes.personalIndex), ("--proactive-probe", Probes.proactive), ("--away-probe", Probes.away), ("--teach-probe", Probes.demonstration), ("--local-probe", Probes.localModel), ("--audit-probe", Probes.audit), ("--api-probe", Probes.api), ("--personality-probe", Probes.personality), ("--briefing-probe", Probes.liveBriefing), ("--google-probe", Probes.google), ("--team-probe", Probes.team), ("--openai-probe", Probes.openAI), ("--codex-plan-probe", Probes.codexPlan), ("--models-probe", Probes.models), ("--files-probe", Probes.files), ("--files-backfill-probe", Probes.filesBackfill), ("--reference-probe", Probes.reference), ("--hands-probe", Probes.hands), ("--cursors-probe", Probes.cursors), ("--windows-probe", Probes.windows), ("--drops-probe", Probes.drops), ("--steps-probe", Probes.steps), ("--parallel-probe", Probes.parallel), ("--squad-voice-probe", Probes.squadVoice)] where args.contains(flag) {
+    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--key-probe", Probes.keys), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect), ("--capture-probe", Probes.capture), ("--index-probe", Probes.personalIndex), ("--proactive-probe", Probes.proactive), ("--second-look-probe", Probes.secondLook), ("--away-probe", Probes.away), ("--teach-probe", Probes.demonstration), ("--local-probe", Probes.localModel), ("--audit-probe", Probes.audit), ("--api-probe", Probes.api), ("--personality-probe", Probes.personality), ("--briefing-probe", Probes.liveBriefing), ("--google-probe", Probes.google), ("--team-probe", Probes.team), ("--openai-probe", Probes.openAI), ("--codex-plan-probe", Probes.codexPlan), ("--models-probe", Probes.models), ("--files-probe", Probes.files), ("--files-backfill-probe", Probes.filesBackfill), ("--reference-probe", Probes.reference), ("--hands-probe", Probes.hands), ("--cursors-probe", Probes.cursors), ("--windows-probe", Probes.windows), ("--alongside-probe", Probes.alongside), ("--window-keys-probe", Probes.windowKeys), ("--together-probe", Probes.together), ("--drops-probe", Probes.drops), ("--steps-probe", Probes.steps), ("--parallel-probe", Probes.parallel), ("--group-probe", Probes.group), ("--squad-voice-probe", Probes.squadVoice)] where args.contains(flag) {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in await probe(); exit(0) }
+        app.run()
+    }
+    if let i = args.firstIndex(of: "--typing-desk"), i + 1 < args.count {
+        app.setActivationPolicy(.regular)
+        Probes.typingDesk(URL(fileURLWithPath: args[i + 1]))
         app.run()
     }
     if args.contains("--dream") {
@@ -307,6 +315,16 @@ MainActor.assumeIsolated {
         Task { @MainActor in await UIDemo.trust(); exit(0) }
         app.run()
     }
+    if args.contains("--demo-window") {
+        app.setActivationPolicy(.regular)
+        Task { @MainActor in await UIDemo.filming { await UIDemo.window() }; exit(0) }
+        app.run()
+    }
+    if args.contains("--demo-welcome") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.filming { await UIDemo.welcome() }; exit(0) }
+        app.run()
+    }
     if args.contains("--demo-faces") {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in await UIDemo.faces(); exit(0) }
@@ -314,7 +332,12 @@ MainActor.assumeIsolated {
     }
     if args.contains("--demo-pour") {
         app.setActivationPolicy(.accessory)
-        Task { @MainActor in await UIDemo.pour(); exit(0) }
+        Task { @MainActor in await UIDemo.filming { await UIDemo.pour() }; exit(0) }
+        app.run()
+    }
+    if args.contains("--demo-desk") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.filming { await UIDemo.desk() }; exit(0) }
         app.run()
     }
     if args.contains("--demo-gallery") {
@@ -339,6 +362,18 @@ MainActor.assumeIsolated {
             exit(0)
         }
         app.run()
+    }
+    if let i = args.firstIndex(of: "--watch"), i + 3 < args.count {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in await Tour.watch(args[i + 1], args[i + 2], Double(args[i + 3]) ?? 60); exit(0) }
+        app.run()
+    }
+    let tour = args.firstIndex(of: "--tour").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    if tour != nil {
+        guard Bundle.main.bundleIdentifier != Brand.bundleID, ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("needs a copy of the app with its own ID, and a scratch SQUADDIVE_DATA_DIR"); exit(2) }
+        Tour.shared.prepare()
+        Task { @MainActor in try? await Task.sleep(for: .seconds(4)); await Tour.shared.run(tour!); fflush(stdout); NSApp.terminate(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(3))
     }
     let delegate = AppDelegate()
     app.delegate = delegate

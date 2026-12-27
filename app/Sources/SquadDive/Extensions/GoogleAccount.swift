@@ -89,7 +89,7 @@ final class GoogleAccount: ObservableObject {
 
     struct SetupNeeded: Error, LocalizedError {
         var errorDescription: String? {
-            "Google isn't set up yet: the user must add their own Google OAuth client once in \(Brand.appName) › Settings › Extensions › Google (it walks them through it). Offer them a button that opens it; never ask for the client secret in chat."
+            "Google isn't set up yet: the user must add their own Google OAuth client once in \(Brand.appName) › Connectors › Google (it walks them through it). Offer them a button that opens it; never ask for the client secret in chat."
         }
     }
 
@@ -216,13 +216,13 @@ final class GoogleAccount: ObservableObject {
 
     /// Calls a tool on one of the Google servers directly and decodes its JSON text result.
     func call(_ server: String, _ tool: String, _ args: [String: Any]) async -> CallResult {
-        guard connected else { return .notConnected("Google account not connected (Settings › Extensions › Google)") }
+        guard connected else { return .notConnected("Google account not connected (Connectors › Google)") }
         guard let c = MCPHub.shared.clients[server] else {
-            if Extensions.shared.servers.contains(where: { $0.name == server && $0.disabled }) { return .notConnected("Google is turned off (Settings › Extensions › Google)") }
+            if Extensions.shared.servers.contains(where: { $0.name == server && $0.disabled }) { return .notConnected("Google is turned off (Connectors › Google)") }
             installServers(enable: false)
             return .failed("\(server) is starting")
         }
-        if c.status != "ready" { return c.needsAuth ? .notConnected("Google sign-in expired — sign in again in Settings › Extensions › Google") : .failed("\(server): \(c.status)\(c.lastError.map { " — \($0)" } ?? "")") }
+        if c.status != "ready" { return c.needsAuth ? .notConnected("Google sign-in expired — sign in again in Connectors › Google") : .failed("\(server): \(c.status)\(c.lastError.map { " — \($0)" } ?? "")") }
         do {
             let r = try await c.call(tool, arguments: args, onInput: nil)
             let text = r.blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")

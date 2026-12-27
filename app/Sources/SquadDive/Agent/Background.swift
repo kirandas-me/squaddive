@@ -1,9 +1,10 @@
+import Combine
 import Foundation
 
 /// Helpers that run in the background while their parent keeps working. A parent can list, steer, stop or
 /// wait for them; a helper that finishes reports back into the parent's conversation (waking it if idle).
 @MainActor
-final class SubagentHub {
+final class SubagentHub: ObservableObject {
     static let shared = SubagentHub()
 
     final class Child {
@@ -11,13 +12,13 @@ final class SubagentHub {
         let session: AgentSession
         weak var parent: AgentSession?
         let parentConversation: String
-        var status = "running"          // running | done | failed | stopped
+        var status = "running" { didSet { SubagentHub.shared.objectWillChange.send() } }   // running | done | failed | stopped
         var result = ""
         var awaited = false             // a blocking wait will hand the result over itself
         var delivered = false
-        let started = Date()
-        init(id: String, name: String, brief: String, session: AgentSession, parent: AgentSession?, parentConversation: String) {
-            self.id = id; self.name = name; self.brief = brief; self.session = session
+        let started: Date
+        init(id: String, name: String, brief: String, session: AgentSession, parent: AgentSession?, parentConversation: String, started: Date = Date()) {
+            self.started = started; self.id = id; self.name = name; self.brief = brief; self.session = session
             self.parent = parent; self.parentConversation = parentConversation
         }
         var elapsed: Int { Int(Date().timeIntervalSince(started)) }
@@ -26,7 +27,10 @@ final class SubagentHub {
         }
     }
 
-    private(set) var children: [Child] = []
+    @Published private(set) var children: [Child] = []
+
+    /// For pictures: helpers that look busy and call no model.
+    func pose(_ c: [Child]) { children = c }
 
     static let reportFormat = """
 
@@ -49,6 +53,10 @@ final class SubagentHub {
         if parent?.trust == .dryRun { session.inheritsDryRun = true }
         if let parent { SendOnce.helper(session.id.uuidString, of: parent.id.uuidString) }
         children.append(c)
+        // Whoever is told of a restart is the one at the top: a helper's own helpers are its business.
+        if let parent, !children.contains(where: { $0.session === parent && $0.status == "running" }), let seat = Seat(parent) {
+            Expectations.shared.add(Expected(id: id, kind: "helper", seat: seat, from: name, asked: brief, own: session.conversationID))
+        }
         children = children.filter { $0.status == "running" || Date().timeIntervalSince($0.started) < 6 * 3600 }
         Task { @MainActor in
             let r = await session.runAndWait(brief + Self.reportFormat, origin: "Sub-agent")
@@ -60,9 +68,13 @@ final class SubagentHub {
     private func finish(_ c: Child, result: String, ok: Bool) {
         if c.status == "running" { c.status = ok ? "done" : "failed" }
         c.result = result
-        guard !c.awaited, !c.delivered, let p = c.parent else { return }
+        guard !c.awaited, !c.delivered else { return }
+        let id = c.id, seat = Expectations.shared.open.first { $0.id == id }?.seat
+        // A session on the side goes away when it is quiet; its conversation can be opened again.
+        guard let p = c.parent ?? seat?.session() else { Expectations.shared.settle(id); return }
         c.delivered = true
-        p.deliver(c.report, display: "\(c.name) reported back (\(c.status))", conversationID: c.parentConversation)
+        Expectations.shared.answered(id, c.report)
+        p.deliver(c.report, display: "\(c.name) reported back (\(c.status))", conversationID: c.parentConversation) { Expectations.shared.settle(id) }
     }
 
     func stop(_ c: Child) {
@@ -83,6 +95,7 @@ final class SubagentHub {
             c.awaited = false
             if c.status == "running" { out.append("\(c.id) \(c.name): still running after \(c.elapsed)s — it will report back when done."); continue }
             c.delivered = true
+            Expectations.shared.settle(c.id)
             out.append(c.report)
         }
         return out.joined(separator: "\n\n")
@@ -107,13 +120,68 @@ final class Waiters {
         let id: String, kind: String, target: String, condition: String
         weak var session: AgentSession?
         let conversationID: String
-        let created = Date()
+        let created: Date
         let deadline: Date
+        var seat: Seat?
+        /// For a time: when that is.
+        var due: Date?
         var task: Task<Void, Never>?
-        init(id: String, kind: String, target: String, condition: String, session: AgentSession?, conversationID: String, deadline: Date) {
-            self.id = id; self.kind = kind; self.target = target; self.condition = condition
+        init(id: String, kind: String, target: String, condition: String, session: AgentSession?, conversationID: String, deadline: Date, created: Date = Date()) {
+            self.id = id; self.kind = kind; self.target = target; self.condition = condition; self.created = created
             self.session = session; self.conversationID = conversationID; self.deadline = deadline
         }
+    }
+
+    /// A wait as it is kept on disk, from when it is set until its message is saved.
+    struct Saved: Codable, Kept, Equatable {
+        var id: String, kind: String, target: String, condition = "", seat: Seat, created: Date, deadline: Date
+        var due: Date?
+        static var blank: Self { .init(id: "", kind: "", target: "", seat: Seat(agentID: "", conversationID: ""), created: Date(), deadline: Date().addingTimeInterval(6 * 3600)) }
+        static var needs: [String] { ["id", "kind", "target", "seat"] }
+    }
+
+    private(set) var saved: [Saved] = []
+    private var loaded = false
+    private var file: URL { Brand.dataDir.appendingPathComponent("waits.json") }
+
+    func load() {
+        guard !loaded else { return }
+        loaded = true
+        saved = SafeStore.list(file)
+    }
+
+    /// Lets go of every wait and reads the file again, as after a restart (tests).
+    func reload() { active.forEach { $0.task?.cancel() }; active = []; loaded = false; load() }
+
+    private func save() {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .prettyPrinted
+        SafeStore.write(try? enc.encode(saved), to: file)
+    }
+
+    private func forget(_ id: String) {
+        guard saved.contains(where: { $0.id == id }) else { return }
+        saved.removeAll { $0.id == id }; save()
+    }
+
+    /// Called once at launch: sets the waits from before again. `without`: conversations of helpers that were cut off, whose waits
+    /// went with them.
+    func rearm(without gone: Set<String> = []) {
+        load()
+        for s in saved where !active.contains(where: { $0.id == s.id }) {
+            // What helpers and teammates owed is settled by `Expectations`.
+            guard s.kind != "subagents", !gone.contains(s.seat.conversationID), !s.seat.cutShort, Crew.shared.agents.contains(where: { $0.id == s.seat.agentID }) else { forget(s.id); continue }
+            let w = Waiter(id: s.id, kind: s.kind, target: s.target, condition: s.condition, session: nil, conversationID: s.seat.conversationID,
+                           deadline: s.deadline, created: s.created)
+            w.seat = s.seat; w.due = s.due
+            arm(w)
+        }
+    }
+
+    /// Ends the waits of an agent that left the crew.
+    func cancelAll(of agentID: String) {
+        load()
+        for w in active where w.seat?.agentID == agentID || w.session?.agent.id == agentID { _ = cancel(w.id) }
+        saved.filter { $0.seat.agentID == agentID }.forEach { forget($0.id) }
     }
 
     private(set) var active: [Waiter] = []
@@ -181,8 +249,18 @@ final class Waiters {
         let condition = kind == "webhook" ? "\(Date().timeIntervalSince1970)\u{1}" + condition : condition
         let w = Waiter(id: "w-" + UUID().uuidString.prefix(5).lowercased(), kind: kind, target: target, condition: condition,
                        session: session, conversationID: session.conversationID, deadline: Date().addingTimeInterval(timeout))
-        // A time waiter with a fixed target computes its own start.
-        let timeAt = kind == "time" ? Self.timeTarget(target) : nil
+        if kind == "time" { w.due = Self.timeTarget(target) }
+        w.seat = Seat(session)
+        if let seat = w.seat {
+            load()
+            saved.append(Saved(id: w.id, kind: kind, target: target, condition: condition, seat: seat, created: w.created, deadline: w.deadline, due: w.due)); save()
+        }
+        arm(w)
+        return w
+    }
+
+    private func arm(_ w: Waiter) {
+        let kind = w.kind, target = w.target, condition = w.condition, timeAt = w.due
         active.append(w)
         w.task = Task { @MainActor [weak self, weak w] in
             guard let w else { return }
@@ -198,16 +276,19 @@ final class Waiters {
                 try? await Task.sleep(nanoseconds: kind == "url" || kind == "command" ? 15_000_000_000 : 4_000_000_000)
             }
             self?.active.removeAll { $0 === w }
-            guard let message, !Task.isCancelled, let s = w.session else { return }
-            s.deliver("<wait_fired id=\"\(w.id)\" kind=\"\(kind)\">\n\(message)\n</wait_fired>",
-                      display: "\(kind) \(target.prefix(40)) fired", conversationID: w.conversationID)
+            guard let message, !Task.isCancelled else { return }
+            // A session on the side goes away when it is quiet; its conversation can be opened again.
+            guard let s = w.session ?? w.seat?.session() else { self?.forget(w.id); return }
+            let id = w.id
+            s.deliver("<wait_fired id=\"\(id)\" kind=\"\(kind)\">\n\(message)\n</wait_fired>",
+                      display: "\(kind) \(target.prefix(40)) fired", conversationID: w.conversationID) { Waiters.shared.forget(id) }
         }
-        return w
     }
 
     func cancel(_ id: String) -> Bool {
         guard let w = active.first(where: { $0.id == id }) else { return false }
         w.task?.cancel(); active.removeAll { $0 === w }
+        forget(id)
         return true
     }
 }
@@ -289,7 +370,7 @@ extension Tools {
                 let msg = input["message"] as? String ?? ""
                 let running = sel.filter { $0.status == "running" }
                 guard !msg.isEmpty, !running.isEmpty else { return Outcome(content: "Nothing to steer (need a running helper id and a message).", isError: true, summary: "Steer failed") }
-                running.forEach { $0.session.steer(msg) }
+                running.forEach { $0.session.steer(msg, byUser: false) }
                 return Outcome(content: "Sent to \(running.map(\.name).joined(separator: ", ")).", summary: "Steered \(running.count) helper\(running.count == 1 ? "" : "s")")
             case "stop":
                 let running = sel.filter { $0.status == "running" }
@@ -309,7 +390,7 @@ extension Tools {
             let cond = input["condition"] as? String ?? ""
             let w = Waiters.shared
             if kind == "list" {
-                let list = w.active.filter { $0.session === ctx.session }
+                let list = w.active.filter { $0.session === ctx.session || $0.session == nil && $0.conversationID == ctx.session?.conversationID }
                 return Outcome(content: list.isEmpty ? "No active waiters." : list.map { "\($0.id) · \($0.kind) \($0.target) · \(Int(Date().timeIntervalSince($0.created)))s" }.joined(separator: "\n"),
                                summary: "\(list.count) waiters")
             }

@@ -192,7 +192,7 @@ actor QwenHearing {
         if process?.isRunning == true { return }
         stop()
         guard Self.supported else { throw Failure(message: "Qwen3 needs a Mac with Apple silicon.") }
-        guard Self.installed(in: folder) else { throw Failure(message: "Qwen3 isn't downloaded yet. Settings › General has it.") }
+        guard Self.installed(in: folder) else { throw Failure(message: "Qwen3 isn't downloaded yet. Settings › Advanced › Speech engines has it.") }
         guard let helper = Self.helper else { throw Failure(message: "The speech helper is missing from this copy of \(Brand.appName).") }
         let p = Process(), i = Pipe(), o = Pipe()
         p.executableURL = helper

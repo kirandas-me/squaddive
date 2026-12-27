@@ -159,7 +159,9 @@ final class Pour {
             flow = f
         } else {
             drop(key)
-            let area = source.union(target()).insetBy(dx: -60, dy: -60)
+            // What opens may still be laying out, so there is room for it to grow.
+            let room: CGFloat = out ? 260 : 60
+            let area = source.insetBy(dx: -60, dy: -60).union(target().insetBy(dx: -room, dy: -room))
             let panel = PanelFactory.make(HUDPanel.self, root: EmptyView(), size: area.size)
             panel.ignoresMouseEvents = true
             panel.sharingType = ScreenPrivacy.shared.hideFromCapture ? .none : .readOnly

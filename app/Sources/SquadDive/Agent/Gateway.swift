@@ -39,6 +39,21 @@ struct WebhookDef: Codable, Identifiable, Hashable {
     var id: String { name }
 }
 
+extension ChannelContact: Kept {
+    static var blank: Self { .init(channel: "", handle: "", name: "", owner: false) }
+    static var needs: [String] { ["channel", "handle"] }
+}
+
+extension PairingRequest: Kept {
+    static var blank: Self { .init(channel: "", handle: "", name: "", code: "", text: "") }
+    static var needs: [String] { ["channel", "handle", "code"] }
+}
+
+extension WebhookDef: Kept {
+    static var blank: Self { .init(name: "", token: "") }
+    static var needs: [String] { ["name", "token"] }
+}
+
 // MARK: Gateway
 
 /// Messaging channels (Telegram, and Messages on this Mac) and incoming webhooks. Everything listens on 127.0.0.1;
@@ -74,7 +89,7 @@ final class Gateway: ObservableObject {
 
     private var file: URL { Brand.dataDir.appendingPathComponent("gateway.json") }
 
-    private init() {}
+    init() {}
 
     static func newCode() -> String { String(format: "%06d", Int.random(in: 0..<1_000_000)) }
     static func newToken() -> String { (0..<24).map { _ in "abcdefghijkmnpqrstuvwxyz23456789".randomElement()! }.map(String.init).joined() }
@@ -88,9 +103,10 @@ final class Gateway: ObservableObject {
 
     func load() {
         defer { loaded = true }
-        guard let d = try? Data(contentsOf: file) else { return }
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        guard let s = try? dec.decode(Saved.self, from: d) else { return }
+        guard let s: Saved = SafeStore.load(file, salvage: { r in
+            guard let contacts: [ChannelContact] = r.list("contacts"), let pending: [PairingRequest] = r.list("pending"), let webhooks: [WebhookDef] = r.list("webhooks") else { return nil }
+            return Saved(enabled: r.value("enabled") ?? [], contacts: contacts, pending: pending, webhooks: webhooks, port: r.value("port") ?? 8765, publicURL: r.value("publicURL") ?? "")
+        }) else { return }
         // Channels that no longer exist (saved by an older version) are dropped.
         let live = ["telegram", "imessage", "sms"]
         contacts = s.contacts.filter { live.contains($0.channel) }; pending = s.pending.filter { live.contains($0.channel) }
@@ -102,7 +118,7 @@ final class Gateway: ObservableObject {
         guard loaded else { return }
         let s = Saved(enabled: enabled.sorted(), contacts: contacts, pending: pending, webhooks: webhooks, port: port, publicURL: publicURL)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(s).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(s), to: file)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
@@ -145,10 +161,18 @@ final class Gateway: ObservableObject {
         contacts.removeAll { $0.id == r.id }
         contacts.append(ChannelContact(channel: r.channel, handle: r.handle, name: r.name, owner: owner))
         persist()
-        Task { _ = await send(channel: r.channel, handle: r.handle, text: "You're paired with \(Crew.chiefName). Ask me anything.") }
+        Task { _ = await send(channel: r.channel, handle: r.handle, text: "You're paired with \(Crew.shared.chief.name). Ask me anything.") }
     }
 
     func deny(_ r: PairingRequest) { pending.removeAll { $0.id == r.id }; persist() }
+
+    /// An agent left the crew: the lead answers its contacts and webhooks now.
+    func handOver(from id: String) {
+        for i in contacts.indices where contacts[i].agentID == id { contacts[i].agentID = nil }
+        for i in webhooks.indices where webhooks[i].agentID == id { webhooks[i].agentID = nil }
+        for (k, s) in sessions where s.agent.id == id || s.agent.parentID == id { sessions[k] = nil }
+        persist()
+    }
 
     func remove(_ c: ChannelContact) { contacts.removeAll { $0.id == c.id }; sessions[c.id] = nil; persist() }
 
@@ -176,7 +200,7 @@ final class Gateway: ObservableObject {
             pending.removeAll { $0.id == "\(channel):\(handle)" }
             pending.append(PairingRequest(channel: channel, handle: handle, name: name, code: code, text: String(text.prefix(200))))
             persist()
-            return "Hi — I'm \(Crew.chiefName), a personal assistant. I don't know you yet. Pairing code: \(code). The owner can approve it in \(Brand.appName) › Settings › Channels."
+            return "Hi — I'm \(Crew.shared.chief.name), a personal assistant. I don't know you yet. Pairing code: \(code). The owner can approve it in \(Brand.appName) › Settings › Advanced › Messages from other apps."
         }
         let s = session(for: c)
         let origin = "\(Self.label(channel)) · \(c.name)"
@@ -187,7 +211,7 @@ final class Gateway: ObservableObject {
         } else {
             framed = Self.guestFramed(text, channel: channel, name: c.name)
         }
-        if s.isBusy { s.steer(framed); return "Got it — adding that to what I'm working on." }
+        if s.isBusy { s.steer(framed, byUser: c.owner); return "Got it — adding that to what I'm working on." }
         let reply = await s.runAndWait(framed, origin: origin, keepThread: true)
         return reply.isEmpty ? "Done." : reply
     }
@@ -237,7 +261,7 @@ final class Gateway: ObservableObject {
         let text = Self.plain(text)
         switch channel {
         case "telegram":
-            guard let token = Vault.shared.secretForGateway("TELEGRAM_BOT_TOKEN") else { return "Add TELEGRAM_BOT_TOKEN in Settings › Channels." }
+            guard let token = Vault.shared.secretForGateway("TELEGRAM_BOT_TOKEN") else { return "Add TELEGRAM_BOT_TOKEN in Settings › Advanced › Messages from other apps." }
             for part in Self.chunks(text, 3900) {
                 let r = await Self.post("https://api.telegram.org/bot\(token)/sendMessage", json: ["chat_id": handle, "text": part])
                 if let e = r.error { return "Telegram: \(e)" }
@@ -492,7 +516,7 @@ final class Gateway: ObservableObject {
     func describe() -> String {
         var lines: [String] = []
         lines.append("Channels on: \(enabled.isEmpty ? "none" : enabled.sorted().map(Self.label).joined(separator: ", "))")
-        if contacts.isEmpty { lines.append("No paired contacts yet (the user pairs them in Settings › Channels).") }
+        if contacts.isEmpty { lines.append("No paired contacts yet (the user pairs them in Settings › Advanced › Messages from other apps).") }
         for c in contacts { lines.append("- \(c.name) · \(Self.label(c.channel)) \(c.handle)\(c.owner ? " · OWNER" : " · guest")") }
         if !webhooks.isEmpty { lines.append("Webhooks: " + webhooks.map(\.name).joined(separator: ", ")) }
         return lines.joined(separator: "\n")

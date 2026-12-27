@@ -26,6 +26,16 @@ struct ChatItem: Identifiable, Codable, Equatable {
     var offers: [Offer]? = nil
 }
 
+extension ChatItem: Kept {
+    static var blank: Self { .init(role: .notice, text: "") }
+    static var needs: [String] { ["role", "text"] }
+}
+
+extension ConversationStore.Meta: Kept {
+    static var blank: Self { .init(id: "", agentID: "", title: "", created: Date(), updated: .distantPast) }
+    static var needs: [String] { ["id", "agentID"] }
+}
+
 /// Saved conversations live under each agent: ~/.squaddive/agents/<id>/sessions/<sid>.json (+ .messages.json).
 @MainActor
 final class ConversationStore: ObservableObject {
@@ -50,7 +60,20 @@ final class ConversationStore: ObservableObject {
         Brand.dataDir.appendingPathComponent("agents/\(agentID)/sessions", isDirectory: true)
     }
 
-    private var dec: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
+    nonisolated private static func read(_ url: URL) -> File? {
+        SafeStore.load(url) { r in
+            guard let meta: Meta = r.record("meta"), let transcript: [ChatItem] = r.list("transcript") else { return nil }
+            return File(meta: meta, transcript: transcript)
+        }
+    }
+
+    /// What the model was sent and said. One that can't be read is kept aside; `transcript` still says what was said.
+    nonisolated private static func messages(_ url: URL) -> [[String: Any]] {
+        guard let d = try? Data(contentsOf: url) else { return [] }
+        if let m = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] { return m }
+        SafeStore.putAside(url)
+        return []
+    }
 
     private var loaded = false
 
@@ -61,7 +84,7 @@ final class ConversationStore: ObservableObject {
         for a in Crew.shared.agents {
             let files = (try? FileManager.default.contentsOfDirectory(at: dir(a.id), includingPropertiesForKeys: nil)) ?? []
             out[a.id] = files.filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasSuffix(".messages.json") }
-                .compactMap { (try? Data(contentsOf: $0)).flatMap { try? dec.decode(File.self, from: $0).meta } }
+                .compactMap { Self.read($0)?.meta }
                 .sorted { $0.updated > $1.updated }
         }
         index = out
@@ -97,21 +120,46 @@ final class ConversationStore: ObservableObject {
         writer.async { [waiting] in
             guard let p = waiting.withLock({ $0.removeValue(forKey: key) }) else { return }
             let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-            if let data = try? enc.encode(p.file) { try? data.write(to: p.dir.appendingPathComponent("\(id).json"), options: .atomic) }
-            if let data = try? JSONSerialization.data(withJSONObject: p.messages) { try? data.write(to: p.dir.appendingPathComponent("\(id).messages.json"), options: .atomic) }
+            SafeStore.write(try? enc.encode(p.file), to: p.dir.appendingPathComponent("\(id).json"))
+            SafeStore.write(try? JSONSerialization.data(withJSONObject: p.messages), to: p.dir.appendingPathComponent("\(id).messages.json"))
         }
     }
 
     /// Waits until everything saved so far is on disk: before reading a chat back, and before quitting.
     func flush() { writer.sync {} }
 
+    /// Calls `done` once everything saved so far is on disk.
+    func afterSaving(_ done: (() -> Void)?) {
+        guard let done else { return }
+        let call = OnMain(run: done)
+        writer.async { DispatchQueue.main.async { MainActor.assumeIsolated { call.run() } } }
+    }
+
+    private struct OnMain: @unchecked Sendable { let run: () -> Void }
+
+    /// Where a conversation in an agent's own chat with the user came from. Work for others, on a clock or in a group has its own place.
+    nonisolated static let chatOrigins: Set<String> = ["", "Wake", "Crew", "Dashboard"]
+
+    /// The agent's latest conversation in its own chat.
+    func lastChat(_ agentID: String) -> Meta? {
+        if !loaded { reloadIndex() }
+        return list(agentID).first { Self.chatOrigins.contains($0.origin) }
+    }
+
     func load(_ id: String, agentID: String) -> (meta: Meta, transcript: [ChatItem], messages: [[String: Any]])? {
         flush()
         let d = dir(agentID)
-        guard let data = try? Data(contentsOf: d.appendingPathComponent("\(id).json")), let f = try? dec.decode(File.self, from: data) else { return nil }
-        let msgs = (try? Data(contentsOf: d.appendingPathComponent("\(id).messages.json")))
-            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [[String: Any]] } ?? []
-        return (f.meta, f.transcript, msgs)
+        guard let f = Self.read(d.appendingPathComponent("\(id).json")) else { return nil }
+        return (f.meta, f.transcript, Self.messages(d.appendingPathComponent("\(id).messages.json")))
+    }
+
+    /// Only what was said, read away from the main thread.
+    func transcript(_ id: String, agentID: String) async -> [ChatItem] {
+        let file = dir(agentID).appendingPathComponent("\(id).json")
+        return await withCheckedContinuation { c in
+            // After anything still being written.
+            writer.async { c.resume(returning: Self.read(file)?.transcript ?? []) }
+        }
     }
 
     func rename(_ id: String, agentID: String, to title: String) {

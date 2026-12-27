@@ -124,7 +124,7 @@ struct OutsideTests {
     @Test func outsideAgentsAreMarkedAsSuch() {
         let p = AgentProfile(id: AgentProfile.outsidePrefix + "x", name: "X", color: "#fff", icon: "x", role: "")
         #expect(p.isOutside && AgentSession(agent: p, isSubtask: true).hand.isOutside)
-        #expect(!Crew.chiefProfile.isOutside)
+        #expect(!Crew.sampleChief.isOutside)
     }
 
     // MARK: The local API

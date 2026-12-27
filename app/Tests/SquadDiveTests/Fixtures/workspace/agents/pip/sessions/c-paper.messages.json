@@ -1,0 +1,20 @@
+[
+  {
+    "content": [
+      {
+        "text": "Summarise the paper",
+        "type": "text"
+      }
+    ],
+    "role": "user"
+  },
+  {
+    "content": [
+      {
+        "text": "Three findings.",
+        "type": "text"
+      }
+    ],
+    "role": "assistant"
+  }
+]

@@ -395,7 +395,7 @@ struct AccountRow: View {
                 if health.color == DS.amber, signs { Button(key ? "Replace key" : "Sign in", action: signIn).buttonStyle(.pill(.secondary, small: true)) }
                 if health.color == DS.red { Button("Try again") { account.names.forEach(hub.reconnect) }.buttonStyle(.pill(.secondary, small: true)) }
                 Toggle("On", isOn: Binding(get: { account.on }, set: { Connections.shared.set(account, on: $0) }))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.mini).help(account.on ? "Agents can use it" : "Agents can't use it")
+                    .toggleStyle(SquadSwitch(alone: true)).help(account.on ? "Agents can use it" : "Agents can't use it")
                 Menu {
                     if signs { Button(key ? "Replace key…" : "Sign in again", action: signIn) }
                     Button("Rename…") { name = account.label ?? ""; renaming = true; focused = true }

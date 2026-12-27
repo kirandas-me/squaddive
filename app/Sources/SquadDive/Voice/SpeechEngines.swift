@@ -106,7 +106,7 @@ final class SpeechEngines: ObservableObject {
         hearing[.parakeet] = voice.modelsReady ? .ready : voice.loadProblem.map(EngineState.failed) ?? (VoiceEngine.downloaded ? .ready : .fetching(voice.loadProgress))
         hearing[.qwen] = keep(hearing[.qwen], !QwenHearing.supported ? .unavailable("Needs a Mac with Apple silicon")
                               : QwenHearing.installed() ? .ready : .absent(partly: QwenHearing.have() > 0))
-        let google: EngineState = Settings.shared.hasKey(for: .gemini) ? .ready : .unavailable("Add a Gemini key under Brain")
+        let google: EngineState = Settings.shared.hasKey(for: .gemini) ? .ready : .unavailable("Add a Gemini key in Settings › AI model")
         hearing[.gemini] = google
         speaking[.gemini] = google
         speaking[.system] = .ready

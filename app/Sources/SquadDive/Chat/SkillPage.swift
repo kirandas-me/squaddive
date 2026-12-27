@@ -21,7 +21,7 @@ struct SkillList: View {
         let known = Set(PopularSkill.all.map(\.id)), rest = cat.foundSkills.filter { !known.contains($0.id) }
         // Copies and experiments nobody uses only get in the way, unless there's nothing else.
         let used = rest.filter { $0.installs >= 100 }, found = used.isEmpty ? rest : used
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 20) {
             if adding {
                 SourceForm(title: "Add skills", line: "From GitHub as owner/repo, or a folder on this Mac with a SKILL.md in it.", prompt: "owner/repo", choosesFolder: true) { s in
                     adding = false
@@ -30,23 +30,23 @@ struct SkillList: View {
             }
             if let n = installer.notice { Notice(text: n.text, lines: n.lines, ok: n.ok) { withAnimation(Motion.soft) { installer.notice = nil } } }
             if !mine.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader(title: "Installed", detail: mine.count > 6 ? "\(mine.count)" : nil) {
+                VStack(alignment: .leading, spacing: 8) {
+                    CardHeading(title: "Installed", detail: mine.count > 6 ? "\(mine.count)" : nil) {
                         if mine.count > 6 { Button(all ? "Show fewer" : "Show all") { withAnimation(Motion.soft) { all.toggle() } }.buttonStyle(.pill(.quiet, small: true)) }
                     }
                     ExtensionGrid { ForEach(all ? mine : Array(mine.prefix(6))) { row(SkillPage.Item($0)) } }
                 }
             }
             if !popular.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader("Popular")
+                VStack(alignment: .leading, spacing: 8) {
+                    CardHeading("Popular")
                     ExtensionGrid { ForEach(popular) { row(SkillPage.Item($0)) } }
                 }
             }
             if searching {
                 if !found.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader("More", detail: "From skills.sh. We haven't checked these.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        CardHeading("More", detail: "From skills.sh. We haven't checked these.")
                         ExtensionGrid { ForEach(found) { row(SkillPage.Item($0)) } }
                     }
                 } else if cat.searchingSkills {
@@ -63,9 +63,9 @@ struct SkillList: View {
                         Text("Agents can also use what's in ~/.claude/skills.").text(.caption)
                     }
                     Spacer()
-                    Toggle("Use my Claude Code skills", isOn: $ext.useClaudeSkills).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    Toggle("Use my Claude Code skills", isOn: $ext.useClaudeSkills).toggleStyle(SquadSwitch(alone: true))
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12).tile(radius: 14)
+                .padding(.horizontal, 16).padding(.vertical, 12).tile(radius: 17)
             }
         }
         .task(id: query) {
@@ -77,7 +77,7 @@ struct SkillList: View {
 
     private func row(_ s: SkillPage.Item) -> some View {
         let there = ext.skills.contains { $0.name.caseInsensitiveCompare(s.name) == .orderedSame }
-        return ExtensionRow(title: s.title, line: s.line, open: { open(.skill(s)) }) { SkillIcon(symbol: s.symbol, repo: s.repo, size: 34) } trailing: {
+        return ExtensionRow(title: s.title, line: s.line, open: { open(.skill(s)) }) { SkillIcon(symbol: s.symbol, repo: s.repo, size: 36) } trailing: {
             HStack(spacing: 4) {
                 if !there, s.installs > 0 { Text(PopularSkill.count(s.installs)).text(.caption, DS.ink3).help("\(s.installs.formatted()) installs on skills.sh") }
                 RowAction(state: installer.busy.contains(s.id) ? .busy : there ? .done : .add, help: "Install \(s.title)") { Task { await installer.install(s) } }
@@ -269,7 +269,7 @@ struct PluginList: View {
         let mine = ext.plugins.filter { matches("\($0.name) \($0.description)") }
         let groups = Dictionary(grouping: cat.plugins, by: \.category).sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.map(\.key).prefix(6)
         let list = cat.plugins.filter { (category == nil || $0.category == category) && $0.source["kind"] != "command" && matches("\($0.name) \($0.description) \($0.author)") }
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 20) {
             if adding {
                 SourceForm(title: "Add plugins", line: "A plugin or a marketplace on GitHub as owner/repo, or a plugin's folder on this Mac. Plugins can run code, so add ones you trust.", prompt: "owner/repo", choosesFolder: true) { s in
                     adding = false
@@ -278,12 +278,12 @@ struct PluginList: View {
             }
             if let n = notice { Notice(text: n.text, lines: n.lines, ok: n.ok) { withAnimation(Motion.soft) { notice = nil } } }
             if !mine.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader("Installed")
+                VStack(alignment: .leading, spacing: 8) {
+                    CardHeading("Installed")
                     ExtensionGrid {
                         ForEach(mine) { p in
                             ExtensionRow(title: SkillPage.Item.words(p.name), line: p.description) { icon(p.name, cat.plugins.first { $0.name == p.name }) } trailing: {
-                                Toggle(p.name, isOn: Binding(get: { p.enabled }, set: { ext.setPlugin(p.name, enabled: $0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                                Toggle(p.name, isOn: Binding(get: { p.enabled }, set: { ext.setPlugin(p.name, enabled: $0) })).toggleStyle(SquadSwitch(alone: true))
                                 Menu {
                                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([p.dir]) }
                                     Button("Remove…", role: .destructive) { removing = p }
@@ -327,7 +327,7 @@ struct PluginList: View {
         let id = Connector.named(name)?.id ?? (Logos.named(name) != nil ? name : nil)
         let urls = [p?.source["url"], p?.homepage].compactMap { $0 }
         let owner = urls.lazy.compactMap { $0.contains("github.com/") ? Catalog.owner(of: $0.replacingOccurrences(of: ".git", with: "")) : nil }.first { $0 != "anthropics" }
-        return Logo(name: name, id: id ?? (p?.author == "Anthropic" ? "anthropic" : nil), url: owner.flatMap(Catalog.picture), size: 34)
+        return Logo(name: name, id: id ?? (p?.author == "Anthropic" ? "anthropic" : nil), url: owner.flatMap(Catalog.picture), size: 36)
     }
 
     private func install(_ p: Catalog.MarketPlugin) {

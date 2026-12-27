@@ -84,7 +84,7 @@ struct ChannelsPage: View {
                             Spacer()
                             Toggle("", isOn: Binding(get: { g.enabled.contains(ch.id) }, set: { on in
                                 if on { g.enabled.insert(ch.id) } else { g.enabled.remove(ch.id) }
-                            })).toggleStyle(.switch).labelsHidden()
+                            })).toggleStyle(SquadSwitch(alone: true))
                         }
                         setup(ch.id).padding(.leading, 30)
                     }

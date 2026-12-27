@@ -8,7 +8,8 @@ import Foundation
 final class AgentBrowser {
     static let shared = AgentBrowser()
 
-    let port = 9333
+    /// A check brings its own, so that it never ends up in the browser of a SquadDive that is running.
+    let port = ProcessInfo.processInfo.environment["SQUADDIVE_BROWSER_PORT"].flatMap(Int.init) ?? 9333
     private(set) var headless = true
     /// The tab each agent is in, when it last used it, and what its last tab list's numbers stand for.
     private var targets: [String: (id: String, used: Date)] = [:]
@@ -76,7 +77,7 @@ final class AgentBrowser {
         if let c = conns.values.first(where: \.isOpen) { _ = try? await c.send("Browser.close") }
         conns.values.forEach { $0.close() }
         conns = [:]; targets = [:]; listed = [:]
-        process?.terminate(); process = nil
+        process?.terminate(); process = nil; shownPID = nil
         for _ in 0..<20 where await isRunning { try? await Task.sleep(nanoseconds: 150_000_000) }
     }
 
@@ -105,6 +106,8 @@ final class AgentBrowser {
             let hand = HeldWindows.hand
             let busy = Set(targets.filter { $0.key != hand && Date().timeIntervalSince($0.value.used) < 1800 }.map(\.value.id))
             target = ps.first { !busy.contains($0.id) }
+            // In sight, everybody has a window of their own.
+            if target == nil, !headless, let id = await newWindow() { ps = await pages(); target = ps.first { $0.id == id } }
             if target == nil, let made = await http("/json/new?about:blank", method: "PUT") as? [String: Any], let id = made["id"] as? String {
                 ps = await pages(); target = ps.first { $0.id == id }
             }
@@ -117,7 +120,51 @@ final class AgentBrowser {
         c.open()
         conns[target.id] = c
         _ = try? await c.send("Page.enable")
+        // Every page takes keys as if it were the one in front, so agents in several of them can type at the same moment.
+        _ = try? await c.send("Emulation.setFocusEmulationEnabled", ["enabled": true])
         return c
+    }
+
+    private func newWindow() async -> String? {
+        guard let v = await http("/json/version") as? [String: Any], let ws = (v["webSocketDebuggerUrl"] as? String).flatMap(URL.init(string:)) else { return nil }
+        let c = CDPConnection(url: ws)
+        c.open(); defer { c.close() }
+        return try? await c.send("Target.createTarget", ["url": "about:blank", "newWindow": true, "background": true])["targetId"] as? String
+    }
+
+    // MARK: In sight
+
+    private var pid: pid_t? {
+        if let process, process.isRunning { return process.processIdentifier }
+        return NSWorkspace.shared.runningApplications.first { a in
+            Self.bundleIDs.contains(a.bundleIdentifier ?? "") && UserApps.arguments(of: a.processIdentifier).contains("--remote-debugging-port=\(port)")
+        }?.processIdentifier
+    }
+
+    /// Its process while it is in sight. Its pages know better than the app where somebody is typing.
+    private(set) var shownPID: pid_t?
+
+    /// The window this agent's page is in, and where the page begins on the screen.
+    func window() async -> (pid: pid_t, id: CGWindowID, page: CGPoint)? {
+        guard !headless, let pid = shownPID ?? pid else { shownPID = nil; return nil }
+        shownPID = pid
+        let (out, ok) = await js("return [screenX,screenY,outerWidth,outerHeight,innerWidth,innerHeight]")
+        guard ok, let v = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [Double], v.count == 6 else { return nil }
+        let frame = CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
+        let near = AppWindows.list(pid: pid).compactMap { w in AppWindows.frame(of: w.id).map { (w.id, abs($0.minX - frame.minX) + abs($0.minY - frame.minY) + abs($0.width - frame.width)) } }.min { $0.1 < $1.1 }
+        guard let near, near.1 < 12 else { return nil }
+        return (pid, near.0, CGPoint(x: v[0] + (v[2] - v[4]) / 2, y: v[1] + v[3] - v[5]))
+    }
+
+    /// The agent's cursor goes to a place on its page: on the window itself when that is in sight, else in the live view.
+    private func lead(_ action: HandAction, to p: CGPoint, viewport: CGSize, label: String) async -> CGPoint? {
+        guard let w = await window() else { AgentCursors.shared.ownBrowser(Hand.current, action, at: p, viewport: viewport, label: label); return nil }
+        let at = CGPoint(x: w.page.x + p.x, y: w.page.y + p.y)
+        HeldWindows.set(w.pid, .init(id: w.id, title: ""))
+        let t = AgentCursors.shared.lead(Hand.current, to: at, pid: w.pid)
+        if t > 0 { try? await Task.sleep(nanoseconds: UInt64(t * 1e9)) }
+        AgentCursor.show(action, at: at, pid: w.pid, label: label)
+        return at
     }
 
     func tabs(action: String, index: Int?, url: String?) async -> (String, Bool) {
@@ -126,6 +173,18 @@ final class AgentBrowser {
         switch action {
         case "open":
             let u = url ?? "about:blank"
+            // A tab of its own window; the browser would put it into whichever was used last.
+            if !headless, let mine = currentTarget, ps.contains(where: { $0.id == mine }), let c = try? await current() {
+                let quoted = String(decoding: (try? JSONSerialization.data(withJSONObject: [u])) ?? Data("[\"about:blank\"]".utf8), as: UTF8.self)
+                _ = try? await c.send("Runtime.evaluate", ["expression": "window.open(\(quoted)[0], '_blank', 'noopener')", "userGesture": true])
+                for _ in 0..<20 {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    guard let new = await pages().first(where: { p in !ps.contains { $0.id == p.id } && !targets.values.contains { $0.id == p.id } }) else { continue }
+                    currentTarget = new.id
+                    await waitForLoad()
+                    return ("Opened \(u) in a new agent-browser tab.", true)
+                }
+            }
             guard let obj = await http("/json/new?\(u)", method: "PUT") as? [String: Any], let id = obj["id"] as? String else { return ("Couldn't open a tab.", false) }
             currentTarget = id
             await waitForLoad()
@@ -178,7 +237,7 @@ final class AgentBrowser {
     func navigate(_ url: String) async -> (String, Bool) {
         do {
             let c = try await current()
-            AgentCursors.shared.ownBrowser(Hand.current, .point, at: nil, viewport: .zero, label: url)
+            if headless { AgentCursors.shared.ownBrowser(Hand.current, .point, at: nil, viewport: .zero, label: url) }
             let r = try await c.send("Page.navigate", ["url": url], timeout: 30)
             if let err = r["errorText"] as? String, !err.isEmpty { return ("Navigation failed: \(err)", false) }
             await waitForLoad()
@@ -207,8 +266,8 @@ final class AgentBrowser {
         if action == "click" || action == "type" || action == "locate" {
             let (rect, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(action == "locate" ? "" : "e.scrollIntoView({block:'center'});") var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
             guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 4 else { return (rect, false) }
-            AgentCursors.shared.ownBrowser(Hand.current, action == "locate" ? .point : action == "type" ? .type : .click, at: CGPoint(x: pt[0], y: pt[1]),
-                                           viewport: CGSize(width: pt[2], height: pt[3]), label: action == "locate" ? value ?? "" : Browser.cursorLabel(id))
+            let seen = await lead(action == "locate" ? .point : action == "type" ? .type : .click, to: CGPoint(x: pt[0], y: pt[1]),
+                                  viewport: CGSize(width: pt[2], height: pt[3]), label: action == "locate" ? value ?? "" : Browser.cursorLabel(id))
             if action == "locate" { return ("found", true) }
             do {
                 let c = try await current()
@@ -223,7 +282,21 @@ final class AgentBrowser {
                 }
                 _ = try await c.send("Input.dispatchMouseEvent", ["type": "mousePressed", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
                 _ = try await c.send("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
-                _ = try await c.send("Input.insertText", ["text": value ?? ""])
+                let text = value ?? "", slowly = seen != nil && AgentCursors.shared.isOut(Hand.current)
+                if slowly {
+                    // Somebody can watch it being written.
+                    let hand = Hand.current, gap = OwnHands.gap(text.count) * 1.6
+                    OwnHands.writes(hand, true); defer { OwnHands.writes(hand, false) }
+                    let ends = await textEnds(id, text)
+                    for (i, ch) in text.enumerated() {
+                        _ = try await c.send("Input.insertText", ["text": String(ch)])
+                        // The cursor goes along with the words.
+                        if i % 3 == 2 || i == text.count - 1, ends.indices.contains(i), let seen, let pid = shownPID {
+                            AgentCursor.show(.type, at: CGPoint(x: seen.x - pt[0] + ends[i], y: seen.y), pid: pid, label: Browser.cursorLabel(id), by: hand)
+                        }
+                        try? await Task.sleep(nanoseconds: UInt64(gap * 1e9))
+                    }
+                } else { _ = try await c.send("Input.insertText", ["text": text]) }
                 return ("typed", true)
             } catch { return (error.localizedDescription, false) }
         }
@@ -240,6 +313,13 @@ final class AgentBrowser {
         }
         guard let code = Browser.actScript(id: id, action: action, value: value) else { return ("Error: unknown action \(action)", false) }
         return await js(code)
+    }
+
+    /// Where a field's text would end after each character, across the page, as far as the field is wide.
+    private func textEnds(_ id: Int, _ text: String) async -> [Double] {
+        let quoted = String(decoding: (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8), as: UTF8.self)
+        let (out, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e||e.tagName!=='INPUT') return '[]'; var s=getComputedStyle(e), r=e.getBoundingClientRect(), g=document.createElement('canvas').getContext('2d'); g.font=s.fontWeight+' '+s.fontSize+' '+s.fontFamily; var x=r.left+parseFloat(s.paddingLeft)+g.measureText(e.value||'').width, a=[], t=''; for(const c of \(quoted)[0]){t+=c; a.push(Math.min(r.right-8, x+g.measureText(t).width+2))} return a")
+        return ok ? (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [Double] ?? [] : []
     }
 
     /// PNG screenshot of the viewport (or the full page), base64.

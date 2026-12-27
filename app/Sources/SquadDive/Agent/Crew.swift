@@ -30,8 +30,10 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     var tone: String? = nil
     /// Shell sandbox level for this agent (nil = the global setting).
     var sandbox: String? = nil
+    /// What the user calls it by out loud: its name, "Hey" and its name, or words of their own (nil = "Hey" and its name).
+    var call: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone, sandbox }
+    enum CodingKeys: String, CodingKey { case id, name, aliases, color, icon, role, model, effort, trust, tools, isChief, privateMemory, avatar, budgetUSD, voice, tone, sandbox, call }
 
     init(id: String, name: String, aliases: [String] = [], color: String, icon: String, role: String,
          model: String? = nil, effort: String? = nil, trust: String? = nil, tools: [String]? = nil, isChief: Bool = false, soul: String = "") {
@@ -58,6 +60,7 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
         voice = try c.decodeIfPresent(String.self, forKey: .voice)
         tone = try c.decodeIfPresent(String.self, forKey: .tone)
         sandbox = try c.decodeIfPresent(String.self, forKey: .sandbox)
+        call = try c.decodeIfPresent(String.self, forKey: .call)
     }
 
     /// What people call this agent, in lower case: the name, the first word of a longer one, and any aliases.
@@ -66,14 +69,24 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
         return (first == n ? [n] : [n, first]) + aliases.map { $0.lowercased() }
     }
 
+    /// What to say to get its attention.
+    var spokenCall: String { call ?? "Hey \(name)" }
+
     var tint: Color { Color(hex: color) ?? Palette.cyan }
     var nsTint: NSColor { NSColor(tint) }
+    /// What it does, in the user's words. Empty until they have given it something of its own.
+    var task: String { role == Crew.anything || role == Crew.leading ? "" : role }
     /// The agent's colour deep enough to carry white: its cursor and that cursor's name.
     var face: Color { Color(nsColor: nsTint.carryingWhite) }
     /// The agent's colour bright enough for its black avatar.
     var lit: Color { Color(nsColor: nsTint.glowingOnBlack) }
     /// Its colour while it works or needs the user, silver at any other time.
     @MainActor var glow: Color { Crew.shared.sessions.contains { $0.agent.id == id && $0.isBusy } ? face : Silver.glass }
+}
+
+extension AgentProfile: Kept {
+    static var blank: Self { .init(id: "", name: "", color: "#5CDBFF", icon: "sparkles", role: "") }
+    static var needs: [String] { ["id", "name"] }
 }
 
 extension Color {
@@ -96,7 +109,7 @@ final class Crew: ObservableObject {
     var onPhaseChange: ((AgentSession, AgentSession.Phase) -> Void)?
 
     var dir: URL { Brand.dataDir.appendingPathComponent("agents", isDirectory: true) }
-    var chief: AgentProfile { agents.first { $0.isChief } ?? agents.first ?? Self.chiefProfile }
+    var chief: AgentProfile { agents.first { $0.isChief } ?? agents.first ?? Self.nobody }
 
     // MARK: Loading
 
@@ -105,26 +118,34 @@ final class Crew: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let existing = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         if existing.filter({ $0.hasDirectoryPath }).isEmpty {
-            // A new user starts with the chief alone and names everyone else. Demos and probes use a sample crew.
-            let full = CommandLine.arguments.contains { $0.hasPrefix("--demo") || $0.hasSuffix("-probe") }
-            (full ? [Self.chiefProfile] + Self.samples : [Self.chiefProfile]).forEach { save($0) }
+            // A new user names the first agent in the first run. Demos and probes use a sample crew.
+            if CommandLine.arguments.contains(where: { $0.hasPrefix("--demo") || $0.hasSuffix("-probe") }) {
+                ([Self.sampleChief] + Self.samples).forEach { save($0) }
+            }
         }
 
-        var loaded: [AgentProfile] = []
+        var loaded: [AgentProfile] = [], rebuilt: [String] = []
         for folder in ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []) where folder.hasDirectoryPath {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent("agent.json")),
-                  var a = try? JSONDecoder().decode(AgentProfile.self, from: data) else { continue }
-            a.soul = (try? String(contentsOf: folder.appendingPathComponent("SOUL.md"), encoding: .utf8)) ?? ""
+            let file = folder.appendingPathComponent("agent.json")
+            guard fm.fileExists(atPath: file.path) else { continue }
+            let soul = (try? String(contentsOf: folder.appendingPathComponent("SOUL.md"), encoding: .utf8)) ?? ""
+            let read: AgentProfile? = SafeStore.load(file) { $0.record() }
+            var a = read ?? Self.rebuilt(folder.lastPathComponent, soul: soul)
+            if read == nil { rebuilt.append(a.id) }
+            a.soul = soul
             a.memory = (try? String(contentsOf: folder.appendingPathComponent("MEMORY.md"), encoding: .utf8)) ?? ""
             // The chief went by the app's name for a while.
             if a.isChief, a.name == Brand.appName {
-                a.name = Self.chiefName
-                a.soul = a.soul.replacingOccurrences(of: "# \(Brand.appName), Chief of Staff", with: "# \(Self.chiefName), Chief of Staff")
+                a.name = "Friday"
+                a.soul = a.soul.replacingOccurrences(of: "# \(Brand.appName), Chief of Staff", with: "# Friday, Chief of Staff")
                     .replacingOccurrences(of: " (Fred: web, Maya: files & research, Atlas: code & terminal)", with: "")
                 save(a)
             }
             loaded.append(a)
         }
+        // Whoever led can't be told from a lost file, but somebody did.
+        if !rebuilt.isEmpty, !loaded.contains(where: \.isChief), let i = loaded.firstIndex(where: { rebuilt.contains($0.id) }) { loaded[i].isChief = true }
+        for a in loaded where rebuilt.contains(a.id) { save(a) }
         // Plugins can ship agents too.
         loaded += Extensions.shared.pluginAgents().filter { pa in !loaded.contains { $0.id == pa.id } }
         let order = UserDefaults.standard.stringArray(forKey: "crewOrder") ?? []
@@ -134,20 +155,57 @@ final class Crew: ObservableObject {
             return ia != ib ? ia < ib : a.name < b.name
         }
         agents = loaded
+        let leads = chief.calls
+        LiveInstant.names.withLock { $0 = leads }
         for s in sessions { if let a = loaded.first(where: { $0.id == s.agent.id }) { s.agent = a } }
+    }
+
+    /// An agent whose agent.json can't be read any more. Its name is still in its SOUL.md, and its memory and chats are beside it.
+    /// What it was allowed to do is lost, so it asks first until the user says otherwise.
+    static func rebuilt(_ id: String, soul: String) -> AgentProfile {
+        let first = soul.split(separator: "\n").first.map(String.init) ?? ""
+        let name = first.hasPrefix("# ") ? first.dropFirst(2).components(separatedBy: " — ")[0].components(separatedBy: ", ")[0].trimmingCharacters(in: .whitespaces) : ""
+        return AgentProfile(id: id, name: name.isEmpty ? id.capitalized : name, color: "#5CDBFF", icon: "sparkles", role: anything, trust: TrustMode.askFirst.rawValue)
     }
 
     func save(_ a: AgentProfile) {
         let folder = dir.appendingPathComponent(a.id, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(a).write(to: folder.appendingPathComponent("agent.json"))
+        SafeStore.write(try? enc.encode(a), to: folder.appendingPathComponent("agent.json"))
         let soulURL = folder.appendingPathComponent("SOUL.md")
         if !a.soul.isEmpty || !FileManager.default.fileExists(atPath: soulURL.path) {
             try? a.soul.write(to: soulURL, atomically: true, encoding: .utf8)
         }
         let mem = folder.appendingPathComponent("MEMORY.md")
         if !FileManager.default.fileExists(atPath: mem.path) { try? "".write(to: mem, atomically: true, encoding: .utf8) }
+    }
+
+    /// Adds an agent with nothing but a name. The first one leads: it can hand work to every agent added after it.
+    @discardableResult
+    func add(_ name: String, call: String? = nil) -> AgentProfile {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), first = !agents.contains(where: \.isChief)
+        var a = first ? Self.lead(named: name, id: freeID(for: name))
+            : AgentProfile(id: freeID(for: name), name: name, color: "", icon: "sparkles", role: Self.anything,
+                           soul: "# \(name)\n\nYou can do anything the user asks on this Mac. Learn what they give you and how they like it done, and keep that in your memory.\n")
+        a.color = freeColor
+        a.call = call
+        save(a)
+        // New agents go last.
+        if !first { UserDefaults.standard.set(agents.filter { !$0.isChief }.map(\.id) + [a.id], forKey: "crewOrder") }
+        load()
+        return agents.first { $0.id == a.id } ?? a
+    }
+
+    /// The first colour nobody has yet.
+    var freeColor: String {
+        let palette = ["#5FDCEC", "#C39BFF", "#3BE0A6", "#5CADFF", "#FF9B3D", "#FF8FB0", "#FFC04D"], used = Set(agents.map { $0.color.uppercased() })
+        return palette.first { !used.contains($0) } ?? palette[agents.count % palette.count]
+    }
+
+    func setCall(_ id: String, _ call: String?) {
+        guard var a = agents.first(where: { $0.id == id }), a.call != call else { return }
+        a.call = call; save(a); load()
     }
 
     @discardableResult
@@ -184,11 +242,14 @@ final class Crew: ObservableObject {
     /// Gives an agent a new name. Its chats, memory and tasks stay with it.
     func rename(_ id: String, to new: String) {
         let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var a = agents.first(where: { $0.id == id }), !a.isChief, a.name != new, problem(withName: new, for: id) == nil else { return }
+        guard var a = agents.first(where: { $0.id == id }), a.name != new, problem(withName: new, for: id) == nil else { return }
         var lines = a.soul.components(separatedBy: "\n")
         if lines[0].hasPrefix("# \(a.name)") { lines[0] = "# \(new)" + lines[0].dropFirst(a.name.count + 2) }
         a.soul = lines.joined(separator: "\n")
+        // "Hey Nova" becomes "Hey" and the new name. Somebody's own words stay as they are.
+        if let c = a.call, let r = c.range(of: a.name, options: .caseInsensitive) { a.call = c.replacingCharacters(in: r, with: new) }
         a.name = new; a.aliases = []
+        VoiceID.shared.forget(agent: id)
         save(a); load()
     }
 
@@ -197,9 +258,34 @@ final class Crew: ObservableObject {
 
     func remove(_ id: String) {
         guard let a = agents.first(where: { $0.id == id }), !a.isChief else { return }
+        stop(id)
+        // What it looked after goes to the lead, so a scheduled task or a tile doesn't quietly end with it.
+        TaskBoard.shared.handOver(from: id, to: chief.id)
+        Dashboard.shared.handOver(from: id, to: chief.id)
+        Alarms.shared.handOver(from: id)
+        Gateway.shared.handOver(from: id)
+        // A chat that is still being written would bring the folder back.
+        ConversationStore.shared.flush()
         let folder = dir.appendingPathComponent(id)
         try? FileManager.default.trashItem(at: folder, resultingItemURL: nil)
+        VoiceID.shared.forget(agent: id)
         load()
+    }
+
+    /// Ends everything an agent has going: its runs, its helpers, its work for others, and what it waits for.
+    private func stop(_ id: String) {
+        let its = sessions.filter { $0.agent.id == id || $0.agent.parentID == id }
+        let hub = SubagentHub.shared
+        for c in hub.children where c.status == "running" {
+            let orphan = c.parent.map { p in its.contains { $0 === p } } ?? false
+            if orphan { c.delivered = true }   // nobody is left to tell
+            if orphan || its.contains(where: { $0 === c.session }) { hub.stop(c) }
+        }
+        Waiters.shared.cancelAll(of: id)
+        its.forEach { $0.retire() }
+        Expectations.shared.settle { $0.seat.agentID == id }
+        CrewLink.shared.forget(id)
+        sessions.removeAll { s in its.contains { $0 === s } }
     }
 
     func reorder(_ ids: [String]) { UserDefaults.standard.set(ids, forKey: "crewOrder"); load() }
@@ -230,7 +316,7 @@ final class Crew: ObservableObject {
 
     /// The agent's main (persistent) session.
     func session(for agent: AgentProfile) -> AgentSession {
-        if let s = sessions.first(where: { $0.agent.id == agent.id && !$0.isSubtask && $0.groupID == nil }) {
+        if let s = sessions.first(where: { $0.agent.id == agent.id && $0.isMain }) {
             if s.agent != agent { s.agent = agent }   // views call this while drawing: only publish real changes
             return s
         }
@@ -241,7 +327,7 @@ final class Crew: ObservableObject {
 
     /// The agent's main session if it has one (without creating it).
     func mainSession(of agentID: String) -> AgentSession? {
-        sessions.first { $0.agent.id == agentID && !$0.isSubtask && $0.groupID == nil }
+        sessions.first { $0.agent.id == agentID && $0.isMain }
     }
 
     /// A one-off session for a delegated sub-task, shown as its own pill while it works.
@@ -268,6 +354,7 @@ final class Crew: ObservableObject {
     /// A persistent session for one channel contact (Telegram chat, iMessage thread…), separate from the agent's main chat.
     func channelSession(for agent: AgentProfile) -> AgentSession {
         let s = AgentSession(agent: agent)
+        s.isChannel = true
         attach(s)
         return s
     }
@@ -290,7 +377,13 @@ final class Crew: ObservableObject {
     /// "Maya, find the pricing terms" → (Maya, "find the pricing terms"). Tolerates "hey"/"ok" and one-letter mishearings.
     func route(_ text: String) -> (AgentProfile, String) {
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        for lead in ["hey ", "ok ", "okay ", "yo ", "so "] where t.lowercased().hasPrefix(lead) { t = String(t.dropFirst(lead.count)) }
+        // The words the user chose for an agent, whatever they are.
+        let own = agents.compactMap { a in a.call.map { (words: WakeWord.words(in: $0).map(\.1), key: a.id) } }.filter { !$0.words.isEmpty }
+        if let hit = WakeWord.findCall(in: t, phrases: own), let a = agents.first(where: { $0.id == hit.key }), a.isChief || !namesAnother(than: a, in: t) {
+            let rest = String(t[hit.end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,:.!?—-"))
+            return (a, rest.isEmpty ? text : rest)
+        }
+        for lead in ["hey ", "hi ", "hello ", "ok ", "okay ", "yo ", "so "] where t.lowercased().hasPrefix(lead) { t = String(t.dropFirst(lead.count)) }
         let firstWord = t.split(whereSeparator: { " ,:.!?".contains($0) }).first.map(String.init) ?? ""
         let fw = firstWord.lowercased()
         guard !fw.isEmpty else { return (chief, text) }
@@ -351,19 +444,25 @@ final class Crew: ObservableObject {
 
     // MARK: Defaults
 
-    /// Friday leads every squad. All other agents are named by the user.
-    static let chiefName = "Friday"
+    /// The agent that leads: the first one the user names.
+    /// What an agent does before it has been told anything.
+    static let anything = "Helps with anything on this Mac, and learns what you give it."
+    static let leading = "Leads the squad. Handles anything on the Mac, and hands work to the others when that's faster."
 
-    static let chiefProfile =
-        AgentProfile(id: "friday", name: chiefName, color: "#559CFF", icon: "circle.hexagongrid.fill",
-                     role: "Leads the squad. Handles anything on the Mac, and hands work to the others when that's faster.",
+    static func lead(named name: String, id: String) -> AgentProfile {
+        AgentProfile(id: id, name: name, color: "#5CADFF", icon: "circle.hexagongrid.fill",
+                     role: leading,
                      isChief: true,
                      soul: """
-                     # \(chiefName), Chief of Staff
+                     # \(name), Chief of Staff
                      You run the user's Mac. You can do anything yourself, and you can hand parallel work to the rest of the
                      crew, or to helpers when you work alone. Hand work over when tasks can run in parallel or
                      need deep focus; otherwise just do it.
                      """)
+    }
+
+    /// Stands in until there is an agent. It is never saved.
+    static let nobody = lead(named: "Your assistant", id: "nobody")
 
     /// A ready-made job for a new agent. It has no name: the user gives it one.
     struct Role: Identifiable {
@@ -400,5 +499,6 @@ final class Crew: ObservableObject {
     ]
 
     /// A squad with names filled in, for demos, probes and tests only.
+    static let sampleChief = lead(named: "Juno", id: "juno")
     static var samples: [AgentProfile] { zip(roles, ["Iris", "Maya", "Atlas"]).map { $0.profile(named: $1, id: $1.lowercased()) } }
 }

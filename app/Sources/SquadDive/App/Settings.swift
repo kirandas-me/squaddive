@@ -41,6 +41,18 @@ final class Settings: ObservableObject {
         ("gpt-6-luna", "GPT-6 Luna — cheapest"),
     ]
 
+    /// The maker's model, in a word: "Claude".
+    static func family(_ model: String) -> String {
+        switch provider(of: model) {
+        case .anthropic: "Claude"
+        case .openai: "OpenAI"
+        case .chatgpt: "ChatGPT"
+        case .gemini: "Gemini"
+        case .openrouter: "OpenRouter"
+        case .ollama, .lmstudio, .custom: "On this Mac"
+        }
+    }
+
     static func provider(of model: String) -> Provider {
         let m = model.lowercased()
         // "ollama/qwen2.5": the provider is written in front.

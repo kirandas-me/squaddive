@@ -40,6 +40,16 @@ struct KGEdge: Codable, Equatable, Hashable {
     func same(_ o: KGEdge) -> Bool { from == o.from && relation.lowercased() == o.relation.lowercased() && to == o.to && owner == o.owner }
 }
 
+extension KGNode: Kept {
+    static var blank: Self { .init(key: "", name: "", type: "topic", summary: "") }
+    static var needs: [String] { ["key", "name"] }
+}
+
+extension KGEdge: Kept {
+    static var blank: Self { .init(from: "", relation: "", to: "") }
+    static var needs: [String] { ["from", "relation", "to"] }
+}
+
 /// One change to the graph, for the history timeline.
 struct KGChange: Codable, Identifiable {
     var id = UUID()
@@ -84,11 +94,13 @@ final class MemoryStore: ObservableObject {
     func start() {
         try? FileManager.default.createDirectory(at: knowledgeDir.appendingPathComponent("dreams"), withIntermediateDirectories: true)
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: graphFile), let g = try? dec.decode(Graph.self, from: d) { nodes = g.nodes; edges = g.edges }
+        if let g: Graph = SafeStore.load(graphFile, salvage: { r in
+            r.list("nodes").flatMap { nodes in r.list("edges").map { Graph(nodes: nodes, edges: $0) } }
+        }) { nodes = g.nodes; edges = g.edges }
         coreMemory = (try? String(contentsOf: coreFile, encoding: .utf8)) ?? ""
         history = ((try? String(contentsOf: historyFile, encoding: .utf8)) ?? "").split(separator: "\n").suffix(400)
             .compactMap { try? dec.decode(KGChange.self, from: Data($0.utf8)) }
-        if let d = try? Data(contentsOf: stateFile), let s = try? dec.decode(DreamState.self, from: d) { lastDream = s.last; entriesSinceDream = s.pending; lastDreamSummary = s.summary }
+        if let s: DreamState = SafeStore.load(stateFile, salvage: { DreamState(last: $0.value("last"), pending: $0.value("pending") ?? 0, summary: $0.value("summary") ?? "") }) { lastDream = s.last; entriesSinceDream = s.pending; lastDreamSummary = s.summary }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in Task { @MainActor in MemoryStore.shared.maybeDream() } }
     }
@@ -98,12 +110,12 @@ final class MemoryStore: ObservableObject {
 
     private func saveGraph() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(Graph(nodes: nodes, edges: edges)).write(to: graphFile, options: .atomic)
+        SafeStore.write(try? enc.encode(Graph(nodes: nodes, edges: edges)), to: graphFile)
     }
 
     private func saveState() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(DreamState(last: lastDream, pending: entriesSinceDream, summary: lastDreamSummary)).write(to: stateFile, options: .atomic)
+        SafeStore.write(try? enc.encode(DreamState(last: lastDream, pending: entriesSinceDream, summary: lastDreamSummary)), to: stateFile)
     }
 
     // MARK: Episodic memory (dated logs)
