@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 
 /// One visible entry in a conversation's transcript.
 struct ChatItem: Identifiable, Codable, Equatable {
@@ -49,13 +50,13 @@ final class ConversationStore: ObservableObject {
         Brand.dataDir.appendingPathComponent("agents/\(agentID)/sessions", isDirectory: true)
     }
 
-    private var enc: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
     private var dec: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 
     private var loaded = false
 
     func reloadIndex() {
         loaded = true
+        flush()
         var out: [String: [Meta]] = [:]
         for a in Crew.shared.agents {
             let files = (try? FileManager.default.contentsOfDirectory(at: dir(a.id), includingPropertiesForKeys: nil)) ?? []
@@ -76,15 +77,36 @@ final class ConversationStore: ObservableObject {
         let last = transcript.last { $0.role == .assistant }?.text ?? transcript.last?.text ?? ""
         let meta = Meta(id: id, agentID: agentID, title: title.isEmpty ? "New chat" : title, created: created, updated: Date(),
                         preview: String(last.prefix(140)), turns: transcript.filter { $0.role == .user }.count, origin: origin)
-        if let data = try? enc.encode(File(meta: meta, transcript: transcript)) { try? data.write(to: d.appendingPathComponent("\(id).json"), options: .atomic) }
-        if let data = try? JSONSerialization.data(withJSONObject: messages) { try? data.write(to: d.appendingPathComponent("\(id).messages.json"), options: .atomic) }
+        write(id, to: d, File(meta: meta, transcript: transcript), messages)
         var list = index[agentID] ?? []
         list.removeAll { $0.id == id }
         list.insert(meta, at: 0)
         index[agentID] = list
     }
 
+    /// What a save hands over. The arrays are values: nothing changes them once they are in here.
+    private struct Pending: @unchecked Sendable { let dir: URL; let file: File; let messages: [[String: Any]] }
+    private let waiting = OSAllocatedUnfairLock<[String: Pending]>(initialState: [:])
+    private let writer = DispatchQueue(label: "squaddive.conversations", qos: .utility)
+
+    /// Turning a long chat (with its pictures) into JSON takes a while, and every agent works on the main thread, so that
+    /// happens on a queue of its own. When a chat is saved again before its turn comes, only the newer one is written.
+    private func write(_ id: String, to dir: URL, _ file: File, _ messages: [[String: Any]]) {
+        let key = dir.path + "/" + id
+        waiting.withLock { $0[key] = Pending(dir: dir, file: file, messages: messages) }
+        writer.async { [waiting] in
+            guard let p = waiting.withLock({ $0.removeValue(forKey: key) }) else { return }
+            let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+            if let data = try? enc.encode(p.file) { try? data.write(to: p.dir.appendingPathComponent("\(id).json"), options: .atomic) }
+            if let data = try? JSONSerialization.data(withJSONObject: p.messages) { try? data.write(to: p.dir.appendingPathComponent("\(id).messages.json"), options: .atomic) }
+        }
+    }
+
+    /// Waits until everything saved so far is on disk: before reading a chat back, and before quitting.
+    func flush() { writer.sync {} }
+
     func load(_ id: String, agentID: String) -> (meta: Meta, transcript: [ChatItem], messages: [[String: Any]])? {
+        flush()
         let d = dir(agentID)
         guard let data = try? Data(contentsOf: d.appendingPathComponent("\(id).json")), let f = try? dec.decode(File.self, from: data) else { return nil }
         let msgs = (try? Data(contentsOf: d.appendingPathComponent("\(id).messages.json")))
@@ -99,6 +121,7 @@ final class ConversationStore: ObservableObject {
     }
 
     func delete(_ id: String, agentID: String) {
+        flush()
         let d = dir(agentID)
         for name in ["\(id).json", "\(id).messages.json"] { try? FileManager.default.trashItem(at: d.appendingPathComponent(name), resultingItemURL: nil) }
         index[agentID]?.removeAll { $0.id == id }

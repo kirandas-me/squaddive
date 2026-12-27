@@ -7,6 +7,9 @@ final class WorldState {
     private(set) var lastUserApp: NSRunningApplication?
     /// Probes set this to stand in for "the user is typing in SquadDive's chat window".
     var testInSquadDiveChat: Bool?
+    /// Probes set the app that stands in for the one the user is in, so theirs is neither read nor covered.
+    var pointer: () -> CGPoint = { Input.cursor }
+    var testUserApp: NSRunningApplication? { didSet { if let a = testUserApp { lastUserApp = a } } }
 
     private init() {
         lastUserApp = Self.nonSquadDive(NSWorkspace.shared.frontmostApplication)
@@ -15,7 +18,7 @@ final class WorldState {
         ) { note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated {
-                if let a = Self.nonSquadDive(app) { WorldState.shared.lastUserApp = a }
+                if WorldState.shared.testUserApp == nil, let a = Self.nonSquadDive(app) { WorldState.shared.lastUserApp = a }
             }
         }
     }
@@ -34,27 +37,38 @@ final class WorldState {
         return lastUserApp?.activate() ?? false
     }
 
-    /// Compact context block sent with each request. Cheap calls only (no AppleScript round-trips to slow apps).
-    func snapshot() -> String {
-        var lines: [String] = []
+    /// Where the request was typed matters for what "it" and "this" mean: in SquadDive's own chat the user is talking
+    /// to the agent, and the app behind SquadDive is only background; from the command bar or voice it's what they're on.
+    var inChat: Bool { testInSquadDiveChat ?? (NSApp?.isActive == true && ChatWindowController.shared.isKey) }
+    static let chatNote = "user_is_in: SquadDive's chat window (the app below is behind it, not necessarily what they mean)"
+
+    static func clock() -> String {
         let fmt = DateFormatter(); fmt.dateFormat = "EEEE yyyy-MM-dd HH:mm zzz"
-        lines.append("now: \(fmt.string(from: Date()))")
-        // Where the request was typed matters for what "it" and "this" mean: in SquadDive's own chat the user is talking
-        // to the agent, and the app behind SquadDive is only background; from the command bar or voice it's what they're on.
-        let inSquadDiveChat = testInSquadDiveChat ?? (NSApp.isActive && ChatWindowController.shared.isKey)
-        if inSquadDiveChat { lines.append("user_is_in: SquadDive's chat window (the app below is behind it, not necessarily what they mean)") }
-        let hidden = PrivateApps.hides(lastUserApp?.bundleIdentifier)
-        if let app = lastUserApp { lines += describe(app, key: inSquadDiveChat ? "app_behind_squaddive" : "frontmost_app") }
+        return "now: \(fmt.string(from: Date()))"
+    }
+
+    /// Compact context block sent with each request, read in one go on the main thread. Runs use `reading`, which doesn't
+    /// hold anyone up.
+    func snapshot() -> String {
+        var lines = [Self.clock()]
+        if inChat { lines.append(Self.chatNote) }
+        if let app = lastUserApp { lines += describe(app, key: inChat ? "app_behind_squaddive" : "frontmost_app") }
+        return (lines + surroundings()).joined(separator: "\n")
+    }
+
+    /// What macOS itself answers at once: the running apps, the clipboard and the home folder.
+    func surroundings() -> [String] {
+        var lines: [String] = []
         let running = UserApps.running
             .filter { $0.activationPolicy == .regular && !PrivateApps.hides($0.bundleIdentifier) }
             .compactMap(\.localizedName)
         lines.append("running_apps: \(running.joined(separator: ", "))")
         // Something copied in a private app is as private as the app.
-        if !hidden, let clip = Self.safeClipboard() {
+        if !PrivateApps.hides(lastUserApp?.bundleIdentifier), let clip = Self.safeClipboard() {
             lines.append("clipboard: \(clip.prefix(300).replacingOccurrences(of: "\n", with: " ⏎ "))")
         }
         lines.append("home: \(NSHomeDirectory())")
-        return lines.joined(separator: "\n")
+        return lines
     }
 
     /// The app the user is in: its name, window, selection, document and visible text. Of one they keep private, nothing.
@@ -104,16 +118,8 @@ final class WorldState {
     }
 
     func browserURL(for app: NSRunningApplication) -> String? {
-        let script: String
-        switch app.bundleIdentifier ?? "" {
-        case "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser":
-            script = "with timeout of 2 seconds\ntell application id \"\(app.bundleIdentifier!)\" to get URL of active tab of front window\nend timeout"
-        case "com.apple.Safari":
-            script = "with timeout of 2 seconds\ntell application \"Safari\" to get URL of front document\nend timeout"
-        default:
-            return nil
-        }
-        let r = ScriptRunner.run(script, language: .appleScript)
+        guard let id = app.bundleIdentifier, Self.browsers.contains(id) else { return nil }
+        let r = ScriptRunner.run(Self.addressScript(id), language: .appleScript)
         return r.ok ? r.output : nil
     }
 }

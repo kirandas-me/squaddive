@@ -11,12 +11,14 @@ final class OpenAIClient: @unchecked Sendable {
     typealias Event = AnthropicClient.Event
     typealias APIError = AnthropicClient.APIError
 
-    private let session: URLSession = {
+    static let session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 300
         c.timeoutIntervalForResource = 900
         return URLSession(configuration: c)
     }()
+
+    private var session: URLSession { Self.session }
 
     /// Optional request features, turned off for the rest of the process if the API rejects them.
     private var useSummaries = true

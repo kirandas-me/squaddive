@@ -85,7 +85,8 @@ final class CommandBarController: ObservableObject {
 /// Turns typed or spoken input into work: slash commands, name routing, then a run on the right agent.
 @MainActor
 enum CommandRouter {
-    static func handle(_ raw: String, explicitAgent: AgentProfile?, viaVoice: Bool, context: String? = nil, attachments: [String] = []) {
+    static func handle(_ raw: String, explicitAgent: AgentProfile?, viaVoice: Bool, context: String? = nil, attachments: [String] = [],
+                       moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, settled: Bool = false) {
         let crew = Crew.shared
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         var agent = explicitAgent
@@ -94,6 +95,13 @@ enum CommandRouter {
         // Plain direct commands need no model and no key. Dropped files and a chosen agent mean more than the words say.
         if context == nil, attachments.isEmpty {
             if stopped(text, agent) { return }
+            // Several agents, the group basket, "drop Maya on this": as certain as a drag, so nobody has to think about it first.
+            if !settled {
+                let said = explicitAgent.map { $0.name + (raw.lowercased().hasPrefix("and ") ? " " : ", ") + raw } ?? raw
+                if SquadHands.shared.take(said, spoken: viaVoice, moment: moment, otherwise: {
+                    handle(raw, explicitAgent: explicitAgent, viaVoice: viaVoice, moment: moment, settled: true)
+                }) { return }
+            }
             let chief = crew.session(for: crew.chief)
             if agent.isChief, let c = LiveInstant.command(for: text, to: chief, spoken: viaVoice) {
                 Task { chief.showNotice(await LiveInstant.run(c) ?? c.done) }
@@ -150,7 +158,8 @@ enum CommandRouter {
         if text.lowercased().hasPrefix("goal:") {
             run(agent, String(text.dropFirst(5)).trimmingCharacters(in: .whitespaces), viaVoice: viaVoice, context: context, asGoal: true); return
         }
-        run(agent, text, viaVoice: viaVoice, context: context, asGoal: false, attachments: attachments)
+        run(agent, text, viaVoice: viaVoice, context: context, asGoal: false, attachments: attachments,
+            moment: moment ?? Task { await WorldState.shared.moment(for: text, pointing: viaVoice) }, about: about)
     }
 
     /// "Stop" and "cancel" end speech and work at once: the agent addressed, or the one that started last.
@@ -166,14 +175,15 @@ enum CommandRouter {
         return true
     }
 
-    private static func run(_ agent: AgentProfile, _ text: String, viaVoice: Bool, context: String?, asGoal: Bool, attachments: [String] = []) {
+    private static func run(_ agent: AgentProfile, _ text: String, viaVoice: Bool, context: String?, asGoal: Bool, attachments: [String] = [],
+                            moment: Task<ScreenMoment, Never>? = nil, about: String? = nil) {
         let crew = Crew.shared
         var s = crew.session(for: agent)
         // A message to a busy agent steers its current run (after the current step); "new:" or a goal starts a parallel session.
-        if s.isBusy, !asGoal, !text.lowercased().hasPrefix("new:") { s.steer(text, attachments: attachments); return }
+        if s.isBusy, !asGoal, !text.lowercased().hasPrefix("new:") { s.steer(text, attachments: attachments, moment: moment, about: about); return }
         if s.isBusy { s = crew.subtaskSession(for: agent) }
         let text = text.lowercased().hasPrefix("new:") ? String(text.dropFirst(4)).trimmingCharacters(in: .whitespaces) : text
-        s.run(text, context: context, viaVoice: viaVoice, asGoal: asGoal, attachments: attachments)
+        s.run(text, context: context, viaVoice: viaVoice, asGoal: asGoal, attachments: attachments, moment: moment, about: about)
     }
 
     static func parseInterval(_ s: String) -> Int? {

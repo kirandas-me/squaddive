@@ -73,6 +73,13 @@ final class LiveMode: ObservableObject {
     private var health: Timer?
     private var reopened = Date.distantPast
     private var bag = Set<AnyCancellable>()
+    private var spokenAt = ScreenMoment.Taking()
+    /// The pause the screen was last read at, so it's ready when the turn ends.
+    private var readAt = Date.distantPast
+    /// The start of a request cut at a breath ("Maya and Atlas," …), waiting for the rest.
+    private var held: (text: String, turn: LiveListener.Turn, give: DispatchWorkItem)?
+    /// First actions being waited for, by agent.
+    private var watching: [String: AnyCancellable] = [:]
     private var pending: Timing?
     private var pendingSpeechEnd: Date?
 
@@ -136,7 +143,8 @@ final class LiveMode: ObservableObject {
         health?.invalidate(); health = nil; problem = nil
         listener.stop()
         Screen.maxLongEdge = Screen.fullLongEdge
-        bag.removeAll()
+        bag.removeAll(); watching = [:]
+        held?.give.cancel(); held = nil
         Crew.shared.session(for: Crew.shared.chief).liveProfile = nil
         state = .off
         caption = ""; meter.level = 0; meter.levels = Array(repeating: 0, count: meter.levels.count)
@@ -199,7 +207,9 @@ final class LiveMode: ObservableObject {
     private func partial(_ t: String) {
         guard state == .listening else { return }
         caption = t
+        spokenAt.hear(t)
         guard !t.isEmpty else { return }
+        held?.give.cancel()
         // You started speaking: open the connection to the model now, while you finish the sentence.
         Crew.shared.session(for: Crew.shared.chief).warmConnection()
         // Barge-in: you started talking over SquadDive's spoken reply (and it isn't SquadDive hearing itself).
@@ -219,6 +229,11 @@ final class LiveMode: ObservableObject {
                 let p = self.listener.partial
                 guard !p.text.isEmpty else { return }
                 let still = Date().timeIntervalSince(p.changed)
+                // A short stop in the words may be the end of the turn: have the screen read by then.
+                if still > 0.15, self.readAt != p.changed {
+                    self.readAt = p.changed
+                    Task { _ = await WorldState.shared.reading() }
+                }
                 if still > 1.4 || (still > Self.wordsSettled && self.listener.quietFor > Self.quietEnd) { self.listener.forceEnd() }
             }
         }
@@ -252,11 +267,34 @@ final class LiveMode: ObservableObject {
 
     private func turn(_ t: LiveListener.Turn) {
         guard state == .listening else { return }
-        let text = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let moment = spokenAt.take(for: text)
+        if let h = held {
+            held = nil; h.give.cancel()
+            if text.count >= 2 { text = h.text.trimmingCharacters(in: CharacterSet(charactersIn: " .,")) + ", " + text } else { return pass(h.text, h.turn, moment: moment) }
+        }
         guard text.count >= 2 else { return }
         // SquadDive hearing its own voice through the speakers.
         let speakingNow = Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 1.5
         if speakingNow, VoiceConversation.isEcho(text, of: Speaker.shared.recentlySpoken) { return }
+        // "Maya and Atlas," and a breath: whom it's for, but not yet what.
+        if SquadHands.shared.speech().unfinished(text) {
+            let give = DispatchWorkItem { [weak self] in
+                guard let self, let h = self.held else { return }
+                self.held = nil
+                self.pass(h.text, h.turn, moment: moment)
+            }
+            held = (text, t, give)
+            caption = text
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.sameBreath, execute: give)
+            return
+        }
+        pass(text, t, moment: moment)
+    }
+
+    /// Hands a whole turn to whoever it is for.
+    private func pass(_ text: String, _ t: LiveListener.Turn, moment: Task<ScreenMoment, Never>) {
+        guard state == .listening else { return }
         let before = lastHeard, gap = Self.silence(before: text, endedAt: t.speechEnd, since: lastSpeechEnd)
         lastHeard = text; lastSpeechEnd = t.speechEnd
         var timing = Timing(text: text,
@@ -272,6 +310,24 @@ final class LiveMode: ObservableObject {
         if Self.isSignOff(text) { record(timing); stop(); return }
 
         Speaker.shared.stop()
+        // The group basket, "drop Maya on this", a part for each of several agents: done at once, with no model call.
+        SquadHands.shared.acted = { [weak self] in
+            timing.instant = true
+            timing.actMs = Int(Date().timeIntervalSince(t.speechEnd) * 1000)
+            self?.record(timing)
+        }
+        if SquadHands.shared.take(text, spoken: true, moment: moment, otherwise: { [weak self] in
+            SquadHands.shared.acted = nil
+            self?.give(text, t, timing, moment, after: before, gap: gap)
+        }) { return }
+        SquadHands.shared.acted = nil
+        give(text, t, timing, moment, after: before, gap: gap)
+    }
+
+    /// To the agent it names, or the lead.
+    private func give(_ text: String, _ t: LiveListener.Turn, _ timing: Timing, _ moment: Task<ScreenMoment, Never>, after before: String, gap: TimeInterval) {
+        var timing = timing
+        let session = Crew.shared.session(for: Crew.shared.chief)
         // Said to a crew member by name: they take it in their own session, with their own memory and model, and work
         // in the background while the chief keeps the screen.
         let (member, rest) = Crew.shared.route(text)
@@ -279,11 +335,9 @@ final class LiveMode: ObservableObject {
             let s = Crew.shared.session(for: member)
             timing.agent = member.name
             timing.steer = s.isBusy
-            // SquadDive hears how it went if it is still working, so the two can build on each other's results.
-            CrewLink.shared.expectReply(from: member.id, to: session)
-            if s.isBusy { s.steer(rest) } else { s.run(rest, context: Self.crewContext, viaVoice: true, keepThread: true) }
+            hand(rest, to: member, moment: moment)
             caption = "\(member.name) · \(rest)"
-            record(timing)
+            if timing.steer { record(timing) } else { time(s, timing, since: t.speechEnd) }
             Self.log.info("live: to \(member.name, privacy: .public)")
             return
         }
@@ -303,14 +357,27 @@ final class LiveMode: ObservableObject {
         timing.steer = session.isBusy
         if session.isBusy {
             if gap < Self.sameBreath { lastHeard = before + " " + text }
-            session.steer(gap < Self.sameBreath ? Self.continued(before, with: text) : text)
+            session.steer(gap < Self.sameBreath ? Self.continued(before, with: text) : text, moment: moment)
         } else {
-            session.run(text, context: Self.context, viaVoice: true, keepThread: true)
+            session.run(text, context: Self.context, viaVoice: true, keepThread: true, moment: moment)
         }
         pending = timing
         pendingSpeechEnd = t.speechEnd
         Self.log.info("live: \(timing.steer ? "steer" : "run", privacy: .public) end=\(timing.endMs)ms text=\(timing.textMs)ms")
     }
+
+    /// Starts an agent on something said to it, or adds it to what it is doing.
+    func hand(_ text: String, to a: AgentProfile, moment: Task<ScreenMoment, Never>?) {
+        let s = Crew.shared.session(for: a)
+        if a.isChief { applyProfile() }
+        // The lead hears how it went if it is still working, so the two can build on each other's results.
+        else { CrewLink.shared.expectReply(from: a.id, to: Crew.shared.session(for: Crew.shared.chief)) }
+        if s.isBusy { s.steer(text, moment: moment) }
+        else { s.run(text, context: a.isChief ? Self.context : Self.crewContext, viaVoice: true, keepThread: true, moment: moment) }
+    }
+
+    /// A line in place of what was heard: what was done with it.
+    func show(_ line: String) { caption = line }
 
     /// A pause shorter than this is a breath inside one request.
     nonisolated static let sameBreath: TimeInterval = 2
@@ -379,6 +446,17 @@ final class LiveMode: ObservableObject {
             self.pending = nil
             self.record(p)
         }.store(in: &bag)
+    }
+
+    /// Records a crew member's turn once it has acted or begun to answer.
+    private func time(_ s: AgentSession, _ timing: Timing, since end: Date) {
+        watching[s.agent.id] = s.$steps.combineLatest(s.$liveText, s.$phase).receive(on: RunLoop.main).sink { [weak self] steps, live, phase in
+            guard let self, !steps.isEmpty || !live.isEmpty || phase == .done || phase == .failed, self.watching[s.agent.id] != nil else { return }
+            var p = timing
+            if !steps.isEmpty || !live.isEmpty { p.actMs = Int(Date().timeIntervalSince(end) * 1000) }
+            self.watching[s.agent.id] = nil
+            self.record(p)
+        }
     }
 
     private func record(_ t: Timing) {

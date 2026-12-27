@@ -315,12 +315,7 @@ final class DockController: ObservableObject {
         guard let g = ghost else { return }
         ghost = nil
         if let target {
-            Ripple.play(at: m, tint: NSColor(DS.accent))
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.28
-                g.animator().alphaValue = 0
-                g.animator().setFrame(NSRect(x: m.x - 12, y: m.y - 12, width: 24, height: 24), display: true)
-            }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+            settle(g, at: m, tint: NSColor(DS.accent))
             onDrop?(agent, target, m)
         } else {
             // Not dropped on anything: fly back to the dock.
