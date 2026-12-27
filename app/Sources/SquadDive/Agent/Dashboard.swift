@@ -279,6 +279,7 @@ final class Dashboard: ObservableObject {
     /// Fetches fresh data for a widget from its source. Returns a one-line result.
     @discardableResult
     func refresh(_ id: String) async -> String {
+        guard !Spend.shared.samplesOnly else { return "Samples only." }
         guard let w = widget(id) else { return "No widget \(id)." }
         guard !refreshing.contains(w.id) else { return "Already refreshing." }
         refreshing.insert(w.id)

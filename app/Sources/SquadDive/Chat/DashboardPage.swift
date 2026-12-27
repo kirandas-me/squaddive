@@ -339,14 +339,12 @@ private struct WidgetCard: View {
         .contextMenu { menuItems }
     }
 
+    /// When it was last brought up to date, and by whom.
     private var footer: some View {
-        HStack(spacing: 4) {
-            if let r = widget.lastRefresh { Text("updated \(r.formatted(.relative(presentation: .named)))") }
-            else if widget.source == nil { Text(widget.kind) }
-            if let o = widget.owner, let a = Crew.shared.agents.first(where: { $0.id == o }) { Text("· \(a.name)") }
-            if let s = widget.source, s.type != "push" { Text("· \(s.type)") }
-        }
-        .font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink3).lineLimit(1)
+        let by = widget.owner.flatMap { o in Crew.shared.agents.first { $0.id == o }?.name }
+        let when = widget.lastRefresh.map { "Updated \($0.formatted(.relative(presentation: .named)))" }
+        return Text([when, by.map { when == nil ? "By \($0)" : "by \($0)" }].compactMap { $0 }.joined(separator: " "))
+            .font(.system(size: 10.5)).foregroundStyle(DS.ink3).lineLimit(1)
     }
 
     private var menu: some View {

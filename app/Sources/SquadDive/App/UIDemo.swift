@@ -9,6 +9,7 @@ import SwiftUI
 enum UIDemo {
     /// `--demo-dash`: the dashboard, the access map, the memory graph and the teach panel, from the real app state.
     static func dash() async {
+        Spend.shared.samplesOnly = true
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
@@ -41,7 +42,7 @@ enum UIDemo {
 
     /// Scrolls the tallest scroll view in the main window to a fraction of its height (for screenshots).
     @MainActor static func scrollMain(to fraction: Double) {
-        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 900 })?.contentView else { return }
+        guard let root = ChatWindowController.shared.windowNumber.flatMap({ NSApp.window(withWindowNumber: $0) })?.contentView else { return }
         var best: NSScrollView?
         func walk(_ v: NSView) {
             if let s = v as? NSScrollView, let d = s.documentView, d.frame.height > (best?.documentView?.frame.height ?? 0), s.frame.width > 600 { best = s }
@@ -56,6 +57,7 @@ enum UIDemo {
 
     /// Every main-window page and the floating panels, once in light and once in dark (`--demo-theme`).
     static func themes() async {
+        Spend.shared.samplesOnly = true
         let dir = Brand.dataDir.appendingPathComponent("ui-shots/theme", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
@@ -155,6 +157,7 @@ enum UIDemo {
     /// `--demo-gallery` (scratch SQUADDIVE_DATA_DIR only): every page and panel with sample data, in light and dark.
     /// SQUADDIVE_DEMO_ONLY=dashboard,chat,dock limits it to names containing those words; SQUADDIVE_DEMO_MODES=dark picks modes.
     static func gallery() async {
+        Spend.shared.samplesOnly = true
         let env = ProcessInfo.processInfo.environment
         guard env["SQUADDIVE_DATA_DIR"] != nil else { print("gallery needs a scratch SQUADDIVE_DATA_DIR"); return }
         let only = (env["SQUADDIVE_DEMO_ONLY"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
@@ -301,6 +304,18 @@ enum UIDemo {
                     await winShot("\(mode)-webpage-\(name).png")
                 }
                 canvas.items = before; chat.canvasVisible = false; await wait(0.6)
+                // The same pages on dashboard cards, and two snippets: one that leaves its colours to the card, one written for white.
+                let dash = Dashboard.shared, cards = dash.widgets
+                for w in cards { dash.remove(w.id) }
+                let snippets = [("plain-snippet", "<b>12 orders</b><p>Up from 9 yesterday</p><svg width='200' height='40'><rect width='80' height='14' y='4' fill='#3b6fd8'/><text x='90' y='16' font-size='12'>North</text></svg>"),
+                                ("white-snippet", "<div style='color:#222'><b>12 orders</b><p>Up from 9 yesterday</p></div>")]
+                for (name, html) in snippets + Self.webPages { _ = dash.add(DashWidget(id: name, title: name, kind: "html", data: Dashboard.json(["html": html]))) }
+                chat.go(.dashboard); await wait(3.5)
+                scrollMain(to: 1)
+                await wait(0.6)
+                await winShot("\(mode)-webpage-cards.png")
+                for (name, _) in snippets + Self.webPages { dash.remove(name) }
+                for w in cards { _ = dash.add(w) }
             }
             if want("setup") {
                 for i in 0..<4 {
@@ -413,6 +428,7 @@ enum UIDemo {
     }
 
     static func run() async {
+        Spend.shared.samplesOnly = true
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Extensions.importsClaudeSkills = false
@@ -624,6 +640,7 @@ enum UIDemo {
 
     /// `SquadDive --demo-trust` (scratch SQUADDIVE_DATA_DIR only): approval card with an action preview, the Activity page, Personality settings.
     static func trust() async {
+        Spend.shared.samplesOnly = true
         guard ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("needs SQUADDIVE_DATA_DIR"); return }
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

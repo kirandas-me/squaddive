@@ -143,8 +143,12 @@ final class Spend: ObservableObject {
 
     // MARK: Budgets
 
+    /// Set while pictures of the app are taken with sample data, so nothing on screen can start real, paid work.
+    var samplesOnly = false
+
     /// The budget an agent would exceed by working now, as a sentence; nil when it may run.
     func blocked(agentID: String) -> String? {
+        if samplesOnly { return "Samples only: nothing here may reach a model." }
         guard hardStop else { return nil }
         if dailyBudget > 0, today >= dailyBudget { return String(format: "Daily budget reached ($%.2f of $%.2f).", today, dailyBudget) }
         if monthlyBudget > 0, thisMonth >= monthlyBudget { return String(format: "Monthly budget reached ($%.2f of $%.2f).", thisMonth, monthlyBudget) }

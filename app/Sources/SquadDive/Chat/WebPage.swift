@@ -52,7 +52,7 @@ final class WebPage: WKWebView, WKNavigationDelegate {
                 self.appearance = NSAppearance(named: .aqua)
                 self.setValue(true, forKey: "drawsBackground")
                 // Scripts that asked for the colour scheme while loading asked too early.
-                if !self.snippet { self.reload() }
+                if self.snippet { self.evaluateJavaScript("document.body.style.padding = '10px 12px'") } else { self.reload() }
             }
         }
     }

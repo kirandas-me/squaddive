@@ -127,7 +127,7 @@ struct SidebarFooter: View {
             Spacer(minLength: 4)
             Button { controller.go(.settings, settingsTab: .usage) } label: {
                 Text(String(format: "$%.2f", spend.today) + (spend.unpricedToday > 0 ? "+" : "")).font(.system(size: 11, weight: .medium)).monospacedDigit()
-                    .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? DS.red : DS.ink2)
+                    .foregroundStyle(!spend.samplesOnly && spend.blocked(agentID: crew.chief.id) != nil ? DS.red : DS.ink2)
                     .padding(.horizontal, 7).frame(height: 22)
                     .background(Capsule().fill(DS.ink.opacity(0.05)))
             }
