@@ -136,6 +136,36 @@ struct ModelToggles: View {
     }
 }
 
+/// Claude's or OpenAI's key: checked before it is kept, and where the one in use comes from.
+struct ProviderKey: View {
+    let provider: Settings.Provider
+    /// Said while there is no key.
+    let hint: String
+    @ObservedObject private var settings = Settings.shared
+    @StateObject private var setup = BrainSetup()
+
+    var body: some View {
+        let source = settings.keySource(for: provider), stored = settings.isStored(provider), checking = setup.checking != nil
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SecureField(stored ? "\(provider.label) key stored in Keychain ✓  (paste to replace)" : "Paste an \(provider.label) API key", text: $setup.key)
+                    .textFieldStyle(.tile).onSubmit(setup.save)
+                Button(checking ? "Checking…" : "Save", action: setup.save).disabled(checking || setup.key.isEmpty)
+            }
+            if let note = setup.note {
+                Label(note.text, systemImage: note.good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 12)).foregroundStyle(note.good ? DS.green : DS.amber).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(source.isEmpty ? hint : "Using the \(provider.label) key from \(source == "Keychain" ? "the Keychain" : (source as NSString).abbreviatingWithTildeInPath).")
+                    .font(.system(size: 11)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if stored { Button("Remove") { setup.remove(provider) }.disabled(checking).help("Forget the \(provider.label) key in \(Brand.appName)") }
+            }
+        }
+    }
+}
+
 /// Settings › AI model: the Gemini key, beside the Anthropic and OpenAI ones.
 struct GeminiKey: View {
     @ObservedObject private var settings = Settings.shared

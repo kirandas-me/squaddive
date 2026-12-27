@@ -147,7 +147,11 @@ final class Crew: ObservableObject {
         if !rebuilt.isEmpty, !loaded.contains(where: \.isChief), let i = loaded.firstIndex(where: { rebuilt.contains($0.id) }) { loaded[i].isChief = true }
         for a in loaded where rebuilt.contains(a.id) { save(a) }
         // Plugins can ship agents too.
-        loaded += Extensions.shared.pluginAgents().filter { pa in !loaded.contains { $0.id == pa.id } }
+        loaded += Extensions.shared.pluginAgents().filter { pa in !loaded.contains { $0.id == pa.id } }.map { pa in
+            var a = pa
+            (try? Data(contentsOf: choicesFile(pa.id))).flatMap { try? JSONDecoder().decode(Choices.self, from: $0) }?.apply(to: &a)
+            return a
+        }
         let order = UserDefaults.standard.stringArray(forKey: "crewOrder") ?? []
         loaded.sort { a, b in
             if a.isChief != b.isChief { return a.isChief }
@@ -179,6 +183,28 @@ final class Crew: ObservableObject {
         }
         let mem = folder.appendingPathComponent("MEMORY.md")
         if !FileManager.default.fileExists(atPath: mem.path) { try? "".write(to: mem, atomically: true, encoding: .utf8) }
+    }
+
+    /// What the user chose for an agent a plugin brings. The rest of it is the plugin's, and is read from there each time.
+    private struct Choices: Codable {
+        var model: String?, effort: String?, trust: String?, sandbox: String?, voice: String?, privateMemory: Bool?
+        init(_ a: AgentProfile) { model = a.model; effort = a.effort; trust = a.trust; sandbox = a.sandbox; voice = a.voice; privateMemory = a.privateMemory }
+        func apply(to a: inout AgentProfile) { a.model = model; a.effort = effort; a.trust = trust; a.sandbox = sandbox; a.voice = voice; a.privateMemory = privateMemory ?? false }
+    }
+    private func choicesFile(_ id: String) -> URL { dir.appendingPathComponent(id.replacingOccurrences(of: "/", with: "-")).appendingPathComponent("choices.json") }
+
+    /// Changes what the user can choose for any agent: its model, effort, permissions, voice and who sees its memory.
+    func choose(_ id: String, _ edit: (inout AgentProfile) -> Void) {
+        guard let was = agents.first(where: { $0.id == id }) else { return }
+        var a = was
+        edit(&a)
+        guard a != was else { return }
+        if id.hasPrefix("plugin-") {
+            let file = choicesFile(id)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            SafeStore.write(try? JSONEncoder().encode(Choices(a)), to: file)
+        } else { save(a) }
+        load()
     }
 
     /// Adds an agent with nothing but a name. The first one leads: it can hand work to every agent added after it.
@@ -258,6 +284,8 @@ final class Crew: ObservableObject {
 
     func remove(_ id: String) {
         guard let a = agents.first(where: { $0.id == id }), !a.isChief else { return }
+        // Its groups first: nothing there is left waiting for it when its work ends.
+        GroupChats.shared.leave(a)
         stop(id)
         // What it looked after goes to the lead, so a scheduled task or a tile doesn't quietly end with it.
         TaskBoard.shared.handOver(from: id, to: chief.id)
@@ -290,11 +318,21 @@ final class Crew: ObservableObject {
 
     func reorder(_ ids: [String]) { UserDefaults.standard.set(ids, forKey: "crewOrder"); load() }
 
-    func openFolder(_ id: String) { NSWorkspace.shared.open(dir.appendingPathComponent(id)) }
+    func openFolder(_ id: String) {
+        // One from a plugin is a single file in the plugin.
+        if id.hasPrefix("plugin-") {
+            if let f = Self.pluginFile(of: id, in: Extensions.shared.plugins.map(\.dir)) { NSWorkspace.shared.activateFileViewerSelecting([f]) }
+        } else { NSWorkspace.shared.open(dir.appendingPathComponent(id)) }
+    }
 
-    func setPrivateMemory(_ id: String, _ on: Bool) {
-        guard var a = agents.first(where: { $0.id == id }), !a.id.hasPrefix("plugin-") else { return }
-        a.privateMemory = on; save(a); load()
+    static func pluginFile(of id: String, in plugins: [URL]) -> URL? {
+        plugins.lazy.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0.appendingPathComponent("agents"), includingPropertiesForKeys: nil)) ?? [] }
+            .first { f in
+                f.pathExtension == "md" && (try? String(contentsOf: f, encoding: .utf8)).map { "plugin-" + (Extensions.frontMatter($0)["name"] ?? f.deletingPathExtension().lastPathComponent) == id } == true
+            }
+    }
+
+    func setPrivateMemory(_ id: String, _ on: Bool) { choose(id) { $0.privateMemory = on }
     }
 
     func appendMemory(_ id: String, _ note: String) {
@@ -337,11 +375,18 @@ final class Crew: ObservableObject {
         return s
     }
 
-    /// Puts back a session that left the crew when it went quiet and is being used again.
-    func rejoin(_ s: AgentSession) { if !sessions.contains(where: { $0 === s }) { sessions.append(s) } }
+    /// Puts back a session that left the crew when it went quiet and is being used again, or one opened from what was saved.
+    func rejoin(_ s: AgentSession) { if !sessions.contains(where: { $0 === s }) { attach(s) } }
 
     /// Takes a sub-task's session off the crew before it has run.
     func dropSubtask(_ s: AgentSession) { sessions.removeAll { $0 === s && s.isSubtask } }
+
+    /// Ends a session for good: its run, its helpers, what it waits for and its place in the crew.
+    func retire(_ s: AgentSession) {
+        for c in SubagentHub.shared.children(of: s) where c.status == "running" { c.delivered = true; SubagentHub.shared.stop(c) }
+        s.retire()
+        sessions.removeAll { $0 === s }
+    }
 
     /// A member's seat in a group chat: a persistent session of its own, separate from the agent's main chat.
     func groupSession(for agent: AgentProfile, groupID: String) -> AgentSession {
@@ -371,6 +416,22 @@ final class Crew: ObservableObject {
 
     var oldestAwaitingApproval: AgentSession? { sessions.first { $0.phase == .awaitingApproval } }
     var busySessions: [AgentSession] { sessions.filter(\.isBusy) }
+
+    /// When the user last stopped everything: work that was in line then doesn't start any more.
+    private(set) var stoppedAt = Date.distantPast
+    var anythingToStop: Bool { !busySessions.isEmpty || TaskBoard.shared.isChecking || Teach.shared.isTrying }
+
+    /// Stops all that runs, whoever started it.
+    func stopEverything() {
+        stoppedAt = Date()
+        for g in GroupChats.shared.rooms where g.busy { GroupChats.shared.stop(g) }
+        for s in busySessions { s.cancel() }
+        TaskBoard.shared.stopChecks()
+        Teach.shared.stopTrying()
+    }
+
+    /// Stops all an agent has going: their chat, their part in groups, and work handed to them.
+    func stopWork(of agentID: String) { for s in busySessions where s.agent.id == agentID { s.cancel() } }
 
     // MARK: Routing
 

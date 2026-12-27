@@ -12,6 +12,15 @@ struct CanvasItem: Identifiable, Equatable {
     var title: String
     var url: URL
     var kind: Kind
+    /// What was there when it was last opened. Opened again after a change, it is read again.
+    var version = ""
+
+    /// A file by when and how big it was saved, so it stays where the reader was while it is the same; a page always anew.
+    static func version(of url: URL) -> String {
+        guard url.isFileURL else { return UUID().uuidString }
+        let a = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) \(a?[.size] as? Int ?? 0)"
+    }
 
     static func kind(for url: URL) -> Kind {
         if !url.isFileURL { return .web }
@@ -37,6 +46,8 @@ final class CanvasModel: ObservableObject {
     static let shared = CanvasModel()
     @Published var items: [CanvasItem] = []
     @Published var selected: UUID?
+    /// Counts up each time something is opened, so the canvas turns to it even when it was open already.
+    @Published private(set) var opened = 0
     /// Called when something is shown; `reveal` = bring the window forward (false in background mode).
     var onShow: ((Bool) -> Void)?
 
@@ -55,11 +66,13 @@ final class CanvasModel: ObservableObject {
             guard FileManager.default.fileExists(atPath: path) else { return "Error: \(path) doesn't exist" }
             url = URL(fileURLWithPath: path)
         }
-        if let existing = items.first(where: { $0.url == url }) { selected = existing.id }
+        let version = CanvasItem.version(of: url)
+        if let i = items.firstIndex(where: { $0.url == url }) { items[i].version = version; selected = items[i].id }
         else {
-            let item = CanvasItem(title: title ?? (url.isFileURL ? url.lastPathComponent : (url.host ?? s)), url: url, kind: CanvasItem.kind(for: url))
+            let item = CanvasItem(title: title ?? (url.isFileURL ? url.lastPathComponent : (url.host ?? s)), url: url, kind: CanvasItem.kind(for: url), version: version)
             items.append(item); selected = item.id
         }
+        opened += 1
         onShow?(reveal && !BackgroundMode.shared.isOn)
         return "Showing \(url.isFileURL ? url.lastPathComponent : s) in the canvas."
     }
@@ -139,11 +152,11 @@ struct CanvasView: View {
                     if let c = model.current, !showFiles {
                         Button { if c.url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([c.url]) } else { NSWorkspace.shared.open(c.url) } } label: {
                             Image(systemName: c.url.isFileURL ? "folder" : "safari")
-                        }.buttonStyle(.icon(26)).hint(c.url.isFileURL ? "Show in Finder" : "Open in browser", edge: .leading)
+                        }.buttonStyle(.icon(26)).hint(c.url.isFileURL ? "Show in Finder" : "Open in browser", edge: .leading).accessibilityLabel(c.url.isFileURL ? "Show in Finder" : "Open in browser")
                         Button { NSWorkspace.shared.open(c.url) } label: { Image(systemName: "arrow.up.forward.app") }
-                            .buttonStyle(.icon(26)).hint("Open in default app", edge: .leading)
+                            .buttonStyle(.icon(26)).hint("Open in default app", edge: .leading).accessibilityLabel("Open in default app")
                     }
-                    Button(action: onClose) { Image(systemName: "xmark") }.buttonStyle(.icon(26)).hint("Hide canvas", edge: .leading)
+                    Button(action: onClose) { Image(systemName: "xmark") }.buttonStyle(.icon(26)).hint("Hide canvas", edge: .leading).accessibilityLabel("Hide canvas")
                 }
                 .fixedSize()
             }
@@ -152,7 +165,7 @@ struct CanvasView: View {
             Group {
                 if showFiles, let controller {
                     ChatFilesList(controller: controller, conversationIDs: conversationIDs, embedded: true) { filesOpen = false }
-                } else if let item = model.current { CanvasContent(item: item).id(item.id) }
+                } else if let item = model.current { CanvasContent(item: item).id("\(item.id) \(item.version)") }
                 else {
                     VStack(spacing: 10) {
                         IconTile(symbol: "rectangle.on.rectangle", size: 40)
@@ -165,6 +178,7 @@ struct CanvasView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onChange(of: model.opened) { _, _ in filesOpen = false }
         .dropDestination(for: URL.self) { urls, _ in urls.forEach { model.open($0.isFileURL ? $0.path : $0.absoluteString) }; return !urls.isEmpty }
     }
 
@@ -219,8 +233,22 @@ struct MediaViewer: NSViewRepresentable {
     static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) { v.player?.pause() }
 }
 
-struct TextViewer: NSViewRepresentable {
+struct TextViewer: View {
     let url: URL
+    @State private var text: String?
+    var body: some View {
+        Group {
+            if let text { PlainText(text: text) } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+        .task(id: url) {
+            let u = url
+            text = await Task.detached { TextFile.read(u)?.shown ?? "(not a text file)" }.value
+        }
+    }
+}
+
+private struct PlainText: NSViewRepresentable {
+    let text: String
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         let tv = scroll.documentView as! NSTextView
@@ -230,8 +258,6 @@ struct TextViewer: NSViewRepresentable {
         tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         tv.textColor = .labelColor
         tv.textContainerInset = NSSize(width: 12, height: 12)
-        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? "(not a UTF-8 text file)"
-        if text.count > 400_000 { text = String(text.prefix(400_000)) + "\n…(truncated)" }
         tv.string = text
         scroll.drawsBackground = false
         return scroll

@@ -22,6 +22,20 @@ struct StoreTests {
         return try body()
     }
 
+    /// A backup from before there was a graph puts the graph back to nothing.
+    @Test func restoringAnOldBackupDropsWhatCameLater() throws {
+        let dir = try folder(), old = dir.appendingPathComponent("old", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try Data("Likes tea".utf8).write(to: old.appendingPathComponent("core.md"))
+        with(data: dir) {
+            let memory = MemoryStore(); memory.start()
+            _ = memory.upsert(entities: [["name": "Priya", "type": "person", "summary": "A friend"]], relations: [], by: Crew.sampleChief)
+            #expect(memory.nodes.contains { $0.name == "Priya" })
+            _ = memory.restore(old)
+            #expect(memory.nodes.isEmpty && memory.edges.isEmpty && memory.coreMemory.contains("tea"))
+        }
+    }
+
     @Test func aBrokenFileIsPutAsideAndNotWrittenOver() throws {
         let dir = try folder(), file = dir.appendingPathComponent("tasks.json"), broken = Data(#"[{"id": "t-1", "title": "Buy mi"#.utf8)
         try broken.write(to: file)

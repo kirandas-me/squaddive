@@ -86,12 +86,13 @@ final class Teach: ObservableObject {
         var reply = "Saved “\(r.name)” as a routine with \(r.steps.count) steps\(r.inputs.isEmpty ? "" : " and inputs \(r.inputs.map(\.name).joined(separator: ", "))"). It replays without a model (`routine run \(r.id)`)."
         if waitForSkill {
             let s = await skill.value
-            if !s.isEmpty { reply += " " + s }
+            if !s.reply.isEmpty { reply += s.written ? " " + s.reply : " The skill around it wasn't written: " + s.reply }
         } else {
             reply += " The chief is writing a skill around it in the background."
             Task {
                 let s = await skill.value
-                if !s.isEmpty { Tools.notify(title: "Learned “\(routine.name)”", body: String(s.prefix(200)), speak: false) }
+                if s.written { Tools.notify(title: "Learned “\(routine.name)”", body: String(s.reply.prefix(200)), speak: false) }
+                else if !s.reply.isEmpty { Tools.notify(title: "No skill for “\(routine.name)” yet", body: "The routine is saved and runs. " + s.reply.prefix(160), speak: false) }
             }
         }
         recorded = []
@@ -114,15 +115,21 @@ final class Teach: ObservableObject {
         phase = .running(name: r.name)
         runLog = []
         dismissTask?.cancel()
-        Task {
+        trial = Task {
             let res = await Routines.shared.runAndRecord(id)
+            trial = nil
             runLog = res.log
             let all = res.background + res.usedScreen
-            phase = res.ok ? .ran(ok: true, title: "Done", detail: res.usedScreen == 0 ? "All \(all) steps, without taking your screen" : "All \(all) steps")
+            phase = res.stopped ? .ran(ok: false, title: "Stopped", detail: "") : res.ok ? .ran(ok: true, title: "Done", detail: res.usedScreen == 0 ? "All \(all) steps, without taking your screen" : "All \(all) steps")
                 : .ran(ok: false, title: "Stopped at step \((res.failedAt ?? 0) + 1)", detail: String((res.log.last ?? "").drop { !$0.isLetter }))
             autoDismiss(res.ok ? 10 : 25)
         }
     }
+
+    /// "Try it", while it runs.
+    private var trial: Task<Void, Never>?
+    var isTrying: Bool { trial != nil }
+    func stopTrying() { trial?.cancel() }
 
     /// What it was for, or the app most of it happened in. A name already taken gets a number.
     nonisolated static func suggestedName(goal: String, apps: [String], taken: [String]) -> String {
@@ -327,7 +334,7 @@ struct TeachPanelView: View {
         case .idle, .watching: watching
         case .saving(let n): lesson(.acting, "\(chief.name) is learning it", n)
         case .saved(let id, let n, _, _): learned(id, n)
-        case .running(let n): lesson(.acting, "\(chief.name) is doing it", routines.progress.map { "Step \($0.index) of \($0.of): \($0.title)" } ?? n)
+        case .running(let n): lesson(.acting, "\(chief.name) is doing it", routines.progress.map { "Step \($0.index) of \($0.of): \($0.title)" } ?? n, stop: true)
         case .ran(let ok, let title, let detail): lesson(ok ? .idle : .failed, title, detail, close: true)
         case .message(let m):
             HStack(spacing: 12) {
@@ -400,7 +407,7 @@ struct TeachPanelView: View {
         }
     }
 
-    private func lesson(_ phase: AgentSession.Phase, _ title: String, _ detail: String, close: Bool = false) -> some View {
+    private func lesson(_ phase: AgentSession.Phase, _ title: String, _ detail: String, close: Bool = false, stop: Bool = false) -> some View {
         HStack(spacing: 13) {
             AgentAvatar(agent: chief, phase: phase, size: 44)
             VStack(alignment: .leading, spacing: 2) {
@@ -408,6 +415,7 @@ struct TeachPanelView: View {
                 if !detail.isEmpty { Text(detail).font(.system(size: 12.5)).foregroundStyle(DS.ink2).lineLimit(3).contentTransition(.opacity) }
             }
             if close { Spacer(minLength: 0); RoundButton(symbol: "xmark", label: "Close") { teach.close() } }
+            if stop { Spacer(minLength: 0); RoundButton(symbol: "stop.fill", label: "Stop") { teach.stopTrying() } }
         }
     }
 }

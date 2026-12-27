@@ -11,6 +11,8 @@ final class StandInModel: @unchecked Sendable {
     private var server: HTTPServer?
     /// Tool calls each run makes before it answers, and how long each reply "thinks".
     var toolTurns = 3
+    /// How many calls each of those turns asks for at once. `tool` then counts calls, not turns.
+    var calls = 1
     var delay = 0.15
     /// Replaces the default tool call for a run, by what the user asked (name, input).
     var tool: @Sendable (String, Int) -> (String, [String: Any]) = { _, _ in ("bash", ["command": "sleep 0.05; ls /System/Library | head -40"]) }
@@ -35,10 +37,15 @@ final class StandInModel: @unchecked Sendable {
     /// Listens, for agents whose own model is "custom/stand-in".
     @MainActor func connect() async -> Bool {
         guard ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("✗ FAILED run with a scratch data folder"); return false }
-        for port in UInt16(28_410)...28_430 {
+        // Its own port: two processes can listen on the same one, and calls then reach either.
+        let first = UInt16(20_000 + ProcessInfo.processInfo.processIdentifier % 8_000)
+        for port in first..<first + 20 {
             if let s = try? HTTPServer(port: port, handler: { [weak self] in await self?.answer($0) ?? .text("") }) {
                 try? await Task.sleep(nanoseconds: 150_000_000)
-                if case .success = await ModelCatalog.shared.connect(.custom, typedBase: "http://127.0.0.1:\(port)/v1") { server = s; break }
+                // Only its own answer counts.
+                let who = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/who")!).0
+                if who.map({ String(decoding: $0, as: UTF8.self) }) == name,
+                   case .success = await ModelCatalog.shared.connect(.custom, typedBase: "http://127.0.0.1:\(port)/v1") { server = s; break }
                 s.stop()
             }
         }
@@ -47,7 +54,10 @@ final class StandInModel: @unchecked Sendable {
 
     func stop() { server?.stop(); server = nil }
 
+    private let name = UUID().uuidString
+
     private func answer(_ r: HTTPServer.Request) async -> HTTPServer.Response {
+        if r.path == "/who" { return .text(name) }
         if r.path.hasSuffix("/models") { return .json(["data": [["id": "stand-in", "context_length": 400_000]]]) }
         let now = Date()
         guard let body = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any], let messages = body["messages"] as? [[String: Any]] else { return .text("bad", status: 400) }
@@ -68,9 +78,11 @@ final class StandInModel: @unchecked Sendable {
         var delta: [String: Any] = ["role": "assistant"]
         let calls = turn < toolTurns && body["tools"] != nil
         if calls {
-            let (name, input) = tool(user, turn)
-            let args = String(decoding: (try? JSONSerialization.data(withJSONObject: input)) ?? Data(), as: UTF8.self)
-            delta["tool_calls"] = [["index": 0, "id": "call_\(UUID().uuidString.prefix(8))", "type": "function", "function": ["name": name, "arguments": args]]]
+            delta["tool_calls"] = (0..<self.calls).map { i -> [String: Any] in
+                let (name, input) = tool(user, turn + i)
+                let args = String(decoding: (try? JSONSerialization.data(withJSONObject: input)) ?? Data(), as: UTF8.self)
+                return ["index": i, "id": "call_\(UUID().uuidString.prefix(8))", "type": "function", "function": ["name": name, "arguments": args]]
+            }
         } else { delta["content"] = reply(user) ?? "Finished: \(agent) has the result." }
         let chunks: [[String: Any]] = [
             ["id": "x", "choices": [["index": 0, "delta": delta]]],

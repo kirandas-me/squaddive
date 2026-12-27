@@ -48,11 +48,17 @@ import Testing
         }
         #expect(span("metric", "m") == Span())
         #expect(span("list", "m") == Span(cols: 2))
-        #expect(span("events", "l") == Span(rows: 2))
-        #expect(span("html", "l") == Span(cols: 2, rows: 2))
+        #expect(span("events", "l") { $0.data = #"{"items": [1]}"# } == Span(rows: 2))
+        #expect(span("html", "l") { $0.data = #"{"html": "x"}"# } == Span(cols: 2, rows: 2))
+        // One number never gets a tall, empty tile, and a list never a narrow one, unless the user makes it so.
+        #expect(span("metric", "l") == Span(cols: 2) && span("progress", "m") { $0.rows = 3 } == Span())
+        #expect(span("metric", "m") { $0.rows = 3; $0.sized = true } == Span(rows: 3))
+        #expect(span("list", "l") { $0.data = #"{"items": [1, 2, 3, 4]}"# } == Span(cols: 2, rows: 2))
+        #expect(span("list", "l") { $0.data = #"{"items": [1, 2, 3]}"# } == Span(cols: 2) && span("list", "l") == Span(cols: 2))
+        #expect(HTMLWidget.rows(for: 90) == 1 && HTMLWidget.rows(for: 116) == 1 && HTMLWidget.rows(for: 200) == 2 && HTMLWidget.rows(for: 2000) == 3)
         #expect(span("list", "wide") == Span(cols: 4))
         #expect(span("metric", "m") { $0.cols = 2 } == Span(cols: 2))
-        #expect(span("list", "s") { $0.rows = 9 } == Span(rows: 4))
+        #expect(span("list", "s") { $0.rows = 9; $0.sized = true } == Span(rows: 4))
     }
 
     // MARK: Weather
@@ -89,8 +95,8 @@ import Testing
         #expect(BoardNumber.text(-5, unit: "€") == "−€5")
         #expect(BoardNumber.text(12, unit: "%") == "12%")
         #expect(BoardNumber.text(3, unit: "km") == "3 km")
-        #expect(BoardNumber.change([560, 620], ["Oct", "Nov"], unit: "$") == "Nov, $60 more than Oct")
-        #expect(BoardNumber.change([7, 7], ["Oct", "Nov"], unit: nil) == "Nov, the same as Oct")
+        #expect(BoardNumber.change([560, 620], ["Oct", "Nov"], unit: "$") == "November, $60 more than October")
+        #expect(BoardNumber.change([7, 7], ["Oct", "Nov"], unit: nil) == "November, the same as October")
         #expect(BoardNumber.change([7], ["Nov"], unit: nil) == "Nov")
         for moments in [["Oct", "Nov"], ["Monday", "Tuesday"], ["Q1", "Q2"], ["09:00", "10:00"], ["M", "T", "W"], ["12 Dec", "Today"], ["Sept", "October"], []] { #expect(BoardNumber.overTime(moments)) }
         for things in [["Northwind", "Harbor Print"], ["Marketing", "Sales", "Mayfield"], ["Rent", "Food"]] { #expect(!BoardNumber.overTime(things)) }
@@ -102,6 +108,9 @@ import Testing
         #expect(BoardData.value(["value": 212, "unit": "passing"]).small == "passing")
         #expect(BoardData.value(["value": "18", "unit": "%"]).big == "18%")
         #expect(BoardData.caption(["label": "Fares", "delta": "Down $64", "note": "since Monday"], title: "fares") == "Down $64, since Monday")
+        #expect(BoardData.caption(["label": "BTC in euros", "delta": "-0.27%", "note": "Change since midnight · Kraken"], title: "Bitcoin", room: 30) == "-0.27%, BTC in euros")
+        let many = (0..<48).map(Double.init), few = BoardNumber.fewer(many, 8)
+        #expect(few.count == 8 && few.last == 47 && few == few.sorted() && BoardNumber.fewer([1, 2, 3], 8) == [1, 2, 3])
         #expect(BoardData.caption([:], title: "x") == nil)
     }
 

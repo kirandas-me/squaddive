@@ -90,11 +90,16 @@ final class AboutYou: NSObject, ObservableObject {
         }
     }
 
+    /// The answer isn't wanted any more: one that still comes is dropped.
+    func stopLocating() { locating = false }
+
     func forgetPlace() { set { $0.place = nil; $0.latitude = nil; $0.longitude = nil } }
 
     fileprivate func found(_ l: CLLocation) {
+        guard locating else { return }
         Task {
             let mark = try? await CLGeocoder().reverseGeocodeLocation(l).first
+            guard locating else { return }
             locating = false
             guard let mark, let town = mark.locality ?? mark.subAdministrativeArea ?? mark.administrativeArea ?? mark.country else {
                 problem = "Couldn't tell which town this is."; return

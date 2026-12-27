@@ -104,7 +104,7 @@ final class Heartbeat: ObservableObject {
     private func outlook() async -> Set<String> {
         let now = Date(), soon = now.addingTimeInterval(3 * 3600)
         var out: Set<String> = []
-        for a in Alarms.shared.alarms where a.enabled && a.due < soon { out.insert("alarm \(a.id) \(a.due)") }
+        for a in Alarms.shared.alarms where a.enabled && a.at < soon { out.insert("alarm \(a.id) \(a.at)") }
         for t in TaskBoard.shared.tasks where t.status == .failed || t.status == .needsYou { out.insert("task \(t.id) \(t.status) \(t.updatedAt)") }
         for w in Dashboard.shared.widgets where w.error != nil { out.insert("card \(w.id) \(w.error ?? "")") }
         if case .ok(let json) = await GoogleAccount.shared.call("google-calendar", "list_events",

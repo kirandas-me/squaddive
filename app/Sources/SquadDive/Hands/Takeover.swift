@@ -47,7 +47,9 @@ final class Takeover {
 
     private func saw(_ e: NSEvent, elsewhere: Bool) {
         if let cg = e.cgEvent, cg.getIntegerValueField(.eventSourceUserData) == Input.marker { return }
-        if agentScripts > 0 { return }
+        // Esc from a real keyboard is the user's even then: no process has sent it.
+        let real = e.type == .keyDown && e.keyCode == 53 && e.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0
+        if agentScripts > 0, !real { return }
         if agentTools > 0, e.type == .keyDown, e.keyCode != 53 { return }
         // Our own cursor moves land here too when the tag doesn't survive; ignore events right after we posted.
         if e.type == .mouseMoved, Date().timeIntervalSince(Input.lastPost) < 0.25 { return }
@@ -78,7 +80,7 @@ final class Takeover {
         }
     }
 
-    private var somethingRunning: Bool { LiveMode.shared.isOn || Crew.shared.sessions.contains { $0.isBusy && $0.origin.isEmpty } }
+    private var somethingRunning: Bool { LiveMode.shared.isOn || Crew.shared.anythingToStop }
     private var anyDriving: Bool { Crew.shared.sessions.contains { $0.phase == .acting } }
 
     /// Called before an action that drives the screen: waits while you're using the mouse or keyboard.

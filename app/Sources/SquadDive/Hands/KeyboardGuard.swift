@@ -135,9 +135,10 @@ enum KeyboardGuard {
     // MARK: Keys
 
     /// Types on the user's screen. Returns why it stopped, and how much had gone in by then.
-    static func type(_ text: String) async -> String? {
+    static func type(_ text: String, halt: Halt? = nil) async -> String? {
         var done = 0
         for piece in pieces(text) {
+            if Task.isCancelled || halt?.isSet == true { return "the user stopped it after \(done) of \(text.count) characters" }
             if let e = await check() {
                 return "\(e), so \(done == 0 ? "nothing was typed" : "typing stopped after \(done) of \(text.count) characters")"
             }

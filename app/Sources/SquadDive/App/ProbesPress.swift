@@ -1,0 +1,330 @@
+import AppKit
+import SwiftUI
+
+/// `SquadDive --press-probe <place,…|all>`: goes to each page of the window and presses every button on it, one at a time, and says which
+/// did nothing, held the app up, or never came back. For a copy with its own ID and data. What would leave the app (a page in the browser,
+/// Finder, a file window, the clipboard) is only noted; what would make macOS ask something, make a sound or fetch a big file is left out.
+@MainActor
+enum PressProbe {
+    private static var outside: [String] = []
+    private static var menu: NSMenu?
+    private static var slowest = 0.0, last = Date()
+    private static func say(_ s: String) { print(s); fflush(stdout) }
+    private static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+
+    struct Thing { var label: String; var role: String; var value: String; var frame: NSRect; var element: NSObject; var enabled: Bool; var chosen = false }
+
+    static let leftOut = #"(?i)^(quit|restart|talk|live|watch and learn|dictat|hear|play|listen|preview|allow|turn on|grant|request|download|get |install|record|teach|try it|start listening|reveal|show me|update now|unlock|minimi|zoom|full ?screen|split view|use my location|wake word|answer only|index my|re-index|start tunnel|live mode|(tue|wed|thu|fri|sat|sun) ·)|microphone|voice sample|contacts|^apple$|^parakeet$|^qwen3$|lm studio|your server|codex|chatgpt|gemma|ollama"#
+
+    static func places() -> [(String, () -> Void)] {
+        let c = ChatWindowController.shared
+        var out: [(String, () -> Void)] = Crew.shared.agents.prefix(1).map { a in ("chat", { c.look(at: a.id) }) }
+        if let r = GroupChats.shared.rooms.first { out.append(("group", { c.showGroup(r.id) })) }
+        out.append(("details", { if let a = Crew.shared.agents.last { c.look(at: a.id) }; c.over = .details }))
+        out.append(("background", { c.over = .background }))
+        out.append(("board", { c.go(.dashboard) }))
+        for t in ExtensionsPage.Tab.allCases { out.append(("connectors." + t.rawValue.lowercased(), { ExtensionsNav.shared.tab = t; ExtensionsNav.shared.open(.list); c.go(.connectors) })) }
+        for id in ["linear", "google", "github", "stripe"] { out.append(("service." + id, { ExtensionsNav.shared.open(.service(id)); c.go(.connectors) })) }
+        out.append(("connectors.custom", { ExtensionsNav.shared.open(.custom); c.go(.connectors) }))
+        for t in SettingsTab.allCases { out.append(("settings." + t.rawValue.lowercased(), { c.go(.settings, settingsTab: t) })) }
+        out.append(("tasks", { c.go(.tasks) }))
+        out.append(("memory", { c.memoryTab = .knowledge; c.go(.memory) })); out.append(("people", { c.memoryTab = .people; c.go(.memory) }))
+        out.append(("runs", { c.activityTab = .runs; c.go(.activity) })); out.append(("files", { c.activityTab = .files; c.go(.activity) }))
+        return out
+    }
+
+    static func run(_ which: String) async {
+        guard Bundle.main.bundleIdentifier != Brand.bundleID, ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { say("needs a copy of the app with its own ID and data"); return }
+        hold()
+        let on = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        if NSApp.responds(to: on) { NSApp.perform(on, with: true as NSNumber, with: "AXEnhancedUserInterface" as NSString) }
+        let beat = Timer(timeInterval: 0.01, repeats: true) { _ in MainActor.assumeIsolated { slowest = max(slowest, Date().timeIntervalSince(last)); last = Date() } }
+        RunLoop.main.add(beat, forMode: .common)
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { n in MainActor.assumeIsolated { menu = n.object as? NSMenu } }
+        if which == "desk" { await desk(); return }
+        let c = ChatWindowController.shared, wanted = which.split(separator: ",").map(String.init)
+        c.go(.dashboard); await wait(1.2)
+        // Tall enough that nothing waits below the fold.
+        let free: @convention(block) (AnyObject, NSRect, NSScreen?) -> NSRect = { _, r, _ in r }
+        if let w = window, let m = class_getInstanceMethod(NSWindow.self, #selector(NSWindow.constrainFrameRect(_:to:))) {
+            method_setImplementation(m, imp_implementationWithBlock(free))
+            w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - 2000, width: w.frame.width, height: 2000), display: true); await wait(0.5)
+        }
+        if which == "slash" { await slash(); return }
+        if let folder = ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_PICTURES"], let w = window {
+            for (tag, size) in ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_MIN"] != nil ? [("min", NSSize(width: 760, height: 480))] : [("min", w.contentRect(forFrameRect: NSRect(origin: .zero, size: w.minSize)).size), ("mid", NSSize(width: 1080, height: 720)), ("wide", NSSize(width: 1800, height: 1000))] {
+                w.setContentSize(size); await wait(0.3)
+                for (name, go) in places() where which == "all" || wanted.contains(where: { name.hasPrefix($0) }) {
+                    await settle(go); await wait(0.25)
+                    try? picture()?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name.replacingOccurrences(of: " ", with: "-"))_\(tag).png"))
+                }
+            }
+            say("press: pictures taken"); return
+        }
+        var pressed = 0, dead = 0, slow = 0, rail = false
+        for (name, go) in places() where which == "all" || wanted.contains(where: { name == $0 || name.hasPrefix($0 + ".") || name.hasPrefix($0 + " ") }) {
+            await settle(go)
+            var spots = Set<String>()
+            let list = things().filter { t in isButton(t) && t.enabled && (!rail || !onRail(t)) && spots.insert("\(Int(t.frame.midX / 3)) \(Int(t.frame.midY / 3))").inserted }
+            rail = true
+            var count: [String: Int] = [:]
+            say("== \(name): \(list.count) to press")
+            if ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_LIST"] != nil { say("   " + list.map { "\($0.role.dropFirst(2)):\($0.label.prefix(46))" }.joined(separator: " | ")); continue }
+            for t in list {
+                let k = t.role + "|" + t.label, n = count[k, default: 0]; count[k] = n + 1
+                let title = "\(t.label.isEmpty ? "(no name)" : String(t.label.prefix(60)))\(n > 0 ? " #\(n + 1)" : "")"
+                if t.label.isEmpty, name.hasSuffix("other apps") { say("   – (no name) [\(t.role)]: left out"); continue }
+                if let only = ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_ONLY"], t.label.range(of: only, options: .regularExpression) == nil { continue }
+                if t.label.range(of: leftOut, options: .regularExpression) != nil { say("   – \(title): left out"); continue }
+                if n > 1 { continue }   // the same button on row after row
+                await settle(go)
+                guard let now = things().filter({ $0.role + "|" + $0.label == k }).dropFirst(n).first else { say("   ? \(title): gone when it was its turn"); continue }
+                let r = await press(now)
+                if let folder = ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_AFTER"] {
+                    let file = "\(name) \(title)".replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
+                    try? picture()?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file + ".png"))
+                }
+                pressed += 1
+                if r.ms > 250 { slow += 1 }
+                if r.what.isEmpty { dead += 1 }
+                say("   \(r.what.isEmpty ? "✗ NOTHING" : "✓") \(title) [\(now.role)\(window?.isKeyWindow == true ? "" : ", window not in front")]\(t.label.isEmpty ? " at \(Int(now.frame.midX - (window?.frame.minX ?? 0))),\(Int((window?.frame.maxY ?? 0) - now.frame.midY))" : ""): \(r.what)\(r.ms > 250 ? " — HELD UP \(r.ms) ms" : "")")
+                // Every line of a menu too.
+                for i in r.items.indices where r.items[i].on {
+                    let line = r.items[i].title
+                    if line.isEmpty || line.range(of: leftOut, options: .regularExpression) != nil { continue }
+                    await settle(go)
+                    guard let again = things().filter({ $0.role + "|" + $0.label == k }).dropFirst(n).first else { break }
+                    let x = await press(again, line: i)
+                    pressed += 1; if x.what.isEmpty { dead += 1 }; if x.ms > 250 { slow += 1 }
+                    say("      \(x.what.isEmpty ? "✗ NOTHING" : "✓") \(title) › \(line.prefix(50)): \(x.what)\(x.ms > 250 ? " — HELD UP \(x.ms) ms" : "")")
+                }
+            }
+        }
+        say("press: \(pressed) pressed, \(dead) did nothing, \(slow) held the app up")
+    }
+
+    // MARK: Commands with a slash
+
+    /// `--press-probe slash`: types into the message box of a chat and of a group with real key events, and uses the list of commands.
+    private static func slash() async {
+        let c = ChatWindowController.shared, codes: [String: (UInt16, Int)] = ["up": (126, 0xF700), "down": (125, 0xF701), "return": (36, 13), "esc": (53, 27)]
+        func key(_ k: String) async {
+            let code = codes[k]?.0 ?? 0, chars = codes[k].map { String(UnicodeScalar($0.1)!) } ?? k
+            for t in [NSEvent.EventType.keyDown, .keyUp] {
+                if let w = window, let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: code > 120 ? [.numericPad, .function] : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                            context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
+            }
+            await wait(0.06)
+        }
+        func type(_ s: String) async { for x in s { await key(String(x)) }; await wait(0.3) }
+        func listed() -> Int { things().filter { $0.label.hasPrefix("/") }.count }
+        func expect(_ ok: Bool, _ what: String) { say("   \(ok ? "✓" : "✗ FAILED") \(what)") }
+        func keep(_ name: String) {
+            guard let f = ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_PICTURES"] else { return }
+            try? picture()?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: f).appendingPathComponent("slash_\(name).png"))
+        }
+        window?.setContentSize(NSSize(width: 1000, height: 640))
+        guard let a = Crew.shared.agents.first else { return }
+        c.look(at: a.id); c.draft = ""; await wait(0.8); c.wantsFocus.toggle(); await wait(0.3)
+        await type("/"); expect(c.draft == "/" && listed() == 6, "/ shows the commands (\(listed()), “\(c.draft)”)"); keep("chat")
+        await key("down"); await key("down"); await wait(0.3); keep("chat_third")
+        await key("return"); await wait(0.3); expect(c.draft == "/every " && listed() == 0, "two down and Return write the third (“\(c.draft)”)")
+        await type("0m look"); await key("return"); await wait(0.3); expect(c.draft == "/every 0m look" && c.problem != nil, "one that can't be read stays, with a reason (\(c.problem ?? "none"))"); keep("problem")
+        await type("!"); expect(c.draft == "/every 0m look!", "and typing goes on behind it (“\(c.draft)”)")
+        c.draft = ""; await wait(0.2); await type("/ta"); expect(listed() >= 2, "/ta shows what begins like that (\(listed()))")
+        await key("esc"); await wait(0.3); expect(listed() == 0 && c.draft == "/ta", "Esc puts the list away and leaves the words")
+        await type("sk Buy milk"); await key("return"); await wait(0.5)
+        expect(c.draft.isEmpty && TaskBoard.shared.tasks.contains { $0.title == "Buy milk" && $0.agentID == a.id }, "/task adds one for this agent"); keep("done")
+        expect(c.session.transcript.suffix(2).map(\.text) == ["/task Buy milk", "Added to the board: Buy milk"] && !c.session.isBusy, "and the chat says so, without a model")
+        guard let g = GroupChats.shared.rooms.first else { return }
+        c.showGroup(g.id); c.draft = ""; await wait(0.8); c.wantsFocus.toggle(); await wait(0.3)
+        await type("/"); expect(c.draft == "/" && things().contains { $0.label.hasPrefix("/task") } && !things().contains { $0.label.hasPrefix("/goal") }, "a group offers only what needs no agent (\(listed()))"); keep("group")
+        await type("goal x"); await key("return"); await wait(0.3); expect(c.draft == "/goal x" && c.problem != nil, "and says so for the others (\(c.problem ?? "none"))")
+        c.draft = ""
+    }
+
+    // MARK: Beside the window
+
+    /// `--press-probe desk`: the menus and links before the window was open, notices while an agent works, and the dock's own hiding.
+    private static func desk() async {
+        func expect(_ ok: Bool, _ what: String) { say("   \(ok ? "✓" : "✗ FAILED") \(what)") }
+        func press(_ chars: String, _ code: UInt16, in w: NSWindow?) async {
+            guard let w, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                  context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { return }
+            NSApp.postEvent(e, atStart: false); await wait(0.25)
+        }
+        let c = ChatWindowController.shared, bar = CommandBarController(), mine = NSApp.windows.compactMap { $0 as? KeyPanel }.last
+        expect(!c.isVisible && NSApp.mainMenu?.item(withTitle: "Edit") != nil, "the menus are there before the window was open")
+        bar.show(); await wait(0.8); bar.text = "one"; await wait(0.2)
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString("two", forType: .string)
+        await press("a", 0, in: mine); await press("v", 9, in: mine)
+        expect(bar.text == "two", "⌘A and ⌘V work in the command bar (“\(bar.text)”)")
+        Inbound.handle(url: URL(string: "squaddive://ask")!, bar: bar); expect(bar.text == "two", "a link without words leaves what is typed")
+        bar.text = "/every 0m x"; bar.submit(); await wait(0.3); expect(bar.visible && bar.text == "/every 0m x" && bar.problem != nil, "a command it can't read stays in the bar (\(bar.problem ?? "none"))")
+        bar.text = "two"; bar.hide(); await wait(0.4)
+        Inbound.handle(url: URL(string: "squaddive://open")!, bar: bar); await wait(0.6)
+        expect(c.isVisible && !bar.visible && bar.text == "two", "squaddive://open opens the window and leaves the bar")
+        c.close(); await wait(1.2)
+        if let i = NSApp.mainMenu?.item(withTitle: "View")?.submenu?.item(withTitle: "Tasks"), let m = i.menu { m.performActionForItem(at: m.index(of: i)); await wait(0.6) }
+        expect(c.isVisible && c.route == .tasks, "View › Tasks opens them"); c.close(); await wait(1)
+
+        guard let a = Crew.shared.agents.first else { return }
+        let s = Crew.shared.session(for: a)
+        s.phase = .acting; s.hudVisible = true
+        CommandRouter.toast(a, "Scheduled one"); CommandRouter.toast(a, "Scheduled two"); await wait(0.2)
+        func notices() -> [String] { HUDController.shownSessions.filter(\.showsNotice).map(\.finalText) }
+        expect(notices() == ["Scheduled two"] && HUDController.shownSessions.contains { $0 === s }, "a notice shows beside the work (\(notices()))")
+        BackgroundMode.shared.set(true); CommandRouter.toast(a, "Scheduled three"); await wait(0.2)
+        expect(notices() == ["Scheduled three"] && !HUDController.shownSessions.contains { $0 === s }, "and in background mode, where the work doesn't (\(notices()))")
+        BackgroundMode.shared.set(false); s.phase = .idle; s.hudVisible = false
+
+        let dock = DockController(); dock.snap(to: .left); dock.show(); await wait(0.8)
+        guard let f = NSScreen.screens.first(where: { $0.frame.intersects(dock.frame) })?.frame else { return }
+        if dock.frame.contains(NSEvent.mouseLocation) { say("   – the pointer is on the dock, so it won't hide") }
+        dock.autoHide = true; await wait(2.2); expect(dock.collapsed && dock.frame.maxX <= f.minX + 8, "the dock hides without having been pointed at (\(Int(dock.frame.maxX - f.minX)))")
+        dock.autoHide = false; await wait(0.6); expect(!dock.collapsed && dock.frame.minX >= f.minX, "and comes back when that is off")
+        dock.snap(to: .floating); await wait(0.5); dock.autoHide = true; await wait(2.2); expect(dock.edge != .floating && dock.collapsed, "one that floats goes to an edge to hide (\(dock.edge))")
+        dock.setAside(true); dock.toggle(); await wait(0.4); expect(dock.hint.visible && !dock.isVisible, "turned off behind the window, it says so (“\(dock.hint.text)”)")
+        await wait(2); expect(!dock.hint.visible, "for a moment")
+    }
+
+    // MARK: Pressing
+
+    private struct Result { var what: String; var ms: Int; var items: [(title: String, on: Bool)] = [] }
+
+    private static func press(_ t: Thing, line: Int? = nil) async -> Result {
+        let before = Look(), shot = picture(); outside = []; menu = nil; slowest = 0; last = Date()
+        guard let w = (t.element.value(forKey: "accessibilityWindow") as? NSWindow) ?? window else { return Result(what: "no window", ms: 0) }
+        let at = w.convertPoint(fromScreen: NSPoint(x: t.frame.midX, y: t.frame.midY))
+        for up in [false, true] {
+            if let e = NSEvent.mouseEvent(with: up ? .leftMouseUp : .leftMouseDown, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                          context: nil, eventNumber: 0, clickCount: 1, pressure: up ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+            await wait(0.05)
+        }
+        await wait(0.22)
+        if let m = menu {
+            let items = m.items.map { (title: $0.hasSubmenu ? "" : $0.title, on: $0.isEnabled && !$0.isSeparatorItem && !$0.hasSubmenu) }
+            m.cancelTracking(); await wait(0.15)
+            guard let line, items.indices.contains(line) else { return Result(what: "menu: " + m.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: " · ").prefix(160), ms: ms, items: items) }
+            let then = Look(); outside = []; slowest = 0; last = Date()
+            m.performActionForItem(at: line); await wait(0.5)
+            return Result(what: then.difference(Look(), outside), ms: ms)
+        }
+        var d = before.difference(Look(), outside)
+        if d.isEmpty { await wait(0.7); d = before.difference(Look(), outside) }
+        if d.isEmpty, t.element.responds(to: NSSelectorFromString("accessibilityPerformPress")) {
+            _ = t.element.perform(NSSelectorFromString("accessibilityPerformPress")); await wait(0.5)
+            d = before.difference(Look(), outside); if !d.isEmpty { d = "(only with VoiceOver) " + d }
+        }
+        if d.isEmpty, let a = shot, let b = picture() {
+            let n = changed(a, b); if n > 40 { d = "looks different (\(n) points), but VoiceOver can't tell" }
+        }
+        return Result(what: d, ms: ms)
+    }
+    private static func picture() -> NSBitmapImageRep? {
+        guard let v = window?.contentView, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        v.cacheDisplay(in: v.bounds, to: r); return r
+    }
+    /// How many points differ, right of the rail, on a coarse grid.
+    private static func changed(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Int {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, let p = a.bitmapData, let q = b.bitmapData, a.bytesPerRow == b.bytesPerRow else { return 0 }
+        let step = a.bitsPerPixel / 8, scale = a.pixelsWide / max(1, Int(a.size.width)); var n = 0
+        for y in stride(from: 0, to: a.pixelsHigh, by: 2 * scale) { for x in stride(from: 90 * scale, to: a.pixelsWide, by: 2 * scale) {
+            let i = y * a.bytesPerRow + x * step
+            if abs(Int(p[i]) - Int(q[i])) + abs(Int(p[i + 1]) - Int(q[i + 1])) + abs(Int(p[i + 2]) - Int(q[i + 2])) > 36 { n += 1 }
+        } }
+        return n
+    }
+    private static var ms: Int { Int(slowest * 1000) }
+
+    /// Back to the page as it was, with nothing open over it.
+    private static func settle(_ go: () -> Void) async {
+        menu?.cancelTracking()
+        let c = ChatWindowController.shared
+        let main = window
+        for w in NSApp.windows where w.isVisible && w !== main && (w.className.contains("Popover") || w.sheetParent != nil) { if let p = w.sheetParent { p.endSheet(w) } else { w.close() } }
+        for _ in 0..<2 { key(53, "\u{1b}"); await wait(0.03) }
+        if Welcome.shared.window != nil { Welcome.shared.window?.close(); await wait(0.4) }
+        c.over = nil; ExtensionsNav.shared.open(.list)
+        c.go(.activity); await wait(0.08); go(); await wait(0.35)
+    }
+    private static func key(_ code: UInt16, _ ch: String) {
+        guard let w = NSApp.keyWindow ?? window, w === window else { return }
+        for t in [NSEvent.EventType.keyDown, .keyUp] {
+            if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
+        }
+    }
+
+    // MARK: Looking
+
+    private static var window: NSWindow? { NSApp.window(withWindowNumber: ChatWindowController.shared.windowNumber ?? 0) }
+    private static func isButton(_ t: Thing) -> Bool { ["AXButton", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXDisclosureTriangle", "AXSwitch"].contains(t.role) }
+    private static func onRail(_ t: Thing) -> Bool { t.frame.midX < (window?.frame.minX ?? 0) + 88 }
+
+    static func things(in only: NSWindow? = nil) -> [Thing] {
+        guard let w = only ?? window, let v = w.contentView else { return [] }
+        var out: [Thing] = [], seen = 0
+        func text(_ o: NSObject, _ name: String) -> String { let s = NSSelectorFromString(name); return o.responds(to: s) ? (o.perform(s)?.takeUnretainedValue()).map { "\($0)" } ?? "" : "" }
+        func walk(_ e: Any, _ depth: Int) {
+            guard depth < 80, seen < 6000, let o = e as? NSObject else { return }
+            seen += 1
+            let f = (o as? NSAccessibilityElementProtocol)?.accessibilityFrame() ?? .zero, label = ["accessibilityLabel", "accessibilityTitle", "accessibilityHelp"].lazy.map { text(o, $0).components(separatedBy: "{\n")[0].replacingOccurrences(of: "\n", with: " ") }.first { !$0.isEmpty } ?? ""
+            let role = text(o, "accessibilityRole"), s = NSSelectorFromString("accessibilityChildren")
+            if f.width > 1, f.height > 1, w.frame.contains(NSPoint(x: f.midX, y: f.midY)) {
+                out.append(Thing(label: label, role: role, value: text(o, "accessibilityValue"), frame: f, element: o, enabled: (o as? NSAccessibilityProtocol)?.isAccessibilityEnabled() ?? true, chosen: (o as? NSAccessibilityProtocol)?.isAccessibilitySelected() ?? false))
+            }
+            for c in (o.responds(to: s) ? o.perform(s)?.takeUnretainedValue() as? [Any] : nil) ?? [] { walk(c, depth + 1) }
+        }
+        walk(v, 0)
+        return out
+    }
+
+    /// What can be seen, to tell whether a press changed anything.
+    @MainActor private struct Look {
+        var lines: Set<String> = [], windows: Set<String> = [], clip = NSPasteboard.general.changeCount
+        init() {
+            for t in PressProbe.things() { lines.insert("\(t.role)|\(t.label)|\(t.value)|\(Int(t.frame.width / 4))|\(t.enabled)|\(t.chosen)") }
+            let main = PressProbe.window
+            for w in NSApp.windows where w.isVisible && w !== main && w.frame.width > 40 { windows.insert("\(w.className) \(w.title) \(w.windowNumber)") }
+        }
+        func difference(_ o: Look, _ outside: [String]) -> String {
+            var d: [String] = outside
+            if o.clip != clip { d.append("copied") }
+            let new = o.windows.subtracting(windows); if !new.isEmpty { d.append("opened " + new.map { $0.split(separator: " ").first.map(String.init) ?? "" }.sorted().joined(separator: ", ")) }
+            if !windows.subtracting(o.windows).isEmpty { d.append("closed a window") }
+            let a = o.lines.subtracting(lines), b = lines.subtracting(o.lines)
+            if !a.isEmpty || !b.isEmpty {
+                let words = a.compactMap { l -> String? in let p = l.split(separator: "|", omittingEmptySubsequences: false); return p[1].isEmpty ? (p[2].isEmpty ? nil : String(p[2].prefix(28))) : String(p[1].prefix(28)) }.sorted().prefix(3)
+                d.append("+\(a.count) −\(b.count)" + (words.isEmpty ? "" : " “\(words.joined(separator: "”, “"))”"))
+            }
+            return d.joined(separator: "; ").replacingOccurrences(of: "\n", with: " ")
+        }
+    }
+
+    // MARK: Nothing leaves the app
+
+    private static func hold() {
+        let board = NSPasteboard(name: .init("squaddive.press"))
+        if let m = class_getClassMethod(NSPasteboard.self, NSSelectorFromString("generalPasteboard")) {
+            let f: @convention(block) (AnyObject) -> NSPasteboard = { _ in board }; method_setImplementation(m, imp_implementationWithBlock(f))
+        }
+        func swap(_ c: AnyClass, _ sel: String, _ block: Any) { if let m = class_getInstanceMethod(c, NSSelectorFromString(sel)) { method_setImplementation(m, imp_implementationWithBlock(block)) } }
+        func note(_ s: String) { MainActor.assumeIsolated { outside.append(s) } }
+        let ws: AnyClass = type(of: NSWorkspace.shared)
+        let open: @convention(block) (AnyObject, NSURL) -> Bool = { _, u in note("opens \(u.host ?? u.scheme ?? "")\((u.path ?? "").prefix(40))"); return true }
+        swap(ws, "openURL:", open)
+        let open2: @convention(block) (AnyObject, NSURL, AnyObject?, AnyObject?) -> Void = { _, u, _, _ in note("opens \(u.absoluteString?.prefix(60) ?? "")") }
+        swap(ws, "openURL:configuration:completionHandler:", open2); swap(ws, "openApplicationAtURL:configuration:completionHandler:", open2)
+        let show: @convention(block) (AnyObject, NSArray) -> Void = { _, u in note("shows \(u.count) in Finder") }
+        swap(ws, "activateFileViewerSelectingURLs:", show)
+        let select: @convention(block) (AnyObject, NSString?, NSString?) -> Bool = { _, _, _ in note("shows in Finder"); return true }
+        swap(ws, "selectFile:inFileViewerRootedAtPath:", select)
+        let modal: @convention(block) (AnyObject) -> Int = { _ in note("asks for a file"); return 0 }
+        let begin: @convention(block) (AnyObject, @escaping @convention(block) (Int) -> Void) -> Void = { _, done in note("asks for a file"); done(0) }
+        let sheet: @convention(block) (AnyObject, NSWindow, @escaping @convention(block) (Int) -> Void) -> Void = { _, _, done in note("asks for a file"); done(0) }
+        for c in [NSSavePanel.self, NSOpenPanel.self] as [AnyClass] { swap(c, "runModal", modal); swap(c, "beginWithCompletionHandler:", begin); swap(c, "beginSheetModalForWindow:completionHandler:", sheet) }
+        let alert: @convention(block) (NSAlert) -> Int = { a in note("asks “\(a.messageText.prefix(50))” (\(a.buttons.map(\.title).joined(separator: " / ")))"); return 1001 }
+        swap(NSAlert.self, "runModal", alert)
+        MCPAuth.openURL = { note("opens \($0.host ?? "") to sign in") }
+    }
+}

@@ -12,10 +12,14 @@ struct Alarm: Codable, Identifiable, Equatable {
     var repeatRule: String? = nil         // hourly, daily, weekdays, weekly, every:<minutes>
     var window: [Int]? = nil              // [startHour, endHour] for every:<n> (e.g. water 9–21)
     var prompt: String? = nil             // run this with `agent` when it fires
-    var agent: String? = nil
+    var agent: String? = nil              // who does it, by id
+    var snoozed: Date? = nil              // a repeating one that rings again then, beside its own times
     var enabled = true
     var lastFired: Date? = nil
     var created = Date()
+
+    /// When it goes off next.
+    var at: Date { snoozed ?? due }
 }
 
 extension Alarm: Kept {
@@ -36,6 +40,8 @@ final class Alarms: ObservableObject {
 
     func start() {
         load()
+        // They used to be kept with the agent's name, which a new name would leave behind.
+        for i in alarms.indices { if let a = alarms[i].agent, let who = who(a) { alarms[i].agent = who.id } }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Task { @MainActor in Alarms.shared.tick() } }
     }
@@ -49,7 +55,10 @@ final class Alarms: ObservableObject {
         SafeStore.write(try? enc.encode(alarms), to: file)
     }
 
-    var upcoming: [Alarm] { alarms.filter(\.enabled).sorted { $0.due < $1.due } }
+    var upcoming: [Alarm] { alarms.filter(\.enabled).sorted { $0.at < $1.at } }
+
+    /// The agent a reminder is for, by id, or by name in an old one.
+    private func who(_ a: String) -> AgentProfile? { Crew.shared.agents.first { $0.id == a } ?? Crew.shared.agent(named: a) }
 
     @discardableResult
     func add(_ a: Alarm) -> Alarm { alarms.append(a); save(); return a }
@@ -57,7 +66,7 @@ final class Alarms: ObservableObject {
     /// An agent left the crew: what it was to do at a time is the lead's now.
     func handOver(from id: String) {
         guard alarms.contains(where: { $0.agent != nil }) else { return }
-        for i in alarms.indices where alarms[i].agent.flatMap({ Crew.shared.agent(named: $0) })?.id == id { alarms[i].agent = nil }
+        for i in alarms.indices where alarms[i].agent.flatMap(who)?.id == id { alarms[i].agent = nil }
         save()
     }
 
@@ -67,16 +76,28 @@ final class Alarms: ObservableObject {
     }
 
     func snooze(_ id: String, minutes: Int = 10) {
-        update(id) { $0.due = Date().addingTimeInterval(Double(minutes) * 60); $0.enabled = true }
+        let later = Date().addingTimeInterval(Double(minutes) * 60)
+        update(id) { a in
+            a.enabled = true
+            // A repeating one keeps its own times: only the ones before then are skipped.
+            if let next = Self.next(after: a.due, rule: a.repeatRule, window: a.window, now: later) {
+                a.snoozed = later
+                if a.due <= later { a.due = next }
+            } else { a.due = later }
+        }
         if ringing?.id == id { stopRinging() }
     }
 
     func tick(now: Date = Date()) {
-        for a in alarms where a.enabled && a.due <= now {
-            // Missed by more than an hour (Mac was asleep): don't fire stale reminders, just move on.
-            if now.timeIntervalSince(a.due) < 3600 { fire(a) }
+        for a in alarms where a.enabled && a.at <= now {
+            if now.timeIntervalSince(a.at) < 3600 { fire(a) }
+            // Missed by more than an hour (the Mac slept): too late to act on, but they should know. One that comes every few
+            // minutes or hours just goes on.
+            else if a.repeatRule != "hourly", a.repeatRule?.hasPrefix("every:") != true { missed(a) }
             update(a.id) { x in
                 x.lastFired = now
+                x.snoozed = nil
+                guard x.due <= now else { return }
                 if let next = Self.next(after: x.due, rule: x.repeatRule, window: x.window, now: now) { x.due = next } else { x.enabled = false }
             }
         }
@@ -86,12 +107,17 @@ final class Alarms: ObservableObject {
         if alarms.count != before { save() }
     }
 
+    private func missed(_ a: Alarm) {
+        let day = Calendar.current.isDateInToday(a.at) ? Date.FormatStyle.DateStyle.omitted : .abbreviated
+        Tools.notify(title: "Missed: \(a.title)", body: "It was due \(a.at.formatted(date: day, time: .shortened)).\(a.note.isEmpty ? "" : " \(a.note)")", speak: false, from: a.agent.flatMap(who))
+    }
+
     private func fire(_ a: Alarm) {
-        Tools.notify(title: a.kind == "alarm" ? "⏰ \(a.title)" : a.title, body: a.note, speak: a.kind == "alarm", from: a.agent.flatMap { Crew.shared.agent(named: $0) })
+        Tools.notify(title: a.kind == "alarm" ? "⏰ \(a.title)" : a.title, body: a.note, speak: a.kind == "alarm", from: a.agent.flatMap(who))
         if a.kind == "alarm" { ring(a) }
         if let p = a.prompt, !p.isEmpty {
             let crew = Crew.shared
-            if let agent = a.agent.flatMap({ crew.agent(named: $0) }) ?? crew.agents.first(where: \.isChief) {
+            if let agent = a.agent.flatMap(who) ?? crew.agents.first(where: \.isChief) {
                 Task { _ = await crew.subtaskSession(for: agent).runAndWait("Scheduled reminder \"\(a.title)\" fired. \(p)", origin: "Reminder · \(a.title)") }
             }
         }
@@ -105,7 +131,6 @@ final class Alarms: ObservableObject {
         sound = NSSound(named: "Glass") ?? NSSound(named: "Ping")
         sound?.loops = true
         sound?.play()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in if self?.ringing?.id == a.id { self?.stopRinging() } }
         guard NSApp != nil, Brand.isTheApp else { return }
         ringPanel?.close()
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 150), styleMask: [.titled, .nonactivatingPanel, .hudWindow, .utilityWindow], backing: .buffered, defer: false)
@@ -173,17 +198,13 @@ final class Alarms: ObservableObject {
     nonisolated static func parseWhen(_ s: String, now: Date = Date()) -> Date? {
         let t = s.trimmingCharacters(in: .whitespaces).lowercased()
         if t.hasPrefix("in ") {
-            let rest = t.dropFirst(3).replacingOccurrences(of: " ", with: "")
-            let num = Double(rest.prefix { $0.isNumber || $0 == "." }) ?? 0
-            let unit = rest.drop { $0.isNumber || $0 == "." }
-            let mult: Double = unit.hasPrefix("s") ? 1 : unit.hasPrefix("h") ? 3600 : unit.hasPrefix("d") ? 86_400 : 60
-            return num > 0 ? now.addingTimeInterval(num * mult) : nil
+            return after(t.dropFirst(3).replacingOccurrences(of: " and ", with: " "), from: now)
         }
         for f in [ISO8601DateFormatter.Options.withInternetDateTime, [.withInternetDateTime, .withFractionalSeconds]] {
             let iso = ISO8601DateFormatter(); iso.formatOptions = f
             if let d = iso.date(from: s) { return d }
         }
-        for fmt in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+        for fmt in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
             let df = DateFormatter(); df.dateFormat = fmt; df.locale = Locale(identifier: "en_US_POSIX")
             if let d = df.date(from: s) { return d }
         }
@@ -194,8 +215,8 @@ final class Alarms: ObservableObject {
         clock = clock.replacingOccurrences(of: "at ", with: "")
         let pm = clock.hasSuffix("pm"), am = clock.hasSuffix("am")
         let digits = clock.replacingOccurrences(of: "pm", with: "").replacingOccurrences(of: "am", with: "").trimmingCharacters(in: .whitespaces)
-        let parts = digits.split(separator: ":").compactMap { Int($0) }
-        guard let hh = parts.first, hh <= 23 else { return nil }
+        let pieces = digits.split(separator: ":"), parts = pieces.compactMap { Int($0) }
+        guard parts.count == pieces.count, let hh = parts.first, hh <= 23 else { return nil }
         var hour = hh
         if pm && hour < 12 { hour += 12 }
         if am && hour == 12 { hour = 0 }
@@ -206,11 +227,36 @@ final class Alarms: ObservableObject {
         return d
     }
 
+    /// "20m", "2 weeks", "1h 30m": the moment that long after `now`. Nil for a unit it doesn't know.
+    private nonisolated static func after(_ s: String, from now: Date) -> Date? {
+        var rest = s.filter { !$0.isWhitespace && $0 != "," }[...], d = now
+        guard !rest.isEmpty else { return nil }
+        while !rest.isEmpty {
+            let digits = rest.prefix { $0.isNumber || $0 == "." }
+            rest = rest.dropFirst(digits.count)
+            let unit = rest.prefix { $0.isLetter }
+            rest = rest.dropFirst(unit.count)
+            guard let n = Double(digits), n > 0 else { return nil }
+            switch unit {
+            case "s", "sec", "secs", "second", "seconds": d += n
+            case "", "m", "min", "mins", "minute", "minutes": d += n * 60
+            case "h", "hr", "hrs", "hour", "hours": d += n * 3600
+            case "d", "day", "days": d += n * 86_400
+            case "w", "wk", "wks", "week", "weeks": d += n * 7 * 86_400
+            case "mo", "month", "months", "y", "yr", "yrs", "year", "years":
+                guard let whole = Int(exactly: n), let x = Calendar.current.date(byAdding: unit.hasPrefix("y") ? .year : .month, value: whole, to: d) else { return nil }
+                d = x
+            default: return nil
+            }
+        }
+        return d
+    }
+
     func describe() -> String {
         let list = upcoming
         guard !list.isEmpty else { return "No reminders or alarms." }
         return list.map { a in
-            "[\(a.id)] \(a.kind == "alarm" ? "⏰ " : "")\(a.title) — \(a.due.formatted(date: .abbreviated, time: .shortened))\(a.repeatRule.map { " · repeats \($0)" } ?? "")\(a.window.map { " · between \($0.first ?? 0):00–\($0.last ?? 0):00" } ?? "")\(a.prompt.map { " · runs: \($0.prefix(80))" } ?? "")"
+            "[\(a.id)] \(a.kind == "alarm" ? "⏰ " : "")\(a.title) — \(a.at.formatted(date: .abbreviated, time: .shortened))\(a.repeatRule.map { " · repeats \($0)" } ?? "")\(a.window.map { " · between \($0.first ?? 0):00–\($0.last ?? 0):00" } ?? "")\(a.prompt.map { " · runs: \($0.prefix(80))" } ?? "")"
         }.joined(separator: "\n")
     }
 }
@@ -277,8 +323,13 @@ extension Tools {
                 let h = Calendar.current.component(.hour, from: due)
                 if h < w[0] || h >= w[1] { due = Alarms.nextWindowStart(after: due, window: w, step: 60) }
             }
+            var who = agent.map { $0.parentID ?? $0.id }
+            if let name = input["agent"] as? String, !name.isEmpty {
+                guard let a = Crew.shared.agent(named: name) else { return fail("Nobody is called “\(name)”. The crew: \(Crew.shared.agents.map(\.name).joined(separator: ", ")).") }
+                who = a.id
+            }
             let a = al.add(Alarm(title: title, note: input["note"] as? String ?? "", kind: input["kind"] as? String ?? "reminder", due: due,
-                                 repeatRule: rule, window: window, prompt: input["prompt"] as? String, agent: input["agent"] as? String ?? agent?.name))
+                                 repeatRule: rule, window: window, prompt: input["prompt"] as? String, agent: who))
             return Outcome(content: "Set \(a.kind) \"\(a.title)\" for \(a.due.formatted(date: .abbreviated, time: .shortened))\(rule.map { ", repeating \($0)" } ?? "") [\(a.id)].",
                            summary: "\(a.kind == "alarm" ? "Alarm" : "Reminder") · \(a.title) · \(a.due.formatted(date: .omitted, time: .shortened))")
         case "remove":
@@ -297,7 +348,7 @@ extension Tools {
                 if let v = input["kind"] as? String { a.kind = v }
                 if let v = input["repeat"] as? String { a.repeatRule = v.isEmpty ? nil : v }
                 if let v = input["prompt"] as? String { a.prompt = v.isEmpty ? nil : v }
-                if let v = input["at"] as? String, let d = Alarms.parseWhen(v) { a.due = d; a.enabled = true }
+                if let v = input["at"] as? String, let d = Alarms.parseWhen(v) { a.due = d; a.snoozed = nil; a.enabled = true }
                 if let w = (input["window"] as? [Any])?.compactMap({ $0 as? Int }), w.count == 2 { a.window = w }
             }
             return Outcome(content: "Updated.", summary: "Reminder updated")

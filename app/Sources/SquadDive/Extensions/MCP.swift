@@ -343,7 +343,7 @@ final class MCPHub: ObservableObject {
         for cfg in wanted where clients[cfg.name] == nil {
             let c = MCPClient(config: cfg)
             clients[cfg.name] = c
-            Task { await c.start(); self.revision += 1 }
+            Task { await c.start(); self.revision += 1; if clients[cfg.name] === c { Needs.answered(cfg) } }
         }
         revision += 1
     }

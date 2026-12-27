@@ -43,6 +43,8 @@ final class SquadHands {
         guard Teach.shared.command(in: said) == nil, let commands = speech().commands(in: said) else { return false }
         for c in commands {
             switch c {
+            case .together(let ids, let text) where LiveInstant.stop(in: text) != nil: halt(agents(ids))
+            case .tell(let id, let text) where LiveInstant.stop(in: text) != nil: halt(agents([id]))
             case .gather(let ids): gather(agents(ids))
             case .takeOut(let ids): takeOut(agents(ids))
             case .emptyBasket: dock?.clearBasket(); done("Emptied the group")
@@ -56,6 +58,13 @@ final class SquadHands {
             }
         }
         return true
+    }
+
+    /// "Maya and Atlas, stop."
+    private func halt(_ members: [AgentProfile]) {
+        Speaker.shared.stop()
+        for s in members.flatMap({ CommandRouter.working(.one, for: $0) }) { s.cancel() }
+        done("Stopped \(GroupChats.list(members.map(\.name)))")
     }
 
     private func agents(_ ids: [String]) -> [AgentProfile] { ids.compactMap { id in Crew.shared.agents.first { $0.id == id } } }

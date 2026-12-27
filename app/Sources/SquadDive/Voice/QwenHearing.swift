@@ -71,7 +71,8 @@ actor QwenHearing {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         p.arguments = ["-xjf", tar.path, "-C", temp.path, "--strip-components", "2"] + libraries.map { "*/lib/\($0.name)" }
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        try p.run(); p.waitUntilExit()
+        let ended = p.ended()
+        try p.run(); ended.wait()
         for l in libraries {
             guard p.terminationStatus == 0, try PinnedDownload.sha256(temp.appendingPathComponent(l.name)) == l.sha256 else {
                 try? fm.removeItem(at: tar)

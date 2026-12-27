@@ -16,8 +16,10 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var kind = Kind.first
     @Published private(set) var shown = false
     @Published private(set) var leaving = false
-    /// Finished, and on the way out.
+    /// Finished or closed, and on the way out: nothing that was still to come happens any more.
     private var going = false
+    /// What was known about the user when this opened.
+    private var before = AboutYou.Details()
     /// Where the face flies to, in the window, from its top left.
     @Published private(set) var goal: CGPoint?
     @Published private(set) var backdrop = Backdrop()
@@ -57,12 +59,12 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     /// permission only brings it up the first time: some people choose to go without.
     static var isDue: Bool { !missing.isEmpty }
     static var missing: [Step] {
-        missing(hasAgent: Crew.shared.agents.contains(where: \.isChief), hasName: !Personality.shared.callMe.isEmpty, hasModel: Settings.shared.hasAnyKey || d.bool(forKey: "welcome.noModel"),
+        missing(hasAgent: Crew.shared.agents.contains(where: \.isChief), hasName: !Personality.shared.callMe.isEmpty, hasAbout: d.bool(forKey: "welcome.about"), hasModel: Settings.shared.hasAnyKey || d.bool(forKey: "welcome.noModel"),
                 allowed: AXIsProcessTrusted(), finished: d.bool(forKey: "setupDone"))
     }
-    nonisolated static func missing(hasAgent: Bool, hasName: Bool, hasModel: Bool, allowed: Bool, finished: Bool) -> [Step] {
+    nonisolated static func missing(hasAgent: Bool, hasName: Bool, hasAbout: Bool, hasModel: Bool, allowed: Bool, finished: Bool) -> [Step] {
         var s: [Step] = []
-        if !hasAgent { s = (hasName ? [] : [.name, .about]) + [.agent, .call] }
+        if !hasAgent { s = (hasName ? [] : [.name]) + (hasAbout ? [] : [.about]) + [.agent, .call] }
         if !hasModel { s.append(.brain) }
         if !finished, !allowed || !s.isEmpty { s.append(.access) }
         return s
@@ -106,6 +108,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
 
     private func reset() {
         at = 0; leaving = false; going = false; goal = nil; shown = false; teaching = false; made = nil
+        before = AboutYou.shared.details
         you = Personality.shared.callMe; agent = ""; way = 0; own = ""; brain.clear()
         if steps.first != .agent, !steps.contains(.agent) { made = Crew.shared.chief; agent = Crew.shared.chief.name }
     }
@@ -131,17 +134,21 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     // MARK: Steps
 
     func next() {
+        guard !going else { return }
         switch step {
         case .name where guest: break
         case .name: Personality.shared.callMe = you.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .about: Self.d.set(true, forKey: "welcome.about")
         case .call: teacher.stop(); teaching = teacher.isDone
         default: break
         }
         if at + 1 < steps.count { withAnimation(Motion.allowed ? Motion.settle : nil) { at += 1 } } else { finish() }
     }
 
+    /// Leaves out what was just filled in, and keeps what was there before.
     func skipAbout() {
-        AboutYou.shared.set { $0 = AboutYou.Details() }
+        AboutYou.shared.stopLocating()
+        AboutYou.shared.set { $0 = before }
         next()
     }
 
@@ -159,6 +166,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
 
     /// The lesson is over: heard to the end, or left early.
     func taught() {
+        guard !going else { return }
         make()
         if let a = made, teacher.isDone {
             if guest { teacher.give(to: a.id, person: you.trimmingCharacters(in: .whitespacesAndNewlines)) } else { teacher.give(to: a.id); Crew.shared.setCall(a.id, call) }
@@ -168,7 +176,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func onlyType() {
-        guard callProblem == nil else { return }
+        guard callProblem == nil, !going else { return }
         make()
         if kind == .lesson, !guest, let a = made { Crew.shared.setCall(a.id, call); VoiceID.shared.rephrase(call, for: a.id) }
         // Nobody on this Mac is going to call anyone, so the microphone stays off.
@@ -186,6 +194,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     /// Leaves without adding anyone.
     func cancel() {
         guard kind != .first, !going else { return }
+        going = true
         teacher.stop()
         withAnimation(.easeOut(duration: 0.25)) { shown = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { self.close() }
@@ -437,7 +446,7 @@ struct WelcomeView: View {
         }
         .padding(6).frosted(RoundedRectangle(cornerRadius: 26, style: .continuous), white: 0.13, edge: 0.3)
         HStack(spacing: 10) {
-            Button("Skip") { age = ""; model.skipAbout() }.buttonStyle(WelcomeButton(quiet: true, wide: true))
+            Button("Skip") { model.skipAbout() }.buttonStyle(WelcomeButton(quiet: true, wide: true))
             Button("Continue") { model.next() }.buttonStyle(WelcomeButton(wide: true)).keyboardShortcut(.defaultAction).disabled(about.details.isEmpty)
         }
         hint(about.problem ?? "Saved on this Mac, and seen only by the AI you choose.")

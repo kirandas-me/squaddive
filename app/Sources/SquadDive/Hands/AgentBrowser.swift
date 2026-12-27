@@ -46,10 +46,29 @@ final class AgentBrowser {
 
     var isRunning: Bool { get async { await http("/json/version") != nil } }
 
+    /// Starting, showing and hiding it, one after another: whoever needs it meanwhile waits.
+    private var changing: Task<Void, Error>?
+
     /// Starts the agent browser if needed. `visible` relaunches it with a window (e.g. so the user can sign in).
     func ensureRunning(visible: Bool? = nil) async throws {
-        if let v = visible, v == headless, await isRunning { await shutdown() }  // mode change → restart on the same profile
-        if await isRunning { return }
+        while let c = changing { _ = try? await c.value }
+        let t = Task { try await bringUp(visible: visible) }
+        changing = t
+        defer { changing = nil }
+        try await t.value
+    }
+
+    private func bringUp(visible: Bool?) async throws {
+        var open: [(url: String, hands: [String])] = []
+        if await isRunning {
+            // One from before a restart of SquadDive runs the way it was started then.
+            if process?.isRunning != true, let p = own() { headless = Self.isHidden(UserApps.arguments(of: p)) }
+            guard let v = visible, v == headless else { return }
+            // Mode change: a restart on the same profile, with everybody's pages open again.
+            open = await pages().filter { $0.url != "about:blank" }.map { p in (p.url, targets.filter { $0.value.id == p.id }.map(\.key)) }
+            await shutdown()
+            if await isRunning { throw NSError(domain: "AgentBrowser", code: 5, userInfo: [NSLocalizedDescriptionKey: "The agent browser didn't close, so it stays as it was."]) }
+        }
         if let v = visible { headless = !v }
         guard let bin = Self.candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             throw NSError(domain: "AgentBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "No Chromium browser found (install Google Chrome)."])
@@ -68,7 +87,12 @@ final class AgentBrowser {
         process = p
         for _ in 0..<60 {
             try await Task.sleep(nanoseconds: 150_000_000)
-            if await isRunning { return }
+            guard await isRunning else { continue }
+            for page in open {
+                guard let id = await newPage(page.url, window: !headless) else { continue }
+                for h in page.hands { targets[h] = (id, Date()) }
+            }
+            return
         }
         throw NSError(domain: "AgentBrowser", code: 2, userInfo: [NSLocalizedDescriptionKey: "The agent browser didn't start (port \(port) busy?)."])
     }
@@ -77,9 +101,33 @@ final class AgentBrowser {
         if let c = conns.values.first(where: \.isOpen) { _ = try? await c.send("Browser.close") }
         conns.values.forEach { $0.close() }
         conns = [:]; targets = [:]; listed = [:]
-        process?.terminate(); process = nil; shownPID = nil
-        for _ in 0..<20 where await isRunning { try? await Task.sleep(nanoseconds: 150_000_000) }
+        // One it took over after a restart has no connection to close it by.
+        let mine = own()
+        if let mine { kill(mine, SIGTERM) }
+        process = nil; shownPID = nil
+        for _ in 0..<30 {
+            guard await isRunning || mine.map({ kill($0, 0) == 0 }) == true else { break }
+            await whole { try? await Task.sleep(nanoseconds: 150_000_000) }
+        }
     }
+
+    /// SquadDive is quitting: nobody is left to use the hidden one. One in sight is the user's to close.
+    func quit() {
+        guard let p = own(), Self.isHidden(UserApps.arguments(of: p)) else { return }
+        kill(p, SIGTERM)
+    }
+
+    /// The process of this browser, started now or before a restart: on this port and with this profile, and never another.
+    private func own() -> pid_t? {
+        if let process, process.isRunning { return process.processIdentifier }
+        return Process.Running.all().first { Self.isOwn(UserApps.arguments(of: $0.pid), port: port, profile: Self.profileDir.path) }?.pid
+    }
+
+    /// Chrome's helpers carry the profile too, but have a type.
+    nonisolated static func isOwn(_ arguments: [String], port: Int, profile: String) -> Bool {
+        arguments.contains("--remote-debugging-port=\(port)") && arguments.contains("--user-data-dir=\(profile)") && !arguments.contains { $0.hasPrefix("--type=") }
+    }
+    nonisolated static func isHidden(_ arguments: [String]) -> Bool { arguments.contains { $0.hasPrefix("--headless") } }
 
     // MARK: Targets (tabs)
 
@@ -107,7 +155,7 @@ final class AgentBrowser {
             let busy = Set(targets.filter { $0.key != hand && Date().timeIntervalSince($0.value.used) < 1800 }.map(\.value.id))
             target = ps.first { !busy.contains($0.id) }
             // In sight, everybody has a window of their own.
-            if target == nil, !headless, let id = await newWindow() { ps = await pages(); target = ps.first { $0.id == id } }
+            if target == nil, !headless, let id = await newPage("about:blank", window: true) { ps = await pages(); target = ps.first { $0.id == id } }
             if target == nil, let made = await http("/json/new?about:blank", method: "PUT") as? [String: Any], let id = made["id"] as? String {
                 ps = await pages(); target = ps.first { $0.id == id }
             }
@@ -125,18 +173,19 @@ final class AgentBrowser {
         return c
     }
 
-    private func newWindow() async -> String? {
+    /// Through the protocol, which takes an address as it is; as part of another address, what follows a # would be lost.
+    private func newPage(_ url: String, window: Bool) async -> String? {
         guard let v = await http("/json/version") as? [String: Any], let ws = (v["webSocketDebuggerUrl"] as? String).flatMap(URL.init(string:)) else { return nil }
         let c = CDPConnection(url: ws)
         c.open(); defer { c.close() }
-        return try? await c.send("Target.createTarget", ["url": "about:blank", "newWindow": true, "background": true])["targetId"] as? String
+        return try? await c.send("Target.createTarget", ["url": url, "newWindow": window, "background": true])["targetId"] as? String
     }
 
     // MARK: In sight
 
     private var pid: pid_t? {
         if let process, process.isRunning { return process.processIdentifier }
-        return NSWorkspace.shared.runningApplications.first { a in
+        return own() ?? NSWorkspace.shared.runningApplications.first { a in
             Self.bundleIDs.contains(a.bundleIdentifier ?? "") && UserApps.arguments(of: a.processIdentifier).contains("--remote-debugging-port=\(port)")
         }?.processIdentifier
     }
@@ -185,8 +234,13 @@ final class AgentBrowser {
                     return ("Opened \(u) in a new agent-browser tab.", true)
                 }
             }
-            guard let obj = await http("/json/new?\(u)", method: "PUT") as? [String: Any], let id = obj["id"] as? String else { return ("Couldn't open a tab.", false) }
+            guard let id = await newPage(u, window: false) else { return ("Couldn't open a tab.", false) }
             currentTarget = id
+            // The blank page it begins with counts as loaded.
+            for _ in 0..<30 where u != "about:blank" && !Task.isCancelled {
+                guard await js("return location.href").0 == "about:blank" else { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
             await waitForLoad()
             return ("Opened \(u) in a new agent-browser tab.", true)
         case "activate", "close":
@@ -248,7 +302,7 @@ final class AgentBrowser {
     func waitForLoad(timeout: Double = 15) async {
         let deadline = Date().addingTimeInterval(timeout)
         try? await Task.sleep(nanoseconds: 300_000_000)
-        while Date() < deadline {
+        while Date() < deadline, !Task.isCancelled {
             let (state, ok) = await js("return document.readyState")
             if !ok || state == "complete" { return }
             try? await Task.sleep(nanoseconds: 250_000_000)

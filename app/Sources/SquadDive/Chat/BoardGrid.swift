@@ -94,7 +94,7 @@ struct ResizeGrip: View {
                     if start == nil { start = s }
                     let to = BoardPacker.Span(cols: max(1, min(4, s.cols + Int((g.translation.width / (unit + BoardGrid.gap)).rounded()))),
                                               rows: max(1, min(4, s.rows + Int((g.translation.height / (BoardGrid.row + BoardGrid.gap)).rounded()))))
-                    if to != widget.span { withAnimation(Motion.slide) { Dashboard.shared.update(widget.id) { $0.cols = to.cols; $0.rows = to.rows } } }
+                    if to != widget.span { withAnimation(Motion.slide) { Dashboard.shared.update(widget.id) { $0.cols = to.cols; $0.rows = to.rows; $0.sized = true } } }
                 }
                 .onEnded { _ in start = nil })
             .help("Drag to resize")

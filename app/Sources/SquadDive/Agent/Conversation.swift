@@ -24,6 +24,8 @@ struct ChatItem: Identifiable, Codable, Equatable {
     var failed = false
     /// Buttons offered under this reply (sign in, allow access, add widget, …).
     var offers: [Offer]? = nil
+    /// Who said something the agent was told: "you", or the id of another agent. Older talks don't have it.
+    var from: String? = nil
     /// An answer that said nothing and did nothing.
     var isEmpty: Bool { role == .assistant && text.isEmpty && steps.isEmpty && (offers ?? []).isEmpty && undoGroup == nil && !failed }
 }
@@ -77,19 +79,51 @@ final class ConversationStore: ObservableObject {
         return []
     }
 
-    private var loaded = false
+    /// Every saved chat is in the index.
+    private(set) var loaded = false
+    private var reading: Task<Void, Never>?
 
+    /// Reads every saved chat right here. Only for what can't wait: at the start `readIndex` does it beside the main thread.
     func reloadIndex() {
-        loaded = true
         flush()
+        index = Self.metas(Crew.shared.agents.map { ($0.id, dir($0.id)) })
+        loaded = true
+    }
+
+    /// Reads every saved chat away from the main thread. What is saved meanwhile is newer than what is read.
+    func readIndex() {
+        guard !loaded, reading == nil else { return }
+        let dirs = Crew.shared.agents.map { ($0.id, dir($0.id)) }
+        reading = Task {
+            let found = await Task.detached(priority: .userInitiated) { Self.metas(dirs) }.value
+            reading = nil
+            guard !loaded else { return }
+            index = Self.merged(found, with: index)
+            loaded = true
+        }
+    }
+
+    /// Waits until every saved chat is known.
+    func known() async {
+        while !loaded { readIndex(); await reading?.value }
+    }
+
+    nonisolated static func merged(_ found: [String: [Meta]], with now: [String: [Meta]]) -> [String: [Meta]] {
+        found.merging(now) { old, new in
+            let ids = Set(new.map(\.id))
+            return (new + old.filter { !ids.contains($0.id) }).sorted { $0.updated > $1.updated }
+        }
+    }
+
+    nonisolated private static func metas(_ dirs: [(String, URL)]) -> [String: [Meta]] {
         var out: [String: [Meta]] = [:]
-        for a in Crew.shared.agents {
-            let files = (try? FileManager.default.contentsOfDirectory(at: dir(a.id), includingPropertiesForKeys: nil)) ?? []
-            out[a.id] = files.filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasSuffix(".messages.json") }
+        for (id, dir) in dirs {
+            let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            out[id] = files.filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasSuffix(".messages.json") }
                 .compactMap { Self.read($0)?.meta }
                 .sorted { $0.updated > $1.updated }
         }
-        index = out
+        return out
     }
 
     func list(_ agentID: String) -> [Meta] { index[agentID] ?? [] }
@@ -171,6 +205,7 @@ final class ConversationStore: ObservableObject {
     }
 
     func delete(_ id: String, agentID: String) {
+        if !loaded { reloadIndex() }
         flush()
         let d = dir(agentID)
         for name in ["\(id).json", "\(id).messages.json"] { try? FileManager.default.trashItem(at: d.appendingPathComponent(name), resultingItemURL: nil) }

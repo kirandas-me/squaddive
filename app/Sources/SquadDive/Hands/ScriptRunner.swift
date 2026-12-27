@@ -100,8 +100,9 @@ enum ScriptRunner {
         p.arguments = [flag, language.rawValue]
         p.standardInput = input; p.standardOutput = output; p.standardError = FileHandle.nullDevice
         func ms() -> Int { Int(Date().timeIntervalSince(t0) * 1000) }
-        do { try p.run() } catch { return Result(ok: false, output: "Couldn't start the script: \(error.localizedDescription)", ms: ms()) }
-        let late = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let leash = Leash()
+        do { try leash.run(p) } catch { return Result(ok: false, output: "Couldn't start the script: \(error.localizedDescription)", ms: ms()) }
+        let late = DispatchWorkItem { p.endAll() }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: late)
         let data = await withTaskCancellationHandler {
             await withCheckedContinuation { (c: CheckedContinuation<Data, Never>) in
@@ -111,7 +112,7 @@ enum ScriptRunner {
                     c.resume(returning: output.fileHandleForReading.readDataToEndOfFile())
                 }
             }
-        } onCancel: { if p.isRunning { p.terminate() } }
+        } onCancel: { leash.end() }
         late.cancel()
         return parse(data, ms: ms(), timeout: timeout)
     }

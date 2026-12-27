@@ -108,7 +108,7 @@ private struct StageCard: View {
         .clipShape(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
         .contentShape(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous))
-        .onTapGesture { ChatWindowController.shared.show(agent: session.agent, conversation: session.conversationID) }
+        .onTapGesture { ChatWindowController.shared.show(run: session) }
         .animation(Motion.arrive, value: eyes.pictures[key] != nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(session.agent.name) is working: \(step?.title ?? "")")
@@ -128,7 +128,7 @@ private struct StageCard: View {
             }
             Spacer(minLength: 8)
             if session.phase == .awaitingApproval {
-                Button("Review") { ChatWindowController.shared.show(agent: session.agent, conversation: session.conversationID) }.buttonStyle(.pill(.primary, small: true))
+                Button("Review") { ChatWindowController.shared.show(run: session) }.buttonStyle(.pill(.primary, small: true))
             } else {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     Text(Self.clock(session.elapsed)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(DS.ink3)
@@ -310,7 +310,7 @@ private struct StageFootnote: View {
             }
             Spacer(minLength: 0)
             if crew.busySessions.count > 1 {
-                Button { crew.busySessions.forEach { $0.cancel() } } label: { Label("Stop all", systemImage: "stop.fill") }.help("Stop every agent")
+                Button { crew.stopEverything() } label: { Label("Stop all", systemImage: "stop.fill") }.help("Stop every agent")
             }
         }
         .buttonStyle(.plain)

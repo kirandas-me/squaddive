@@ -221,7 +221,7 @@ extension Probes {
               (try? f.read(into: pcm)) != nil else { check(false, "synthesised a test utterance"); return }
         let tap = WakeTap()
         var utterances: [([Float], Double)] = []
-        tap.onUtterance = { s, r in utterances.append((s, r)) }
+        tap.onUtterance = { utterances.append(($0.samples, $0.rate)) }
         tap.configure(rate: f.processingFormat.sampleRate)
         tap.enabled = true
         // Feed it as the mic would: 2048-frame buffers.
@@ -485,7 +485,9 @@ extension Probes {
         let sound = dir.appendingPathComponent("s.aiff")
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say"); p.arguments = ["-o", sound.path, "Recording test, one two three."]
         p.runToEnd()
-        let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = [sound.path]; try? play.run()
+        let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = ["-v", "0", sound.path]; try? play.run()
+        let twice = await rec.runTool(["action": "start_recording", "path": dir.appendingPathComponent("second.mp4").path], reveal: false)
+        check("\(twice.content)".hasPrefix("Already recording"), "a second start leaves the first alone")
         for _ in 0..<150 where rec.recording { try? await Task.sleep(nanoseconds: 100_000_000) }
         check(!rec.recording, "recording stops by itself after the requested seconds")
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -496,6 +498,23 @@ extension Probes {
         print(String(format: "   clip: %.1f s, %d video, %d audio track(s)", dur, video, audio))
         check(video == 1 && dur > 2.5, "MP4 screen recording with video")
         check(audio >= 1, "…and system audio")
+        async let a = rec.start(kind: "screen", app: nil, window: nil, display: nil, audio: false, mic: false, seconds: nil, path: dir.appendingPathComponent("a.mp4").path)
+        async let b = rec.start(kind: "screen", app: nil, window: nil, display: nil, audio: false, mic: false, seconds: nil, path: dir.appendingPathComponent("b.mp4").path)
+        let both = await [a, b]
+        check(both.filter { $0.hasPrefix("Recording ") }.count == 1, "two starts in the same moment make one recording")
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        async let c = rec.stop()
+        async let d = rec.stop()
+        let ends = await [c, d]
+        check(ends[0] == ends[1] && ends[0].hasPrefix("Saved") && !rec.isBusy, "two stops both come back, with the same file")
+        // Quitting waits until the file can be played.
+        let last = dir.appendingPathComponent("last.mp4")
+        _ = await rec.start(kind: "screen", app: nil, window: nil, display: nil, audio: false, mic: false, seconds: nil, path: last.path)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let quit = AppDelegate().applicationShouldTerminate(NSApp)
+        for _ in 0..<100 where rec.isBusy { try? await Task.sleep(nanoseconds: 100_000_000) }
+        let kept = (try? await AVURLAsset(url: last).load(.duration)).map(CMTimeGetSeconds) ?? 0
+        check(quit == .terminateLater && !rec.isBusy && kept > 0.5, String(format: "quitting finishes the recording first (%.1f s)", kept))
         try? FileManager.default.removeItem(at: dir)
     }
 }
@@ -787,7 +806,7 @@ extension Probes {
     /// The local HTTP API, end to end over the loopback socket (two short model calls).
     @MainActor static func api() async {
         print("— /api/ask —")
-        Crew.shared.load(); Dashboard.shared.load()
+        Crew.shared.load(); Dashboard.shared.load(); Gateway.shared.load(); Gateway.shared.startServer()
         Gateway.shared.port = 18_000 + Int.random(in: 0..<999)   // didSet restarts the server
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("   \(Gateway.shared.serverStatus)")

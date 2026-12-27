@@ -41,9 +41,11 @@ struct PeoplePage: View {
 struct PersonAvatar: View {
     let person: Person
     var size: CGFloat = 44
+    /// One just chosen, not saved yet.
+    var picture: NSImage? = nil
     var body: some View {
         Group {
-            if let f = person.photos.last, let img = NSImage(contentsOf: People.shared.photoURL(person, f)) {
+            if let img = picture ?? person.photos.last.flatMap({ NSImage(contentsOf: People.shared.photoURL(person, $0)) }) {
                 Image(nsImage: img).resizable().scaledToFill()
             } else {
                 Text(String(person.name.prefix(1)).uppercased()).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(DS.ink2)
@@ -91,11 +93,12 @@ private struct PersonEditor: View {
     @State private var p = Person(name: "")
     @State private var aliases = ""
     @State private var status = ""
+    @State private var picture: (url: URL, image: NSImage)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                PersonAvatar(person: p, size: 56)
+                PersonAvatar(person: p, size: 56, picture: picture?.image)
                 Text(p.name.isEmpty ? "New person" : p.name).font(.system(size: 16, weight: .medium))
             }
             Form {
@@ -110,30 +113,33 @@ private struct PersonEditor: View {
             .formStyle(.grouped)
             if !status.isEmpty { Text(status).font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
             HStack {
-                Button("Choose picture…") { choosePicture() }.disabled(p.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Choose picture…") { choosePicture() }
                 if people.people.contains(where: { $0.id == p.id }) {
                     Button(role: .destructive) { people.remove(p.id); done() } label: { Text("Delete") }
                 }
                 Spacer()
                 Button("Cancel", action: done).buttonStyle(.pill).keyboardShortcut(.cancelAction)
-                Button("Save") { commit(); done() }.buttonStyle(.pill(.primary)).keyboardShortcut(.defaultAction).disabled(p.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Save") { if commit() { done() } }.buttonStyle(.pill(.primary)).keyboardShortcut(.defaultAction).disabled(p.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(20).frame(width: 520)
         .onAppear { p = original; aliases = original.aliases.joined(separator: ", ") }
     }
 
-    private func commit() {
+    /// Nothing is kept before this, so Cancel leaves everything as it was.
+    private func commit() -> Bool {
         p.aliases = aliases.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         p = people.upsert(p)
+        guard let picture else { return true }
+        status = people.setPhoto(p.id, from: picture.url) ?? ""
+        return status.isEmpty
     }
 
     private func choosePicture() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        commit()
-        status = people.setPhoto(p.id, from: url) ?? ""
-        if let fresh = people.people.first(where: { $0.id == p.id }) { p = fresh }
+        guard let image = People.loadImage(url) else { status = "Couldn't read that image."; return }
+        picture = (url, NSImage(cgImage: image, size: .zero)); status = ""
     }
 }

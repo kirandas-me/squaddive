@@ -249,7 +249,7 @@ final class Outside {
             guard let j = jobs.first(where: { $0.id == parts[1] }) else { return .json(["error": "no task \(parts[1])"], status: 404) }
             // Returns early when the task ends or needs the user, so a caller can wait instead of asking again and again.
             let until = Date().addingTimeInterval(min(max(Double(query["wait"] ?? "") ?? 0, 0), 120))
-            while j.status == "working", Date() < until { try? await Task.sleep(nanoseconds: 200_000_000) }
+            while j.status == "working", Date() < until, !Task.isCancelled { try? await Task.sleep(nanoseconds: 200_000_000) }
             return .json(Self.describe(j, full: true))
         case ("POST", "tasks", 3) where parts[2] == "stop", ("DELETE", "tasks", 2):
             guard let j = jobs.first(where: { $0.id == parts[1] }) else { return .json(["error": "no task \(parts[1])"], status: 404) }

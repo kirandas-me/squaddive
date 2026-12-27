@@ -14,6 +14,8 @@ struct GroupMessage: Codable, Identifiable, Equatable {
     var to: [String]?
     /// The parts the user split it into, and who got each.
     var shares: [GroupShare]?
+    /// Buttons offered under a reply.
+    var offers: [Offer]?
 }
 
 extension GroupMessage: Kept {
@@ -81,6 +83,8 @@ final class GroupChat: ObservableObject, Identifiable {
     /// Started by an agent in dry run (its id): the whole group stays in dry run until the user, with that over, writes to it.
     var dryRunBy: String?
     var conversations: [String: String] = [:]          // agent id → its conversation for this group
+    /// What its members are called, also once they have left.
+    fileprivate(set) var names: [String: String] = [:]
 
     fileprivate var sessions: [String: AgentSession] = [:]
     fileprivate var watchers: [String: AnyCancellable] = [:]
@@ -88,6 +92,8 @@ final class GroupChat: ObservableObject, Identifiable {
     fileprivate var leadNotifiedAt = 0                  // message count when the lead was last woken for a round-up
     fileprivate var talk: UUID?                         // the user's latest message in the squad's shared record
     fileprivate var round: Set<String> = []             // members the user's latest message went to
+    fileprivate var deleted = false                     // nothing that ends late writes it back
+    fileprivate(set) var halted = false                 // stopped: nobody is woken until the user writes again
 
     init(id: String, title: String, memberIDs: [String], target: GroupTarget?, created: Date = Date()) {
         self.id = id; self.title = title; self.memberIDs = memberIDs; self.target = target
@@ -102,7 +108,7 @@ final class GroupChat: ObservableObject, Identifiable {
     }
 
     func name(_ id: String) -> String {
-        id == "you" ? "You" : Crew.shared.agents.first { $0.id == id }?.name ?? id
+        id == "you" ? "You" : Crew.shared.agents.first { $0.id == id }?.name ?? names[id] ?? "Someone who left"
     }
 
     /// The live session of a member, if it has been created.
@@ -143,6 +149,7 @@ final class GroupChats: ObservableObject {
         var messages: [GroupMessage], conversations: [String: String]
         var dryRunBy: String?
         var parts: [GroupPart]?
+        var names: [String: String]?
     }
 
     func load() {
@@ -154,11 +161,11 @@ final class GroupChats: ObservableObject {
                 guard let id: String = r.value("id"), let members: [String] = r.value("memberIDs"), let messages: [GroupMessage] = r.list("messages") else { return nil }
                 let made = r.value("created") ?? messages.first?.at ?? Date()
                 return Saved(id: id, title: r.value("title") ?? "Group", memberIDs: members, target: r.value("target"), created: made, updated: r.value("updated") ?? made,
-                             messages: messages, conversations: r.value("conversations") ?? [:], dryRunBy: r.value("dryRunBy"), parts: r.value("parts"))
+                             messages: messages, conversations: r.value("conversations") ?? [:], dryRunBy: r.value("dryRunBy"), parts: r.value("parts"), names: r.value("names"))
             }) else { continue }
             if let live = rooms.first(where: { $0.id == s.id }) { out.append(live); continue }
             let g = GroupChat(id: s.id, title: s.title, memberIDs: s.memberIDs, target: s.target, created: s.created)
-            g.messages = s.messages; g.updated = s.updated; g.conversations = s.conversations; g.dryRunBy = s.dryRunBy
+            g.messages = s.messages; g.updated = s.updated; g.conversations = s.conversations; g.dryRunBy = s.dryRunBy; g.names = s.names ?? [:]
             // Nothing runs across a restart, so what was going then has stopped.
             g.parts = (s.parts ?? []).map { var p = $0; if p.state == .going { p.state = .stopped; p.note = nil }; return p }
             out.append(g)
@@ -167,10 +174,12 @@ final class GroupChats: ObservableObject {
     }
 
     func save(_ g: GroupChat) {
+        guard !g.deleted else { return }
+        for a in g.members { g.names[a.id] = a.name }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
         let s = Saved(id: g.id, title: g.title, memberIDs: g.memberIDs, target: g.target, created: g.created, updated: g.updated,
-                      messages: g.messages, conversations: g.conversations, dryRunBy: g.dryRunBy, parts: g.parts)
+                      messages: g.messages, conversations: g.conversations, dryRunBy: g.dryRunBy, parts: g.parts, names: g.names)
         SafeStore.write(try? enc.encode(s), to: dir.appendingPathComponent("\(g.id).json"))
     }
 
@@ -182,17 +191,45 @@ final class GroupChats: ObservableObject {
     func room(for s: AgentSession?) -> GroupChat? { s?.groupID.flatMap { room($0) } }
 
     func delete(_ g: GroupChat) {
-        stop(g)
+        g.deleted = true
+        for id in Array(g.sessions.keys) { letGo(of: id, in: g) }
         try? FileManager.default.trashItem(at: dir.appendingPathComponent("\(g.id).json"), resultingItemURL: nil)
         rooms.removeAll { $0 === g }
+    }
+
+    /// Ends a member's seat, and everything the group waits for or keeps for it.
+    private func letGo(of agentID: String, in g: GroupChat) {
+        g.watchers[agentID] = nil
+        if let s = g.sessions.removeValue(forKey: agentID) { Crew.shared.retire(s) }
+        g.claims = g.claims.filter { $0.value != agentID }
+        g.waitingFor[agentID] = nil
+        g.round.remove(agentID)
+        g.close(agentID, stopped: true)
+    }
+
+    /// An agent that is being removed leaves its groups. What it said stays under its name. Like its tasks, a group nobody is left in
+    /// goes to the lead.
+    func leave(_ agent: AgentProfile) {
+        if !loaded { load() }
+        for g in rooms where g.memberIDs.contains(agent.id) {
+            letGo(of: agent.id, in: g)
+            g.names[agent.id] = agent.name
+            g.memberIDs.removeAll { $0 == agent.id }
+            var notice = "\(agent.name) left."
+            if g.members.isEmpty, Crew.shared.chief.id != agent.id { g.memberIDs = [Crew.shared.chief.id]; notice += " \(Crew.shared.chief.name) joined." }
+            g.messages.append(GroupMessage(from: "you", kind: .notice, text: notice))
+            save(g)
+        }
     }
 
     func rename(_ g: GroupChat, to t: String) { g.title = t; save(g) }
 
     func stop(_ g: GroupChat) {
-        for s in g.sessions.values where s.isBusy { s.cancel() }
+        // First, so the lead isn't woken to sum up what is being stopped, nor a member by the last words of another.
+        g.halted = true
         g.waitingFor.removeAll()
-        g.round = []   // so the lead isn't woken to sum up what was just stopped
+        g.round = []
+        for s in g.sessions.values where s.isBusy { s.cancel() }
     }
 
     // MARK: Starting
@@ -240,8 +277,8 @@ final class GroupChats: ObservableObject {
     // MARK: Sessions
 
     func session(_ g: GroupChat, _ agentID: String) -> AgentSession? {
-        if let s = g.sessions[agentID] { return s }
         guard let agent = Crew.shared.agents.first(where: { $0.id == agentID }) else { return nil }
+        if let s = g.sessions[agentID] { return s }
         let s = Crew.shared.groupSession(for: agent, groupID: g.id)
         if let cid = g.conversations[agentID] { s.open(cid) }
         if s.title.isEmpty { s.title = "Group · \(g.title)" }
@@ -267,14 +304,14 @@ final class GroupChats: ObservableObject {
         guard !t.isEmpty || !attachments.isEmpty else { return }
         let body = t.isEmpty ? "See the attached files." : t
         g.messages.append(GroupMessage(from: "you", kind: .user, text: body, attachments: attachments, shares: shares.isEmpty ? nil : shares))
-        g.wakesSinceUser = [:]
+        g.wakesSinceUser = [:]; g.halted = false
         g.leadNotifiedAt = g.messages.count
         let addressed = shares.isEmpty ? mentions(in: body, g: g, excluding: nil) : Set(shares.map(\.agentID))
         // Something said to one member is that member's part. Said to everyone, the lead splits it (`team` post with parts).
         g.give(shares.isEmpty && t.count > 0 && addressed.count == 1 ? addressed.map { GroupShare(agentID: $0, text: Self.unaddressed(body, by: g.members)) } : shares)
         touch(g)
         if let by = g.dryRunBy, trust(of: by) != .dryRun { g.dryRunBy = nil }
-        let recipients = addressed.isEmpty ? g.memberIDs : g.memberIDs.filter { addressed.contains($0) }
+        let recipients = g.members.map(\.id).filter { addressed.isEmpty || addressed.contains($0) }
         g.round = Set(recipients)
         // Everyone gets the same look at the screen, taken once.
         let moment = moment ?? Task { ScreenMoment(world: await WorldState.shared.reading()) }
@@ -289,7 +326,7 @@ final class GroupChats: ObservableObject {
     }
 
     /// An agent says something in the group (a `team` post or its final reply).
-    func agentSays(_ text: String, from agentID: String, in g: GroupChat, kind: GroupMessage.Kind, to explicit: [String] = [], files: [String] = []) {
+    func agentSays(_ text: String, from agentID: String, in g: GroupChat, kind: GroupMessage.Kind, to explicit: [String] = [], files: [String] = [], wakes: Bool = true) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         let named = Set(explicit.compactMap { n in g.members.first { Self.matches($0, n) }?.id }).union(mentions(in: t, g: g, excluding: agentID)).subtracting([agentID])
@@ -302,7 +339,8 @@ final class GroupChats: ObservableObject {
             guard let s = session(g, id) else { continue }
             if s.isBusy { s.deliver(wrapped, display: "\(g.name(agentID)): \(t.prefix(60))", conversationID: s.conversationID); continue }
             // Idle members are woken only when someone asks for them, or (the lead) when everyone else has finished.
-            let roundUp = id == g.leadID && kind == .reply && allIdle && g.round.count > 1 && g.round.contains(id)
+            guard wakes, !g.halted else { continue }
+            let roundUp = id == g.leadID && kind == .reply && allIdle && !s.stopped && g.round.count > 1 && g.round.contains(id)
                 && g.messages.count > g.leadNotifiedAt
             guard named.contains(id) || roundUp else { continue }
             guard g.wakesSinceUser[id, default: 0] < Self.wakeLimit else { continue }
@@ -310,7 +348,7 @@ final class GroupChats: ObservableObject {
             var text = wrapped
             if roundUp {
                 g.leadNotifiedAt = g.messages.count
-                let finals = g.messages.suffix(30).filter { $0.kind == .reply && $0.from != id }.suffix(g.memberIDs.count)
+                let finals = g.messages.suffix(30).filter { $0.kind == .reply && $0.from != id && !$0.text.isEmpty }.suffix(g.memberIDs.count)
                 text = "Everyone else in the group has finished. Their latest replies:\n" +
                     finals.map { "<team_message from=\"\(g.name($0.from))\" kind=\"final reply\">\n\($0.text)\n</team_message>" }.joined(separator: "\n") +
                     "\nCheck the combined result against the request, fix or ask for anything missing, then give the user the team's answer."
@@ -328,12 +366,34 @@ final class GroupChats: ObservableObject {
         g.close(agentID, stopped: failed)
         let reply = s.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
         SharedTalk.shared.result(g.talk, from: agentID, reply)
-        agentSays(failed && reply.isEmpty ? "Stopped." : reply, from: agentID, in: g, kind: .reply)
+        // Came back to it by itself and had nothing to say.
+        if !reply.contains("[SILENT]") {
+            let said = g.messages.count
+            agentSays(failed && reply.isEmpty ? "Stopped." : reply, from: agentID, in: g, kind: .reply, wakes: !s.stopped)
+            // What it offers stays under what it said. When it only offered something, that is its reply.
+            if !s.offers.isEmpty {
+                if g.messages.count == said { g.messages.append(GroupMessage(from: agentID, kind: .reply, text: "")) }
+                g.messages[said].offers = s.offers
+            }
+        }
         save(g)
         if g.announce, agentID == g.leadID, !g.busy, !reply.isEmpty {
             g.announce = false
             Speaker.shared.say(Self.spokenSummary(reply), as: s.agent)
         }
+    }
+
+    /// Something offered once a member had answered already goes under its last reply.
+    func offered(_ o: Offer, by s: AgentSession) {
+        guard let g = room(for: s), let i = g.messages.lastIndex(where: { $0.from == s.agent.id && $0.kind == .reply }) else { return }
+        g.messages[i].offers = (g.messages[i].offers ?? []) + [o]
+        save(g)
+    }
+
+    /// The user chose one of the buttons under a reply.
+    func resolved(_ offerID: String, with label: String, in groupID: String) {
+        guard let g = room(groupID) else { return }
+        for i in g.messages.indices { if let j = g.messages[i].offers?.firstIndex(where: { $0.id == offerID }) { g.messages[i].offers?[j].resolved = label; save(g) } }
     }
 
     private func trust(of agentID: String) -> TrustMode {
@@ -505,7 +565,7 @@ final class GroupChats: ObservableObject {
             let g = start(members: members, target: target, request: task, show: input["show"] as? Bool == true,
                           dryRunBy: ctx.session?.trust == .dryRun ? ctx.agent.id : nil)
             g.announce = ctx.session?.viaVoice == true
-            return Outcome(content: "Started the group chat \"\(g.title)\" (\(g.id)) with \(Self.list(members.map(\.name))); \(g.name(g.leadID)) leads. They're working on it now; the user can follow and join in from Chats › Groups.",
+            return Outcome(content: "Started the group chat \"\(g.title)\" (\(g.id)) with \(Self.list(members.map(\.name))); \(g.name(g.leadID)) leads. They're working on it now; the user can follow and join in: the group is on the rail, under the agents.",
                            summary: "Group: \(members.map(\.name).joined(separator: ", "))")
 
         case "team":
@@ -573,14 +633,14 @@ final class GroupChats: ObservableObject {
         }
         let fresh = Array(g.messages[start...].filter { $0.from != me })
         g.sources[me] = fresh.last { $0.from != "you" }?.from
-        var out = fresh.isEmpty ? "No new messages." : fresh.map(render).joined(separator: "\n\n")
+        var out = fresh.isEmpty ? "No new messages." : fresh.map { render($0, g) }.joined(separator: "\n\n")
         if !reason.isEmpty { out = reason + "\n\n" + out }
         if fresh.contains(where: { $0.kind == .user }) { out += "\n\n(The user's messages also reach you directly.)" }
         return Outcome(content: out + "\n\n" + statusReport(g, me: me), summary: fresh.isEmpty ? "Waited · \(reason)" : "Waited · \(fresh.count) new")
     }
 
-    private func render(_ m: GroupMessage) -> String {
-        let who = m.from == "you" ? "user" : (Crew.shared.agents.first { $0.id == m.from }?.name ?? m.from)
+    private func render(_ m: GroupMessage, _ g: GroupChat) -> String {
+        let who = m.from == "you" ? "user" : g.name(m.from)
         switch m.kind {
         case .notice: return "· \(m.text)"
         case .reply: return "[\(who) · final reply] \(m.text)"
@@ -590,7 +650,7 @@ final class GroupChats: ObservableObject {
 
     func transcript(_ g: GroupChat, limit: Int) -> String {
         let msgs = g.messages.suffix(limit)
-        return msgs.isEmpty ? "No messages yet." : msgs.map(render).joined(separator: "\n\n")
+        return msgs.isEmpty ? "No messages yet." : msgs.map { render($0, g) }.joined(separator: "\n\n")
     }
 
     private func statusReport(_ g: GroupChat, me: String) -> String {

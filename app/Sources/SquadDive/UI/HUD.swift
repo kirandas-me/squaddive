@@ -13,8 +13,8 @@ final class HUDController: ObservableObject {
     /// What the voice bar shows. Nil while there is none.
     @Published private(set) var scene: VoiceScene?
     private var bag = Set<AnyCancellable>()
-    var onOpenBar: ((AgentProfile) -> Void)?
-    var onOpenGroup: ((String) -> Void)?
+    /// A pill was clicked.
+    var onOpen: ((AgentSession) -> Void)?
 
     init() {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
@@ -109,18 +109,14 @@ final class HUDController: ObservableObject {
         scene != nil || ScreenRecorder.shared.recording || !Self.shownSessions.isEmpty
     }
 
-    /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
+    /// Agent pills on screen. In background mode only what answers something the user just did; proactive runs only surface when they need you.
     static var shownSessions: [AgentSession] {
-        if BackgroundMode.shared.isOn { return [] }
-        // A run you're already watching in the focused chat window doesn't also get a floating pill.
-        let watching = watching
-        return Crew.shared.sessions.filter { $0.hudVisible && ($0.origin.isEmpty || $0.approval != nil) && $0.agent.id != watching && !answersOnBar($0) }
-    }
-
-    /// The agent whose chat is in front of the user.
-    private static var watching: String? {
         let chat = ChatWindowController.shared
-        return NSApp.isActive && chat.isKey && chat.route == .chat ? chat.agentID : nil
+        return Crew.shared.sessions.filter { s in
+            guard s.hudVisible, s.origin.isEmpty || s.approval != nil, !answersOnBar(s), !BackgroundMode.shared.isOn || s.answersUser else { return false }
+            // What can be read in the chat window in front of the user doesn't also get a pill. Other work of the same agent does.
+            return s.showsNotice ? !(s.noticeInChat && Crew.shared.mainSession(of: s.agent.id).map(chat.isShowing) == true) : !chat.isShowing(s)
+        }
     }
 
     /// A short answer to something said shows where the words were, on the voice bar.
@@ -154,7 +150,7 @@ final class HUDController: ObservableObject {
             answered[a.id] = since
             let aloud = speaker.speaking || speaker.lastSpoke > since.addingTimeInterval(-4)
             if aloud ? !speaker.speaking && now.timeIntervalSince(since) > 1 : now.timeIntervalSince(since) > VoiceScene.reading(a.finalText) { a.dismissHUD(); continue }
-            if !aloud, !BackgroundMode.shared.isOn { s.answer = (a.agent.id, Speaker.speakable(a.finalText)) }
+            if !aloud { s.answer = (a.agent.id, Speaker.speakable(a.finalText)) }
         }
         answered = answered.filter { id, _ in Crew.shared.sessions.contains { $0.id == id && !$0.isBusy && $0.hudVisible } }
         return VoiceScene.of(s)
@@ -176,7 +172,8 @@ final class HUDController: ObservableObject {
         if changed.timeIntervalSinceNow < -1.8 { for key in pills where !landed.contains(key) { land(key) } }
         let now = look()
         // What was read in the chat doesn't come up again as a pill once the user looks at something else.
-        if let w = Self.watching { for s in Crew.shared.sessions where s.agent.id == w && s.hudVisible && !s.isBusy && s.approval == nil { s.dismissHUD() } }
+        for s in Crew.shared.sessions where s.hudVisible && !s.isBusy && s.approval == nil && ChatWindowController.shared.isShowing(s) { s.dismissHUD() }
+        ApprovalKeys.shared.look()
         let ids = Self.shownSessions.map(\.id)
         if now != nil { leaving = false }
         if now != scene {
@@ -251,7 +248,7 @@ struct HUDStackView: View {
             if shown.count > 1 { AllPill(sessions: shown).transition(.opacity) }
             if recorder.recording { RecordingPill().transition(.fromBelow) }
             ForEach(shown) { s in
-                SessionPill(session: s, onOpen: { if let g = s.groupID { controller.onOpenGroup?(g) } else { controller.onOpenBar?(s.agent) } })
+                SessionPill(session: s, onOpen: { controller.onOpen?(s) })
                     .modifier(Poured(controller: controller, key: s.id.uuidString))
             }
             if let scene = controller.scene {
@@ -380,7 +377,7 @@ struct SessionPill: View {
             MarkdownView(text: shown, fontSize: 13)
                 .foregroundStyle(DS.ink)
             if cut {
-                Button { ChatWindowController.shared.show(agent: session.agent) } label: {
+                Button(action: onOpen) {
                     Label("Read the full reply in chat", systemImage: "text.bubble").font(.system(size: 11.5, weight: .medium))
                 }
                 .buttonStyle(.plain).foregroundStyle(DS.accent)
@@ -419,8 +416,8 @@ struct SessionPill: View {
             ApprovalPreview(a: a)
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
-                Button("Don’t") { session.resolveApproval(false) }.buttonStyle(WordButton()).help("⌥⎋")
-                Button("Approve") { session.resolveApproval(true) }.buttonStyle(ChipButton()).help("⌥↩")
+                Button("Don’t") { session.resolveApproval(false) }.buttonStyle(WordButton()).keyHint("⌥⎋", session)
+                Button("Approve") { session.resolveApproval(true) }.buttonStyle(ChipButton()).keyHint("⌥↩", session)
             }
             .padding(.trailing, 4)
             .font(.system(size: 12.5, weight: .medium))
@@ -471,7 +468,7 @@ private struct AllPill: View {
         HStack(spacing: 4) {
             if !busy.isEmpty {
                 Text("\(busy.count) working").font(.system(size: 11.5)).foregroundStyle(DS.ink2).padding(.leading, 8).padding(.trailing, 4)
-                Button("Stop all") { busy.forEach { $0.cancel() } }.buttonStyle(.pill(.quiet, small: true))
+                Button("Stop all") { Crew.shared.stopEverything() }.buttonStyle(.pill(.quiet, small: true))
                 Hairline(vertical: true).frame(height: 14)
             }
             Button(busy.isEmpty ? "Clear all" : "Hide all") { sessions.filter { $0.approval == nil }.forEach { $0.dismissHUD() } }

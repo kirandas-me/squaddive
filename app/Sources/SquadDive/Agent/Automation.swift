@@ -68,14 +68,24 @@ extension Tools {
         ]
     }
 
+    /// The agent a task names, by id. A name nobody has is an error, not a task for nobody.
+    @MainActor
+    private static func assignee(_ input: [String: Any]) -> (id: String?, unknown: Outcome?) {
+        guard let name = (input["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return (nil, nil) }
+        if let a = Crew.shared.agent(named: name) { return (a.id, nil) }
+        return (nil, Outcome(content: "Error: nobody is called “\(name)”. The crew: \(Crew.shared.agents.map(\.name).joined(separator: ", ")).", isError: true, summary: "No agent “\(name.prefix(30))”"))
+    }
+
     @MainActor
     static func runAutomation(_ name: String, _ input: [String: Any], ctx: ToolContext) -> Outcome? {
         let board = TaskBoard.shared
+        let to = ["create_task", "schedule_loop", "update_task", "run_task"].contains(name) ? assignee(input) : (id: nil, unknown: nil)
+        if let unknown = to.unknown { return unknown }
         switch name {
         case "create_task", "schedule_loop":
             var t = TaskItem(title: (input["title"] as? String) ?? (input["prompt"] as? String) ?? "Untitled")
             t.notes = input["notes"] as? String ?? (input["prompt"] as? String ?? "")
-            t.agentID = (input["agent"] as? String).flatMap { Crew.shared.agent(named: $0)?.id }
+            t.agentID = to.id
             if name == "schedule_loop", t.agentID == nil { t.agentID = ctx.agent.id }
             t.priority = TaskItem.Priority(rawValue: input["priority"] as? String ?? "normal") ?? .normal
             if let err = TaskBoard.applySchedule(&t, input) { return Outcome(content: "Error: \(err)", isError: true, summary: "Task not created") }
@@ -84,6 +94,7 @@ extension Tools {
                 guard t.runAt != nil else { return Outcome(content: "Error: a follow-up needs run_at.", isError: true, summary: "Follow-up not set") }
                 t.followUp = true
                 t.agentID = ctx.agent.parentID ?? ctx.agent.id
+                t.seat = ctx.session.flatMap { $0.isSubtask ? nil : Seat($0) }
             }
             if let c = input["check_script"] as? String, !c.isEmpty { t.checkScript = c }
             board.add(t)
@@ -104,7 +115,7 @@ extension Tools {
             if let v = input["title"] as? String { t.title = v }
             if let v = input["notes"] as? String { t.notes = v }
             if let v = input["check_script"] as? String { t.checkScript = v.isEmpty ? nil : v }
-            if let v = input["agent"] as? String { t.agentID = Crew.shared.agent(named: v)?.id }
+            if input["agent"] is String { t.agentID = to.id }
             if let v = input["priority"] as? String, let p = TaskItem.Priority(rawValue: v) { t.priority = p }
             if input["clear_schedule"] as? Bool == true { t.runAt = nil; t.recurrence = nil; t.nextRun = nil }
             if let err = TaskBoard.applySchedule(&t, input) { return Outcome(content: "Error: \(err)", isError: true, summary: "Task not updated") }
@@ -113,7 +124,7 @@ extension Tools {
             return Outcome(content: "Updated \(t.id).", summary: "Updated task · \(t.title.prefix(40))")
         case "run_task":
             let id = input["id"] as? String ?? ""
-            if let a = (input["agent"] as? String).flatMap({ Crew.shared.agent(named: $0) }), var t = board.task(id) { t.agentID = a.id; board.update(t) }
+            if let a = to.id, var t = board.task(id) { t.agentID = a; board.update(t) }
             let r = board.run(id)
             return Outcome(content: r ?? "Started.", isError: r != nil, summary: "Run task")
         case "delete_task", "cancel_loop":

@@ -13,7 +13,8 @@ struct AreaChart: View {
     var body: some View {
         GeometryReader { g in
             let k = g.size.height / 84, base = 66 * k, x = { (i: Int) in 10 + CGFloat(i) * (g.size.width - 20) / CGFloat(max(1, values.count - 1)) }
-            let lo = min((values.min() ?? 0) * 0.9, values.min() ?? 0), hi = values.max() ?? 1
+            // The lowest point sits a little under the middle, however small the moves are.
+            let hi = values.max() ?? 1, least = values.min() ?? 0, lo = hi > least ? least - (hi - least) * 0.85 : least - 1
             let y = { (v: Double) in (62 - CGFloat((v - lo) / max(hi - lo, 0.0001)) * 46) * k }
             let line = Path { p in for (i, v) in values.enumerated() { let q = CGPoint(x: x(i), y: y(v)); i == 0 ? p.move(to: q) : p.addLine(to: q) } }
             let last = values.count - 1
@@ -178,6 +179,15 @@ struct HoursAhead: View {
 }
 
 enum BoardNumber {
+    /// How a value went in at most `n` steps, each the middle of a stretch, ending on where it is now.
+    static func fewer(_ v: [Double], _ n: Int) -> [Double] {
+        guard v.count > n, n > 1, let last = v.last else { return v }
+        return (0..<n - 1).map { i in
+            let part = v[(i * (v.count - 1) / (n - 1))..<((i + 1) * (v.count - 1) / (n - 1))]
+            return part.reduce(0, +) / Double(part.count)
+        } + [last]
+    }
+
     /// 7940 as "7,940", and 3.1415 as "3.14".
     static func text(_ v: Double) -> String { v.formatted(.number.precision(.fractionLength(0...(abs(v) < 100 ? 2 : 0)))) }
 
@@ -203,10 +213,19 @@ enum BoardNumber {
         return labels.isEmpty || moments.count * 2 > labels.count
     }
 
-    /// "Nov, $60 more than Oct".
+    /// A short month or day in full: "Nov" is "November".
+    private static func full(_ label: String) -> String {
+        let c = Calendar.current
+        for (short, long) in [(c.shortMonthSymbols, c.monthSymbols), (c.shortWeekdaySymbols, c.weekdaySymbols)] {
+            if let i = short.firstIndex(where: { $0.caseInsensitiveCompare(label) == .orderedSame }) { return long[i] }
+        }
+        return label
+    }
+
+    /// "November, $60 more than October".
     static func change(_ v: [Double], _ labels: [String], unit: String?) -> String? {
-        guard v.count > 1, labels.count == v.count, let now = labels.last else { return labels.last }
-        let d = v[v.count - 1] - v[v.count - 2], before = labels[labels.count - 2]
+        guard v.count > 1, labels.count == v.count, let latest = labels.last else { return labels.last }
+        let d = v[v.count - 1] - v[v.count - 2], before = full(labels[labels.count - 2]), now = full(latest)
         return d == 0 ? "\(now), the same as \(before)" : "\(now), \(text(abs(d), unit: unit)) \(d > 0 ? "more" : "less") than \(before)"
     }
 }

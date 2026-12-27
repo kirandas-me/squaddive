@@ -17,7 +17,7 @@ enum Inbound {
         return .json(["ok": s.phase != .failed, "reply": reply, "agent": agent.name])
     }
 
-    /// squaddive://run?text=…&token=…&agent=…  ·  squaddive://open  ·  squaddive://ask?text=… (pre-fills the command bar)
+    /// squaddive://run?text=…&token=…&agent=…  ·  squaddive://open (the window)  ·  squaddive://ask?text=… (pre-fills the command bar)
     @MainActor
     static func handle(url: URL, bar: CommandBarController?) {
         guard url.scheme?.lowercased() == "squaddive" else { return }
@@ -37,7 +37,9 @@ enum Inbound {
         }
         // No (valid) token: never act on a link alone — show it for the user to confirm.
         guard let bar else { return }
+        if text.isEmpty, verb != "ask" { ChatWindowController.shared.show(agent: agent); return }
         bar.show(target: agent)
-        bar.text = text
+        // With no words in the link, what was typed there before stays.
+        if !text.isEmpty { bar.text = text }
     }
 }

@@ -211,9 +211,6 @@ final class Settings: ObservableObject {
 
     private var cachedKey: String?
 
-    /// Where the API key came from (shown in Settings).
-    @Published private(set) var keySource = ""
-
     /// .env files checked for ANTHROPIC_API_KEY / SQUADDIVE_ANTHROPIC_KEY, in order.
     var envFiles: [URL] {
         var out: [URL] = []
@@ -226,7 +223,7 @@ final class Settings: ObservableObject {
     }
 
     /// Reads the key from the environment or a .env file — no Keychain prompt.
-    private func keyFromEnvironment(_ names: [String] = ["SQUADDIVE_ANTHROPIC_KEY", "ANTHROPIC_API_KEY"]) -> (String, String)? {
+    private func keyFromEnvironment(_ names: [String] = Provider.anthropic.keyNames) -> (String, String)? {
         let env = ProcessInfo.processInfo.environment
         for name in names {
             if let v = env[name]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { return (v, "$\(name)") }
@@ -250,14 +247,10 @@ final class Settings: ObservableObject {
     var envAPIKey: String? { keyFromEnvironment()?.0 }
 
     var apiKey: String? {
-        if let (k, src) = keyFromEnvironment() {
-            if keySource != src { DispatchQueue.main.async { self.keySource = src } }
-            return k
-        }
+        if let (k, _) = keyFromEnvironment() { return k }
         if let cachedKey { return cachedKey }
         guard let key = readKeychain() else { return nil }
         cachedKey = key
-        DispatchQueue.main.async { self.keySource = "Keychain" }
         // An item created by another tool (e.g. `security add-generic-password`) makes macOS ask on every read.
         // Re-saving it from SquadDive makes SquadDive the owner, so later reads are silent (the signature is stable).
         if !d.bool(forKey: "keyOwnedBySquadDive") {
@@ -314,24 +307,18 @@ final class Settings: ObservableObject {
 
     // MARK: OpenAI key (same rules: environment / .env first, then the Keychain)
 
-    private static let openAINames = ["SQUADDIVE_OPENAI_KEY", "OPENAI_API_KEY"]
     private var cachedOpenAIKey: String?
-    @Published private(set) var openAIKeySource = ""
 
     var openAIKey: String? {
-        if let (k, src) = keyFromEnvironment(Self.openAINames) {
-            if openAIKeySource != src { DispatchQueue.main.async { self.openAIKeySource = src } }
-            return k
-        }
+        if let (k, _) = keyFromEnvironment(Provider.openai.keyNames) { return k }
         if let cachedOpenAIKey { return cachedOpenAIKey }
         guard let key = readKeychain(account: Brand.openAIKeychainAccount) else { return nil }
         cachedOpenAIKey = key
-        DispatchQueue.main.async { self.openAIKeySource = "Keychain" }
         return key
     }
 
     var hasOpenAIKey: Bool {
-        if cachedOpenAIKey != nil || keyFromEnvironment(Self.openAINames) != nil { return true }
+        if cachedOpenAIKey != nil || keyFromEnvironment(Provider.openai.keyNames) != nil { return true }
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Brand.keychainService,
@@ -369,13 +356,21 @@ final class Settings: ObservableObject {
 
     private func item(_ p: Provider) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Brand.keychainService,
-         kSecAttrAccount as String: "\(p.rawValue)-api-key"]
+         kSecAttrAccount as String: p == .anthropic ? Brand.keychainAccount : p == .openai ? Brand.openAIKeychainAccount : "\(p.rawValue)-api-key"]
     }
 
     /// Where the key in use came from, for Settings ("" = there is none).
     func keySource(for p: Provider) -> String {
         if let (_, src) = keyFromEnvironment(p.keyNames) { return src }
-        return hasOtherKey(p) ? "Keychain" : ""
+        return isStored(p) ? "Keychain" : ""
+    }
+
+    /// Whether the Keychain holds a key for it, in use or not: one in the environment or a .env file goes first.
+    func isStored(_ p: Provider) -> Bool {
+        if p.isOther { return keyFromEnvironment(p.keyNames) == nil && hasOtherKey(p) }
+        var q = item(p); q[kSecReturnAttributes as String] = true
+        var out: AnyObject?
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
     }
 
     private func hasOtherKey(_ p: Provider) -> Bool {
@@ -417,11 +412,14 @@ final class Settings: ObservableObject {
         return true
     }
 
-    /// Only for the providers in `ModelCatalog`; a key in the environment or a .env file is the user's to remove.
+    /// A key in the environment or a .env file is the user's to remove.
     func removeKey(for p: Provider) {
-        guard p.isOther else { return }
         SecItemDelete(item(p) as CFDictionary)
-        otherLock.withLock { otherKeys[p] = .some(nil) }
+        switch p {
+        case .anthropic: cachedKey = nil
+        case .openai: cachedOpenAIKey = nil
+        default: otherLock.withLock { otherKeys[p] = .some(nil) }
+        }
         DispatchQueue.main.async { self.objectWillChange.send() }
     }
 }

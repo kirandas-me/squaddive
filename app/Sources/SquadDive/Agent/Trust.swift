@@ -217,6 +217,8 @@ final class Audit: ObservableObject {
         var ok: Bool?
         var result: String
         var actions: [Entry]
+        /// What it was for, as it is listed.
+        @MainActor var title: String { Background.widget(origin) ?? command }
     }
 
     @Published private(set) var recent: [Entry] = []
@@ -268,7 +270,7 @@ final class Audit: ObservableObject {
         let q = q.lowercased()
         return byRun.values
             .filter { !$0.command.isEmpty || !$0.actions.isEmpty }
-            .filter { q.isEmpty || $0.command.lowercased().contains(q) || $0.agent.lowercased().contains(q) || $0.result.lowercased().contains(q)
+            .filter { q.isEmpty || $0.command.lowercased().contains(q) || $0.title.lowercased().contains(q) || $0.agent.lowercased().contains(q) || $0.result.lowercased().contains(q)
                 || $0.actions.contains { ($0.tool ?? "").lowercased().contains(q) || $0.title.lowercased().contains(q) || ($0.input ?? "").lowercased().contains(q) } }
             .sorted { $0.started > $1.started }
     }
@@ -279,7 +281,6 @@ final class Audit: ObservableObject {
 struct AuditPage: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var audit = Audit.shared
-    @ObservedObject var undo = UndoJournal.shared
     @State private var query = ""
     @State private var open: String?
     /// The UI demo opens the newest run to show the expanded trace.
@@ -323,7 +324,7 @@ struct AuditPage: View {
                     Image(systemName: r.ok == nil ? "circle.dotted" : r.ok! ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(r.ok == nil ? Color.secondary : r.ok! ? Palette.mint : Palette.amber).font(.system(size: 12))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(r.command.isEmpty ? "(background work)" : r.command).font(.system(size: 13, weight: .medium)).lineLimit(isOpen ? 6 : 1)
+                        Text(r.title.isEmpty ? "(background work)" : r.title).font(.system(size: 13, weight: .medium)).lineLimit(isOpen ? 6 : 1)
                         Text("\(r.agent)\(r.origin.isEmpty ? "" : " · \(r.origin)") · \(r.started.formatted(date: .abbreviated, time: .shortened)) · \(r.actions.filter { $0.kind == "tool" }.count) action\(r.actions.filter { $0.kind == "tool" }.count == 1 ? "" : "s")\(r.actions.contains { $0.kind == "approval" } ? " · approvals" : "")\(r.actions.contains { $0.kind == "blocked" } ? " · blocked" : "")")
                             .font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
@@ -340,9 +341,7 @@ struct AuditPage: View {
                                                   blocked: e.kind == "blocked" ? true : nil), index: i)
                 }, text: r.result)
                 HStack(spacing: 8) {
-                    if undo.canUndo(r.id) {
-                        Button { _ = undo.undo(r.id) } label: { Label("Undo this run", systemImage: "arrow.uturn.backward") }
-                    }
+                    UndoRun(group: r.id, title: "Undo this run")
                     if !r.command.isEmpty, let a = Crew.shared.agents.first(where: { $0.id == r.agentID }) {
                         Button {
                             ChatWindowController.shared.show(agent: a)

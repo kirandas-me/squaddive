@@ -169,7 +169,7 @@ enum Tools {
                          ["id": ["type": "string"], "max_chars": ["type": "integer", "description": "default 20000; the newest part is kept"]], required: ["id"]))
         defs.append(tool("usage", "Report model API spend (Anthropic and OpenAI): today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user in Settings › Usage).", [:]))
         defs.append(ScreenRecorder.toolDefinition)
-        defs.append(PersonalIndexer.toolDefinition)
+        if PersonalIndexer.isOn { defs.append(PersonalIndexer.toolDefinition) }
         defs.append(Proactive.toolDefinition)
         defs.append(Demonstration.toolDefinition)
         defs.append(Routines.shared.toolDefinition)
@@ -284,7 +284,8 @@ enum Tools {
             // Remember what a field held before SquadDive changes it, so Rewind can put it back.
             var before: (AXUIElement, String)?
             if action == "set_value" || action == "insert_text", let el = AX.element(id: id), let v = OffLimits.value(of: el) { before = (el, v) }
-            let out = await AX.act(id: id, action: action, value: input["value"] as? String)
+            let value = input["value"] as? String
+            let out = await whole { await AX.act(id: id, action: action, value: value) }
             let ok = !(out.hasPrefix("Error") || out.hasPrefix("Denied"))
             if ok, let (el, old) = before {
                 let app = AX.pid(of: el).flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "an app"
@@ -295,7 +296,8 @@ enum Tools {
 
         case "menu":
             let path = input["path"] as? [String] ?? []
-            let out = await AX.pickMenu(appQuery: input["app"] as? String, path: path)
+            let app = input["app"] as? String
+            let out = await whole { await AX.pickMenu(appQuery: app, path: path) }
             return Outcome(content: out, isError: out.hasPrefix("Error"), summary: "Menu › " + path.joined(separator: " › "))
 
         case "open":
@@ -307,7 +309,7 @@ enum Tools {
                 // Launching is asynchronous: wait until the app is running and has a window so the next step can use it.
                 let deadline = Date().addingTimeInterval(6)
                 var ready: NSRunningApplication?
-                while Date() < deadline {
+                while Date() < deadline, !Task.isCancelled {
                     ready = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == launched.standardizedFileURL }
                     if let r = ready, r.isFinishedLaunching, AX.focusedWindowTitle(pid: r.processIdentifier) != nil || !AXIsProcessTrusted() { break }
                     try? await Task.sleep(nanoseconds: 60_000_000)
@@ -351,14 +353,14 @@ enum Tools {
         case "learn_by_watching":
             return await Demonstration.shared.runTool(input)
         case "routine":
-            return await Routines.shared.runTool(input)
+            return await Routines.shared.runTool(input, trust: ctx.session?.trust ?? .autonomous)
         case "see_window":
             return await BackgroundHands.seeWindow(input)
         case "rewind":
             return await BackgroundHands.rewind(input, ctx: ctx)
 
         case "proactive":
-            return await Proactive.shared.runTool(input)
+            return await Proactive.shared.runTool(input, agent: ctx.agent.parentID ?? ctx.agent.id)
 
         case "search_personal":
             if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }

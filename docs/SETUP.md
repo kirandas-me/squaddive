@@ -45,11 +45,11 @@ open -e .env
 1. The environment variables `ANTHROPIC_API_KEY` (or `SQUADDIVE_ANTHROPIC_KEY`), `OPENAI_API_KEY` and `GEMINI_API_KEY`
 2. `.env` in the project root, then `app/.env` (the build records where the project is)
 3. `~/.squaddive/.env`
-4. The macOS Keychain (the setup window, or Settings › AI model › paste a key › Save)
+4. The macOS Keychain (the setup window, or Settings › General › Brain › paste a key › Save)
 
 ### Other models
 
-All of these are in Settings › AI model, and in setup:
+All of these are in Settings › General › Brain, and in setup:
 
 | | What you need |
 |---|---|
@@ -104,7 +104,7 @@ SquadDive sits in the Mac's Dock and the menu bar while it runs (Settings can hi
 
 ## 5. Grant permissions
 
-macOS asks for each permission the first time a feature needs it. Settings › Mac permissions shows them all live, with a button to
+macOS asks for each permission the first time a feature needs it. Settings › Access shows them all live, with a button to
 open the right pane of System Settings.
 
 | Permission | What it's for | Needed for |
@@ -126,11 +126,11 @@ If a permission seems stuck after a rebuild, see [Troubleshooting](#troubleshoot
 
 All of these are off until you set them up, and each one is configured inside the app.
 
-- **Google (Gmail, Calendar, Tasks, Contacts):** Connectors › Google. Google requires you to create your own
+- **Google (Gmail, Calendar, Tasks, Contacts):** Settings › Extensions › Google. Google requires you to create your own
   OAuth client once (about two minutes, free); that page shows the steps. After that, each account you add only needs a sign-in.
-- **Messaging channels (Telegram, iMessage/SMS):** Settings › Advanced › Messages from other apps. Each channel lists what it needs; tokens go into the Vault, never into a file. New contacts must pair with a code before an agent answers
+- **Messaging channels (Telegram, iMessage/SMS):** Settings › Channels. Each channel lists what it needs; tokens go into the Vault, never into a file. New contacts must pair with a code before an agent answers
   them.
-- **Connectors, skills and plugins:** Connectors. You can import the MCP servers you already use in Claude
+- **Connectors, skills and plugins:** Settings › Extensions. You can import the MCP servers you already use in Claude
   Desktop and Claude Code. Skills in `~/.claude/skills` are picked up too; switch that off in the same place.
 - **Claude Code and Codex as workers:** install the official `claude` and/or `codex` CLIs and sign in to them as usual.
   SquadDive runs them headless for big coding tasks and never reads their credentials.
@@ -138,7 +138,7 @@ All of these are off until you set them up, and each one is configured inside th
   General has others: Apple's recognizer (macOS 26, names), Qwen3 (about 1 GB, for Chinese, Japanese, Korean, Arabic, Hindi and
   more; Apple silicon), Kokoro voices (about 200 MB, macOS 15) and Google's cloud speech, which sends sound to Google. They are
   downloaded only when you press Download, and can be deleted there.
-- **Gemma on your Mac:** install [Ollama](https://ollama.com/download), then Settings › AI model › Other models › Ollama offers the
+- **Gemma on your Mac:** install [Ollama](https://ollama.com/download), then Settings › General › Brain › Other models › Ollama offers the
   size that suits your Mac's memory and downloads it.
 - **Your squad in other agents:** `SquadDive --mcp` is an MCP server that hands work to the SquadDive you have open. To add it to
   Claude Code:
@@ -171,7 +171,7 @@ open -n --env SQUADDIVE_DATA_DIR=/tmp/squaddive-scratch app/build/SquadDive.app
 ## Troubleshooting
 
 **Not sure what's wrong?** This checks permissions, the model, voice, connections and storage, and says what to do about each
-problem. Settings › Mac permissions › Copy diagnostics gives the same report. It contains no keys or personal content.
+problem. Settings › Access › Copy diagnostics gives the same report. It contains no keys or personal content.
 
 ```bash
 /Applications/SquadDive.app/Contents/MacOS/SquadDive --doctor

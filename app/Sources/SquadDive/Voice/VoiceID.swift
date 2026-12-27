@@ -42,6 +42,8 @@ final class VoiceID: ObservableObject {
     var onlyOwner: Bool { UserDefaults.standard.bool(forKey: "voice.onlyOwner") }
     func setOnlyOwner(_ on: Bool) { UserDefaults.standard.set(on, forKey: "voice.onlyOwner"); objectWillChange.send() }
     var isEnrolled: Bool { !people.isEmpty }
+    /// Whether anybody at all is turned away.
+    var isLimited: Bool { onlyOwner && isEnrolled }
 
     private var file: URL { Brand.dataDir.appendingPathComponent("voices.json") }
 

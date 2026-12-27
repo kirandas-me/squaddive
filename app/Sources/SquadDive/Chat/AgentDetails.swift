@@ -28,7 +28,7 @@ struct AgentDetails: View {
                 if !rules.isEmpty {
                     section("What \(a.name) has learned", hint: "Learned by talking and watching. Tell \(a.name) if something is wrong.") {
                         ForEach(Array((all ? rules : Array(rules.prefix(5))).enumerated()), id: \.offset) { _, r in
-                            SetRow(r).contextMenu { Button("Forget this") { _ = crew.editMemory(a.id, target: "rules", op: "remove", old: "- " + r, new: ""); crew.load() } }
+                            SetRow(r).contextMenu { Button("Forget this") { _ = crew.editMemory(a.id, target: "rules", op: "remove", old: "- " + r, new: "") } }
                         }
                         if rules.count > 5 { Button { withAnimation(Motion.row) { all.toggle() } } label: { SetRow(all ? "Show fewer" : "Show all \(rules.count)", symbol: all ? "chevron.up" : "chevron.down") }.buttonStyle(.plain) }
                     }
@@ -181,13 +181,7 @@ struct AgentDetails: View {
         Button("Open \(a.name)’s folder") { crew.openFolder(a.id) }
     }
 
-    private func change(_ edit: (inout AgentProfile) -> Void) {
-        guard !plugin else { return }
-        var n = a
-        edit(&n)
-        guard n != a else { return }
-        crew.save(n); crew.load()
-    }
+    private func change(_ edit: (inout AgentProfile) -> Void) { crew.choose(a.id, edit) }
 }
 
 /// A settings row whose value opens a menu.

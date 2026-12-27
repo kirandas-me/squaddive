@@ -6,7 +6,7 @@ import os
 /// - Follow-ups: after SquadDive answers out loud, keep listening for ~8 s so you can reply without "Hey SquadDive".
 /// - Barge-in: talk while SquadDive is speaking and it stops and listens. Its own voice coming back through the
 ///   speakers is recognised as echo (by comparing the transcript with what it just said) and ignored.
-/// - "Stop" / "never mind" stop it talking; "cancel" also stops the run.
+/// - "Stop" / "never mind" stop it talking; "stop" when nothing is being said, and "cancel", stop the work.
 /// - Streaming speech: a spoken request's reply is read sentence by sentence while it is still being written.
 /// - Whose voice it is: see `VoiceID`.
 @MainActor
@@ -24,13 +24,20 @@ final class VoiceConversation: ObservableObject {
 
     private init() {
         // When a spoken reply finishes, open the follow-up window.
-        Speaker.shared.$speaking.removeDuplicates().dropFirst().sink { [weak self] on in
-            guard let self, !on, self.enabled, let agent = self.pendingReplyAgent else { return }
-            self.pendingReplyAgent = nil
-            self.followUp = (agent, Date().addingTimeInterval(8))
-            WakeWord.shared.followUpOpened()
-        }.store(in: &bag)
+        Speaker.shared.$speaking.removeDuplicates().dropFirst().sink { [weak self] on in if !on { self?.invite() } }.store(in: &bag)
     }
+
+    /// The time to answer starts when the agent is done, not in a silence halfway through its work.
+    private func invite() {
+        guard enabled, let agent = pendingReplyAgent,
+              !Crew.shared.busySessions.contains(where: { $0.viaVoice && !$0.isSubtask && ($0.agent.isChief ? "" : $0.agent.name) == agent }) else { return }
+        pendingReplyAgent = nil
+        followUp = (agent, Date().addingTimeInterval(8))
+        WakeWord.shared.followUpOpened()
+    }
+
+    /// The agent's run is over. If its last words have been heard already, the time to answer starts now.
+    func replyEnded() { if Speaker.shared.isSilent { invite() } }
 
     /// Set when a voice request's reply starts being spoken.
     private var pendingReplyAgent: String?
@@ -40,32 +47,53 @@ final class VoiceConversation: ObservableObject {
     }
 
     var isListeningForFollowUp: Bool { followUp.map { $0.until > Date() } ?? false }
-    func closeFollowUp() { followUp = nil }
+    func closeFollowUp() { followUp = nil; pendingReplyAgent = nil }
 
     // MARK: Deciding what an utterance is
 
-    /// Whether something said now is meant for SquadDive even without its name.
-    var isAttentive: Bool { Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 1.5 || isListeningForFollowUp }
+    /// Whether something was being said (or just had been) when the user started talking.
+    func talking(at started: Date) -> Bool { Speaker.shared.speaking || started.timeIntervalSince(Speaker.shared.lastSpoke) < 1.5 }
+    /// Whether it was the user's turn to answer when they started talking. How long they went on doesn't matter.
+    private func invited(at started: Date) -> Bool { followUp.map { $0.until > started } ?? false }
+    /// Whether something said then is meant for SquadDive even without its name.
+    func isAttentive(at started: Date) -> Bool { talking(at: started) || invited(at: started) }
 
     enum Verdict: Equatable { case echo, stop, cancel, followUp(agent: String?), none }
 
-    /// Classifies an utterance heard while SquadDive is talking or just finished.
-    func classify(_ text: String) -> Verdict {
-        let speakingNow = Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 1.5
-        if speakingNow || isListeningForFollowUp, Self.isEcho(text, of: Speaker.shared.recentlySpoken) { return .echo }
-        if speakingNow || isListeningForFollowUp {
-            switch Self.command(text) {
-            case .stop: return .stop
-            case .cancel: return .cancel
-            default: break
-            }
+    /// Classifies an utterance that began while SquadDive was talking or had just finished.
+    func classify(_ text: String, at started: Date) -> Verdict {
+        Self.verdict(text, talking: talking(at: started), spoken: Speaker.shared.recentlySpoken, partner: lastVoiceAgent,
+                     invited: invited(at: started) ? .some(followUp?.agent) : nil, conversation: enabled)
+    }
+
+    /// `partner`: whose reply is being spoken. `invited`: whom the user may answer without calling them.
+    nonisolated static func verdict(_ text: String, talking: Bool, spoken: String, partner: String?, invited: String??, conversation: Bool) -> Verdict {
+        guard talking || invited != nil else { return .none }
+        if isEcho(text, of: spoken) { return .echo }
+        switch command(text) {
+        case .stop: return .stop
+        case .cancel: return .cancel
+        case .other: break
         }
-        if speakingNow { return .followUp(agent: lastVoiceAgent) }        // barge-in: you talked over it
-        if let f = followUp, f.until > Date() { return .followUp(agent: f.agent) }
+        // Talking over it is a request only in a conversation; otherwise a request takes the wake phrase.
+        if talking, conversation { return .followUp(agent: partner) }
+        if let agent = invited { return .followUp(agent: agent) }
         return .none
     }
 
     enum Command { case stop, cancel, other }
+
+    /// What a "stop" or a "cancel" ends: the talking, the work of whoever it was said to, or everybody's work.
+    enum Ending: Equatable { case speech, work, everything }
+
+    /// "Stop" first silences, and stops the work when nothing is being said; "thanks" only ever silences. To an agent called
+    /// by name it always means their work. Nil: it was something else.
+    static func ending(_ text: String, talking: Bool, named: Bool = false) -> Ending? {
+        let c = command(text), stop = LiveInstant.stop(in: text)
+        if c == .cancel || stop == .all { return .everything }
+        guard c == .stop || stop != nil else { return nil }
+        return stop != nil && (named || !talking) ? .work : .speech
+    }
 
     nonisolated static func command(_ text: String) -> Command {
         let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))

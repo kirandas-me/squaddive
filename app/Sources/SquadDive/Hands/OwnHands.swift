@@ -41,20 +41,23 @@ enum OwnHands {
     static func gap(_ count: Int) -> Double { min(0.024, max(0.002, 3.2 / Double(max(1, count)))) }
 
     /// Types into an app's process with a keyboard of its own, so a Shift or Command the user holds down doesn't get into it.
-    /// The agent's cursor moves along with the text.
-    static func type(_ text: String, pid: pid_t, window: CGWindowID? = nil, hand: Hand?) async {
+    /// The agent's cursor moves along with the text. Returns how many characters went in: fewer when `halt` was set meanwhile.
+    @discardableResult
+    static func type(_ text: String, pid: pid_t, window: CGWindowID? = nil, hand: Hand?, halt: Halt? = nil) async -> Int {
         let key = hand?.key ?? ""
-        await aside {
+        return await aside {
             _ = lock.withLock { writers.insert(key) }
             defer { _ = lock.withLock { writers.remove(key) } }
             let keys = CGEventSource(stateID: .privateState)
             keys?.userData = Input.marker
             keys?.localEventsSuppressionInterval = 0
             let gap = useconds_t(gap(text.count) * 1_000_000)
-            var looked = Date()
+            var looked = Date(), done = 0
             // One character per event: apps that read keys themselves (calculators, games, terminals) take only the
             // first character of a multi-character event.
             for ch in text {
+                if halt?.isSet == true { break }
+                done += 1
                 if ch == "\n" { Input.press(combo: "Return", toPid: pid) }
                 else if ch == "\t" { Input.press(combo: "Tab", toPid: pid) }
                 else { Input.send(Array(String(ch).utf16), from: keys, toPid: pid) }
@@ -64,12 +67,13 @@ enum OwnHands {
                     if let p = Caret.point(pid: pid, window: window) { AgentCursor.show(.type, at: p, pid: pid, by: hand) }
                 }
             }
+            return done
         }
     }
 
     /// Puts a text into a field a few characters at a time, so it can be seen being written. The characters go in as text,
     /// not as keys: a line break never sends anything. False when the field doesn't end up with all of it.
-    static func write(_ text: String, into el: AXUIElement, pid: pid_t, window: CGWindowID? = nil, hand: Hand?) async -> Bool {
+    static func write(_ text: String, into el: AXUIElement, pid: pid_t, window: CGWindowID? = nil, hand: Hand?, halt: Halt? = nil) async -> Bool {
         let key = hand?.key ?? ""
         let el = Carry(it: el)
         return await aside {
@@ -81,6 +85,7 @@ enum OwnHands {
             let all = Array(text), step = max(1, all.count / 90)
             var looked = Date()
             for i in stride(from: 0, to: all.count, by: step) {
+                if halt?.isSet == true { return false }
                 let piece = String(all[i..<min(all.count, i + step)])
                 guard AXUIElementSetAttributeValue(el.it, kAXSelectedTextAttribute as CFString, piece as CFString) == .success else { return false }
                 usleep(useconds_t(gap(all.count) * Double(step) * 1_000_000))

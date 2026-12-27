@@ -20,6 +20,9 @@ final class LiveListener: @unchecked Sendable {
         /// When the final text was ready.
         let ready: Date
         let audioSeconds: Double
+        /// The turn as it sounded, for telling whose voice it is.
+        var audio: [Float] = []
+        var rate: Double = 48_000
     }
 
     /// Main-actor callbacks.
@@ -264,7 +267,7 @@ final class LiveListener: @unchecked Sendable {
             if text == nil { text = try? await VoiceEngine.shared.transcribe(audio, rate: r, language: SpeechLanguage.picked) }
             guard let text,
                   let l = await SpeechLanguage.ofReply(text), l != "en", let self, self.isRunning else { return }
-            let turn = Turn(text: text, draft: "", speechEnd: speechEnd, endDetected: detected, ready: Date(), audioSeconds: Double(audio.count) / r)
+            let turn = Turn(text: text, draft: "", speechEnd: speechEnd, endDetected: detected, ready: Date(), audioSeconds: Double(audio.count) / r, audio: audio, rate: r)
             if let cb = self.onTurn { await MainActor.run { cb(turn) } }
         }
     }
@@ -311,7 +314,7 @@ final class LiveListener: @unchecked Sendable {
                 text = precise
             }
             let turn = Turn(text: text, draft: draftText, speechEnd: speechEnd, endDetected: detected, ready: Date(),
-                            audioSeconds: Double(audio.count) / r)
+                            audioSeconds: Double(audio.count) / r, audio: audio, rate: r)
             if let cb = self.onTurn { await MainActor.run { cb(turn) } }
             if let cb = self.onPartial { await MainActor.run { cb("") } }
         }

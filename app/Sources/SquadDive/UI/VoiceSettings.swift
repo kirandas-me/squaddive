@@ -178,7 +178,11 @@ struct SquadVoices: View {
             PillTabs(selection: Binding(get: { settings.oneVoice }, set: { on in withAnimation(Motion.soft) { settings.oneVoice = on } }),
                      options: [(false, "Each agent has its own voice"), (true, "One voice for everyone")])
             if settings.oneVoice {
-                Hint("Everyone speaks in the voice above. Voices you picked for agents are kept for when you switch back.")
+                HStack(spacing: 10) {
+                    AgentVoicePicker(pill: "Voice", shared: true, voice: Binding(get: { settings.ttsVoice }, set: { if let v = $0 { settings.ttsVoice = v } }))
+                    TryVoice(id: "standard", name: crew.chief.name) { Speaker.shared.standard }
+                }
+                Hint("Everyone speaks in this voice. Voices you picked for agents are kept for when you switch back.")
             } else {
                 VStack(spacing: 6) { ForEach(crew.agents) { SquadVoiceRow(agent: $0) } }
                 Hint("On Automatic, an agent gets a voice nobody else has and keeps it. If two answer at once, they take turns.")
@@ -196,11 +200,8 @@ struct SquadVoiceRow: View {
             Text(agent.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
             Spacer(minLength: 12)
             AgentVoicePicker(agent: agent, pill: "", voice: Binding(get: { agent.voice }, set: { v in
-                var a = agent
-                a.voice = v
-                Crew.shared.save(a); Crew.shared.load()
+                Crew.shared.choose(agent.id) { $0.voice = v }
             }))
-            .disabled(agent.id.hasPrefix("plugin-"))
             TryVoice(id: agent.id, name: agent.name) { Speaker.shared.voice(of: agent) }
         }
     }
@@ -229,6 +230,8 @@ struct AgentVoicePicker: View {
     var agent: AgentProfile?
     /// Its label as a capsule outside a form.
     var pill: String?
+    /// The one voice everybody shares, so there is no automatic one.
+    var shared = false
     @Binding var voice: String?
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var speaker = Speaker.shared
@@ -241,7 +244,7 @@ struct AgentVoicePicker: View {
     private var picker: Picker<Text, String, some View> {
         let mine = voice.map { Voice($0) }
         return Picker("Voice", selection: Binding(get: { voice ?? "" }, set: { voice = $0.isEmpty ? nil : $0 })) {
-            Text(automatic).tag("")
+            if !shared { Text(automatic).tag("") }
             ForEach(SpeakingEngine.allCases) { e in
                 let all = speaker.voices(of: e)
                 if e == .system {

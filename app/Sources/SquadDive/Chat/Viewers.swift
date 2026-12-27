@@ -13,7 +13,7 @@ struct ViewerBar<Content: View>: View {
     var body: some View {
         HStack(spacing: 10) { content }
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(DS.ink2)
+            .foregroundStyle(DS.ink2).lineLimit(1)
             .padding(.horizontal, 14).frame(height: 34)
             .overlay(alignment: .bottom) { Hairline() }
     }
@@ -26,11 +26,36 @@ enum FileInfo {
     }
 }
 
+/// The start of a text file, read without taking all of a huge one into memory.
+struct TextFile {
+    static let cap = 600_000
+    var text: String
+    /// There is more in the file than what was read.
+    var cut: Bool
+    var shown: String { cut ? text + "\n…(the rest isn’t shown)" : text }
+
+    static func read(_ url: URL, cap: Int = cap) -> TextFile? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        guard var d = try? h.read(upToCount: cap + 1) ?? Data() else { return nil }
+        let cut = d.count > cap
+        if cut {
+            d.removeLast()
+            // Not in the middle of a letter.
+            var n = 0
+            while n < 3, let b = d.last, b & 0xC0 == 0x80 { d.removeLast(); n += 1 }
+            if let b = d.last, b & 0xC0 == 0xC0 { d.removeLast() }
+        }
+        guard let t = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .isoLatin1) else { return nil }
+        return TextFile(text: t, cut: cut)
+    }
+}
+
 struct BarIcon: View {
     let symbol: String; let help: String; let action: () -> Void
     var body: some View {
         Button(action: action) { Image(systemName: symbol) }
-            .buttonStyle(.icon(24)).help(help)
+            .buttonStyle(.icon(24)).help(help).accessibilityLabel(help)
     }
 }
 
@@ -100,12 +125,13 @@ enum XLSX {
         let strings = entry(url, "xl/sharedStrings.xml").map { SharedStrings.parse($0) } ?? []
         let rels = entry(url, "xl/_rels/workbook.xml.rels").map { Rels.parse($0) } ?? [:]
         let sheetsMeta = WorkbookSheets.parse(wb)
+        let dates = entry(url, "xl/styles.xml").map { DateStyles.parse($0, from1904: WorkbookSheets.from1904(wb)) } ?? DateStyles()
         var sheets: [Sheet] = []
         for (i, s) in sheetsMeta.enumerated() {
             var target = rels[s.rid] ?? "worksheets/sheet\(i + 1).xml"
             if target.hasPrefix("/") { target = String(target.dropFirst()) } else { target = "xl/" + target }
             guard let d = entry(url, target) else { continue }
-            sheets.append(Sheet(name: s.name, rows: SheetCells.parse(d, strings: strings)))
+            sheets.append(Sheet(name: s.name, rows: SheetCells.parse(d, strings: strings, dates: dates)))
         }
         return (sheets, sheets.isEmpty ? "No sheets found." : nil)
     }
@@ -132,20 +158,85 @@ enum XLSX {
 
     final class WorkbookSheets: NSObject, XMLParserDelegate {
         var out: [(name: String, rid: String)] = []
-        static func parse(_ d: Data) -> [(name: String, rid: String)] { let s = WorkbookSheets(); let p = XMLParser(data: d); p.delegate = s; p.parse(); return s.out }
+        var since1904 = false
+        private static func read(_ d: Data) -> WorkbookSheets { let s = WorkbookSheets(); let p = XMLParser(data: d); p.delegate = s; p.parse(); return s }
+        static func parse(_ d: Data) -> [(name: String, rid: String)] { read(d).out }
+        static func from1904(_ d: Data) -> Bool { read(d).since1904 }
         func parser(_ p: XMLParser, didStartElement e: String, namespaceURI: String?, qualifiedName: String?, attributes a: [String: String] = [:]) {
+            if e == "workbookPr" { since1904 = ["1", "true"].contains(a["date1904"] ?? "") }
             if e == "sheet" { out.append((a["name"] ?? "Sheet", a["r:id"] ?? a.first { $0.key.hasSuffix(":id") }?.value ?? "")) }
+        }
+    }
+
+    /// Which cell styles are dates or times. A date is a number of days in the file, and only its style says that it is one.
+    final class DateStyles: NSObject, XMLParserDelegate {
+        enum Shape { case date, time, both, spent }
+        private(set) var shapes: [Shape?] = []
+        var from1904 = false
+        private var formats: [Int: String] = [:], inCells = false
+
+        static func parse(_ d: Data, from1904: Bool = false) -> DateStyles {
+            let s = DateStyles(); s.from1904 = from1904
+            let p = XMLParser(data: d); p.delegate = s; p.parse(); return s
+        }
+
+        func parser(_ p: XMLParser, didStartElement e: String, namespaceURI: String?, qualifiedName: String?, attributes a: [String: String] = [:]) {
+            switch e {
+            case "numFmt": if let i = a["numFmtId"].flatMap(Int.init), let c = a["formatCode"] { formats[i] = c }
+            case "cellXfs": inCells = true
+            case "xf" where inCells: let i = a["numFmtId"].flatMap(Int.init) ?? 0; shapes.append(formats[i].map(Self.shape) ?? Self.builtIn(i))
+            default: break
+            }
+        }
+        func parser(_ p: XMLParser, didEndElement e: String, namespaceURI: String?, qualifiedName: String?) { if e == "cellXfs" { inCells = false } }
+
+        static func builtIn(_ i: Int) -> Shape? {
+            switch i {
+            case 14...17, 27...31, 34...36, 50...58: return .date
+            case 18...21, 32, 33, 45, 47: return .time
+            case 22: return .both
+            case 46: return .spent
+            default: return nil
+            }
+        }
+
+        /// "d mmm yyyy" is a date, "h:mm" a time, "[h]:mm" time spent. Words in quotes and colours say nothing about it.
+        static func shape(_ code: String) -> Shape? {
+            var c = (code.components(separatedBy: ";").first ?? "").lowercased()
+            if c.range(of: #"\[(h+|m+|s+)\]"#, options: .regularExpression) != nil { return .spent }
+            c = c.replacingOccurrences(of: #""[^"]*"|\\.|_.|\*.|\[[^\]]*\]|general|am/pm|a/p"#, with: "", options: .regularExpression)
+            let day = c.contains("y") || c.contains("d"), hour = c.contains("h") || c.contains("s")
+            if day { return hour ? .both : .date }
+            return hour ? .time : c.contains("m") ? .date : nil
+        }
+
+        /// What a cell shows, in a form that also sorts right.
+        func text(_ v: Double, style: Int) -> String? {
+            guard shapes.indices.contains(style), let shape = shapes[style], v >= 0, v < 2_958_466 else { return nil }
+            let secs = Int((v * 86_400).rounded()), day = secs / 86_400, s = secs % 86_400
+            let clock = String(format: s % 60 == 0 ? "%02d:%02d" : "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+            if shape == .spent { return String(format: s % 60 == 0 ? "%d:%02d" : "%d:%02d:%02d", secs / 3600, s / 60 % 60, s % 60) }
+            if shape == .time || day == 0 && !from1904 { return clock }
+            // The first days of 1900 count one further: the format has a 29 February that never was.
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = .gmt
+            guard let start = cal.date(from: from1904 ? DateComponents(year: 1904, month: 1, day: 1) : DateComponents(year: 1899, month: 12, day: day < 60 ? 31 : 30)),
+                  let d = cal.date(byAdding: .day, value: day, to: start) else { return nil }
+            let c = cal.dateComponents([.year, .month, .day], from: d)
+            let date = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+            return shape == .date || s == 0 ? date : date + " " + clock
         }
     }
 
     final class SheetCells: NSObject, XMLParserDelegate {
         let strings: [String]
+        let dates: DateStyles
+        var style = 0
         var cells: [Int: [Int: String]] = [:]
         var maxCol = 0, rowIdx = 0, colIdx = 0, type = "", buf = "", inV = false, inT = false
-        init(strings: [String]) { self.strings = strings }
+        init(strings: [String], dates: DateStyles) { self.strings = strings; self.dates = dates }
 
-        static func parse(_ d: Data, strings: [String]) -> [[String]] {
-            let s = SheetCells(strings: strings); let p = XMLParser(data: d); p.delegate = s; p.parse()
+        static func parse(_ d: Data, strings: [String], dates: DateStyles = DateStyles()) -> [[String]] {
+            let s = SheetCells(strings: strings, dates: dates); let p = XMLParser(data: d); p.delegate = s; p.parse()
             guard let last = s.cells.keys.max() else { return [] }
             return (0...min(last, TableLoader.maxRows)).map { r in (0...s.maxCol).map { s.cells[r]?[$0] ?? "" } }
         }
@@ -159,7 +250,7 @@ enum XLSX {
             case "row": if let r = a["r"], let n = Int(r) { rowIdx = n - 1 } else { rowIdx += 1 }; colIdx = -1
             case "c":
                 if let r = a["r"] { colIdx = Self.column(r) } else { colIdx += 1 }
-                type = a["t"] ?? ""; buf = ""
+                type = a["t"] ?? ""; buf = ""; style = a["s"].flatMap(Int.init) ?? 0
             case "v": inV = true
             case "t": inT = true
             default: break
@@ -172,6 +263,8 @@ enum XLSX {
                 var v = buf
                 if type == "s", let i = Int(buf), i < strings.count { v = strings[i] }
                 else if type == "b" { v = buf == "1" ? "TRUE" : "FALSE" }
+                else if type.isEmpty || type == "n", let t = Double(buf).flatMap({ dates.text($0, style: style) }) { v = t }
+                else if type == "d", buf.hasSuffix("T00:00:00") { v = String(buf.dropLast(9)) }
                 else if type.isEmpty || type == "n", let d = Double(buf), buf.contains(".") || buf.contains("E") {
                     v = d.rounded() == d && abs(d) < 1e15 ? String(Int(d)) : String(format: "%.10g", d)
                 }
@@ -442,7 +535,22 @@ final class PDFState: ObservableObject {
     @Published var pages = 0
     @Published var thumbs = false
     @Published var matches: [PDFSelection] = []
-    var matchIndex = 0
+    @Published var matchIndex = 0
+    /// What was looked for last.
+    @Published var searched: String?
+
+    /// Looks for something, or goes on to the next place where it is.
+    func find(_ query: String, in doc: PDFDocument) {
+        if searched == query, !matches.isEmpty { matchIndex = (matchIndex + 1) % matches.count; return }
+        searched = query; matchIndex = 0
+        matches = doc.findString(query, withOptions: .caseInsensitive)
+    }
+
+    func clear() {
+        guard searched != nil else { return }
+        searched = nil; matches = []; matchIndex = 0
+        view?.highlightedSelections = nil; view?.clearSelection()
+    }
 }
 
 struct PDFFileViewer: View {
@@ -456,15 +564,16 @@ struct PDFFileViewer: View {
                 BarIcon(symbol: "sidebar.left", help: "Thumbnails") { state.thumbs.toggle() }
                 BarIcon(symbol: "chevron.up", help: "Previous page") { state.view?.goToPreviousPage(nil) }
                 BarIcon(symbol: "chevron.down", help: "Next page") { state.view?.goToNextPage(nil) }
-                Text("Page \(state.page) of \(state.pages)").foregroundStyle(DS.ink2).monospacedDigit()
-                Text(FileInfo.size(url)).foregroundStyle(DS.ink3)
+                Text("Page \(state.page) of \(state.pages)").fixedSize().foregroundStyle(DS.ink2).monospacedDigit()
+                ViewThatFits(in: .horizontal) { Text(FileInfo.size(url)).fixedSize().foregroundStyle(DS.ink3); Color.clear.frame(width: 0, height: 1) }
                 Spacer()
                 BarIcon(symbol: "minus.magnifyingglass", help: "Zoom out") { state.view?.zoomOut(nil) }
                 BarIcon(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit") { state.view?.autoScales = true }
                 BarIcon(symbol: "plus.magnifyingglass", help: "Zoom in") { state.view?.zoomIn(nil) }
                 TextField("Find", text: $query).textFieldStyle(.tile).controlSize(.small).frame(width: 140)
                     .onSubmit { find() }
-                if !state.matches.isEmpty { Text("\(state.matchIndex + 1)/\(state.matches.count)").foregroundStyle(DS.ink2).monospacedDigit() }
+                    .onChange(of: query) { _, _ in state.clear() }
+                if state.searched != nil { Text(state.matches.isEmpty ? "No match" : "\(state.matchIndex + 1)/\(state.matches.count)").foregroundStyle(DS.ink2).monospacedDigit().fixedSize() }
             }
             HStack(spacing: 0) {
                 if state.thumbs { PDFThumbs(state: state).frame(width: 120) ; Divider() }
@@ -475,9 +584,7 @@ struct PDFFileViewer: View {
 
     private func find() {
         guard let v = state.view, let doc = v.document, !query.isEmpty else { return }
-        if state.matches.isEmpty || state.matches.first?.string?.lowercased() != query.lowercased() {
-            state.matches = doc.findString(query, withOptions: .caseInsensitive); state.matchIndex = 0
-        } else { state.matchIndex = (state.matchIndex + 1) % max(state.matches.count, 1) }
+        state.find(query, in: doc)
         guard state.matches.indices.contains(state.matchIndex) else { return }
         let m = state.matches[state.matchIndex]
         v.highlightedSelections = state.matches
@@ -611,6 +718,7 @@ struct MediaFileViewer: View {
     let url: URL
     let audio: Bool
     @State private var info = ""
+    @State private var plays: Bool?
     var body: some View {
         VStack(spacing: 0) {
             ViewerBar {
@@ -626,11 +734,21 @@ struct MediaFileViewer: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                MediaViewer(url: url).frame(maxHeight: audio ? 90 : .infinity).frame(maxHeight: .infinity, alignment: .bottom)
+                if plays == false {
+                    let app = NSWorkspace.shared.urlForApplication(toOpen: url)
+                    VStack(spacing: 12) {
+                        Text("This \(audio ? "sound" : "video") can’t be played here").font(.system(size: 13)).foregroundStyle(DS.ink2)
+                        if let app { Button("Open in \(FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: ""))") { NSWorkspace.shared.open(url) }.buttonStyle(.pill(.primary)) }
+                        else { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.buttonStyle(.pill) }
+                    }
+                    .padding(.bottom, audio ? 24 : 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: audio ? .bottom : .center)
+                } else if plays == true { MediaViewer(url: url).frame(maxHeight: audio ? 90 : .infinity).frame(maxHeight: .infinity, alignment: .bottom) }
             }
         }
         .task(id: url) {
             let asset = AVURLAsset(url: url)
+            plays = (try? await asset.load(.isPlayable)) ?? false
             var parts: [String] = []
             if let d = try? await asset.load(.duration), d.seconds.isFinite {
                 let s = Int(d.seconds); parts.append(s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60))
@@ -651,7 +769,7 @@ struct CodeFileViewer: View {
     let url: URL
     @State private var wrap = false
     @State private var pretty = true
-    @State private var lines = 0
+    @State private var lines = ""
 
     private var isJSON: Bool { url.pathExtension.lowercased() == "json" }
 
@@ -659,21 +777,73 @@ struct CodeFileViewer: View {
         VStack(spacing: 0) {
             ViewerBar {
                 Image(systemName: isJSON ? "curlybraces" : "chevron.left.forwardslash.chevron.right").foregroundStyle(DS.ink2)
-                Text("\(Highlighter.language(url)) · \(lines.formatted()) lines · \(FileInfo.size(url))").foregroundStyle(DS.ink2)
+                Text("\(Highlighter.language(url)) · \(lines)\(FileInfo.size(url))").foregroundStyle(DS.ink2)
                 Spacer()
                 if isJSON { Toggle("Pretty", isOn: $pretty).toggleStyle(.checkbox).controlSize(.small) }
                 Toggle("Wrap", isOn: $wrap).toggleStyle(.checkbox).controlSize(.small)
             }
-            CodeText(url: url, wrap: wrap, pretty: isJSON && pretty, lines: $lines).id("\(wrap)\(pretty)")
+            CodeText(url: url, wrap: wrap, pretty: isJSON && pretty) { lines = $0 }
         }
     }
 }
 
-struct CodeText: NSViewRepresentable {
+/// A file with line numbers and colours, read and coloured beside the main thread.
+struct CodeText: View {
     let url: URL
     let wrap: Bool
     let pretty: Bool
-    @Binding var lines: Int
+    /// Hears how long it is, as "120 lines · ".
+    var counted: (String) -> Void = { _ in }
+    @State private var ready: Ready?
+
+    /// NSAttributedString isn't Sendable; it's built off the main thread and only read after it's handed back.
+    struct Ready: @unchecked Sendable {
+        let id = UUID()
+        let text: NSAttributedString
+        /// Where each line starts.
+        let starts: [Int]
+        let cut: Bool
+    }
+
+    var body: some View {
+        Group {
+            if let r = ready { CodeLines(ready: r, wrap: wrap).id("\(r.id)\(wrap)") }
+            else { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+        .task(id: "\(url)\(pretty)") {
+            let u = url, p = pretty
+            let r = await Task.detached { Self.load(u, pretty: p) }.value
+            guard !Task.isCancelled else { return }
+            ready = r
+            counted("\(r.starts.count.formatted())\(r.cut ? "+" : "") lines · ")
+        }
+    }
+
+    nonisolated static func load(_ url: URL, pretty: Bool) -> Ready {
+        // Only a whole JSON file can be laid out, so it may be longer than what is shown of it.
+        var file = TextFile.read(url, cap: pretty ? 8_000_000 : TextFile.cap) ?? TextFile(text: "(not a text file)", cut: false)
+        if pretty, !file.cut, let d = file.text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]),
+           let p = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+           let s = String(data: p, encoding: .utf8) { file.text = s }
+        if file.text.utf8.count > TextFile.cap { file = TextFile(text: String(file.text.prefix(TextFile.cap)), cut: true) }
+        return Ready(text: Highlighter.highlight(file.shown, language: Highlighter.language(url)), starts: lineStarts(file.text as NSString), cut: file.cut)
+    }
+
+    nonisolated static func lineStarts(_ s: NSString) -> [Int] {
+        var out = [0], at = 0
+        while at < s.length {
+            var next = 0, end = 0
+            s.getLineStart(nil, end: &next, contentsEnd: &end, for: NSRange(location: at, length: 0))
+            if next > end { out.append(next) }
+            at = next
+        }
+        return out
+    }
+}
+
+private struct CodeLines: NSViewRepresentable {
+    let ready: CodeText.Ready
+    let wrap: Bool
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -687,16 +857,11 @@ struct CodeText: NSViewRepresentable {
             tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             scroll.hasHorizontalScroller = true
         }
-        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) ?? "(not a text file)"
-        if pretty, let d = text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]),
-           let p = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
-           let s = String(data: p, encoding: .utf8) { text = s }
-        if text.count > 600_000 { text = String(text.prefix(600_000)) + "\n…(truncated)" }
-        let n = text.reduce(1) { $0 + ($1 == "\n" ? 1 : 0) }
-        DispatchQueue.main.async { lines = n }
-        tv.textStorage?.setAttributedString(Highlighter.highlight(text, language: Highlighter.language(url)))
+        // Only what is in view is laid out, so a long file opens at once.
+        tv.layoutManager?.allowsNonContiguousLayout = true
+        tv.textStorage?.setAttributedString(ready.text)
         scroll.drawsBackground = false
-        let ruler = LineNumberRuler(textView: tv)
+        let ruler = LineNumberRuler(textView: tv, starts: ready.starts)
         scroll.verticalRulerView = ruler; scroll.hasVerticalRuler = true; scroll.rulersVisible = true
         return scroll
     }
@@ -705,8 +870,9 @@ struct CodeText: NSViewRepresentable {
 
 final class LineNumberRuler: NSRulerView {
     private weak var tv: NSTextView?
-    init(textView: NSTextView) {
-        tv = textView
+    private let starts: [Int]
+    init(textView: NSTextView, starts: [Int]) {
+        tv = textView; self.starts = starts
         super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
         ruleThickness = 44
         NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: textView.enclosingScrollView?.contentView, queue: .main) { [weak self] _ in self?.needsDisplay = true }
@@ -714,13 +880,20 @@ final class LineNumberRuler: NSRulerView {
     }
     required init(coder: NSCoder) { fatalError() }
 
+    /// The number of the line a character is on.
+    static func line(at i: Int, in starts: [Int]) -> Int {
+        var lo = 0, hi = starts.count
+        while lo < hi { let mid = (lo + hi) / 2; if starts[mid] <= i { lo = mid + 1 } else { hi = mid } }
+        return max(1, lo)
+    }
+
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let tv, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         let text = tv.string as NSString
         let visible = tv.visibleRect
         let glyphs = lm.glyphRange(forBoundingRect: visible, in: tc)
         let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        var line = text.substring(to: chars.location).reduce(1) { $0 + ($1 == "\n" ? 1 : 0) }
+        var line = Self.line(at: chars.location, in: starts)
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]
         var idx = chars.location
         while idx < NSMaxRange(chars) {

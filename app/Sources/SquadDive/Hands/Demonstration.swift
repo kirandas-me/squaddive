@@ -53,13 +53,15 @@ final class Demonstration: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         folder = dir
         let mon = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { e in
+            let cg = e.cgEvent, mark = cg?.getIntegerValueField(.eventSourceUserData) ?? 0, from = cg?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+            if MainActor.assumeIsolated({ Self.isAgents(mark: mark, from: from, scripts: !Crew.shared.busySessions.isEmpty) }) { return }
             let loc = NSEvent.mouseLocation, type = e.type, flags = e.modifierFlags, chars = e.characters ?? "", raw = e.charactersIgnoringModifiers ?? "", code = e.keyCode
             Task { @MainActor in Demonstration.shared.handle(type: type, mouse: loc, flags: flags, chars: chars, raw: raw, keyCode: code) }
         }
         if let mon { monitors.append(mon) }
         appObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
             let app = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
-            Task { @MainActor in Demonstration.shared.appActivated(app) }
+            MainActor.assumeIsolated { Demonstration.shared.appActivated(app) }
         }
         status = "Watching"
         appActivated(NSWorkspace.shared.frontmostApplication)
@@ -85,8 +87,10 @@ final class Demonstration: ObservableObject {
 
     /// Has the chief turn the recording into a reusable skill built around the compiled routine: run the routine
     /// first (fast, no model), and know how to do the task another way when the app has changed.
-    func writeSkill(for r: Routine, markdown md: String, folder dir: URL?) async -> String {
-        guard let chief = Crew.shared.agents.first(where: \.isChief) else { return "" }
+    /// `written` is only true when the skill is really there: without a connection the reply is the reason it isn't.
+    func writeSkill(for r: Routine, markdown md: String, folder dir: URL?) async -> (reply: String, written: Bool) {
+        guard let chief = Crew.shared.agents.first(where: \.isChief) else { return ("", false) }
+        let begun = Date()
         status = "Writing the skill…"
         let brief = """
         The user just showed you how to do something on this Mac and named it “\(r.name)”.\(r.goal.isEmpty ? "" : " They described it as: \(r.goal)") \
@@ -100,9 +104,18 @@ final class Demonstration: ObservableObject {
 
         \(md.suffix(30_000))
         """
-        let reply = await Crew.shared.subtaskSession(for: chief).runAndWait(brief, origin: "Learned skill")
-        status = "Skill saved"
-        return reply
+        let session = Crew.shared.subtaskSession(for: chief), reply = await session.runAndWait(brief, origin: "Learned skill")
+        let written = session.phase != .failed && Self.isWritten(about: r.id, since: begun, in: Extensions.shared.skillsDir)
+        status = written ? "Skill saved" : "Skill not written"
+        return (reply, written)
+    }
+
+    /// A skill that came or changed since then and runs the routine.
+    nonisolated static func isWritten(about id: String, since: Date, in dir: URL) -> Bool {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).map { $0.appendingPathComponent("SKILL.md") }.contains { f in
+            ((try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date).map { $0 >= since.addingTimeInterval(-1) } == true
+                && (try? String(contentsOf: f, encoding: .utf8))?.contains(id) == true
+        }
     }
 
     // MARK: Events
@@ -110,7 +123,8 @@ final class Demonstration: ObservableObject {
     private var t: Double { Date().timeIntervalSince(started ?? Date()) }
 
     private func appActivated(_ app: NSRunningApplication?) {
-        guard recording, let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        // An agent that has the front for a moment hasn't taken the user to another app.
+        guard recording, let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !Front.isLent else { return }
         flushTyping()
         if PrivateApps.hides(app.bundleIdentifier) {
             if steps.last?.kind != "private" { steps.append(Step(t: t, kind: "private", app: "", window: "")) }
@@ -121,6 +135,12 @@ final class Demonstration: ObservableObject {
         var st = Step(t: t, kind: "app", app: name, window: AX.focusedWindowTitle(pid: app.processIdentifier) ?? "", url: WorldState.shared.browserURL(for: app))
         st.bundle = app.bundleIdentifier
         steps.append(st)
+    }
+
+    /// What agents do meanwhile isn't the user's to show: their own presses and keys are marked, and scripts press keys through
+    /// System Events. Real keys that were held back while an agent had the front are the user's, and come with another mark.
+    nonisolated static func isAgents(mark: Int64, from pid: Int64, scripts: Bool) -> Bool {
+        mark == Input.marker || scripts && pid != 0 && NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier == "com.apple.systemevents"
     }
 
     func handle(type: NSEvent.EventType, mouse: NSPoint, flags: NSEvent.ModifierFlags, chars: String, raw: String, keyCode: UInt16) {

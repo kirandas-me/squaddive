@@ -37,6 +37,8 @@ extension Settings.Provider {
 
     var keyNames: [String] {
         switch self {
+        case .anthropic: return ["SQUADDIVE_ANTHROPIC_KEY", "ANTHROPIC_API_KEY"]
+        case .openai: return ["SQUADDIVE_OPENAI_KEY", "OPENAI_API_KEY"]
         case .gemini: return ["SQUADDIVE_GEMINI_KEY", "GEMINI_API_KEY"]
         case .openrouter: return ["SQUADDIVE_OPENROUTER_KEY", "OPENROUTER_API_KEY"]
         case .lmstudio: return ["LM_API_TOKEN"]

@@ -53,6 +53,8 @@ struct SquadSpeech {
     var basket: [String] = []
     /// The agents spoken to last, when they were several: "them" with an empty basket.
     var lastTeam: [String] = []
+    /// The basket was named earlier in the sentence, so "it" and "the group" mean the basket, even an empty one.
+    var named = false
 
     // MARK: Words
 
@@ -245,7 +247,9 @@ struct SquadSpeech {
         let start = r.i
         _ = r.take(anyOf: ["the", "my", "your", "a", "that"])
         if r.take(anyOf: ["group basket", "group tray", "agent basket", "basket", "tray", "cart"]) != nil { return true }
-        if !basket.isEmpty, r.word == "group", r.at(1) != "chat", r.take("group") { return true }
+        if named || !basket.isEmpty, r.word == "group", r.at(1) != "chat", r.take("group") { return true }
+        // "On it" is about something the user points at.
+        if named, r.at(-1) != "on", r.take("it") { return true }
         r.i = start
         return false
     }
@@ -263,6 +267,7 @@ struct SquadSpeech {
         case .emptyBasket: next.basket = []
         default: return nil
         }
+        next.named = true
         var rest = Reader(r.rest)
         next.lead(&rest)
         let more = next.basketCommands(rest) ?? next.errand(rest).map { [$0] }

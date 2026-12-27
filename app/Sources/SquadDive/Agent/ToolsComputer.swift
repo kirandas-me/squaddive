@@ -94,7 +94,7 @@ extension Tools {
             defer { Input.lastKey = Date() }
             let times = max(1, min(input["repeat"] as? Int ?? 1, 100))
             var ok = true
-            for i in 0..<times where ok {
+            for i in 0..<times where ok && !Task.isCancelled {
                 if let e = await KeyboardGuard.check() { return stolen("\(e), so \(i == 0 ? "nothing was pressed" : "it stopped after \(i) of \(times) presses")") }
                 ok = Input.press(combo: combo)
                 KeyboardGuard.pressed(combo)

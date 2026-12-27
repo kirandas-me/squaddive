@@ -1,6 +1,8 @@
 import AppKit
 import ApplicationServices
+import CryptoKit
 import Foundation
+import SwiftUI
 
 /// One reversible change: to a file, a whole folder (checkpoint), a field in some app, or anything else with a known
 /// reversing action.
@@ -14,6 +16,8 @@ struct UndoOp: Codable, Equatable {
     var ref: String? = nil      // field: live element id this session; inverse: tool name
     var input: String? = nil    // inverse: JSON input for the reversing tool call
     var note: String? = nil     // human description
+    var after: String? = nil    // what was there when the run ended, to tell what changed since
+    var done: Bool? = nil       // reversed already
 
     var label: String {
         switch kind {
@@ -41,6 +45,11 @@ struct UndoOp: Codable, Equatable {
     }
 }
 
+extension UndoOp {
+    /// Changed something on disk that somebody can have changed again since.
+    var isFile: Bool { [.created, .modified, .moved, .checkpoint].contains(kind) }
+}
+
 /// Everything one agent run changed, undoable as a unit.
 struct UndoGroup: Codable, Identifiable, Equatable {
     var id: String
@@ -49,6 +58,10 @@ struct UndoGroup: Codable, Identifiable, Equatable {
     var at = Date()
     var ops: [UndoOp] = []
     var undone = false
+    /// When the run ended.
+    var ended: Date?
+    /// Undone as far as it went; some of it couldn't be put back yet.
+    var tried: Bool?
 }
 
 extension UndoGroup: Kept {
@@ -96,12 +109,14 @@ final class UndoJournal: ObservableObject {
     /// Path of the log the shell wrappers append to for this group.
     func shellLog(_ id: String) -> String { dir.appendingPathComponent("\(id).tsv").path }
 
-    /// Folds the shell wrappers' log into the group. Returns whether the group changed anything.
+    /// Folds the shell wrappers' log into the group. Returns whether the group changed anything. `open`: a tool of it is still ending.
     @discardableResult
-    func finish(_ id: String) -> Bool {
+    func finish(_ id: String, open: Bool = false) -> Bool {
         drain(id)
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return false }
-        if groups[i].ops.isEmpty { groups.remove(at: i); save(); return false }
+        if groups[i].ops.isEmpty { if !open { groups.remove(at: i); save() }; return false }
+        groups[i].ended = Date()
+        for k in groups[i].ops.indices where groups[i].ops[k].isFile { groups[i].ops[k].after = Self.mark(groups[i].ops[k].path) }
         save()
         return !groups[i].undone
     }
@@ -132,14 +147,48 @@ final class UndoJournal: ObservableObject {
 
     // MARK: Undoing
 
-    /// Reverses a group's changes, newest first. Nothing is ever deleted outright: files the agent created go to the Trash.
+    /// What is at a path now, in a few characters.
+    static func mark(_ path: String) -> String {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { return "gone" }
+        if isDir.boolValue { return "folder" }
+        let a = try? FileManager.default.attributesOfItem(atPath: path), size = a?[.size] as? Int ?? 0
+        guard size <= 20_000_000, let d = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return "\(size) \(Int((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0))" }
+        return SHA256.hash(data: d).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Whether something at `path` is newer than what the run left there.
+    private func changedSince(_ op: UndoOp, in i: Int) -> Bool {
+        let now = Self.mark(op.path)
+        if now == "gone" { return false }
+        if let a = op.after, a != "folder" || now != "folder" { return a != now }
+        if now == "folder", let end = groups[i].ended?.addingTimeInterval(2) {
+            let e = FileManager.default.enumerator(at: URL(fileURLWithPath: op.path), includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey])
+            while let u = e?.nextObject() as? URL {
+                guard u.lastPathComponent != ".DS_Store", let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey]), v.isDirectory == false else { continue }
+                if let m = v.contentModificationDate, m > end { return true }
+            }
+            return false
+        }
+        // From before runs noted what they left: a later run changed it too.
+        return groups[(i + 1)...].contains { g in !g.undone && g.ops.contains { $0.isFile && $0.done != true && ($0.path == op.path || $0.path.hasPrefix(op.path + "/")) } }
+    }
+
+    /// Reverses a group's changes, newest first. Nothing is ever deleted outright: files the agent created go to the Trash. What
+    /// changed since the run is left alone, and what couldn't be put back can be tried again.
     @discardableResult
     func undo(_ id: String) -> String {
         guard let i = groups.firstIndex(where: { $0.id == id }), !groups[i].undone else { return "Nothing to undo." }
         let fm = FileManager.default
-        var restored = 0, failed: [String] = []
-        for op in groups[i].ops.reversed() {
-            let name = (op.path as NSString).lastPathComponent
+        var restored = 0, failed: [String] = [], newer: [String] = []
+        let ops = groups[i].ops
+        // Looked at before anything moves. Whatever can't be put back keeps what happened to it earlier in the run as well.
+        var held = Set(ops.filter { $0.isFile && $0.done != true && changedSince($0, in: i) }.map(\.path))
+        for k in ops.indices.reversed() where ops[k].done != true {
+            let op = ops[k], name = ((op.from ?? op.path) as NSString).lastPathComponent
+            var ok = false
+            defer { if ok { groups[i].ops[k].done = true } else { held.insert(op.path); if let f = op.from { held.insert(f) } } }
+            if held.contains(op.path), op.kind == .created || op.kind == .modified || op.kind == .checkpoint { if !newer.contains(name), !failed.contains(name) { newer.append(name) }; continue }
             do {
                 switch op.kind {
                 case .created:
@@ -152,11 +201,12 @@ final class UndoJournal: ObservableObject {
                     }
                     try fm.copyItem(atPath: b, toPath: op.path)
                 case .moved, .trashed:
-                    guard let from = op.from else { continue }
+                    guard let from = op.from else { ok = true; continue }
                     if fm.fileExists(atPath: from) { failed.append(name); continue }      // never overwrite
                     guard fm.fileExists(atPath: op.path) else { failed.append(name); continue }
                     try fm.createDirectory(at: URL(fileURLWithPath: from).deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fm.moveItem(atPath: op.path, toPath: from)
+                    if held.contains(op.path) { held.insert(from) }
                 case .mkdir:
                     if let items = try? fm.contentsOfDirectory(atPath: op.path), items.filter({ $0 != ".DS_Store" }).isEmpty {
                         try? fm.removeItem(atPath: op.path)
@@ -173,11 +223,13 @@ final class UndoJournal: ObservableObject {
                     pendingInverses.append(op)
                 }
                 restored += 1
+                ok = true
             } catch {
                 failed.append(name)
             }
         }
-        groups[i].undone = true
+        groups[i].undone = groups[i].ops.allSatisfy { $0.done == true }
+        groups[i].tried = groups[i].undone ? nil : true
         save()
         let inverses = pendingInverses; pendingInverses = []
         if !inverses.isEmpty {
@@ -189,12 +241,21 @@ final class UndoJournal: ObservableObject {
             }
         }
         let what = "\(restored) change\(restored == 1 ? "" : "s")\(inverses.isEmpty ? "" : " and reversing \(inverses.count) app action\(inverses.count == 1 ? "" : "s")")"
-        return failed.isEmpty ? "Undid \(groups[i].agentName)'s \(what) from “\(groups[i].title.prefix(50))”."
-            : "Undid \(what); couldn't restore \(failed.prefix(4).joined(separator: ", "))\(failed.count > 4 ? "…" : "") (changed since, or the original path is taken)."
+        if failed.isEmpty, newer.isEmpty { return "Undid \(groups[i].agentName)'s \(what) from “\(groups[i].title.prefix(50))”." }
+        func list(_ n: [String]) -> String { n.prefix(4).joined(separator: ", ") + (n.count > 4 ? " and \(n.count - 4) more" : "") }
+        return [restored == 0 && inverses.isEmpty ? "Nothing was undone." : "Undid \(what).",
+                newer.isEmpty ? "" : "Left \(list(newer)) alone: changed since.",
+                failed.isEmpty ? "" : "Couldn't restore \(list(failed)): gone, or something else is in its place."].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    func undoLast(excluding id: String? = nil) -> String {
-        guard let g = groups.last(where: { !$0.undone && !$0.ops.isEmpty && $0.id != id }) else { return "Nothing to undo." }
+    /// The last run that can be undone, of anyone or of one agent. One that was undone as far as it went comes after all the others.
+    func undoLast(excluding id: String? = nil, by name: String? = nil) -> String {
+        let open = groups.filter { !$0.undone && !$0.ops.isEmpty && $0.id != id && (name == nil || $0.agentName == name) }
+        guard let g = open.last(where: { $0.tried != true }) ?? open.last else { return "Nothing to undo." }
+        let of = Crew.shared.sessions.filter { $0.undoGroupID == g.id }
+        // What a run does next would be left out of it.
+        if id == nil, of.contains(where: \.isBusy) { return "\(g.agentName) is still at it. Stop them first, then undo." }
+        for s in of { s.canUndo = false }
         return undo(g.id)
     }
 
@@ -357,5 +418,18 @@ final class UndoJournal: ObservableObject {
         guard let id else { return "" }
         let backups = Brand.dataDir.appendingPathComponent("backups").path
         return "export PATH=\(Tools.quote(shimsDir.path)):\"$PATH\"; export SQUADDIVE_UNDO_LOG=\(Tools.quote(shellLog(id))); export SQUADDIVE_BACKUPS=\(Tools.quote(backups))\n"
+    }
+}
+
+/// Undoes what one run changed, and says how that went. The button stays while something is left to undo.
+struct UndoRun: View {
+    let group: String
+    var title = "Undo these changes"
+    @ObservedObject private var journal = UndoJournal.shared
+    @State private var said = ""
+
+    var body: some View {
+        if journal.canUndo(group) { Button(title) { withAnimation(Motion.soft) { said = journal.undo(group) } }.buttonStyle(.pill(.secondary, small: true)) }
+        if !said.isEmpty { Text(said).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
     }
 }

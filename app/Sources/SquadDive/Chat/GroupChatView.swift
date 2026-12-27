@@ -9,9 +9,12 @@ struct GroupChatView: View {
     /// Members whose steps the user opened.
     @State private var opened: Set<String> = []
     @State private var atEnd = true
+    @State private var width: CGFloat = 0
 
     private var said: [GroupMessage] { Array(room.messages.drop { $0.kind == .notice }) }
-    private var hasParts: Bool { !room.parts.isEmpty }
+    /// Who's on what stands beside the talk while there is room for both. Without it, the talk shows who is working.
+    private var hasParts: Bool { width >= Self.roomy && room.parts.contains { room.memberIDs.contains($0.agentID) } }
+    private static let roomy: CGFloat = 740
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -28,7 +31,9 @@ struct GroupChatView: View {
             }
         }
         .animation(Motion.slide, value: hasParts)
-        .dropDestination(for: URL.self) { urls, _ in controller.attach(urls.filter(\.isFileURL)); return true }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
+        .dropDestination(for: URL.self) { urls, _ in controller.take(urls) }
     }
 
     @ViewBuilder private var conversation: some View {
@@ -47,7 +52,7 @@ struct GroupChatView: View {
                             }
                             ForEach(room.members) { a in
                                 if let s = room.liveSession(a.id) {
-                                    GroupLiveRow(session: s, room: room, open: opened.contains(a.id)) { toggle(a.id) }
+                                    GroupLiveRow(session: s, room: room, listed: hasParts, open: opened.contains(a.id)) { toggle(a.id) }
                                 }
                             }
                         }
@@ -169,14 +174,15 @@ private struct GroupPill: View {
 private struct GroupLiveRow: View {
     @ObservedObject var session: AgentSession
     @ObservedObject var room: GroupChat
+    /// Who's on what is in view.
+    var listed: Bool
     var open: Bool
     var toggle: () -> Void
 
-    /// Its part already says it is working, so the conversation only shows it when there is something to see.
-    private var listed: Bool { room.parts.contains { $0.agentID == session.agent.id && $0.state == .going } }
-
     var body: some View {
         let asks = session.approval != nil || !session.offers.isEmpty
+        // Its part already says it is working, so the conversation only shows it when there is something to see.
+        let listed = listed && room.parts.contains { $0.agentID == session.agent.id && $0.state == .going }
         if session.isBusy, asks || open || !session.liveText.isEmpty || !listed {
             HStack(alignment: .top, spacing: 12) {
                 AgentAvatar(agent: session.agent, phase: session.phase, size: 30)
@@ -231,9 +237,10 @@ struct GroupMessageRow: View {
                         .leaded(12.5)
                         .help(message.at.formatted(date: .abbreviated, time: .shortened))
                     }
-                    MarkdownView(text: message.text, fontSize: 13.5, leading: Leading.spare(13.5)).padding(.vertical, Leading.spare(13.5) / 2)
+                    if !message.text.isEmpty { MarkdownView(text: message.text, fontSize: 13.5, leading: Leading.spare(13.5)).padding(.vertical, Leading.spare(13.5) / 2) }
                     let files = message.attachments + PathFinder.paths(in: message.text).filter { !message.attachments.contains($0) }
                     if !files.isEmpty { GroupFiles(paths: files).padding(.top, 9) }
+                    if let offers = message.offers, !offers.isEmpty { GroupOffers(offers: offers, room: room, from: message.from).padding(.top, 9) }
                 }
                 .padding(.top, follows ? 0 : 3)
                 Spacer(minLength: 0)
@@ -266,6 +273,18 @@ struct GroupMessageRow: View {
     }
 }
 
+/// What a member offered under its reply. A choice goes to its seat in the group, which is opened again after a restart.
+private struct GroupOffers: View {
+    let offers: [Offer]
+    let room: GroupChat
+    let from: String
+    @State private var session: AgentSession?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) { ForEach(offers) { OfferCard(offer: $0, session: session).disabled(session == nil) } }
+            .task { session = GroupChats.shared.session(room, from) }
+    }
+}
+
 /// Files in a message. A click opens one beside the chat.
 private struct GroupFiles: View {
     var paths: [String]
@@ -274,14 +293,10 @@ private struct GroupFiles: View {
         FlowLayout(spacing: 6) {
             ForEach(paths, id: \.self) { p in
                 HStack(spacing: 7) {
-                    Button { CanvasModel.shared.open(p) } label: {
-                        HStack(spacing: 7) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 16, height: 16)
-                            Text((p as NSString).lastPathComponent).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).frame(maxWidth: 240).fixedSize()
-                        }
-                        .contentShape(Rectangle())
+                    OpenFile(path: p) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 16, height: 16)
+                        Text((p as NSString).lastPathComponent).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).frame(maxWidth: 240).fixedSize()
                     }
-                    .buttonStyle(.plain).help(p)
                     if let remove {
                         Button { remove(p) } label: { LineIcon(.close, size: 11).foregroundStyle(DS.ink2).iconHitArea(18) }.buttonStyle(.plain).help("Remove").accessibilityLabel("Remove \((p as NSString).lastPathComponent)")
                     }
@@ -395,6 +410,7 @@ private struct GroupComposer: View {
     /// More sentences than this read as one long message, which everyone gets whole.
     private static let most = 8
     private var parts: [WorkSplit.Part] {
+        guard CommandRouter.slash(in: controller.draft, group: true) == nil else { return [] }
         let all = WorkSplit.parts(controller.draft, among: room.members, moved: moved)
         return (2...Self.most).contains(all.count) ? all : []
     }
@@ -418,7 +434,7 @@ private struct GroupComposer: View {
             }
             HStack(alignment: .bottom, spacing: 3) {
                 ComposerIcon(icon: .plus, label: "Add files", action: pickFiles)
-                TextField("Give them something to do, or several things", text: $controller.draft, axis: .vertical)
+                TextField("Give them things to do", text: $controller.draft, axis: .vertical)
                     .textFieldStyle(.plain).font(.system(size: 13.5)).lineLimit(1...8).focused($focused)
                     .padding(.horizontal, 6).padding(.vertical, 9).onSubmit(send)
                 if room.busy { RoundButton(symbol: "stop.fill", label: "Stop everyone", size: 36) { GroupChats.shared.stop(room) }.transition(.scale(scale: 0.6).combined(with: .opacity)) }
@@ -428,15 +444,18 @@ private struct GroupComposer: View {
             .frame(minHeight: 38)
         }
         .animation(Motion.row, value: split.count).animation(Motion.snap, value: room.busy)
+        .modifier(SlashList(controller: controller, place: .group, send: send))
         .composerBox()
         .contentShape(Rectangle()).onTapGesture { focused = true }
         .padding(.top, 6).padding(.horizontal, 28).padding(.bottom, 18)
         .frame(maxWidth: .infinity)
         .onChange(of: controller.draft) { _, t in if t.isEmpty { moved = [:] } }
         .onAppear { focused = true }
+        .onChange(of: controller.wantsFocus) { _, _ in focused = true }
     }
 
     private func send() {
+        if controller.sendCommand() { focused = true; return }
         let split = parts, text = controller.draft.trimmingCharacters(in: .whitespacesAndNewlines), files = controller.pendingAttachments
         guard !text.isEmpty || !files.isEmpty else { return }
         controller.draft = ""; controller.pendingAttachments = []; moved = [:]

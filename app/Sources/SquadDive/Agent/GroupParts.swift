@@ -36,6 +36,11 @@ extension GroupChat {
         for id in Set(shares.map(\.agentID)) { sources[id] = nil }
     }
 
+    /// A restart cut this member's part off, and they went on with it.
+    func goOn(_ agentID: String) {
+        if let i = parts.firstIndex(where: { $0.agentID == agentID }), parts[i].state == .stopped { parts[i].state = .going }
+    }
+
     /// A member's run ended: so did what it was doing.
     func close(_ agentID: String, stopped: Bool) {
         for i in parts.indices where parts[i].agentID == agentID && parts[i].state == .going {

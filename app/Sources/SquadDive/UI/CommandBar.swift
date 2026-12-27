@@ -5,20 +5,14 @@ import SwiftUI
 final class CommandBarController: ObservableObject {
     private var panel: KeyPanel!
     private let clickAway = ClickAway()
-    @Published var text = ""
+    @Published var text = "" { didSet { if text != oldValue { problem = nil } } }
+    /// Why what is typed can't be done.
+    @Published var problem: String?
     @Published var visible = false
     /// When set, the command goes to this agent; otherwise it is routed by name ("Maya, …") or to the chief.
     @Published var target: AgentProfile?
     /// Slash-command suggestions matching what's typed.
-    var slashMatches: [(String, String)] {
-        guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
-        let q = text.dropFirst().lowercased()
-        let builtins = [("goal", "Work autonomously until an objective is done"), ("task", "Add a task to the board: /task <title>"),
-                        ("tasks", "Open Tasks"), ("every", "Repeat on an interval: /every 30m <task>"),
-                        ("daily", "Repeat every day: /daily 09:00 <task>"), ("undo", "Undo the last agent action"), ("dream", "Consolidate memory into the knowledge graph now"), ("new", "Start a fresh conversation")]
-        let wf = Extensions.shared.skills.map { ($0.name, String($0.description.prefix(70))) }
-        return (builtins + wf).filter { q.isEmpty || $0.0.lowercased().hasPrefix(q) }.prefix(6).map { $0 }
-    }
+    var slashMatches: [Slash.Hint] { Slash.hints(for: text, in: .bar) }
 
     init() {
         panel = PanelFactory.make(KeyPanel.self, root: CommandBarView(controller: self), size: NSSize(width: CommandBarView.width + 2 * CommandBarView.margin, height: 120))
@@ -66,6 +60,7 @@ final class CommandBarController: ObservableObject {
     func submit() {
         let cmd = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cmd.isEmpty else { return }
+        if case .wrong(let why) = CommandRouter.slash(in: target == nil ? Crew.shared.route(cmd).1 : cmd) { problem = why; Slash.goOnTyping(); return }
         text = ""
         hide()
         CommandRouter.handle(cmd, explicitAgent: target, viaVoice: false)
@@ -85,6 +80,40 @@ final class CommandBarController: ObservableObject {
 /// Turns typed or spoken input into work: slash commands, name routing, then a run on the right agent.
 @MainActor
 enum CommandRouter {
+    static func slash(in text: String, group: Bool = false) -> Slash? {
+        text.hasPrefix("/") ? Slash.read(text, skills: Extensions.shared.skills.map(\.name), group: group) : nil
+    }
+
+    /// Does what a command says. `alone`: no agent was named, so it isn't about one. `said` gets what came of it where that shows,
+    /// otherwise the agent's pill does.
+    static func perform(_ command: Slash, by agent: AgentProfile, alone: Bool, viaVoice: Bool = false, context: String? = nil, attachments: [String] = [],
+                        said: ((String) -> Void)? = nil) {
+        let crew = Crew.shared, say = said ?? { toast(agent, $0) }
+        func add(_ what: String, _ r: TaskItem.Recurrence? = nil) -> TaskItem {
+            var t = TaskItem(title: String(what.prefix(80)), notes: what, agentID: alone && agent.isChief && r == nil ? nil : agent.id)
+            if !attachments.isEmpty { t.notes += "\n\nAttached files:\n" + attachments.map { "- \($0)" }.joined(separator: "\n") }
+            t.recurrence = r; t.createdBy = "You"
+            TaskBoard.shared.add(t)
+            return t
+        }
+        switch command {
+        case .new(let text):
+            crew.session(for: agent).reset()
+            if !text.isEmpty { run(agent, text, viaVoice: viaVoice, context: context, asGoal: false, attachments: attachments) }
+        case .goal(let what): run(agent, what, viaVoice: viaVoice, context: context, asGoal: true, attachments: attachments)
+        case .repeated(let r, let what): _ = add(what, r); say("On the board: \(r.label) — \(what)")
+        case .task(let what): say("Added to the board: \(add(what).title)")
+        case .undo: say(UndoJournal.shared.undoLast(by: alone ? nil : agent.name))
+        case .dream: Task { say("🌙 " + (await MemoryStore.shared.dream())) }
+        case .chat: ChatWindowController.shared.show(agent: agent)
+        case .board: TaskBoard.shared.onOpenBoard?()
+        case .skill(let name, let rest): run(agent, use(skill: name, rest), viaVoice: viaVoice, context: context, asGoal: false, attachments: attachments)
+        case .wrong(let why): say(why)
+        }
+    }
+
+    static func use(skill name: String, _ rest: String) -> String { "Use the `\(name)` workflow (load_skill it first). \(rest)" }
+
     static func handle(_ raw: String, explicitAgent: AgentProfile?, viaVoice: Bool, context: String? = nil, attachments: [String] = [],
                        moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, settled: Bool = false) {
         let crew = Crew.shared
@@ -92,9 +121,13 @@ enum CommandRouter {
         var agent = explicitAgent
         if agent == nil { let r = crew.route(text); agent = r.0; text = r.1 }
         guard let agent else { return }
+        if let c = slash(in: text) {
+            perform(c, by: agent, alone: explicitAgent == nil && agent.isChief, viaVoice: viaVoice, context: context, attachments: attachments)
+            return
+        }
         // Plain direct commands need no model and no key. Dropped files and a chosen agent mean more than the words say.
         if context == nil, attachments.isEmpty {
-            if stopped(text, agent) { return }
+            if stopped(text, agent, named: explicitAgent != nil || text != raw.trimmingCharacters(in: .whitespacesAndNewlines)) { return }
             // Several agents, the group basket, "drop Maya on this": as certain as a drag, so nobody has to think about it first.
             // What's asked in the drop box is already for the agents that were dropped.
             if !settled, context == nil {
@@ -110,70 +143,34 @@ enum CommandRouter {
             }
         }
 
-        if text.hasPrefix("/") {
-            let parts = text.dropFirst().split(separator: " ", maxSplits: 1).map(String.init)
-            let cmd = parts.first?.lowercased() ?? ""
-            let rest = parts.count > 1 ? parts[1] : ""
-            switch cmd {
-            case "new":
-                crew.session(for: agent).reset(); return
-            case "goal":
-                guard !rest.isEmpty else { return }
-                run(agent, rest, viaVoice: viaVoice, context: context, asGoal: true); return
-            case "every", "daily":
-                let p = rest.split(separator: " ", maxSplits: 1).map(String.init)
-                guard p.count == 2 else { return }
-                var t = TaskItem(title: String(p[1].prefix(80)), notes: p[1], agentID: agent.id)
-                if cmd == "every", let mins = parseInterval(p[0]) { t.recurrence = .init(everyMinutes: mins) }
-                else if cmd == "daily", p[0].contains(":") { t.recurrence = .init(dailyAt: p[0]) }
-                else { return }
-                t.createdBy = "You"
-                TaskBoard.shared.add(t)
-                toast(agent, "On the board: \(t.recurrence!.label) — \(p[1])")
-                return
-            case "task", "todo":
-                guard !rest.isEmpty else { return }
-                var t = TaskItem(title: String(rest.prefix(80)), notes: rest, agentID: explicitAgent?.id ?? (agent.isChief ? nil : agent.id))
-                t.createdBy = "You"
-                TaskBoard.shared.add(t)
-                toast(agent, "Added to the board: \(t.title)")
-                return
-            case "undo":
-                if let s = crew.sessions.last(where: { $0.canUndo }) { s.undo(); s.hudVisible = true }
-                else { toast(agent, UndoJournal.shared.undoLast()) }
-                return
-            case "dream":
-                Task { let r = await MemoryStore.shared.dream(); toast(agent, "🌙 " + r) }
-                return
-            case "chat", "chats":
-                ChatWindowController.shared.show(agent: agent); return
-            case "tasks", "board":
-                TaskBoard.shared.onOpenBoard?(); return
-            default:
-                if Extensions.shared.skills.contains(where: { $0.name.lowercased() == cmd }) {
-                    run(agent, "Use the `\(cmd)` workflow (load_skill it first). \(rest)", viaVoice: viaVoice, context: context, asGoal: false)
-                    return
-                }
-            }
-        }
         if text.lowercased().hasPrefix("goal:") {
-            run(agent, String(text.dropFirst(5)).trimmingCharacters(in: .whitespaces), viaVoice: viaVoice, context: context, asGoal: true); return
+            run(agent, String(text.dropFirst(5)).trimmingCharacters(in: .whitespaces), viaVoice: viaVoice, context: context, asGoal: true, attachments: attachments); return
         }
         run(agent, text, viaVoice: viaVoice, context: context, asGoal: false, attachments: attachments,
             moment: moment ?? Task { await WorldState.shared.moment(for: text, pointing: viaVoice) }, about: about)
     }
 
     /// "Stop" and "cancel" end speech and work at once: the agent addressed, or the one that started last.
-    private static func stopped(_ text: String, _ agent: AgentProfile) -> Bool {
+    /// Someone called by name stops all they have going.
+    private static func stopped(_ text: String, _ agent: AgentProfile, named: Bool) -> Bool {
         let crew = Crew.shared, s = crew.session(for: agent)
         guard let stop = LiveInstant.stop(in: text), Teach.shared.command(in: text) == nil else { return false }
-        let talking = Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 5
-        let working = stop == .all ? crew.busySessions : s.isBusy ? [s] : agent.isChief ? Array(crew.busySessions.suffix(1)) : []
+        let talking = Speaker.shared.speaking || Date().timeIntervalSince(Speaker.shared.lastSpoke) < 5, working = working(stop, for: agent)
         if working.isEmpty, !talking, s.awaitsAnswer { return false }
         Speaker.shared.stop()
-        for w in working { w.cancel() }
+        if stop == .all { crew.stopEverything() } else { for w in working { w.cancel() } }
         if working.isEmpty, !talking { toast(agent, "Nothing is running.") }
         return true
+    }
+
+    /// Whose work a "stop" ends: the agent it was said to, wherever they are working. For the lead that is their own run, or the
+    /// one that started last.
+    static func working(_ stop: LiveInstant.Stop, for agent: AgentProfile) -> [AgentSession] {
+        let crew = Crew.shared, busy = crew.busySessions
+        if stop == .all { return busy }
+        guard agent.isChief else { return busy.filter { ($0.agent.parentID ?? $0.agent.id) == agent.id } }
+        let s = crew.session(for: agent)
+        return s.isBusy ? [s] : Array(busy.suffix(1))
     }
 
     private static func run(_ agent: AgentProfile, _ text: String, viaVoice: Bool, context: String?, asGoal: Bool, attachments: [String] = [],
@@ -187,12 +184,12 @@ enum CommandRouter {
         s.run(text, context: context, viaVoice: viaVoice, asGoal: asGoal, attachments: attachments, moment: moment, about: about)
     }
 
-    static func parseInterval(_ s: String) -> Int? {
-        let l = s.lowercased()
-        if l.hasSuffix("h"), let n = Int(l.dropLast()) { return n * 60 }
-        if l.hasSuffix("m"), let n = Int(l.dropLast()) { return n }
-        if l.hasSuffix("min"), let n = Int(l.dropLast(3)) { return n }
-        return Int(l)
+    /// Minutes, from "30m", "45min", "2h", "1d" or "15": one at least, and no more than ten years.
+    nonisolated static func parseInterval(_ s: String) -> Int? {
+        let l = s.lowercased(), digits = l.prefix { $0.isNumber }
+        guard let n = Int(digits), let unit = ["": 1, "m": 1, "min": 1, "h": 60, "d": 1440][String(l.dropFirst(digits.count))],
+              n >= 1, n <= 5_256_000 / unit else { return nil }
+        return n * unit
     }
 
     static func toast(_ agent: AgentProfile, _ message: String) {
@@ -216,7 +213,7 @@ struct CommandBarView: View {
         let agent = controller.target ?? (controller.text.isEmpty ? crew.chief : crew.route(controller.text).0)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                Button { VoiceEngine.shared.toggle(); controller.hide() } label: {
+                Button { VoiceEngine.shared.toggle(to: controller.target ?? (controller.text.isEmpty ? nil : agent)); controller.hide() } label: {
                     AgentAvatar(agent: agent, phase: session.isBusy ? session.phase : .idle, size: 34)
                         .id(agent.id).transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
@@ -240,11 +237,11 @@ struct CommandBarView: View {
 
             if !controller.slashMatches.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
-                    ForEach(controller.slashMatches, id: \.0) { m in
-                        Button { controller.text = "/\(m.0) " } label: {
+                    ForEach(controller.slashMatches) { m in
+                        Button { controller.text = "/\(m.word)" + (m.more ? " " : "") } label: {
                             HStack(spacing: 10) {
-                                Text("/\(m.0)").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.accent)
-                                Text(m.1).font(.system(size: 13)).foregroundStyle(DS.ink2).lineLimit(1)
+                                Text("/\(m.word)").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.accent)
+                                Text(m.detail).font(.system(size: 13)).foregroundStyle(DS.ink2).lineLimit(1)
                                 Spacer()
                             }
                             .contentShape(Rectangle())
@@ -253,6 +250,9 @@ struct CommandBarView: View {
                     }
                 }
                 .padding(.leading, 66).padding(.trailing, 20).padding(.bottom, 18)
+            } else if let p = controller.problem {
+                Text(p).font(.system(size: 13)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 66).padding(.trailing, 20).padding(.bottom, 18)
             } else if !session.steps.isEmpty || !session.finalText.isEmpty {
                 RecentRunView(session: session)
                     .padding(.leading, 66).padding(.trailing, 20).padding(.bottom, 18)

@@ -389,7 +389,7 @@ struct PillTabs<T: Hashable>: View {
                         }
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)

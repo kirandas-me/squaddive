@@ -6,6 +6,7 @@ import SwiftUI
 struct TasksPage: View {
     @ObservedObject var board = TaskBoard.shared
     @ObservedObject var crew = Crew.shared
+    @ObservedObject private var chat = ChatWindowController.shared
     @State private var composing = false
     @State private var agentFilter: String?
     @State private var search = ""
@@ -59,6 +60,8 @@ struct TasksPage: View {
                 .padding(.horizontal, 4)
             }
         }
+        // File › New Task.
+        .onChange(of: chat.newTask, initial: true) { _, new in if new { chat.newTask = false; withAnimation(Motion.soft) { composing = true } } }
     }
 
     private var subtitle: String {
@@ -123,6 +126,8 @@ struct TaskRow: View {
     @ObservedObject var crew = Crew.shared
     @State private var hover = false
     @State private var expanded = false
+    /// How undoing its last run went.
+    @State private var undid = ""
 
     var body: some View {
         let agent = task.agent
@@ -145,6 +150,7 @@ struct TaskRow: View {
                 trailing
             }
             if let s = session, let a = s.approval, s.phase == .awaitingApproval { approval(a, s) }
+            if !undid.isEmpty { Text(undid).font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true).padding(.leading, 35) }
             if expanded { more }
         }
         .padding(.horizontal, 11).padding(.vertical, 9)
@@ -178,7 +184,7 @@ struct TaskRow: View {
             }
         }
         if task.recurrence != nil {
-            Toggle("", isOn: Binding(get: { task.enabled }, set: { var t = task; t.enabled = $0; board.update(t) }))
+            Toggle("Repeat", isOn: Binding(get: { task.enabled }, set: { var t = task; t.enabled = $0; board.update(t) }))
                 .toggleStyle(SquadSwitch(alone: true)).help(task.enabled ? "Pause this repeating task" : "Resume this repeating task")
         } else if task.status == .done || task.status == .failed {
             Text(task.updatedAt, format: .relative(presentation: .named)).font(.system(size: 11)).foregroundStyle(DS.ink3)
@@ -218,8 +224,8 @@ struct TaskRow: View {
 
     private var actions: some View {
         HStack(spacing: 2) {
-            if let s = board.live[task.id] {
-                Button { s.cancel() } label: { Image(systemName: "stop.fill") }.buttonStyle(.icon(24)).help("Stop")
+            if board.live[task.id] != nil {
+                Button { board.stop(task.id) } label: { Image(systemName: "stop.fill") }.buttonStyle(.icon(24)).help("Stop")
             } else {
                 Button { board.run(task.id) } label: { Image(systemName: "play.fill") }.buttonStyle(.icon(24))
                     .help("Run now\(task.agent == nil ? " (with \(crew.chief.name))" : "")")
@@ -234,11 +240,14 @@ struct TaskRow: View {
     }
 
     @ViewBuilder private var menuItems: some View {
-        Button("Run now") { board.run(task.id) }
-        Menu("Assign to") {
-            ForEach(crew.agents) { a in Button(a.name) { board.assign(task.id, to: a.id) } }
-            Divider()
-            Button("Nobody (my to-do)") { board.assign(task.id, to: nil) }
+        let running = board.live[task.id] != nil
+        if running { Button("Stop") { board.stop(task.id) } } else {
+            Button("Run now") { board.run(task.id) }
+            Menu("Assign to") {
+                ForEach(crew.agents) { a in Button(a.name) { board.assign(task.id, to: a.id) } }
+                Divider()
+                Button("Nobody (my to-do)") { board.assign(task.id, to: nil) }
+            }
         }
         Menu("Schedule") {
             Button("In 1 hour") { sched(["run_at": "in 60m"]) }
@@ -253,9 +262,10 @@ struct TaskRow: View {
             ForEach(TaskItem.Priority.allCases, id: \.self) { p in Button(p.rawValue.capitalized) { var t = task; t.priority = p; board.update(t) } }
         }
         if let gid = task.history.first?.undoGroup, UndoJournal.shared.canUndo(gid) {
-            Button("Undo this run's file changes") { _ = UndoJournal.shared.undo(gid) }
+            Button("Undo this run's file changes") { undid = UndoJournal.shared.undo(gid) }
         }
-        Button(task.status == .done ? "Reopen" : "Mark done") { board.move(task.id, to: task.status == .done ? .todo : .done) }
+        if task.status == .done { Button("Reopen") { board.reopen(task.id) } }
+        else if !running { Button("Mark done") { board.move(task.id, to: .done) } }
         Divider()
         Button("Delete", role: .destructive) { board.remove(task.id) }
     }
@@ -308,6 +318,8 @@ struct TaskComposer: View {
     @State private var priority: TaskItem.Priority = .normal
     @FocusState private var focused: Bool
 
+    private var ready: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && !(when == 2 && repeatKind == 2 && weekdays.isEmpty) }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous)
         VStack(alignment: .leading, spacing: 12) {
@@ -352,7 +364,7 @@ struct TaskComposer: View {
                                         .frame(width: 20, height: 20)
                                         .foregroundStyle(on ? .white : DS.ink2)
                                         .background(Circle().fill(on ? DS.accent : DS.ink.opacity(0.06)))
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(.plain).accessibilityLabel(Calendar.current.weekdaySymbols[d - 1]).accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
                     }
@@ -360,7 +372,7 @@ struct TaskComposer: View {
                 Spacer()
                 Button(when == 0 && agentID != nil ? "Start" : "Add", action: add)
                     .buttonStyle(.pill(.primary))
-                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(!ready)
             }
         }
         .padding(16)
@@ -371,7 +383,7 @@ struct TaskComposer: View {
 
     private func add() {
         let t0 = title.trimmingCharacters(in: .whitespaces)
-        guard !t0.isEmpty else { return }
+        guard ready else { return }
         var t = TaskItem(title: t0, notes: notes, agentID: agentID, priority: priority)
         let hm: String = { let c = Calendar.current.dateComponents([.hour, .minute], from: timeOfDay); return String(format: "%02d:%02d", c.hour ?? 9, c.minute ?? 0) }()
         switch when {
@@ -411,7 +423,7 @@ private struct WhoChip: View {
             .background(Capsule(style: .continuous).fill(on ? DS.tile : DS.ink.opacity(0.04)))
             .overlay(Capsule(style: .continuous).strokeBorder(on ? DS.accent.opacity(0.7) : .clear, lineWidth: 1.2))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
         .animation(Motion.snap, value: on)
     }
 }

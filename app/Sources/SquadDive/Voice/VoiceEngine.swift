@@ -59,6 +59,10 @@ final class VoiceEngine: ObservableObject {
     private var startedAt = Date()
     /// Bumped by `cancel`, so words still being transcribed are thrown away.
     private var turn = 0
+    /// Somebody still wants to talk. macOS may ask for the microphone first, and by its answer the key can be up again.
+    private var wanted = false
+    /// Who the words are for, when talking was started from an agent.
+    private(set) var partner: AgentProfile?
 
     var isActive: Bool { state == .listening || state == .transcribing }
 
@@ -89,16 +93,21 @@ final class VoiceEngine: ObservableObject {
 
     // MARK: Capture
 
-    func toggle() { state == .listening ? stop(submit: true) : start() }
+    func toggle(to agent: AgentProfile? = nil) { state == .listening ? stop(submit: true) : start(to: agent) }
 
     private init() { _ = AVCaptureDeviceAuth.atLaunch }
 
-    func start() {
-        guard state != .listening, state != .transcribing else { return }
+    /// Live mode hears everything already, so while it is on nothing else listens.
+    func start(to agent: AgentProfile? = nil) {
+        guard state != .listening, state != .transcribing, !LiveMode.shared.isOn else { return }
+        wanted = true; partner = agent
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { ok in
-                Task { @MainActor in ok ? self.start() : self.fail("Microphone access was declined.") }
+                Task { @MainActor in
+                    guard ok else { self.fail("Microphone access was declined."); return }
+                    if self.wanted { self.start(to: agent) }
+                }
             }
             return
         case .denied, .restricted:
@@ -110,7 +119,8 @@ final class VoiceEngine: ObservableObject {
         preload()
         earlier = []; switches = 0; problem = nil
         buffer.reset()
-        do { try openMicrophone() } catch { fail(error.localizedDescription); return }
+        WakeWord.shared.pause()
+        do { try openMicrophone() } catch { WakeWord.shared.resume(); fail(error.localizedDescription); return }
         startedAt = Date()
         state = .listening
         watchTimer?.invalidate()
@@ -157,7 +167,7 @@ final class VoiceEngine: ObservableObject {
 
     /// Closes whatever is showing: stops listening, drops words still being transcribed, clears an error. Nothing is sent.
     func cancel() {
-        turn += 1
+        turn += 1; wanted = false; partner = nil
         if state == .listening { stop(submit: false) }
         state = .idle
     }
@@ -167,6 +177,7 @@ final class VoiceEngine: ObservableObject {
         watchTimer?.invalidate(); watchTimer = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        WakeWord.shared.resume()
     }
 
     /// Carries on with the microphone that is there now, keeping what was already said.
@@ -192,6 +203,7 @@ final class VoiceEngine: ObservableObject {
     private static let patience: TimeInterval = 1.5
 
     func stop(submit: Bool) {
+        wanted = false
         guard state == .listening else { return }
         closeMicrophone()
         let duration = Date().timeIntervalSince(startedAt)

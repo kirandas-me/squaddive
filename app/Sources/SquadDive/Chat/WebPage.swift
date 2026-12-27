@@ -3,7 +3,13 @@ import WebKit
 
 /// A web view for pages agents make, shown the way a browser shows them. A page that only thought about light mode gets
 /// the white paper it was written for, and one that can't be read in dark mode is shown in light.
-final class WebPage: WKWebView, WKNavigationDelegate {
+final class WebPage: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    /// Hears where a file somebody downloaded has gone, or nil when that failed.
+    var onDownload: ((URL?) -> Void)?
+    private var goes: [ObjectIdentifier: URL] = [:]
+    /// When the user last clicked or typed in it. A page asks and downloads only for them, never by itself.
+    private var touched = Date.distantPast
+    private var forUser: Bool { Date().timeIntervalSince(touched) < 10 }
     /// A bare snippet sits on the card around it, so it has no paper of its own while it can be read there.
     private let snippet: Bool
     /// Made by an agent for a card, not a page somebody is browsing.
@@ -17,7 +23,7 @@ final class WebPage: WKWebView, WKNavigationDelegate {
         cfg.preferences.isElementFullscreenEnabled = true
         cfg.userContentController.addUserScript(WKUserScript(source: Self.watchCanvasText, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         super.init(frame: .zero, configuration: cfg)
-        navigationDelegate = self
+        navigationDelegate = self; uiDelegate = self
         if snippet { setValue(false, forKey: "drawsBackground") }
     }
 
@@ -38,9 +44,83 @@ final class WebPage: WKWebView, WKNavigationDelegate {
 
     /// A link somebody clicks on a widget opens in their browser; the widget stays what it is.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if action.shouldPerformDownload { return forUser ? .download : .cancel }
         guard let url = action.request.url, let out = Self.leaves(url, clicked: action.navigationType == .linkActivated, newWindow: action.targetFrame == nil, widget: widget) else { return .allow }
         NSWorkspace.shared.open(out)
         return .cancel
+    }
+
+    // MARK: What a page asks of its browser
+
+    override func mouseDown(with event: NSEvent) { touched = Date(); super.mouseDown(with: event) }
+    override func keyDown(with event: NSEvent) { touched = Date(); super.keyDown(with: event) }
+
+    /// Something that can't be shown is a file to keep.
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        response.canShowMIMEType ? .allow : forUser ? .download : .cancel
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        guard let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return nil }
+        let to = Self.free(suggestedFilename, in: dir)
+        goes[ObjectIdentifier(download)] = to
+        return to
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard var to = goes.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        // Marked as from the web, as a browser does, so macOS looks at it before it is opened.
+        var v = URLResourceValues(); v.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+        try? to.setResourceValues(v)
+        DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: to.path)
+        onDownload?(to)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        goes[ObjectIdentifier(download)] = nil
+        onDownload?(nil)
+    }
+
+    /// A name nothing in the folder has yet: "report.pdf", then "report 2.pdf".
+    static func free(_ name: String, in dir: URL) -> URL {
+        var name = (name as NSString).lastPathComponent.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        if name.isEmpty || name == "/" { name = "Download" }
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var to = dir.appendingPathComponent(name), n = 2
+        while FileManager.default.fileExists(atPath: to.path) { to = dir.appendingPathComponent("\(base) \(n)\(ext.isEmpty ? "" : "." + ext)"); n += 1 }
+        return to
+    }
+
+    private func ask(_ message: String, cancel: Bool, field: NSTextField? = nil) async -> Bool {
+        guard forUser, let window else { return false }
+        let a = NSAlert()
+        a.messageText = message
+        a.addButton(withTitle: "OK")
+        if cancel { a.addButton(withTitle: "Cancel") }
+        if let field { a.accessoryView = field; a.window.initialFirstResponder = field }
+        let ok = await a.beginSheetModal(for: window) == .alertFirstButtonReturn
+        touched = Date()
+        return ok
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async { _ = await ask(message, cancel: false) }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool { await ask(message, cancel: true) }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24)); f.stringValue = defaultText ?? ""
+        return await ask(prompt, cancel: true, field: f) ? f.stringValue : nil
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        guard forUser, let window else { return nil }
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = parameters.allowsMultipleSelection
+        p.canChooseDirectories = parameters.allowsDirectories; p.canChooseFiles = true
+        return await p.beginSheetModal(for: window) == .OK ? p.urls : nil
     }
 
     /// The address to open outside, or nil when the page itself should go there.
@@ -102,7 +182,8 @@ final class WebPage: WKWebView, WKNavigationDelegate {
         return stack.reverse().reduce((under, b) => over(b, under), paper);
       };
       let all = 0, bad = 0;
-      const count = (ink, back, n) => { if (!back || !n) return; all += n; if (contrast(over(rgba(ink), back), back) < 2.5) bad += n; };
+      // Text without a colour is hidden on purpose, like the mark in a box nobody ticked yet.
+      const count = (ink, back, n) => { const c = rgba(ink); if (!back || !n || c[3] < 0.05) return; all += n; if (contrast(over(c, back), back) < 2.5) bad += n; };
       const walk = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT);
       for (let i = 0; i < 4000 && walk.nextNode(); i++) {
         const n = walk.currentNode.textContent.trim().length, e = walk.currentNode.parentElement;
@@ -118,37 +199,35 @@ final class WebPage: WKWebView, WKNavigationDelegate {
 }
 
 /// A file or address in the canvas.
-struct WebViewer: NSViewRepresentable {
+struct WebViewer: View {
     let url: URL
+    @State private var file: URL?
+    @State private var failed = false
+    var body: some View {
+        WebFrame(url: url) { to in withAnimation(Motion.soft) { file = to; failed = to == nil } }
+            .overlay(alignment: .bottom) {
+                if file != nil || failed {
+                    HStack(spacing: 10) {
+                        Text(file.map { "\($0.lastPathComponent) is in Downloads" } ?? "The download failed").font(.system(size: 12)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                        if let file { Button("Show") { NSWorkspace.shared.activateFileViewerSelecting([file]) }.buttonStyle(.pill(.secondary, small: true)) }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(Capsule().fill(DS.tile).shadow(color: .black.opacity(0.12), radius: 6, y: 2).overlay(Capsule().strokeBorder(DS.line, lineWidth: 0.5)))
+                    .padding(14).transition(.riseUp)
+                    .task(id: file) { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled { withAnimation(Motion.soft) { file = nil; failed = false } } }
+                }
+            }
+    }
+}
+
+private struct WebFrame: NSViewRepresentable {
+    let url: URL
+    var onDownload: (URL?) -> Void
     func makeNSView(context: Context) -> WebPage {
         let v = WebPage()
+        v.onDownload = onDownload
         if url.isFileURL { v.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) } else { v.load(URLRequest(url: url)) }
         return v
     }
     func updateNSView(_ v: WebPage, context: Context) {}
-}
-
-/// HTML on a dashboard card. A snippet takes the card's own colours; a whole page is shown as one.
-struct HTMLWidget: NSViewRepresentable {
-    let html: String
-    private var whole: Bool { html.lowercased().contains("<html") }
-
-    func makeNSView(context: Context) -> WebPage {
-        let v = WebPage(snippet: !whole, widget: true, store: .nonPersistent())
-        v.show(html: page)
-        context.coordinator.last = html
-        return v
-    }
-    func updateNSView(_ v: WebPage, context: Context) {
-        if context.coordinator.last != html { context.coordinator.last = html; v.show(html: page) }
-    }
-    func makeCoordinator() -> Coord { Coord() }
-    final class Coord { var last = "" }
-
-    private var page: String {
-        whole ? html : """
-        <html><head><meta charset='utf-8'><style>:root{color-scheme:light dark}body{margin:0;font:13px -apple-system;color:light-dark(#111113,#f4f4f2);background:transparent}\
-        svg text:not([fill]){fill:currentColor}</style></head><body>\(html)</body></html>
-        """
-    }
 }

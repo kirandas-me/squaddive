@@ -30,8 +30,6 @@ final class Connections: ObservableObject {
 
     /// What is happening right now, by service id.
     @Published private(set) var steps: [String: Step] = [:]
-    /// What to carry on with once a service is connected (work in a chat that needed it).
-    var then: [String: () -> Void] = [:]
     private var tasks: [String: Task<String?, Never>] = [:]
     private var byServer: [String: String] = [:]
     /// The account each running attempt is for, so disconnecting it ends the attempt too.
@@ -98,7 +96,6 @@ final class Connections: ObservableObject {
         // A newer attempt may have taken over while this one was ending.
         guard tasks[id] == task else { return failure }
         tasks[id] = nil; working[id] = nil
-        if failure == nil { then.removeValue(forKey: id)?() }
         withAnimation(Motion.soft) { steps[id] = failure == nil || failure == "Cancelled." ? nil : .failed(failure!) }
         return failure
     }

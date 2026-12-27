@@ -132,6 +132,7 @@ struct VaultEditor: View {
                 Button(isNew ? "Add" : "Save") {
                     entry.sites = sites.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     if isNew && value.isEmpty { error = "Enter the value."; return }
+                    if isNew, Vault.shared.entry(entry.name) != nil { error = "There is already an item with this name. Edit that one, or choose another name."; return }
                     if Vault.shared.save(entry, value: value.isEmpty ? nil : value) { value = ""; done() } else { error = "Couldn't save to the Keychain." }
                 }
                 .keyboardShortcut(.defaultAction)

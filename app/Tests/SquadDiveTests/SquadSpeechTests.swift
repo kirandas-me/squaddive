@@ -36,6 +36,10 @@ import Testing
         #expect(read("Take Maya out") == nil, "she isn't in it")
         #expect(read("Take everyone out of the basket", basket: ["maya", "atlas"]) == [.emptyBasket])
         for s in ["Empty the basket", "clear the cart", "Close the tray, please.", "reset the group"] { #expect(read(s, basket: ["maya"]) == [.emptyBasket], "\(s)") }
+        // Emptied and filled again in one breath, whatever the group is called.
+        for s in ["Empty the group and put Maya in it", "Empty the basket and put Maya in the group", "clear the tray, then add Maya to it", "Empty the basket and put Maya in the basket"] {
+            #expect(read(s, basket: ["iris", "atlas"]) == [.emptyBasket, .gather(["maya"])], "\(s)")
+        }
         for s in ["Open the group chat", "open the chat", "Start a group chat.", "open their chat"] { #expect(read(s, basket: ["maya", "atlas"]) == [.openChat(["maya", "atlas"])], "\(s)") }
         #expect(read("Start a group chat with Maya and Atlas") == [.openChat(["maya", "atlas"])])
         #expect(read("Open the group chat") == nil)

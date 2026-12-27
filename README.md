@@ -177,9 +177,6 @@ So you can talk the way you would to someone sitting next to you.
 They keep track of their own windows too. Bring another window to the front, cover theirs, or switch tabs, and they stay on the
 right one. If it changed since they last saw it, they look again before they click.
 
-Each agent has a pointer and a keyboard of its own for every window it works in. Several can type and click at the same moment,
-while you go on working in another window with yours.
-
 ### And watch them work
 
 <p align="center">
@@ -236,7 +233,7 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
   browser through its own APIs. Move the mouse or type and a driving agent pauses.
 - **You can watch it think.** Every turn shows its reasoning, tool calls with their inputs and outputs, and how long each
   took. Finished turns fold into one line; open it to see the whole chain.
-- **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey Friday", or turn on Live mode and keep talking. Speech
+- **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey" and an agent's name, or turn on Live mode and keep talking. Speech
   recognition (Parakeet) and the agents' voices (Phonon) run on your Mac, so your audio stays there and costs nothing. You can
   switch to other engines, and only Google's sends sound away.
 - **A voice for each agent.** They sound different from the start. Pick and compare voices in one list, or use one for everyone.
@@ -321,7 +318,7 @@ SquadDive is built for autonomy, with a few guard rails that hold in every mode:
 - **A vault for secrets.** Passwords and keys live in the Keychain. Agents can fill them into fields or pass them to commands
   as `$VAULT_NAME`, but never see the values. Typing anything else into a password field is refused.
 - **Private apps.** Password managers, Keychain Access and macOS password and permission windows are left out of every picture and
-  recording, and agents can't read them or work in them. Add any other app in Settings › Mac permissions.
+  recording, and agents can't read them or work in them. Add any other app in Settings › Access.
 - **Nothing sent twice, nothing typed in the wrong place.** If a run is cut off after something went out, the agent is held back from
   sending it again. If another window comes to the front, typing on your screen stops.
 - **An audit log** of every action, approval and result, with undo and replay.
@@ -354,8 +351,8 @@ Telegram or MCP servers.
 
 ## FAQ
 
-**Do I create the agents?** Yes. You start with one agent, Friday, and setup offers three more. Create as many as you like
-and choose their names, personalities, models, voices and permissions. Each agent has its own memory.
+**Do I create the agents?** Yes. You name your first one during setup and add as many as you like. A name is enough;
+you can also choose personalities, models, voices and permissions. Each agent has its own memory.
 
 **Do I need an API key?** Not always. One key from Anthropic, OpenAI, Google (Gemini) or OpenRouter is enough. You can also use your
 ChatGPT plan through the Codex CLI, or run without any key on a local model.
@@ -384,7 +381,7 @@ mode exists.
 **How do I update?** SquadDive tells you when there is a new version and installs it when you say so. It checks the download first and
 waits until your agents are done. The one-line installer works too. Your agents, memory and settings stay.
 
-**Something isn't working.** Settings › Mac permissions › Copy diagnostics gives you a report without keys or personal content to paste into an issue.
+**Something isn't working.** Settings › Access › Copy diagnostics gives you a report without keys or personal content to paste into an issue.
 
 **Windows, Linux or Intel Macs?** Not supported. SquadDive is built on macOS accessibility, AppleScript and on-device speech.
 

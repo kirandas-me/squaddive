@@ -21,6 +21,11 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private var follow: Task<Void, Never>?   // keeps private apps out while it runs
     private var finished: CheckedContinuation<Void, Never>?
     private var failure: String?
+    /// macOS is setting a recording up, it is being ended, and whether its file is finished already.
+    private var starting = false, ended = false
+    private var stopping: Task<String, Never>?
+    /// Something would be lost if the app went away now.
+    var isBusy: Bool { recording || starting || stopping != nil }
 
     nonisolated static var folder: URL {
         let u = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/\(Brand.appName)", isDirectory: true)
@@ -121,6 +126,9 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     func start(kind: String, app: String?, window: String?, display: Int?, audio: Bool, mic: Bool, seconds: Double?, path: String?) async -> String {
         guard !recording else { return "Already recording \(label) to \(file?.path ?? "?")." }
+        guard !starting else { return "A recording is just being started." }
+        starting = true
+        defer { starting = false }
         guard #available(macOS 15.0, *) else { return "Error: screen recording needs macOS 15 or later." }
         do {
             let t = try await Self.target(kind, app: app, window: window, display: display)
@@ -142,8 +150,11 @@ final class ScreenRecorder: NSObject, ObservableObject {
             let out = SCRecordingOutput(configuration: rc, delegate: self)
             let st = Sight.stream(t.filter, cfg)
             try st.addRecordingOutput(out)
+            // From here on, what macOS says about the recording is about this one.
+            output = out; failure = nil; ended = false
             try await st.startCapture()
-            stream = st; output = out; file = url; label = t.label; started = Date(); recording = true; failure = nil
+            if let failure { throw Self.err(failure) }
+            stream = st; file = url; label = t.label; started = Date(); recording = true
             follow = Task { [weak self] in
                 await Sight.follow(st, t.filter)
                 guard !Task.isCancelled else { return }
@@ -163,19 +174,32 @@ final class ScreenRecorder: NSObject, ObservableObject {
         }
     }
 
+    /// Ends the recording and finishes its file. Whoever asks a second time meanwhile gets the same answer.
     func stop() async -> String {
+        if let stopping { return await stopping.value }
         guard recording, let st = stream else { return "Not recording." }
+        let t = Task { await finish(st) }
+        stopping = t
+        defer { stopping = nil }
+        return await t.value
+    }
+
+    private func finish(_ st: SCStream) async -> String {
         autoStop?.cancel(); autoStop = nil
         follow?.cancel(); follow = nil
         let secs = Int(Date().timeIntervalSince(started ?? Date()))
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            finished = c
-            // The file is finalized when the recording output reports it (delegate); don't wait forever.
-            Task.detached {
-                do { try await st.stopCapture() } catch { trace("stopCapture: \(error)") }
-                trace("stopCapture returned")
+        Task.detached {
+            do { try await st.stopCapture() } catch { trace("stopCapture: \(error)") }
+            trace("stopCapture returned")
+        }
+        // The file is finalized when the recording output reports it (delegate); don't wait forever.
+        if !ended {
+            let limit = Task {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if !Task.isCancelled { trace("stop timeout"); resumeFinished() }
             }
-            Task { try? await Task.sleep(nanoseconds: 6_000_000_000); trace("stop timeout"); self.resumeFinished() }
+            await withCheckedContinuation { finished = $0 }
+            limit.cancel()
         }
         stream = nil; output = nil; recording = false
         guard let file else { return "Stopped." }
@@ -187,7 +211,19 @@ final class ScreenRecorder: NSObject, ObservableObject {
     }
 
     fileprivate func resumeFinished() { finished?.resume(); finished = nil }
-    fileprivate func fail(_ m: String) { failure = m; resumeFinished() }
+
+    /// macOS says the file is finished, or that the recording failed. When nobody asked for that, it is over all the same.
+    fileprivate func over(_ id: ObjectIdentifier, _ problem: String?) {
+        guard let output, ObjectIdentifier(output) == id else { return }
+        ended = true
+        if let problem { failure = problem }
+        resumeFinished()
+        guard recording, stopping == nil else { return }
+        Task {
+            _ = await stop()
+            if let problem { Activity.shared.post(title: "Screen recording stopped", body: problem) }
+        }
+    }
 
     // MARK: Tool
 
@@ -256,11 +292,13 @@ extension ScreenRecorder: SCRecordingOutputDelegate {
     }
     nonisolated func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
         trace("recording finished")
-        Task { @MainActor in ScreenRecorder.shared.resumeFinished() }
+        let id = ObjectIdentifier(recordingOutput)
+        Task { @MainActor in ScreenRecorder.shared.over(id, nil) }
     }
     nonisolated func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) {
         if ProcessInfo.processInfo.environment["SQUADDIVE_CAPTURE_TRACE"] == "1" { print("   [recording failed: \(error)]") }
-        Task { @MainActor in ScreenRecorder.shared.fail(error.localizedDescription) }
+        let id = ObjectIdentifier(recordingOutput), problem = error.localizedDescription
+        Task { @MainActor in ScreenRecorder.shared.over(id, problem) }
     }
 }
 

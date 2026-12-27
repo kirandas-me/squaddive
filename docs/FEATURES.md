@@ -1,6 +1,7 @@
 # What SquadDive does
 
-The shortcuts are also in the app, under Settings › General.
+The shortcuts are also in the app, under Settings › Advanced › Shortcuts. You name every agent yourself; the names here, such as
+Maya and Atlas, are examples.
 
 ## Shortcuts
 
@@ -8,7 +9,7 @@ The shortcuts are also in the app, under Settings › General.
 
 | | |
 |---|---|
-| Ask SquadDive | ⌥Space or ⌃⌥Space |
+| Ask the agent who leads your squad | ⌥Space or ⌃⌥Space |
 | Talk | hold Right ⌥ |
 | Live mode: always listening, acts as you talk | ⌃⌥L |
 | Stop everything (agents and Live mode) | Esc Esc |
@@ -16,7 +17,7 @@ The shortcuts are also in the app, under Settings › General.
 | Watch and learn / done watching | ⌃⌥W |
 | Undo the last agent action | ⌃⌥Z |
 | Tasks | ⌃⌥T |
-| Show or hide the agent dock | ⌃⌥D |
+| Show or hide the rail on the desktop | ⌃⌥D |
 | Hide SquadDive from screen sharing | ⌃⌥H |
 | Background mode (no pop-ups) | ⌃⌥B |
 
@@ -28,20 +29,23 @@ The shortcuts are also in the app, under Settings › General.
 | Deny, or stop the run | ⌥Esc |
 
 Each agent has its own cursor, in its own color with its name, like people in a shared design file. It appears only where
-the agent really points, drags, scrolls or types, fades when another window covers the app, and flies back to the dock when
+the agent really points, drags, scrolls or types, fades when another window covers the app, and flies back to the rail when
 the work is done. Your own pointer stays yours. What an agent types is never shown in the label. Turn cursors off in
-Settings.
+Settings › Advanced › On screen.
 
 ### In the SquadDive window
 
 | | |
 |---|---|
-| Dashboard, Chats, Tasks, Memory, Agents, Activity (Memory opens from the menus, the rest are in the sidebar too) | ⌘0 – ⌘5 |
-| Settings (Extensions, Channels, Vault, Usage, Access) | ⌘, |
-| New chat / new task | ⌘N / ⇧⌘N |
-| Steer a running task | ⌘↩ |
-| Stop the running task | ⌘. |
-| Toggle the sidebar / the canvas | ⌃⌘S / ⌥⌘C |
+| Board / Chat / In the background | ⌘0 / ⌘1 / ⌘2 |
+| Connectors / Tasks / Memory / Activity | ⌘3 / ⌘4 / ⌘5 / ⌘6 |
+| About this agent | ⌘I |
+| Settings | ⌘, |
+| New agent | ⌘N |
+| Start fresh with this agent | ⌥⌘N |
+| New task | ⇧⌘N |
+| Send a message, also while they work | ↩ |
+| Toggle the canvas | ⌥⌘C |
 
 ### Commands
 
@@ -61,12 +65,15 @@ Type them in the command bar or a chat; type `/` to see them all.
 
 ### Say it
 
-Hold Right ⌥, or turn on the wake word in Settings.
+Hold Right ⌥, or turn on the wake word in Settings › Voices.
 
 | | |
 |---|---|
-| "Hey Friday, …" | Wake word ("Hey SquadDive" works too) |
-| "Maya, …" | Talk to one agent, by the name you gave them |
+| "Hey Maya, …" | Wake word, with the name you gave them ("Hey SquadDive" works too) |
+| "Maya, …" | Talk to one agent |
+| "Put Maya and Atlas in the basket" | Gather a group |
+| "Drop them on this and …" | Send them to what you point at |
+| "Maya, … . Atlas, …" | Give each their own part |
 | "Watch this and learn" | Start teaching |
 | "Done, call it Weekly report" | Finish and name it |
 | "Stop" · "Cancel" | Stop talking, or stop the task |
@@ -91,10 +98,10 @@ Esc closes the voice pill without sending anything.
 - **A microphone that isn't working** is named, and switching headphones while you talk doesn't lose what you said.
 - **Spoken replies in the reply's own language**, and speech recognition in 25 European languages, or
   30 with Qwen3, including Chinese, Japanese, Korean, Arabic and Hindi.
-- **Chats and canvas** (⌃⌥F): every agent's conversations with full history and search, file attachments, and a canvas with
-  viewers for spreadsheets (CSV, XLSX), Word documents, PDFs, images, video, code, web pages and artifacts.
-- **Channels:** reach your agents from Telegram or iMessage/SMS, with pairing codes for anyone new. Agents can message you when
-  work is done. Incoming webhooks wake agents from other apps.
+- **One chat per agent, and a canvas** (⌃⌥F): everything you and an agent said stays in one conversation, with file attachments. "Start
+  fresh" lets them begin anew without losing it. Next to it is a canvas with viewers for spreadsheets (CSV, XLSX), Word documents, PDFs, images, video, code, web pages and artifacts.
+- **Messages from other apps** (Settings › Advanced): reach your agents from Telegram or iMessage/SMS, with pairing codes for
+  anyone new. Agents can message you when work is done. Incoming webhooks wake agents from other apps.
 
 ### Knows what you mean
 
@@ -109,9 +116,6 @@ Esc closes the voice pill without sending anything.
   and keyboard as the fallback.
 - **Background hands:** agents act in an app's window without bringing it forward or moving your pointer, so you can keep
   working.
-- **A keyboard for every window:** several agents can type at the same moment, even in windows of the same app. This uses macOS
-  calls Apple doesn't document. Where an app won't take keys in the background, the agent borrows the front for a moment, and
-  what you type meanwhile is kept and passed on to your app.
 - **Browser and web:** control tabs and pages in your own browser; SquadDive's own headless Chrome (separate profile) for
   research and automation, with screenshots and PDF export; web search and fetch.
 - **Their own window:** each agent keeps to the window and browser tab it's working in, even when you bring another one to
@@ -125,24 +129,24 @@ Esc closes the voice pill without sending anything.
 
 ### Your squad
 
-- **Agents:** you start with Friday, who leads the squad. You name everyone else. Setup offers three ready-made roles (web, files and
-  research, engineer): give one a name and it joins. The Agents page adds more, from a role or your own description, and renames
-  them. Each has its own soul, memory, model (Claude, OpenAI, Gemini or a local one), voice and permissions. Agents can edit their own `SOUL.md` and write
-  skills, with backups and rollback.
-- **Agent dock:** a draggable rail with everyone on it. Click an agent to talk to them. Each one wears its initial in silver
-  pixels on black. When an agent works, its face lights up in its own color and the pixels fly apart into a moving orb; when it's
-  done they settle back to silver. If it needs your OK, you see its letter, still lit. So color always means work.
+- **Agents:** you name every one of them. Setup makes the first, who leads the squad; **+** on the rail (⌘N) adds more. Each has their
+  own soul, memory, model (Claude, OpenAI, Gemini or a local one), voice and permissions, in About this agent (⌘I), where you
+  can also rename them. Agents can edit their own `SOUL.md` and write skills, with backups and rollback.
+- **The rail:** everyone in the squad, at the left of the window and, when you want it, on the desktop. Click an agent to talk to
+  them. Each one wears their initial in silver pixels on black. When an agent works, their face lights up in their own color and the
+  pixels fly apart into a moving orb; when they're done they settle back to silver. If they need your OK, you see the letter, still
+  lit. So color always means work.
 - **Liquid glass:** what you open flows out of the agent or button you opened it from: the talk box, voice and agent pills, the main
   window. It flows back when you close it. With Reduce Motion on, things simply fade.
 - **Drop an agent on something:** drag one onto a file, folder, window or browser tab. What's under the pointer lights up,
-  and a small box asks what to do there. You can also drop files on an agent in the dock.
+  and a small box asks what to do there. You can also drop files on an agent on the rail.
 - **Drop a group:** hold ⇧ while you drag to gather agents in a tray, then drop the tray. They get a group chat for that
   file, folder or window, split the work, and one of them gives you the joint answer.
 - **The same by voice, or typed in the command bar:** "Put Maya and Atlas in the basket", "Take Maya out", "Empty the basket",
   "Drop them on this folder", "Maya and Atlas, take the Invoices folder and find the totals". No model is asked, so it happens
   as soon as you stop talking, and you see the agents go there. "This" is what your pointer was on when you said it, or what's
   selected. Things you name are looked for in Finder, your open windows and tabs, and then your home folder. If several fit,
-  you're asked which one; if none does, the words go to the agents or to Friday.
+  you're asked which one; if none does, the words go to the agents or to whoever leads the squad.
 - **Several agents from one sentence:** "Maya, add up the invoices. Atlas, draw the chart." starts both at once. "Atlas, draw a
   chart from Maya's numbers" waits for Maya and starts with the result.
 - **They know what you said to the others:** "Iris, do the same for the other one" works, because each agent gets the last things
@@ -153,8 +157,10 @@ Esc closes the voice pill without sending anything.
 - **Tasks** (⌃⌥T): one list to assign work, schedule it, or make it recur. Agents add to it too.
 - **Goals and automation:** `/goal` works until an independent check agrees it's done; `/every` and `/daily` loops stay
   quiet when nothing changed and can use zero-cost pre-check scripts.
-- **Check-ins:** a morning briefing, meeting prep, and reminders that can run an agent when they fire. An hourly check-in (on
-  a cheap model) is off until you turn it on in Settings.
+- **Check-ins:** about once an hour, outside quiet hours, your agents look at what's coming up and follow up on their own. This is on by
+  default. A free check on your Mac comes first; a closer look uses a cheap model, up to $1 a day. Turn it off with "Agents follow up
+  on their own" in Settings, or change how often and the limit in Settings › Advanced › Check-ins and briefings.
+- **Briefings and reminders:** a morning and an evening briefing, meeting prep, and reminders that can run an agent when they fire.
 - **Away mode:** when you step away, your agents keep working and reach you on your phone.
 
 ### Memory
@@ -164,11 +170,14 @@ Esc closes the voice pill without sending anything.
 - **Learns from corrections:** "always…" and "never…" become lasting rules.
 - **People:** friends and family, how they relate to you, and anything worth knowing. Agents look them up when a name
   comes up.
-- **Dashboard:** whoever is working is shown live: the window they're in, their cursor, the current step, and Stop or Review.
-  Pictures are taken only while the dashboard is visible, stay in memory, and are dropped when the work ends. Widgets below
+- **Board:** whoever is working is shown live: the window they're in, their cursor, the current step, and Stop or Review.
+  Pictures are taken only while the Board is visible, stay in memory, and are dropped when the work ends. Widgets below
   are empty until your agents fill them. Widgets fed by a script, a URL or an MCP tool keep themselves
   fresh for free. Widgets an agent fills refresh when you ask, or on a schedule you set. Other tools can program it through
   the local API or `SquadDive --mcp`.
+- **Widgets of any kind:** ask any agent. It finds the API or connector, wires it up, and can write a page of its own that
+  keeps what you do in it. When one needs an account, a key or a permission, the button for it is on the widget and in the
+  chat; once that's done the widget fills itself.
 
 ### Privacy and control
 
@@ -185,16 +194,16 @@ Esc closes the voice pill without sending anything.
 - **Typing stays where it belongs:** if another window comes to the front, typing on your screen stops.
 - **Stuck agents stop:** after several actions that change nothing on screen, an agent has to try another way or tell you.
 - **Stop anything:** every pill, tray and box has a close or stop button, and with several agents working there is one Stop all.
-- **Access:** see everything SquadDive can reach on this Mac, read live from the system. **Copy diagnostics** there gives you a
-  report for a bug, without keys or personal content.
+- **Mac permissions** (in Settings): see everything SquadDive can reach on this Mac, read live from the system.
+  **Copy diagnostics** there gives you a report for a bug, without keys or personal content.
 - **Updates:** SquadDive looks for a new version once a day (you can turn that off) and installs it when you say so, after
   checking the download.
-- **Vault:** passwords, keys and cards in the Keychain; agents use them without seeing them.
+- **Passwords and secrets** (Settings › Advanced): passwords, keys and cards in the Keychain; agents use them without seeing them.
 - **Rewind and undo:** put back the files an agent run changed (⌃⌥Z, `/undo`, or Activity › Files). SquadDive copies the files a
   command names before it runs, and the whole folder before a known bulk command. A script that changes files without naming
   them can slip past it.
 - **Activity:** every action agents took, who approved it, and the files they made.
-- **Usage and budgets:** spend by day, agent and model, with overall and per-agent caps.
+- **Usage and budgets** (Settings › Advanced › Usage): spend by day, agent and model, with overall and per-agent caps.
 - **Hide from screen sharing** (⌃⌥H) and **Background mode** (⌃⌥B).
 
 ### Models
@@ -207,7 +216,7 @@ Esc closes the voice pill without sending anything.
 
 ### Extensible
 
-- **Connectors:** 77 services in Connectors, each with its own page. Most sign in through your browser; the others take
+- **Connectors:** 77 services on the Connectors page (⌘3), each with its own page. Most sign in through your browser; the others take
   a key, or an app you create once at the service, with the steps shown.
   - **Several accounts** for the same service. Name them, switch one off, or sign in again; agents see which account is which.
   - **What agents may do:** automatic, ask first, always allow or off, for a group of tools or a single one.
@@ -220,6 +229,6 @@ Esc closes the voice pill without sending anything.
 - **Checked before they load:** skills and plugins are scanned for risky code first, and you see what was found. An agent can't
   install one with a dangerous finding; it's set aside for you to look at.
 - **`SquadDive --mcp`:** a stdio MCP server, so other agents can give your squad tasks and follow them, look at the screen, act
-  in apps, and program the dashboard. The same trust mode, private apps and Stop apply to them.
+  in apps, and program the Board. The same trust mode, private apps and Stop apply to them.
   [How to connect one](SETUP.md#optional-integrations).
 - **Local API:** `POST /api/ask` runs a request and returns the reply; `squaddive://` links open one for you to confirm.

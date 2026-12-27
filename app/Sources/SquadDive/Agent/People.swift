@@ -53,7 +53,10 @@ final class People: ObservableObject {
     func upsert(_ p: Person) -> Person {
         var p = p
         p.updated = Date()
-        if let i = people.firstIndex(where: { $0.id == p.id }) { people[i] = p } else { people.append(p) }
+        if let i = people.firstIndex(where: { $0.id == p.id }) {
+            if people[i].name != p.name { MemoryStore.shared.rename(people[i].name, to: p.name) }
+            people[i] = p
+        } else { people.append(p) }
         save()
         syncToGraph(p)
         return p
@@ -64,6 +67,7 @@ final class People: ObservableObject {
         try? FileManager.default.trashItem(at: folder(p), resultingItemURL: nil)
         people.removeAll { $0.id == id }
         save()
+        MemoryStore.shared.forget(p.name)
     }
 
     /// Mirrors the person into the knowledge graph so every agent's recall finds them.

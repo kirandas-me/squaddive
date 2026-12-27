@@ -14,7 +14,10 @@ final class AwayMode: ObservableObject {
     @Published var enabled: Bool { didSet { UserDefaults.standard.set(enabled, forKey: "away.enabled") } }
     @Published var idleMinutes: Int { didSet { UserDefaults.standard.set(idleMinutes, forKey: "away.idle") } }
     /// Set by "I'm out" from the phone or the menu; cleared when you're back at the Mac.
-    @Published var manualAway = false
+    @Published var manualAway = false { didSet { if manualAway { backAfter = Date().addingTimeInterval(Double(idleMinutes) * 60) } } }
+    /// Mouse or keys of the user's after this moment mean they are back. It starts a while after "I'm out", so finishing up
+    /// before they go doesn't count, and is now from when the Mac sees for itself that nobody is there.
+    private var backAfter = Date.distantFuture
     @Published private(set) var away = false
     @Published private(set) var sentWhileAway = 0
     @Published private(set) var lastError: String?
@@ -30,6 +33,8 @@ final class AwayMode: ObservableObject {
     private(set) var approvals: [PendingApproval] = []
     private var lastPhase: [UUID: AgentSession.Phase] = [:]
     private var startedAtMac: Set<UUID> = []
+    /// When the user themselves last used the mouse or keys.
+    var lastUsed: () -> Date = { Takeover.shared.lastUserInput }
     private var timer: Timer?
 
     init() {
@@ -69,12 +74,16 @@ final class AwayMode: ObservableObject {
     // MARK: Loop
 
     func tick() async {
-        let now = enabled && (manualAway || isAwayNow())
+        let gone = isAwayNow()
+        // "I'm out" holds until they use the Mac again. What agents do with the mouse and keys isn't them.
+        if manualAway {
+            if gone { backAfter = Date() } else if lastUsed() > backAfter { manualAway = false }
+        }
+        let now = enabled && (manualAway || gone)
         if now != away {
             away = now
             if now { sentWhileAway = 0 }
             else {
-                manualAway = false
                 approvals.removeAll()
                 if sentWhileAway > 0 { Activity.shared.post(title: "Welcome back", body: "Sent \(sentWhileAway) update(s) to your phone while you were away.") }
             }

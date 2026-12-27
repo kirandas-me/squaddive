@@ -22,7 +22,7 @@ final class Background {
         for c in SubagentHub.shared.children where c.status == "running" {
             guard let owner = c.parent?.agent ?? Crew.shared.agents.first(where: { $0.id == c.session.agent.parentID }) else { continue }
             seen.insert(ObjectIdentifier(c.session))
-            out.append(Job(id: c.id, agent: owner, session: c.session, title: c.name.firstUppercased, started: c.started) { SubagentHub.shared.stop(c) })
+            out.append(Job(id: c.id, agent: owner, session: c.session, title: c.name.firstUppercased, started: c.started, stop: { SubagentHub.shared.stop(c) }, room: c.parent?.groupID))
         }
         for s in Crew.shared.sessions where s.isBusy && !seen.contains(ObjectIdentifier(s)) {
             let who = Crew.shared.agents.first { $0.id == (s.agent.parentID ?? s.agent.id) } ?? s.agent
@@ -33,8 +33,18 @@ final class Background {
 
     static func title(of s: AgentSession) -> String {
         if let id = s.groupID, let g = GroupChats.shared.room(id) { return "In \(g.title)" }
+        if let w = widget(s.origin) { return w }
         let t = TaskBoard.shared.live.first { $0.value === s }.flatMap { TaskBoard.shared.task($0.key)?.title }
+        // One opened from what was saved has only its title, "Morning report · Collect the numbers".
+        if t == nil, s.lastCommand.isEmpty { return (s.title.hasPrefix(s.origin + " · ") ? String(s.title.dropFirst(s.origin.count + 3)) : s.title).firstUppercased }
         return (t ?? ConversationStore.title(from: s.lastCommand)).firstUppercased
+    }
+
+    /// The widget a run fills in, from where it came from ("Dashboard · Sales"). Its brief is between the board and the agent.
+    static func widget(_ origin: String?) -> String? {
+        let board = "Dashboard · "
+        guard let o = origin, o.hasPrefix(board), o.count > board.count else { return nil }
+        return String(o.dropFirst(board.count))
     }
 
     /// What a session is at, right now, in a few words.
@@ -163,7 +173,8 @@ struct BackgroundList: View {
 
     private func open(_ j: Background.Job) {
         controller.over = nil
-        if let r = j.room { controller.showGroup(r) } else { controller.look(at: j.agent.id) }
+        // A helper asks on its own page; at work it shows with whoever it works for.
+        if let r = j.room { controller.showGroup(r) } else if j.session.agent.parentID == nil || j.session.approval != nil { controller.show(run: j.session) } else { controller.look(at: j.agent.id) }
     }
 }
 

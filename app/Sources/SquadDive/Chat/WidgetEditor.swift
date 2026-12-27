@@ -105,7 +105,9 @@ struct WidgetEditor: View {
                 data = o
             }
             d.update(w.id) { x in
-                x.title = title; x.kind = kind; x.size = size; x.icon = icon.isEmpty ? nil : icon
+                x.title = title; x.kind = kind
+                if x.size != size { x.size = size; x.cols = nil; x.rows = nil; x.sized = true }
+                x.icon = icon.isEmpty ? nil : icon
                 x.source = kind == "weather" ? x.source : src
             }
             if let data { d.setData(w.id, data) }
@@ -197,7 +199,7 @@ struct ConnectPopover: View {
     }
 }
 
-/// The way out for a widget that can't show anything: the one click that signs in, allows or installs, or its agent to sort it out.
+/// The way out for a widget that can't show anything: the one button for what only the user can give, or its agent to sort it out.
 struct WidgetFix: View {
     let widget: DashWidget
     let error: String
@@ -206,62 +208,40 @@ struct WidgetFix: View {
     @State private var busy = false
     @State private var note = ""
 
-    private var server: String? {
-        guard let t = widget.source?.tool, t.hasPrefix("mcp__") else { return nil }
-        return t.dropFirst(5).components(separatedBy: "__").first
-    }
-
-    private struct Step { var label: String; var act: @MainActor () async -> String }
-
-    private var direct: Step? {
-        let none = Offer(title: "", actions: [])
-        if let fix = widget.fix, let a = fix.actions.first {
-            return Step(label: a.label) {
-                let r = await Offers.perform(a, offer: fix, session: nil)
-                _ = await Dashboard.shared.refresh(widget.id)
-                return r
-            }
-        }
-        if let server, error.contains("sign-in") || error.lowercased().contains("unauthorized") {
-            return Step(label: "Sign in to \(server)") {
-                let r = await Offers.perform(Offer.Action(label: "", kind: "sign_in", value: server), offer: none, session: nil)
-                _ = await Dashboard.shared.refresh(widget.id)
-                return r
-            }
-        }
-        if let server, error.contains("isn't installed") {
-            return Step(label: "Install \(server)") { await Offers.perform(Offer.Action(label: "", kind: "install", value: server), offer: none, session: nil) }
-        }
-        if let o = Offers.fromError(tool: widget.source?.tool ?? "", text: error), let a = o.actions.first {
-            return Step(label: a.label) { await Offers.perform(a, offer: o, session: nil) }
-        }
-        return nil
-    }
+    private var fix: (Offer, Offer.Action)? { widget.fix.flatMap { f in f.actions.first.map { (f, $0) } } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !plain { Text(error).font(.system(size: 13)).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true) }
             if !note.isEmpty { BoardNote(note) }
-            HStack(spacing: 7) {
-                if let direct { TileButton(label: direct.label, primary: true) { go(direct) } }
-                if !Crew.shared.agents.isEmpty {
-                    let who = widget.keepers.first ?? Crew.shared.chief
-                    TileButton(label: "Ask \(who.name)", primary: direct == nil) { go(Step(label: "") { ask(who) }) }
-                        .help("\(who.name) sorts it out and fills the widget")
+            if let need = widget.need {
+                NeedControl(need: need).id(need)
+            } else {
+                HStack(spacing: 7) {
+                    if let (offer, a) = fix {
+                        TileButton(label: a.label, primary: true) {
+                            go { let r = await Offers.perform(a, offer: offer, session: nil); if r.worked { await Dashboard.shared.refresh(widget.id) }; return r.text }
+                        }
+                    }
+                    if !Crew.shared.agents.isEmpty {
+                        let who = widget.keepers.first ?? Crew.shared.chief
+                        TileButton(label: "Ask \(who.name)", primary: fix == nil) { go { ask(who) } }
+                            .help("\(who.name) sorts it out and fills the widget")
+                    }
                 }
+                .disabled(busy)
             }
-            .disabled(busy)
         }
     }
 
-    private func go(_ s: Step) {
+    private func go(_ act: @escaping @MainActor () async -> String) {
         guard !busy else { return }
         busy = true
-        Task { note = await s.act(); busy = false }
+        Task { note = await act(); busy = false }
     }
 
     private func ask(_ who: AgentProfile) -> String {
-        let brief = "The dashboard widget “\(widget.title)” (id \(widget.id)) can't show real data yet: \(error). Fix it end to end: install or sign in to what it needs (use offer_options if I have to click something) or repair its source. Then refresh it and confirm it shows data."
+        let brief = "The dashboard widget “\(widget.title)” (id \(widget.id)) can't show real data yet: \(error). Fix it end to end with `dashboard`: repair its source, or give it `needs` when only I can do something. Then refresh it."
         let s = Crew.shared.session(for: who)
         if s.isBusy { s.steer(brief) } else { s.run(brief, origin: "Dashboard", keepThread: true, display: "Fix “\(widget.title)” on my board") }
         return "\(who.name) is on it"

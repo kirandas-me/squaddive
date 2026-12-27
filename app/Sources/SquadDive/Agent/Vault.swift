@@ -41,7 +41,7 @@ final class Vault: ObservableObject {
 
     init() { load() }
 
-    static func normalize(_ name: String) -> String {
+    nonisolated static func normalize(_ name: String) -> String {
         let up = name.uppercased().map { $0.isLetter || $0.isNumber ? $0 : "_" }
         return String(up).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
     }
@@ -88,6 +88,7 @@ final class Vault: ObservableObject {
         } else { entries.append(e) }
         entries.sort { $0.name < $1.name }
         persist()
+        if value?.isEmpty == false { Needs.settle { $0.kind == .key && Self.normalize($0.what) == e.name } }
         return true
     }
 
@@ -198,9 +199,9 @@ final class Vault: ObservableObject {
                 return (ok ? "Filled \(e.name) (\(field)) into [\(browserID)] on \(host)." : redact(out), ok)
             }
             guard let t = Browser.target(browser) else { return ("No supported browser is running.", false) }
-            let (host, _) = Browser.js(t, "return location.host")
+            let (host, _) = await Browser.js(t, "return location.host")
             guard siteAllowed(e, host: host, app: t.name) else { return ("Refused: \(e.name) may only be filled on \(e.sites.joined(separator: ", ")), not \(host).", false) }
-            let (out, ok) = Browser.act(t, id: browserID, action: "fill", value: secret, fromVault: true)
+            let (out, ok) = await Browser.act(t, id: browserID, action: "fill", value: secret, onlyOn: host)
             if ok { markUsed(e.name) }
             return (ok ? "Filled \(e.name) (\(field)) into [\(browserID)] on \(host)." : redact(out), ok)
         }

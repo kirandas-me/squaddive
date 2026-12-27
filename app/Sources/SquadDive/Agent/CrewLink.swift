@@ -72,12 +72,23 @@ final class CrewLink {
             if waitingOn[l.agentID] == s.agent.id { settled(); continue }
             let text = "<crew_update from=\"\(s.agent.name)\" status=\"\(ok ? "done" : "stopped")\">\n\(s.finalText.prefix(8000))\n</crew_update>"
             Expectations.shared.answered(id, text)
-            if to.isBusy || mayWake(l.agentID) {
+            if s.stopped || to.stopped, !to.isBusy {
+                // A Stop gets nobody going again.
+                to.leave(text, shown: "\(s.agent.name) \(s.stopped ? "was stopped" : "replied. I’ll read it when you next write to me").", conversationID: l.conversationID, saved: settled)
+            } else if to.isBusy || mayWake(l.agentID) {
                 to.deliver(text, display: "\(s.agent.name) replied", conversationID: l.conversationID, saved: settled)
             } else {
                 // Woken too often lately, perhaps by two agents answering each other: this waits for its next turn.
                 to.leave(text, shown: "\(s.agent.name) replied. I’ll read it when you next write to me.", conversationID: l.conversationID, saved: settled)
             }
+        }
+    }
+
+    /// An agent was stopped, and so is every member that works on nothing but what this one asked for.
+    func stopped(_ s: AgentSession) {
+        for (id, listeners) in replyTo where !listeners.isEmpty && listeners.allSatisfy({ $0.agentID == s.agent.id && $0.conversationID == s.conversationID }) {
+            guard let m = Crew.shared.mainSession(of: id), m.isBusy, m.origin == "Crew", m.askedAt == .distantPast else { continue }
+            m.cancel()
         }
     }
 
@@ -205,7 +216,7 @@ final class CrewLink {
                 s.deliver(text, display: "Message from \(me.name)", conversationID: s.conversationID)
             } else {
                 s.run(text, context: Self.messageContext(from: me.name), origin: "Crew", keepThread: true,
-                      display: "\(me.name): \(message)")
+                      display: "\(me.name): \(message)", from: me.id)
             }
             guard wait else {
                 let what = wasBusy ? "It joins what \(a.name) is working on" : "\(a.name) has started on it"

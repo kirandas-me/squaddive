@@ -108,7 +108,7 @@ enum SecondLook {
         let agent = s.agent, thread = s.conversationID
         Task { @MainActor in
             guard let f = await check(agent: agent, request: request, reply: reply, steps: steps) else { return }
-            if !f.followUp.isEmpty { plan(f, for: agent, request: request, reply: reply) }
+            if !f.followUp.isEmpty { plan(f, for: agent, seat: Seat(s), request: request, reply: reply) }
             // Another chat with this agent has begun since: the old one is over for the user.
             guard !f.problem.isEmpty, s.conversationID == thread else { return }
             await s.comeBack(correction(f.problem), display: "Second look")
@@ -116,12 +116,14 @@ enum SecondLook {
     }
 
     @MainActor
-    static func plan(_ f: Finding, for agent: AgentProfile, request: String, reply: String) {
+    static func plan(_ f: Finding, for agent: AgentProfile, seat: Seat?, request: String, reply: String) {
+        let owner = agent.parentID ?? agent.id
         // A handful each, so a busy day doesn't leave a trail of them.
-        guard TaskBoard.shared.tasks.filter({ $0.agentID == agent.id && $0.followUp == true && $0.nextRun != nil }).count < 5 else { return }
-        var t = TaskItem(title: String(f.followUp.prefix(140)).firstUppercased, agentID: agent.id)
+        guard TaskBoard.shared.tasks.filter({ $0.agentID == owner && $0.followUp == true && $0.nextRun != nil }).count < 5 else { return }
+        var t = TaskItem(title: String(f.followUp.prefix(140)).firstUppercased, agentID: owner)
         t.notes = "The user had asked: \(request.prefix(600))\nYou had answered: \(reply.prefix(800))"
         t.followUp = true
+        t.seat = seat
         t.runAt = Heartbeat.shared.awake(Date().addingTimeInterval(f.hours * 3600))
         t.createdBy = agent.name
         TaskBoard.shared.add(t)

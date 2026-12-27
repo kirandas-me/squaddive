@@ -60,11 +60,13 @@ struct BoardTile: View {
     @State private var showFix = false
 
     /// Something is in the way of showing anything, or the user has to set something up.
-    private var blocked: String? { dash.refreshing.contains(widget.id) ? nil : widget.setupNeeded ?? (widget.blank ? widget.error : nil) }
+    private var blocked: String? { working ? nil : widget.need.flatMap { widget.blank || widget.lastRefresh == nil ? $0.line : nil } ?? widget.setupNeeded ?? (widget.blank ? widget.error : nil) }
+    /// It is being filled, by its source or by an agent finishing it.
+    private var working: Bool { dash.refreshing.contains(widget.id) || dash.programming.contains(widget.id) }
     private var acting: String? { desk.acting[widget.id] }
     private var needs: Bool { blocked != nil || widget.needsYou && acting == nil }
     private var look: BoardSurface.Look { needs ? .need : widget.kind == "weather" && !widget.blank ? .sky : .plain }
-    private var tint: Color { widget.accent.flatMap { Color(hex: $0) } ?? DS.accent }
+    private var tint: Color { DS.accent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -91,7 +93,7 @@ struct BoardTile: View {
         let ink = look == .sky ? Color.white.opacity(0.9) : DS.ink2
         return HStack(spacing: 6) {
             Text(widget.heading).font(.system(size: 12.5, weight: .medium)).foregroundStyle(ink).lineLimit(1)
-            if let e = widget.error, blocked == nil {
+            if let e = widget.need?.line ?? widget.error, blocked == nil, !working {
                 Button { showFix = true } label: { Circle().fill(RailFace.needs).frame(width: 7, height: 7).padding(5).contentShape(Circle()) }
                     .buttonStyle(.plain).help(e).accessibilityLabel("Couldn’t bring this up to date")
                     .popover(isPresented: $showFix, arrowEdge: .bottom) { WidgetFix(widget: widget, error: e).padding(16).frame(width: 320) }
@@ -116,7 +118,7 @@ struct BoardTile: View {
     }
 
     private func phase(_ a: AgentProfile) -> AgentSession.Phase {
-        acting != nil || dash.refreshing.contains(widget.id) && widget.source?.type == "agent" ? .acting : needs ? .awaitingApproval : .idle
+        acting != nil || dash.programming.contains(widget.id) || dash.refreshing.contains(widget.id) && widget.source?.type == "agent" ? .acting : needs ? .awaitingApproval : .idle
     }
 
     // MARK: Content
@@ -159,7 +161,7 @@ struct BoardTile: View {
         Button("Edit…", systemImage: "slider.horizontal.3", action: onEdit)
         Menu("Size", systemImage: "square.resize") {
             ForEach([("Small", 1, 1), ("Wide", 2, 1), ("Tall", 1, 2), ("Large", 2, 2), ("Full width", 4, 1)], id: \.0) { name, c, r in
-                Toggle(name, isOn: Binding(get: { widget.span == .init(cols: c, rows: r) }, set: { _ in withAnimation(Motion.slide) { dash.update(widget.id) { $0.cols = c; $0.rows = r } } }))
+                Toggle(name, isOn: Binding(get: { widget.span == .init(cols: c, rows: r) }, set: { _ in withAnimation(Motion.slide) { dash.update(widget.id) { $0.cols = c; $0.rows = r; $0.sized = true } } }))
             }
         }
         Button("Move earlier", systemImage: "arrow.left") { move(-1) }

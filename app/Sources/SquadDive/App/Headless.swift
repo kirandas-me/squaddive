@@ -10,14 +10,9 @@ enum Headless {
         Extensions.shared.reload(); Crew.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
         let entries = RunLedger.shared.takeInterrupted()
         out("interrupted runs: \(entries.count)")
-        var sessions: [AgentSession] = []
-        for e in entries {
-            guard let agent = Crew.shared.agents.first(where: { $0.id == e.agentID }) else { continue }
-            out("↻ [\(agent.name)] \(e.goalObjective ?? e.command)  (conversation \(e.conversationID))")
-            let s = Crew.shared.session(for: agent)
-            s.resume(e)
-            sessions.append(s)
-        }
+        Gateway.shared.load()
+        for e in entries { out("↻ [\(Crew.shared.agents.first { $0.id == e.agentID }?.name ?? e.agentID)] \(e.goalObjective ?? e.command)  (conversation \(e.conversationID))") }
+        let sessions = RunLedger.shared.resume(entries)
         let t0 = Date()
         while sessions.contains(where: { $0.isBusy }), Date().timeIntervalSince(t0) < 900 {
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -66,6 +61,8 @@ enum Headless {
     /// `SquadDive --serve`: the squad and the local API without windows, Dock icon, shortcuts or microphone, until it's
     /// stopped. With its own SQUADDIVE_DATA_DIR and a port in that folder's gateway.json it runs beside the app.
     static func serve() async -> Never {
+        // A check on a Mac somebody is using: what would open in their browser is only named.
+        if ProcessInfo.processInfo.environment["SQUADDIVE_NO_BROWSER"] != nil { MCPAuth.openURL = { print("[would open] \($0.host ?? "")"); fflush(stdout) } }
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
         Extensions.shared.reload()
         Crew.shared.load()
@@ -76,6 +73,7 @@ enum Headless {
         Takeover.shared.install()
         Gateway.shared.load()
         Gateway.shared.startServer()
+        for _ in 0..<50 where Gateway.shared.serverStatus == "Starting…" { try? await Task.sleep(for: .milliseconds(100)) }
         print("\(Brand.appName) \(Brand.version): \(Gateway.shared.serverStatus)"); fflush(stdout)
         if !Gateway.shared.serverStatus.hasPrefix("Listening") { exit(1) }
         while true {

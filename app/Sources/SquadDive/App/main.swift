@@ -53,12 +53,12 @@ MainActor.assumeIsolated {
         Task { @MainActor in
             guard let t = Browser.target(nil) else { print("no browser running"); exit(0) }
             print("browser: \(t.name)")
-            print("tabs:\n" + Browser.tabs(t, action: "list", index: nil, url: nil).0.split(separator: "\n").prefix(6).joined(separator: "\n"))
-            let (title, ok) = Browser.js(t, "return document.title + ' | ' + document.querySelectorAll('a').length + ' links'")
+            print("tabs:\n" + (await Browser.tabs(t, action: "list", index: nil, url: nil)).0.split(separator: "\n").prefix(6).joined(separator: "\n"))
+            let (title, ok) = await Browser.js(t, "return document.title + ' | ' + document.querySelectorAll('a').length + ' links'")
             print("js ok=\(ok): \(title.prefix(300))")
             if ok {
                 let t0 = Date()
-                let (page, _) = Browser.read(t, maxChars: 600)
+                let (page, _) = await Browser.read(t, maxChars: 600)
                 print(String(format: "read in %.0f ms, %d elements:", Date().timeIntervalSince(t0) * 1000, Browser.lastLabels.count))
                 print(page.components(separatedBy: "\n").prefix(14).joined(separator: "\n"))
                 print("…\n" + page.components(separatedBy: "--- ELEMENTS ---").last!.split(separator: "\n").prefix(8).joined(separator: "\n"))
@@ -186,12 +186,25 @@ MainActor.assumeIsolated {
             await b.waitForLoad()
             print("after click:", await b.js("return location.href"))
             print(await b.tabs(action: "list", index: nil, url: nil).0)
+            // Another agent's page stays open when this one shows and hides the browser, and an address keeps its last part.
+            let other = Hand(key: "probe-other", agentID: "other", name: "Other", color: "#fff")
+            await Hand.$current.withValue(other) { print("other opens:", await b.tabs(action: "open", index: nil, url: "https://example.com/?q=a b#part")) }
+            if args.contains("--press") { await Probes.pressInBrowser(b, other) }
+            if args.contains("--show") {
+                print("show:", await b.tabs(action: "show", index: nil, url: nil), "headless:", b.headless)
+                await Hand.$current.withValue(other) { print("other is still at:", await b.js("return location.href")) }
+                print("hide:", await b.tabs(action: "hide", index: nil, url: nil), "headless:", b.headless)
+            }
+            await Hand.$current.withValue(other) { print("other is still at:", await b.js("return location.href")) }
+            if args.contains("--leave") { print("left running, hidden: \(b.headless)"); fflush(stdout); exit(0) }
+            if args.contains("--quit") { b.quit(); try? await Task.sleep(nanoseconds: 2_000_000_000); print("still running after quit: \(await b.isRunning)"); fflush(stdout); exit(0) }
             await b.shutdown()
+            print("still running: \(await b.isRunning)")
             fflush(stdout); exit(0)
         }
         app.run()
     }
-    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--key-probe", Probes.keys), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect), ("--capture-probe", Probes.capture), ("--index-probe", Probes.personalIndex), ("--proactive-probe", Probes.proactive), ("--second-look-probe", Probes.secondLook), ("--away-probe", Probes.away), ("--teach-probe", Probes.demonstration), ("--local-probe", Probes.localModel), ("--audit-probe", Probes.audit), ("--api-probe", Probes.api), ("--personality-probe", Probes.personality), ("--briefing-probe", Probes.liveBriefing), ("--google-probe", Probes.google), ("--team-probe", Probes.team), ("--openai-probe", Probes.openAI), ("--codex-plan-probe", Probes.codexPlan), ("--models-probe", Probes.models), ("--files-probe", Probes.files), ("--files-backfill-probe", Probes.filesBackfill), ("--reference-probe", Probes.reference), ("--hands-probe", Probes.hands), ("--cursors-probe", Probes.cursors), ("--windows-probe", Probes.windows), ("--alongside-probe", Probes.alongside), ("--window-keys-probe", Probes.windowKeys), ("--together-probe", Probes.together), ("--drops-probe", Probes.drops), ("--steps-probe", Probes.steps), ("--parallel-probe", Probes.parallel), ("--group-probe", Probes.group), ("--squad-voice-probe", Probes.squadVoice)] where args.contains(flag) {
+    for (flag, probe) in [("--vault-probe", Probes.vault), ("--gateway-probe", Probes.gateway), ("--prompt-check", Probes.prompts), ("--key-probe", Probes.keys), ("--personal-probe", Probes.personal), ("--live-personal-probe", Probes.livePersonal), ("--wake-probe", Probes.wake), ("--render-probe", Probes.render), ("--connect-probe", Probes.connect), ("--capture-probe", Probes.capture), ("--index-probe", Probes.personalIndex), ("--proactive-probe", Probes.proactive), ("--second-look-probe", Probes.secondLook), ("--away-probe", Probes.away), ("--teach-probe", Probes.demonstration), ("--local-probe", Probes.localModel), ("--audit-probe", Probes.audit), ("--api-probe", Probes.api), ("--personality-probe", Probes.personality), ("--briefing-probe", Probes.liveBriefing), ("--google-probe", Probes.google), ("--team-probe", Probes.team), ("--openai-probe", Probes.openAI), ("--codex-plan-probe", Probes.codexPlan), ("--models-probe", Probes.models), ("--files-probe", Probes.files), ("--files-backfill-probe", Probes.filesBackfill), ("--reference-probe", Probes.reference), ("--hands-probe", Probes.hands), ("--cursors-probe", Probes.cursors), ("--windows-probe", Probes.windows), ("--alongside-probe", Probes.alongside), ("--window-keys-probe", Probes.windowKeys), ("--together-probe", Probes.together), ("--drops-probe", Probes.drops), ("--steps-probe", Probes.steps), ("--parallel-probe", Probes.parallel), ("--group-probe", Probes.group), ("--squad-voice-probe", Probes.squadVoice), ("--widgets-probe", Probes.widgets), ("--canvas-probe", Probes.canvas), ("--stop-probe", Probes.stopping)] where args.contains(flag) {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in await probe(); exit(0) }
         app.run()
@@ -367,6 +380,9 @@ MainActor.assumeIsolated {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in await Tour.watch(args[i + 1], args[i + 2], Double(args[i + 3]) ?? 60); exit(0) }
         app.run()
+    }
+    if let i = args.firstIndex(of: "--press-probe"), i + 1 < args.count {
+        Task { @MainActor in try? await Task.sleep(for: .seconds(3)); await PressProbe.run(args[i + 1]); exit(0) }
     }
     let tour = args.firstIndex(of: "--tour").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
     if tour != nil {

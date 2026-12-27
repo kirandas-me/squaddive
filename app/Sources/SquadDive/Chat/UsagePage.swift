@@ -10,7 +10,9 @@ struct UsagePage: View {
     var body: some View {
         PageScaffold(title: "Usage", subtitle: "What your agents spend on models, and the limits you set",
                      actions: {
-                         Button { NSWorkspace.shared.open(Brand.dataDir.appendingPathComponent("spend.jsonl")) } label: { Label("Raw log", systemImage: "doc.text") }
+                         // It is made with the first call to a model.
+                         let log = Brand.dataDir.appendingPathComponent("spend.jsonl")
+                         if FileManager.default.fileExists(atPath: log.path) { Button { NSWorkspace.shared.open(log) } label: { Label("Raw log", systemImage: "doc.text") } }
                      }) {
             tiles
             dailyChart

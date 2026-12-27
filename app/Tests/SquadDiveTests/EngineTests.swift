@@ -8,7 +8,7 @@ struct EngineTests {
     init() { TestEnv.loadCrew() }
 
     /// An agent of its own on the stand-in model, gone again afterwards.
-    private func with(_ trust: TrustMode = .autonomous, _ body: (StandInModel, AgentSession) async throws -> Void) async throws {
+    func with(_ trust: TrustMode = .autonomous, _ body: (StandInModel, AgentSession) async throws -> Void) async throws {
         let model = StandInModel()
         model.delay = 0.02; model.toolTurns = 0
         try #require(await model.connect())
@@ -25,11 +25,11 @@ struct EngineTests {
         try await body(model, s)
     }
 
-    private func start(_ s: AgentSession, _ text: String, keepThread: Bool = true) {
+    func start(_ s: AgentSession, _ text: String, keepThread: Bool = true) {
         s.run(text, context: "test", keepThread: keepThread, moment: Task { ScreenMoment(world: "") })
     }
 
-    private func until(_ seconds: Double = 10, _ done: () -> Bool) async -> Bool {
+    func until(_ seconds: Double = 10, _ done: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end { if done() { return true }; try? await Task.sleep(nanoseconds: 10_000_000) }
         return done()
@@ -300,6 +300,53 @@ struct EngineTests {
         w.woke(.distantPast)
         #expect(AnthropicClient.lost(URLError(.notConnectedToInternet)) && AnthropicClient.lost(URLError(.networkConnectionLost)))
         #expect(!AnthropicClient.lost(URLError(.badURL)) && !AnthropicClient.lost(CancellationError()))
+    }
+
+    // MARK: Tasks and notifications
+
+    @Test func aTimeGivenWhileItRunsIsKept() async throws {
+        try await with { model, s in
+            let t = TaskItem(title: "Sum it up", agentID: s.agent.id), b = TaskBoard(), later = Date().addingTimeInterval(7200)
+            model.delay = 0.3
+            b.persist = false; b.add(t)
+            #expect(b.run(t.id) == nil)
+            var now = try #require(b.task(t.id))
+            now.runAt = later; now.status = .scheduled
+            b.update(now)
+            #expect(b.task(t.id)?.status == .running)
+            #expect(await until { b.live[t.id] == nil })
+            #expect(b.task(t.id)?.status == .scheduled && b.task(t.id)?.nextRun == later && b.task(t.id)?.history.count == 1)
+        }
+    }
+
+    @Test func stoppingDuringTheFirstCheckStopsTheTask() async throws {
+        try await with { model, s in
+            var t = TaskItem(title: "Watch the shop", agentID: s.agent.id)
+            t.checkScript = "sleep 1; echo ready"
+            let b = TaskBoard()
+            b.persist = false; b.add(t)
+            b.run(t.id)
+            try await Task.sleep(for: .milliseconds(300))
+            b.stop(t.id)
+            #expect(b.live[t.id] == nil && b.task(t.id)?.status == .failed)
+            try await Task.sleep(for: .milliseconds(1500))
+            #expect(model.requests.isEmpty && b.task(t.id)?.history.count == 1)
+        }
+    }
+
+    /// Clicking a notification reaches the agent it came from, and waits its turn when they are busy.
+    @Test func aClickedNotificationIsNeverLost() async throws {
+        try await with { model, s in
+            let p = Proactive()
+            model.delay = 0.3
+            start(s, "Sort the shelf")
+            #expect(await until { !model.requests.isEmpty })
+            let n = Proactive.Nudge(kind: "agent", title: "Report", body: "It's in", prompt: "Read the new report", agent: s.agent.id, delivered: "banner")
+            p.injectForProbe(n)
+            #expect(p.open(n.id)?.id == s.agent.id)
+            #expect(await until { model.requests.contains { $0.all.contains("Read the new report") } })
+            #expect(p.nudges.first { $0.id == n.id }?.outcome == "acted")
+        }
     }
 
     // MARK: Removing an agent

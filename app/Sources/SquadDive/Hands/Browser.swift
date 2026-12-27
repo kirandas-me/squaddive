@@ -33,7 +33,8 @@ enum Browser {
         return nil
     }
 
-    private static func osa(_ s: String) -> ScriptRunner.Result { ScriptRunner.run("with timeout of 20 seconds\n\(s)\nend timeout", language: .appleScript) }
+    /// Beside the main thread: a browser that is busy or shows a dialog can take its time to answer.
+    private static func osa(_ s: String) async -> ScriptRunner.Result { await ScriptRunner.runApart("with timeout of 20 seconds\n\(s)\nend timeout", language: .appleScript, timeout: 25) }
     private static func asString(_ s: String) -> String {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
@@ -49,27 +50,52 @@ enum Browser {
         "tab \(t.safari ? "" : "id ")\(quoted(tab.tab)) of window id \(quoted(tab.window))"
     }
 
-    /// Every tab of every window. Fields and rows are split by characters titles don't contain.
-    private static func all(_ t: Target) -> (tabs: [Listed], error: String?) {
-        let s = """
+    /// Every tab of every window. Fields and rows are split by characters titles don't contain. The windows are named by their
+    /// ids first: counted by their place, one would be left out when the user goes to another meanwhile. A tab that won't say
+    /// its title or address is still listed, and a window that won't say anything is counted in `missed`.
+    private static func all(_ t: Target) async -> (tabs: [Listed], missed: Int, error: String?) {
+        let r = await osa(listScript(t))
+        guard r.ok else { return ([], 0, r.output) }
+        let rows = parse(r.output)
+        return (rows.filter { !$0.tab.tab.isEmpty }, rows.count { $0.tab.tab.isEmpty }, nil)
+    }
+
+    static func listScript(_ t: Target) -> String {
+        """
         tell \(app(t))
           set f to character id 31
           set out to ""
-          repeat with w in every window
+          repeat with wi in (get id of every window)
+            set wi to contents of wi
+            set ai to ""
+            set n to 0
             try
-              set ai to \(t.safari ? "index of current tab of w" : "id of active tab of w")
-              repeat with t in every tab of w
-                set ti to \(t.safari ? "index" : "id") of t
-                set out to out & (id of w) & f & ti & f & (ti = ai) & f & (URL of t) & f & (\(t.safari ? "name" : "title") of t) & (character id 30)
-              end repeat
+              set ai to \(t.safari ? "index of current tab of window id wi" : "id of active tab of window id wi")
             end try
+            try
+              set n to count tabs of window id wi
+            end try
+            set got to 0
+            repeat with i from 1 to n
+              try
+                set ti to \(t.safari ? "i" : "id of tab i of window id wi")
+                set u to ""
+                set nm to ""
+                try
+                  set u to URL of tab i of window id wi
+                end try
+                try
+                  set nm to \(t.safari ? "name" : "title") of tab i of window id wi
+                end try
+                set out to out & wi & f & ti & f & (ti = ai) & f & u & f & nm & (character id 30)
+                set got to got + 1
+              end try
+            end repeat
+            if got = 0 and (n > 0 or ai is not "") then set out to out & wi & f & "" & f & false & f & "" & f & "" & (character id 30)
           end repeat
           return out
         end tell
         """
-        let r = osa(s)
-        guard r.ok else { return ([], r.output) }
-        return (parse(r.output), nil)
     }
 
     nonisolated static func parse(_ out: String) -> [Listed] {
@@ -82,9 +108,9 @@ enum Browser {
     }
 
     /// The tab this agent works in: the one it holds, else the one showing in the window it's in, else the front one.
-    static func current(_ t: Target) -> (HeldTabs.Tab?, String) {
+    static func current(_ t: Target) async -> (HeldTabs.Tab?, String) {
         if let h = HeldTabs.get(t.bundleID) {
-            let r = osa("tell \(app(t)) to get \"\" & (URL of \(ref(h, t))) & (character id 31) & (count tabs of window id \(quoted(h.window)))")
+            let r = await osa("tell \(app(t)) to get \"\" & (URL of \(ref(h, t))) & (character id 31) & (count tabs of window id \(quoted(h.window)))")
             let f = r.output.components(separatedBy: "\u{1F}")
             if r.ok, f.count == 2, !t.safari || f[0] == h.url || Int(f[1]) == h.count {
                 var now = h; now.url = f[0]; now.count = Int(f[1]) ?? h.count
@@ -92,13 +118,13 @@ enum Browser {
                 return (now, "")
             }
             // Dragged to another window, or closed.
-            let tabs = all(t)
+            let tabs = await all(t)
             if let e = tabs.error { return (nil, e) }
             if let moved = HeldTabs.find(h, in: tabs.tabs.map(\.tab), stableIDs: !t.safari) { HeldTabs.set(t.bundleID, moved); return (moved, "") }
             HeldTabs.set(t.bundleID, nil)
             return (nil, "Error: your tab (\(AppWindows.shortPage(h.url))) was closed, so nothing was done. List the tabs and pick one with tab, or open the page again.")
         }
-        let r = osa("""
+        let r = await osa("""
         tell \(app(t))
           set f to character id 31
           set w to front window
@@ -110,37 +136,41 @@ enum Browser {
         var tab = HeldTabs.Tab(window: f[0], tab: f[1], url: f[2], count: Int(f[3]) ?? 0)
         // The agent may already be in one of the browser's windows with act or ax_snapshot: read that one's page.
         if let pid = UserApps.running(bundleID: t.bundleID)?.processIdentifier, let w = HeldWindows.get(pid), let page = AppWindows.page(w.id, pid: pid),
-           page != tab.url, let mine = all(t).tabs.first(where: { $0.active && $0.tab.url == page }) { tab = mine.tab }
+           page != tab.url, let mine = await all(t).tabs.first(where: { $0.active && $0.tab.url == page }) { tab = mine.tab }
         HeldTabs.set(t.bundleID, tab)
         return (tab, "")
     }
 
     /// Works in a tab from this agent's last list from now on, without switching the user's view to it.
-    static func choose(_ t: Target, _ number: Int) -> String? {
+    static func choose(_ t: Target, _ number: Int) async -> String? {
         let l = HeldTabs.list(t.bundleID)
         guard l.indices.contains(number - 1) else { return "Error: no tab \(number) in your last list. Use browser_tabs list first." }
         HeldTabs.set(t.bundleID, l[number - 1])
-        let (tab, e) = current(t)
+        let (tab, e) = await current(t)
         return tab == nil ? e : nil
     }
 
-    static func tabs(_ t: Target, action: String, index: Int?, url: String?) -> (String, Bool) {
+    static func tabs(_ t: Target, action: String, index: Int?, url: String?) async -> (String, Bool) {
         switch action {
         case "open":
             guard let url else { return ("Error: url required", false) }
+            // While the user works, the tab opens behind what they are in, and their window keeps showing the page it showed.
+            let behind = Front.isTheirs, arc = t.bundleID == "company.thebrowser.Browser"
             let s = t.safari
-                ? "tell \(app(t))\nactivate\nif (count windows) = 0 then make new document\ntell front window\nset current tab to (make new tab with properties {URL:\(asString(url))})\nreturn (id as text) & (character id 31) & (index of current tab) & (character id 31) & (count tabs)\nend tell\nend tell"
-                : "tell \(app(t))\nactivate\nif (count windows) = 0 then make new window\ntell front window\nset n to make new tab with properties {URL:\(asString(url))}\nreturn (id as text) & (character id 31) & (id of n) & (character id 31) & (count tabs)\nend tell\nend tell"
-            let r = osa(s), f = r.output.components(separatedBy: "\u{1F}")
+                ? "tell \(app(t))\n\(behind ? "" : "activate\n")if (count windows) = 0 then make new document\ntell front window\n\(behind ? "make" : "set current tab to (make") new tab with properties {URL:\(asString(url))}\(behind ? "" : ")")\nreturn (id as text) & (character id 31) & (index of current tab) & (character id 31) & (count tabs)\nend tell\nend tell"
+                : "tell \(app(t))\n\(behind ? "" : "activate\n")if (count windows) = 0 then make new window\ntell front window\n\(behind && !arc ? "set was to active tab index\n" : "")set n to make new tab with properties {URL:\(asString(url))}\n\(behind && !arc ? "set active tab index to was\n" : "")return (id as text) & (character id 31) & (id of n) & (character id 31) & (count tabs)\nend tell\nend tell"
+            var r = ScriptRunner.Result(ok: false, output: "", ms: 0)
+            await Front.keep({ $0.bundleIdentifier == t.bundleID }) { r = await osa(s) }
+            let f = r.output.components(separatedBy: "\u{1F}")
             HeldTabs.set(t.bundleID, r.ok && f.count == 3 ? .init(window: f[0], tab: f[1], url: url, count: Int(f[2]) ?? 0) : nil)
-            return (r.ok ? "Opened \(url) in a new tab, where you are now." : r.output, r.ok)
+            return (r.ok ? "Opened \(url) in a new tab, where you are now.\(behind ? " The user is working, so it opened behind what they are in." : "")" : r.output, r.ok)
         case "activate", "close":
             guard let i = index else { return ("Error: index required", false) }
             let before = HeldTabs.get(t.bundleID)
-            if let e = choose(t, i) { HeldTabs.set(t.bundleID, before); return (e, false) }
+            if let e = await choose(t, i) { HeldTabs.set(t.bundleID, before); return (e, false) }
             guard let tab = HeldTabs.get(t.bundleID) else { return ("Error: no tab \(i)", false) }
             if action == "close" {
-                let r = osa("tell \(app(t)) to close \(ref(tab, t))")
+                let r = await osa("tell \(app(t)) to close \(ref(tab, t))")
                 // Safari's tabs after it just moved up one: those numbers no longer hold.
                 if t.safari { HeldTabs.setList(t.bundleID, []) }
                 HeldTabs.set(t.bundleID, before?.tab == tab.tab && before?.window == tab.window ? nil : before)
@@ -150,33 +180,34 @@ enum Browser {
                 : t.bundleID == "company.thebrowser.Browser" ? "tell \(ref(tab, t)) to select"
                 : "set n to 0\nrepeat with x in tabs of window id \(quoted(tab.window))\nset n to n + 1\nif (id of x as text) is \(asString(tab.tab)) then exit repeat\nend repeat\nset active tab index of window id \(quoted(tab.window)) to n"
             let raise = t.bundleID == "company.thebrowser.Browser" ? "" : "\nset index of window id \(quoted(tab.window)) to 1"
-            let r = osa("tell \(app(t))\n\(show)\(raise)\nactivate\nend tell")
+            let r = await osa("tell \(app(t))\n\(show)\(Front.isTheirs ? "" : raise + "\nactivate")\nend tell")
             return (r.ok ? "Switched to tab \(i) (\(AppWindows.shortPage(tab.url)))." : r.output, r.ok)
         default:
-            let (tabs, e) = all(t)
+            let (tabs, missed, e) = await all(t)
             if let e { return (e, false) }
-            guard !tabs.isEmpty else { return ("No tabs.", true) }
+            let more = missed == 0 ? "" : "\n(\(missed == 1 ? "One more window" : "\(missed) more windows") didn't answer.)"
+            guard !tabs.isEmpty else { return ("No tabs." + more, true) }
             HeldTabs.setList(t.bundleID, tabs.map(\.tab))
             let mine = HeldTabs.get(t.bundleID)
             let lines = tabs.enumerated().map { i, x in
                 "\(x.active ? "▶" : " ") tab \(i + 1): \(x.title) — \(x.tab.url)\(x.tab.tab == mine?.tab && x.tab.window == mine?.window ? "  (you are here)" : "")"
             }
             let several = Set(tabs.map(\.window)).count > 1
-            return (several ? tabs.indices.map { (i: Int) in (i == 0 || tabs[i].window != tabs[i - 1].window ? "window \(tabs[i].window):\n" : "") + lines[i] }.joined(separator: "\n")
-                            : lines.joined(separator: "\n"), true)
+            return ((several ? tabs.indices.map { (i: Int) in (i == 0 || tabs[i].window != tabs[i - 1].window ? "window \(tabs[i].window):\n" : "") + lines[i] }.joined(separator: "\n")
+                            : lines.joined(separator: "\n")) + more, true)
         }
     }
 
     // MARK: JavaScript in the agent's tab
 
-    static func js(_ t: Target, _ code: String) -> (String, Bool) {
+    static func js(_ t: Target, _ code: String) async -> (String, Bool) {
         let wrapped = "(function(){try{var __r=(function(){\(code)})();return typeof __r==='string'?__r:JSON.stringify(__r);}catch(e){return 'JS error: '+e.message;}})()"
-        let (tab, why) = current(t)
+        let (tab, why) = await current(t)
         guard let tab else { return (why, false) }
         let s = t.safari
             ? "tell \(app(t)) to do JavaScript \(asString(wrapped)) in \(ref(tab, t))"
             : "tell \(app(t)) to execute \(ref(tab, t)) javascript \(asString(wrapped))"
-        let r = osa(s)
+        let r = await osa(s)
         if !r.ok {
             let m = r.output.lowercased()
             if m.contains("javascript") && (m.contains("turned off") || m.contains("not allowed") || m.contains("allow javascript") || m.contains("apple events")) {
@@ -187,10 +218,10 @@ enum Browser {
         return (r.output, !r.output.hasPrefix("JS error"))
     }
 
-    static func navigate(_ t: Target, url: String) -> (String, Bool) {
-        let (tab, why) = current(t)
+    static func navigate(_ t: Target, url: String) async -> (String, Bool) {
+        let (tab, why) = await current(t)
         guard let tab else { return (why, false) }
-        let r = osa("tell \(app(t)) to set URL of \(ref(tab, t)) to \(asString(url))")
+        let r = await osa("tell \(app(t)) to set URL of \(ref(tab, t)) to \(asString(url))")
         return (r.ok ? "Navigating to \(url)." : r.output, r.ok)
     }
 
@@ -198,8 +229,8 @@ enum Browser {
     static func waitForLoad(_ t: Target, timeout: Double = 12) async {
         let deadline = Date().addingTimeInterval(timeout)
         try? await Task.sleep(nanoseconds: 400_000_000)
-        while Date() < deadline {
-            let (state, ok) = js(t, "return document.readyState")
+        while Date() < deadline, !Task.isCancelled {
+            let (state, ok) = await js(t, "return document.readyState")
             if !ok || state == "complete" { return }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
@@ -255,8 +286,8 @@ enum Browser {
         """
     }
 
-    static func read(_ t: Target, maxChars: Int) -> (String, Bool) {
-        let r = js(t, readScript(maxChars: maxChars))
+    static func read(_ t: Target, maxChars: Int) async -> (String, Bool) {
+        let r = await js(t, readScript(maxChars: maxChars))
         if r.1 { recordLabels(r.0) }
         return r
     }
@@ -303,13 +334,15 @@ enum Browser {
         return "var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(body)"
     }
 
-    static func act(_ t: Target, id: Int, action: String, value: String?, fromVault: Bool = false) -> (String, Bool) {
-        guard let code = actScript(id: id, action: action, value: value, fromVault: fromVault) else { return ("Error: unknown action \(action)", false) }
+    static func act(_ t: Target, id: Int, action: String, value: String?, onlyOn host: String? = nil) async -> (String, Bool) {
+        guard var code = actScript(id: id, action: action, value: value, fromVault: host != nil) else { return ("Error: unknown action \(action)", false) }
+        // The page may have moved on since its address was checked.
+        if let host { code = "if(location.host!==" + (String(data: try! JSONEncoder().encode(host), encoding: .utf8) ?? "''") + ") return 'JS error: the page changed'; " + code }
         // The script also reports where the element ended up on screen, for the agent's cursor.
         let sep = "\u{241E}"
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let side = t.bundleID == "company.thebrowser.Browser" ? 1 : 0        // Arc keeps its sidebar on the left
-        let (out, ok) = js(t, "var __o=(function(){\(code)})();try{var __e=document.querySelector('[data-squaddive-id=\"\(id)\"]');var __r=__e.getBoundingClientRect();"
+        let (out, ok) = await js(t, "var __o=(function(){\(code)})();try{var __e=document.querySelector('[data-squaddive-id=\"\(id)\"]');var __r=__e.getBoundingClientRect();"
             + "var __z=window.devicePixelRatio/\(scale);if(__r.width>0){__o+='\(sep)'+[screenX+\(side)*(outerWidth-innerWidth*__z)+(__r.left+__r.width/2)*__z,"
             + "screenY+(outerHeight-innerHeight*__z)+(__r.top+__r.height/2)*__z].join(',');}}catch(x){}return __o;")
         let parts = out.components(separatedBy: sep)
@@ -366,31 +399,31 @@ extension Tools {
         guard let t = Browser.target(input["browser"] as? String) else {
             return Outcome(content: "No supported browser is running (Chrome, Arc, Brave, Edge or Safari). Open one with `open`.", isError: true, summary: "No browser")
         }
-        if name != "browser_tabs", let n = input["tab"] as? Int, let e = Browser.choose(t, n) {
+        if name != "browser_tabs", let n = input["tab"] as? Int, let e = await Browser.choose(t, n) {
             return Outcome(content: e, isError: true, summary: "No tab \(n)")
         }
         switch name {
         case "browser_tabs":
-            let (out, ok) = Browser.tabs(t, action: input["action"] as? String ?? "list", index: input["index"] as? Int, url: input["url"] as? String)
+            let (out, ok) = await Browser.tabs(t, action: input["action"] as? String ?? "list", index: input["index"] as? Int, url: input["url"] as? String)
             if ok, (input["action"] as? String) == "open" { await Browser.waitForLoad(t) }
             return Outcome(content: out, isError: !ok, summary: "\(t.name) tabs · \(input["action"] as? String ?? "list")")
         case "browser_navigate":
             let url = input["url"] as? String ?? ""
-            let (out, ok) = input["new_tab"] as? Bool == true ? Browser.tabs(t, action: "open", index: nil, url: url) : Browser.navigate(t, url: url)
+            let (out, ok) = input["new_tab"] as? Bool == true ? await Browser.tabs(t, action: "open", index: nil, url: url) : await Browser.navigate(t, url: url)
             if ok { await Browser.waitForLoad(t) }
             return Outcome(content: out, isError: !ok, summary: "\(t.name) → \(url.prefix(60))")
         case "browser_read":
-            let (out, ok) = Browser.read(t, maxChars: min(input["max_chars"] as? Int ?? 12_000, 60_000))
+            let (out, ok) = await Browser.read(t, maxChars: min(input["max_chars"] as? Int ?? 12_000, 60_000))
             let title = out.components(separatedBy: "\n").first?.replacingOccurrences(of: "TITLE: ", with: "") ?? ""
             return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.elementCount(out)) elements")
         case "browser_act":
             let id = input["id"] as? Int ?? -1
-            let (out, ok) = Browser.act(t, id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
+            let (out, ok) = await Browser.act(t, id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
             try? await Task.sleep(nanoseconds: 300_000_000)
             return Outcome(content: out, isError: !ok, summary: "\(input["action"] as? String ?? "") \(Browser.lastLabels[id]?.prefix(40) ?? "[\(id)]")")
         case "browser_js":
             let was = HeldTabs.get(t.bundleID)?.url
-            var (out, ok) = Browser.js(t, Browser.withoutPasswords(input["code"] as? String ?? "", awaits: false))
+            var (out, ok) = await Browser.js(t, Browser.withoutPasswords(input["code"] as? String ?? "", awaits: false))
             if let was, let now = HeldTabs.get(t.bundleID)?.url, !AppWindows.samePage(was, now) { out += "\n(Your tab has moved from \(AppWindows.shortPage(was)) to \(AppWindows.shortPage(now)).)" }
             return Outcome(content: out.count > 30_000 ? String(out.prefix(30_000)) + "…(truncated)" : out, isError: !ok, summary: "JS in \(t.name)")
         default:

@@ -27,6 +27,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var loadProgress: Double?
     private var speakTask: Task<Void, Never>?
     private var pending = 0                                  // buffers scheduled but not yet played
+    private var unheard: [AVAudioPCMBuffer] = []             // those buffers, in case the output changes under them
     private var take = 0                                     // goes up when the player is stopped, so its old buffers don't count
     private var systemStarts = Date.distantPast              // macOS takes a moment to say that it is speaking
     private var queue = SpeechQueue()
@@ -44,6 +45,25 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         system.delegate = self
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
+        // Headphones plugged in or gone: macOS stops the engine, and what was scheduled is never reported as played.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+            Task { @MainActor in Speaker.shared.outputChanged() }
+        }
+    }
+
+    /// Goes on, on the output that is there now, with what hadn't been heard yet.
+    private func outputChanged() {
+        let rest = unheard
+        take += 1; pending = 0; unheard = []
+        player.stop()
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        guard !rest.isEmpty else { return }
+        do { if !engine.isRunning { try engine.start() } } catch {
+            SpeechEngines.log.error("speak: \(error.localizedDescription, privacy: .public)")
+            settle(); return
+        }
+        for b in rest { schedule(b) }
+        player.play()
     }
 
     // MARK: Engines
@@ -218,7 +238,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// Cuts off the sound; what is queued stays.
     private func hush() {
         speakTask?.cancel(); speakTask = nil
-        take += 1; pending = 0; systemStarts = .distantPast
+        take += 1; pending = 0; unheard = []; systemStarts = .distantPast
         if player.isPlaying { player.stop() }
         if system.isSpeaking { system.stopSpeaking(at: .immediate) }
     }
@@ -370,6 +390,8 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var macIsSpeaking: Bool { system.isSpeaking || Date() < systemStarts.addingTimeInterval(0.4) }
     /// Everything synthesized so far has been heard.
     private var isQuiet: Bool { pending <= 0 && !macIsSpeaking }
+    /// Nothing is being said or about to be.
+    var isSilent: Bool { !speaking && speakTask == nil && isQuiet && !queue.hasMore }
     /// Not speaking any more, once nothing is playing, being made or waiting.
     private func settle() {
         if pending <= 0, speakTask == nil, !system.isSpeaking, !queue.hasMore { setSpeaking(false) }
@@ -423,16 +445,21 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard !samples.isEmpty, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
         buf.frameLength = AVAudioFrameCount(samples.count)
         samples.withUnsafeBufferPointer { src in buf.floatChannelData![0].update(from: src.baseAddress!, count: samples.count) }
+        schedule(buf)
+    }
+
+    private func schedule(_ buf: AVAudioPCMBuffer) {
         var sum: Float = 0
-        for v in samples { sum += v * v }
-        let rms = Double((sum / Float(samples.count)).squareRoot())
-        pending += 1
+        for v in UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength)) { sum += v * v }
+        let rms = Double((sum / Float(buf.frameLength)).squareRoot())
+        pending += 1; unheard.append(buf)
         let mine = take
         player.scheduleBuffer(buf) { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.take == mine else { return }
                 self.push(level: min(1, rms * 9))
                 self.pending -= 1
+                if !self.unheard.isEmpty { self.unheard.removeFirst() }
                 // Done once the last scheduled buffer has played and nothing is left to synthesize.
                 if self.pending <= 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.settle() } }
             }
@@ -485,7 +512,20 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         t = t.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"(/Users/[^/\s]+)"#, with: "~", options: .regularExpression)
         t = t.replacingOccurrences(of: "~/", with: "your ")
-        return String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
+        return cut(t.trimmingCharacters(in: .whitespacesAndNewlines), to: 600)
+    }
+
+    /// The start of a long text, up to the end of a sentence, or of a word when there is no such place.
+    nonisolated static func cut(_ t: String, to limit: Int) -> String {
+        guard t.count > limit else { return t }
+        let head = t.prefix(limit + 1), least = head.index(head.startIndex, offsetBy: limit / 3)
+        let end = head.indices.dropLast().last { i in
+            let next = head[head.index(after: i)]
+            return "。！？｡\n".contains(head[i]) || ".!?؟۔।".contains(head[i]) && next.isWhitespace
+        }
+        if let end, end >= least { return head[...end].trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let gap = head.lastIndex(where: \.isWhitespace), gap >= least { return head[..<gap].trimmingCharacters(in: .whitespacesAndNewlines) }
+        return String(head.dropLast())
     }
 
     lazy var systemVoice: AVSpeechSynthesisVoice? = {

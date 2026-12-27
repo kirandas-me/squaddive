@@ -50,6 +50,7 @@ enum Workers {
         p.standardOutput = out; p.standardError = err
         p.standardInput = FileHandle.nullDevice
 
+        let leash = Leash()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<(String, Bool), Never>) in
                 DispatchQueue.global().async {
@@ -61,7 +62,7 @@ enum Workers {
                         errLock.withLock { if errData.count < 200_000 { errData.append(d) } }
                     }
                     let ended = p.ended()
-                    do { try p.run() } catch { cont.resume(returning: ("Couldn't start \(engine.name): \(error.localizedDescription)", false)); return }
+                    do { try leash.run(p) } catch { cont.resume(returning: ("Couldn't start \(engine.name): \(error.localizedDescription)", false)); return }
                     var final = "", buffer = Data(), transcript: [String] = []
                     let handle = out.fileHandleForReading
                     while true {
@@ -93,7 +94,7 @@ enum Workers {
                     cont.resume(returning: (final, ok))
                 }
             }
-        } onCancel: { if p.isRunning { p.terminate() } }
+        } onCancel: { leash.end() }
     }
 
     /// Pulls a status line and/or the final result out of one stream-json (claude) or --json (codex) event.

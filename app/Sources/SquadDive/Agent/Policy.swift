@@ -30,13 +30,13 @@ enum Policy {
     private static let readOnlyCommands: Set<String> = [
         "ls", "cat", "head", "tail", "wc", "find", "mdfind", "mdls", "grep", "rg", "egrep", "awk", "sed", "sort", "uniq",
         "cut", "tr", "jq", "file", "stat", "du", "df", "pwd", "echo", "printf", "date", "cal", "whoami", "uname", "sw_vers",
-        "which", "ps", "top", "pgrep", "lsof", "defaults", "pbpaste", "plutil", "sysctl", "system_profiler", "open",
+        "which", "ps", "top", "pgrep", "lsof", "defaults", "pbpaste", "plutil", "sysctl", "system_profiler",
         "shortcuts", "networksetup", "scutil", "pmset", "ioreg", "diff", "md5", "shasum", "basename", "dirname",
         "realpath", "readlink", "tree", "less", "more", "python3", "node", "git", "curl", "ping", "dig", "host", "say",
         "osascript", "mdutil", "xattr", "pbcopy", "column", "xargs", "true", "test", "[",
         "for", "do", "done", "if", "then", "else", "elif", "fi", "while", "until", "case", "esac", "in", "{", "}", "(", ")", "!",
         "cd", "pushd", "popd", "export", "env", "printenv", "type", "command", "uptime", "id", "groups", "hostname", "man",
-        "nl", "fold", "rev", "seq", "bc", "expr", "basename", "comm", "join", "paste", "split", "strings", "otool", "codesign", "spctl", "mdimport", "textutil", "pdftotext", "sips", "afinfo", "ls", "tail",
+        "nl", "fold", "rev", "seq", "bc", "expr", "basename", "comm", "join", "paste", "strings", "otool", "codesign", "spctl", "mdimport", "textutil", "pdftotext", "sips", "afinfo", "ls", "tail",
     ]
 
     @MainActor
@@ -55,7 +55,10 @@ enum Policy {
             default: return trust == .autonomous ? .allow : .ask("Save a pre-check script that runs on every scheduled run")
             }
         }
-        // The same goes for a script a dashboard card runs to refresh itself.
+        // The same goes for what a dashboard card sends or runs to refresh itself.
+        if tool == "dashboard", let source = input["source"] as? [String: Any], let body = source["body"], trust != .autonomous {
+            return .ask("Save a card that sends “\(String("\(body)".prefix(120)))” to \(source["url"] as? String ?? "a service") whenever it refreshes")
+        }
         if tool == "dashboard", let script = (input["source"] as? [String: Any])?["script"] as? String, !script.isEmpty {
             switch gate(tool: "bash", input: ["command": script], trust: trust) {
             case .allow: break
@@ -72,6 +75,29 @@ enum Policy {
             case .deny(let why): return .deny(why)
             case .ask(let what), .dryRun(let what): return .ask("If this is undone: \(what)")
             }
+        case "routine":
+            // Its steps are what an agent would do itself, so each is judged as that; one question covers the run.
+            guard trust != .autonomous, input["action"] as? String == "run", let r = Routines.shared.find(input["name"] as? String ?? "") else { return .allow }
+            let given = (input["inputs"] as? [String: Any] ?? [:]).mapValues { "\($0)" }
+            var asks: [String] = []
+            for s in r.steps {
+                let text = Routines.fill(s.text ?? "", r, given)
+                let direct: (String, [String: Any])
+                switch s.kind {
+                case "click", "right_click": direct = ("left_click", ["_label": s.target.map { $0.label.isEmpty ? $0.identifier ?? "" : $0.label } ?? ""])
+                case "key": direct = ("key", ["text": text])
+                case "menu": direct = ("menu", ["path": s.path ?? []])
+                case "script": direct = ("run_applescript", ["script": text])
+                default: continue
+                }
+                switch gate(tool: direct.0, input: direct.1, trust: trust) {
+                case .allow: break
+                case .deny(let why): return .deny(why)
+                case .ask(let what), .dryRun(let what): asks.append(what)
+                }
+            }
+            guard let first = asks.first else { return .allow }
+            return .ask("Run “\(r.name)”: \(first)" + (asks.count > 1 ? " and \(asks.count - 1) more like it" : ""))
         case "extensions":
             guard trust != .autonomous, input["action"] as? String == "install" else { return .allow }
             let name = input["name"] as? String ?? "", from = input["source"] as? String ?? ""
@@ -228,21 +254,27 @@ enum Policy {
         let squaddive = (Brand.dataDir.path as NSString).standardizingPath + "/"
         /// Inside SquadDive's own folder after resolving `~`, `..` and `.` (so `~/.squaddive/../.zshrc` doesn't count).
         func inSquadDive(_ path: String) -> Bool { ((path as NSString).expandingTildeInPath as NSString).standardizingPath.hasPrefix(squaddive) }
-        // Output redirection is a write — allowed only into SquadDive's own folder (scratch scripts, notes).
-        let redirect = try! NSRegularExpression(pattern: #"(?<![0-9&])>{1,2}\s*([^\s;&|]+)"#)
+        // Output redirection is a write, from any stream — allowed only into SquadDive's own folder (scratch scripts, notes).
+        let redirect = try! NSRegularExpression(pattern: #"[0-9&]?>{1,2}\|?\s*(&?[^\s;&|)`]+)"#)
         for m in redirect.matches(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) {
             guard let r = Range(m.range(at: 1), in: cmd) else { return false }
             let target = String(cmd[r]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            if target == "/dev/null" || target.hasPrefix("&") { continue }
+            if target == "/dev/null" || target.range(of: #"^&[0-9-]$"#, options: .regularExpression) != nil { continue }
             if !inSquadDive(target) { return false }
         }
         if cmd.contains("-delete") || cmd.contains("-exec") || cmd.contains("--force") { return false }
-        // Heredoc bodies are data, not commands.
         var body = cmd
+        // Heredoc bodies are data, not commands, unless something in them is run to fill them in.
         if let h = body.range(of: "<<") , let nl = body[h.upperBound...].firstIndex(of: "\n") {
             let tag = body[h.upperBound..<nl].trimmingCharacters(in: CharacterSet(charactersIn: " '\"-"))
-            if let end = body.range(of: "\n\(tag)", range: nl..<body.endIndex) { body.removeSubrange(nl..<end.upperBound) }
+            if let end = body.range(of: "\n\(tag)", range: nl..<body.endIndex) {
+                let text = body[nl..<end.lowerBound], quoted = body[h.upperBound..<nl].contains { "'\"".contains($0) }
+                if !quoted, text.contains("`") || text.contains("$(") { return false }
+                body.removeSubrange(nl..<end.upperBound)
+            }
         }
+        // The redirections were judged above; left in, the & of 2>&1 would end a command.
+        body = redirect.stringByReplacingMatches(in: body, range: NSRange(body.startIndex..., in: body), withTemplate: " ")
         // Command substitutions ($(…) and backticks) are commands too: check each one as its own segment.
         body = body.replacingOccurrences(of: "$(", with: ";").replacingOccurrences(of: "`", with: ";").replacingOccurrences(of: ")", with: ";")
         let segments = body.components(separatedBy: CharacterSet(charactersIn: "|;&\n")).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -259,14 +291,112 @@ enum Policy {
             let name = (first as NSString).lastPathComponent
             if name == "mkdir", words.dropFirst().filter({ !$0.hasPrefix("-") }).allSatisfy({ inSquadDive($0) }) { continue }
             guard readOnlyCommands.contains(name) else { return false }
-            if name == "git", seg.range(of: #"git\s+(push|reset|clean|checkout|rebase|commit|rm|merge|pull|stash)"#, options: .regularExpression) != nil { return false }
-            if name == "curl", seg.range(of: #"(-X\s*(POST|PUT|DELETE|PATCH)|--data|-d\s|-F\s|--upload|-o\s|--output)"#, options: .regularExpression) != nil { return false }
-            if name == "defaults", seg.contains("write") || seg.contains("delete") { return false }
-            if ["python3", "node", "osascript", "swift"].contains(name) {
-                let args = words.dropFirst()
-                if !(args.count == 1 && ["--version", "-V", "-v", "version"].contains(args.first!)) { return false }
+            if !onlyReads(name, words.dropFirst().map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }, seg) { return false }
+        }
+        return true
+    }
+
+    /// Commands that look things up and change them too: whether these arguments only look.
+    private static func onlyReads(_ name: String, _ a: [String], _ line: String) -> Bool {
+        let first = a.first ?? ""
+        func has(_ pattern: String) -> Bool { a.contains { $0.range(of: "^(\(pattern))", options: .regularExpression) != nil } }
+        func says(_ pattern: String) -> Bool { line.range(of: pattern, options: .regularExpression) != nil }
+        /// Where these commands write their result: nowhere but the terminal.
+        func out(_ option: String) -> Bool { a.firstIndex(of: option).map { $0 + 1 < a.count && ["-", "/dev/null"].contains(a[$0 + 1]) } ?? false }
+        switch name {
+        case "git": return gitReads(a)
+        case "curl": return curlReads(a)
+        case "python3", "node", "osascript", "swift": return a.count == 1 && ["--version", "-V", "-v", "version"].contains(first)
+        case "shortcuts": return ["list", "help", "--help"].contains(first)
+        case "networksetup": return a.isEmpty || has("-(get|list|show|is|print|version|help)")
+        case "pmset": return first == "-g"
+        case "scutil": return ["--get", "--dns", "--proxy", "--nwi", "-r"].contains(first) || first == "--nc" && a.count > 1 && ["list", "status", "show", "statistics"].contains(a[1])
+        case "defaults":
+            var a = a[...]
+            if a.first == "-currentHost" { a = a.dropFirst() } else if a.first == "-host" { a = a.dropFirst(2) }
+            return ["read", "read-type", "domains", "find", "help"].contains(a.first ?? "")
+        case "awk": return !says(#"system\s*\("#) && !has("-[fi]|--(file|include|exec)")
+        case "sed": return !has("-[a-zA-Z]*[if]|--[if]") && !says(#"(['";{$/0-9pgI]|^)\s*w\s+\S"#)
+        case "sort": return !has("-[a-zA-Z]*o|--(o|co)")
+        case "uniq": return a.filter { !$0.hasPrefix("-") && Int($0) == nil }.count < 2   // the second file is written
+        case "tree", "say": return !has("-[a-zA-Z]*o|--o")
+        case "find": return !has("-(ok|fprint|fls)")
+        case "rg": return !has("--pre|--hostname-bin")
+        case "sysctl": return !has("-[a-zA-Z]*[wf]") && !a.contains { $0.contains("=") }
+        case "xattr": return !has("-[a-zA-Z]*[wdc]")
+        case "plutil": return ["-p", "-lint", "-type", "-help"].contains(first) || out("-o")
+        case "sips": return has("-g|--get|--verify|-h|--help") && !has("-[sorzZcpfeEdjm]|--(set|out|re|rotate|flip|crop|pad|embed|match|delete|add|debug|js|optimize)")
+        case "codesign": return has("-[dvh]|--(display|verify|help)") && !has("-[a-zA-Z]*[sf]|--(sign|force|remove|extract|file-list)") && (!a.contains("--entitlements") || a.contains(":-") || a.contains("-"))
+        case "spctl": return has("--status|--assess|-[a-zA-Z]*a") && !has("--(add|remove|enable|disable|global|master|reset)")
+        case "mdutil": return has("-[a-zA-Z]*s") && !has("-[a-zA-Z]*[iEdX]")
+        case "mdimport": return has("-[LAXt]")
+        case "textutil": return first == "-info" || has("-stdout")
+        case "pdftotext": return a.last == "-"
+        case "hostname": return a.allSatisfy { $0.hasPrefix("-") }
+        default: return true
+        }
+    }
+
+    private static func gitReads(_ a: [String]) -> Bool {
+        var a = a[...]
+        while let f = a.first, f.hasPrefix("-") {
+            if ["--no-pager", "--version", "--no-optional-locks"].contains(f) || f.hasPrefix("--git-dir=") || f.hasPrefix("--work-tree=") { a = a.dropFirst() }
+            else if ["-C", "--git-dir", "--work-tree"].contains(f) { a = a.dropFirst(2) }
+            else { return false }   // -c can make git run anything
+        }
+        guard let sub = a.first else { return true }
+        let options = a.dropFirst().filter { $0.hasPrefix("-") }, names = a.dropFirst().filter { !$0.hasPrefix("-") }
+        func only(_ pattern: String) -> Bool { options.allSatisfy { $0.range(of: "^(\(pattern))$", options: .regularExpression) != nil } }
+        /// Listing branches or tags; a bare name would make one.
+        func lists(_ short: String) -> Bool {
+            let looks = "--(list|contains|no-contains|merged|no-merged|points-at|sort|format)(=.*)?"
+            guard only("\(short)|\(looks)|--(all|remotes|show-current|verbose|ignore-case|(no-)?color|(no-)?column|(no-)?abbrev)(=.*)?") else { return false }
+            return names.isEmpty || options.contains { $0.range(of: "^(-[a-z]*l.*|\(looks))$", options: .regularExpression) != nil }
+        }
+        switch sub {
+        case "branch": return lists("-[arvil]+")
+        case "tag": return lists("-[li]+|-n[0-9]*")
+        case "remote": return names.isEmpty || ["show", "get-url"].contains(names[0])
+        case "config":
+            let scope = "--(global|system|local|worktree|show-origin|show-scope|name-only|null|includes|type=.*|file=.*|bool|int|path)|-z"
+            if options.contains(where: { $0 == "-l" || $0 == "--list" || $0.hasPrefix("--get") }) { return only("-l|--list|--get.*|\(scope)") }
+            return only(scope) && (names.count == 1 && !["edit", "unset"].contains(names[0]) || ["get", "list"].contains(names.first ?? ""))
+        case "stash", "worktree", "reflog", "submodule", "notes", "bisect":
+            guard let what = names.first else { return ["reflog", "submodule", "notes"].contains(sub) }
+            return ["list", "show", "status", "log"].contains(what)
+        // git takes any unambiguous beginning of a long option.
+        case "grep": return !options.contains { $0.hasPrefix("-O") || $0.hasPrefix("--op") }
+        default:
+            return ["status", "log", "show", "diff", "rev-parse", "rev-list", "ls-files", "ls-tree", "ls-remote", "blame", "describe", "shortlog", "cat-file", "for-each-ref", "show-ref",
+                    "name-rev", "merge-base", "whatchanged", "count-objects", "check-ignore", "diff-tree", "diff-index", "var", "version", "help"].contains(sub)
+                && !options.contains { o in ["--ou", "--up", "--ex"].contains { o.hasPrefix($0) } && !o.hasPrefix("--exc") }
+        }
+    }
+
+    /// A plain fetch: nothing is sent along, and nothing is saved.
+    private static func curlReads(_ a: [String]) -> Bool {
+        let reading = ["GET", "HEAD", "OPTIONS"]
+        for (i, w) in a.enumerated() where w.hasPrefix("-") && w.count > 1 {
+            let next = i + 1 < a.count ? a[i + 1] : ""
+            if w.hasPrefix("--") {
+                let name = String(w.prefix { $0 != "=" })
+                if name == "--output" { guard ["/dev/null", "-"].contains(next) else { return false }; continue }
+                if name == "--request" { guard reading.contains(next.uppercased()) else { return false }; continue }
+                // curl takes the beginning of a long option too.
+                if ["--data", "--form", "--remote-name", "--url-query"].contains(where: { name.hasPrefix($0) }) { return false }
+                if ["--data", "--form", "--json", "--upload-file", "--output", "--output-dir", "--remote-name", "--remote-header-name", "--request", "--config", "--cookie-jar",
+                    "--dump-header", "--quote", "--postquote", "--prequote", "--trace", "--trace-ascii", "--stderr", "--hsts", "--etag-save", "--alt-svc"].contains(where: { $0.hasPrefix(name) }) { return false }
+                continue
             }
-            if name == "sed", seg.contains("-i") { return false }
+            // Short options run together, and the first that takes a value has the rest of the word.
+            let letters = Array(w.dropFirst())
+            for (n, c) in letters.enumerated() {
+                let value = n + 1 < letters.count ? String(letters[(n + 1)...]) : next
+                if c == "X" { guard reading.contains(value.uppercased()) else { return false }; break }
+                if c == "o" { guard ["/dev/null", "-"].contains(value) else { return false }; break }
+                if "dFTOJKcDQ".contains(c) { return false }
+                if "AbCeEHmPrtuUwxyYz".contains(c) { break }
+            }
         }
         return true
     }

@@ -54,12 +54,17 @@ final class AgentSession: ObservableObject, Identifiable {
     struct Goal: Equatable {
         var objective: String
         var progress: [String] = []
-        var outcome: String? = nil       // "done" | "blocked"
+        var outcome: String? = nil       // "done" | "blocked" | "unproven" (the check still found something missing)
         var started = Date()
         var maxMinutes: Double = 60
         var file: URL? = nil
         var judgeRejections = 0
+        /// Why nobody but the agent itself can say it is done. Nil once somebody else has checked it.
+        var unverified: String?, disproved = false
     }
+
+    /// What the check of a finished goal came to.
+    enum Verdict: Equatable { case done, missing(String), unchecked(String) }
 
     let id = UUID()
     @Published var agent: AgentProfile
@@ -203,11 +208,14 @@ final class AgentSession: ObservableObject, Identifiable {
     /// A message typed while the agent is busy steers the current run (after the current step) instead of waiting.
     /// `moment`: what the user had in front of them when they said it; "this" in a steer is about that, not about the start.
     /// `byUser`: false when another agent or a guest says it, who has no say in what the user is being asked.
-    func steer(_ text: String, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, byUser: Bool = true) {
-        guard isBusy else { run(text, attachments: attachments, keepThread: true, moment: moment, about: about); return }
-        transcript.append(ChatItem(role: .user, text: text, attachments: attachments))
+    /// `asGoal`: from here on the run goes on until this is done.
+    func steer(_ text: String, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, byUser: Bool = true, asGoal: Bool = false) {
+        guard isBusy else { run(text, asGoal: asGoal, attachments: attachments, keepThread: true, moment: moment, about: about); return }
+        if byUser, attachments.isEmpty, teaches(text, viaVoice: false) { return }
+        transcript.append(ChatItem(role: .user, text: text, attachments: attachments, from: "you"))
         askedAt = isSubtask ? .distantPast : Date()
         var t = "<user_steer>\n\(text)\n</user_steer>"
+        if asGoal { t += "\n" + takeGoal(text) }
         if !attachments.isEmpty { t += "\nAttached files:\n" + attachments.map { "- \($0)" }.joined(separator: "\n") }
         if let about { t += "\nThis is about: \(about)" }
         if groupID == nil, !isSubtask {
@@ -235,6 +243,14 @@ final class AgentSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Makes what the user added while the agent works a goal, or part of the one it already has. Returns what the agent is told.
+    private func takeGoal(_ text: String) -> String {
+        if var g = goal, g.outcome == nil { g.objective += "\n\nAlso: \(text)"; goal = g } else { goal = Goal(objective: text, file: Self.goalFile(for: text)) }
+        writeGoalFile()
+        if !isSubtask, let gid = undoGroupID { RunLedger.shared.goal(gid, goal?.objective ?? text) }
+        return "This is a goal: when what you are doing is finished, go on by yourself until it is achieved and verified. State success criteria and a short plan with update_goal, and end with complete_goal."
+    }
+
     /// A background event (a helper finished, a waiter fired). Joins the current run if it is working on that
     /// conversation; otherwise wakes the agent in the conversation the event belongs to. `saved` is called once the words are
     /// on disk with that conversation.
@@ -251,26 +267,28 @@ final class AgentSession: ObservableObject, Identifiable {
 
     private func wake(_ cid: String, text: String, display: String, saved: (() -> Void)?) {
         if cid != conversationID { open(cid) }
-        run(text, origin: origin.isEmpty ? "Wake" : origin, keepThread: true, display: "⏰ " + display)
+        run(text, origin: origin.isEmpty ? home : origin, keepThread: true, display: "⏰ " + display)
+        // Nobody on the phone asked just now, so what comes of it is sent to them.
+        if isChannel { Task { await Gateway.shared.pass(await outcome(), from: self) } }
         saveConversation()
         ConversationStore.shared.afterSaving(saved)
     }
 
-    /// Puts words in a conversation without waking the agent: they are read with its next message. `shown` is what the user sees.
-    func leave(_ text: String, shown: String, conversationID cid: String, saved: (() -> Void)? = nil) {
-        if isBusy, cid == conversationID { deliver(text, display: shown, conversationID: cid, saved: saved); return }
+    /// Puts words in a conversation without waking the agent: they are read with its next message. `shown` is what the user sees, if anything.
+    func leave(_ text: String, shown: String?, conversationID cid: String, saved: (() -> Void)? = nil) {
+        if isBusy, cid == conversationID { deliver(text, display: shown ?? "Stopped", conversationID: cid, saved: saved); return }
         if cid != conversationID, !isBusy, messages.isEmpty, transcript.isEmpty {
             open(cid)
             if transcript.isEmpty, isMain, !cleared, let last = ConversationStore.shared.lastChat(agent.id) { open(last.id) }
         }
-        let item = ChatItem(role: .assistant, text: shown)
+        let item = shown.map { [ChatItem(role: .assistant, text: $0)] } ?? []
         if cid != conversationID, let c = ConversationStore.shared.load(cid, agentID: agent.parentID ?? agent.id) {
             ConversationStore.shared.save(id: cid, agentID: c.meta.agentID, title: c.meta.title, created: c.meta.created, origin: c.meta.origin,
-                                          transcript: c.transcript + [item], messages: Self.settled(c.messages, unread: [text]))
+                                          transcript: c.transcript + item, messages: Self.settled(c.messages, unread: [text]))
         } else if isBusy {
-            deliver(text, display: shown, conversationID: conversationID, saved: saved); return
+            deliver(text, display: shown ?? "Stopped", conversationID: conversationID, saved: saved); return
         } else {
-            transcript.append(item)
+            transcript += item
             messages = Self.settled(messages, unread: [text])
             saveConversation()
         }
@@ -284,6 +302,8 @@ final class AgentSession: ObservableObject, Identifiable {
     private var answers: [(step: UUID?, text: String)] = []
     /// The part of the reply that hasn't been spoken yet, when there is more to it.
     private var closing = ""
+    /// What the conversation had cost when this run began: a reply shows its own cost.
+    private var costBefore = 0.0
 
     private func isDone(_ t: String) -> Bool { liveProfile != nil && t.range(of: #"^\W*DONE\W*$"#, options: .regularExpression) != nil }
 
@@ -359,6 +379,13 @@ final class AgentSession: ObservableObject, Identifiable {
 
     private func flushPendingWakes() {
         guard !isBusy, !pendingWakes.isEmpty else { return }
+        // After a Stop nothing starts by itself: what came in meanwhile waits to be read.
+        if stopped {
+            let left = pendingWakes
+            pendingWakes = []
+            for w in left { leave(w.text, shown: w.display, conversationID: w.conversationID, saved: w.saved) }
+            return
+        }
         let w = pendingWakes.removeFirst()
         // Merge further events for the same conversation into this wake.
         let same = pendingWakes.filter { $0.conversationID == w.conversationID }
@@ -380,25 +407,35 @@ final class AgentSession: ObservableObject, Identifiable {
 
     // MARK: Control
 
+    /// Watching starts and ends on the user's word, also while the agent works. False when that isn't what was said.
+    private func teaches(_ text: String, shown: String? = nil, viaVoice: Bool, from: String? = "you") -> Bool {
+        guard !isSubtask, let cmd = Teach.shared.command(in: text) else { return false }
+        transcript.append(ChatItem(role: .user, text: shown ?? text, from: from))
+        Task { @MainActor in
+            let reply = await Teach.shared.perform(cmd)
+            answered(reply)
+            showNotice(reply, inChat: true)
+            if viaVoice, Settings.shared.speakReplies { Speaker.shared.say(reply, as: agent) }
+        }
+        return true
+    }
+
+    /// A line in the chat that no model had a part in: what was typed, and what came of it.
+    func answered(_ reply: String, to typed: String? = nil) {
+        if let typed { transcript.append(ChatItem(role: .user, text: typed)) }
+        transcript.append(ChatItem(role: .assistant, text: reply))
+        saveConversation()
+    }
+
     /// Runs a command. `context` is extra situational info (e.g. what an orb was dropped on). `moment` is the screen as it was
     /// when the user said it, already being read; without one it is read now. `about` is what they dropped or pointed at.
     func run(_ command: String, context: String? = nil, viaVoice: Bool = false, asGoal: Bool = false, origin: String = "",
              attachments: [String] = [], keepThread: Bool = false, resuming: RunLedger.Entry? = nil, display: String? = nil,
-             moment: Task<ScreenMoment, Never>? = nil, about: String? = nil) {
+             moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, from: String = "you") {
         guard !isBusy else { return }
         let moment = moment ?? Task { ScreenMoment(world: await WorldState.shared.reading()) }
         // "Watch this and learn" / "done, call it …" act at once, without a model round trip.
-        if resuming == nil, !isSubtask, attachments.isEmpty, let cmd = Teach.shared.command(in: command) {
-            transcript.append(ChatItem(role: .user, text: display ?? command))
-            Task { @MainActor in
-                let reply = await Teach.shared.perform(cmd)
-                self.transcript.append(ChatItem(role: .assistant, text: reply))
-                self.saveConversation()
-                self.showNotice(reply)
-                if viaVoice, Settings.shared.speakReplies { Speaker.shared.say(reply, as: self.agent) }
-            }
-            return
-        }
+        if resuming == nil, attachments.isEmpty, teaches(command, shown: display, viaVoice: viaVoice, from: from) { return }
         // Quick commands continue the thread for 5 minutes; the chat window always keeps it. After that, and after a restart, the
         // user still sees one chat, so the agent takes the end of it along.
         earlier = nil; continued = false
@@ -409,10 +446,11 @@ final class AgentSession: ObservableObject, Identifiable {
             else if idle { startNewConversation() }
         }
         reopened = false
+        costBefore = costUSD
         resumingRun = resuming
         self.attachments = attachments
         if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: resuming?.command ?? command) }
-        transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : (display ?? command), attachments: attachments))
+        transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : (display ?? command), attachments: attachments, from: from))
         recordTurn = true
         self.viaVoice = viaVoice
         if viaVoice { SpeechLanguage.heard(command) }
@@ -422,7 +460,7 @@ final class AgentSession: ObservableObject, Identifiable {
         askedAt = isSubtask || !origin.isEmpty || resuming != nil ? .distantPast : Date()
         lastCommand = resuming?.command ?? command
         CrewLink.shared.began(self, task: display ?? lastCommand)
-        steps.removeAll(); finalText = ""; note = ""; liveText = ""; held = ""; offers = []; liveSpoke = false; answers = []; closing = ""
+        steps.removeAll(); finalText = ""; note = ""; liveText = ""; held = ""; offers = []; liveSpoke = false; answers = []; closing = ""; stopped = false
         unsent = command
         if let objective = resuming?.goalObjective {
             goal = Goal(objective: objective, file: Self.goalFile(for: objective))
@@ -447,7 +485,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if !isSubtask, liveProfile == nil {
             RunLedger.shared.begin(.init(id: gid, agentID: agent.id, conversationID: conversationID, command: lastCommand,
                                          goalObjective: goal?.objective, origin: origin, startedAt: startedAt, updatedAt: Date(),
-                                         resumes: (resuming?.resumes ?? -1) + 1, dryRun: rehearsing ? true : nil))
+                                         resumes: (resuming?.resumes ?? -1) + 1, dryRun: rehearsing ? true : nil, place: isMain ? nil : Seat.place(of: self)))
         }
         limitWaited = false
         SendOnce.began(hand: hand.key, ledger: !isSubtask && liveProfile == nil ? gid : nil, resumed: resuming?.sent ?? [])
@@ -460,36 +498,51 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     /// Runs a command and returns the final reply (used for delegation and loops).
-    func runAndWait(_ command: String, context: String? = nil, origin: String = "", keepThread: Bool = false) async -> String {
+    func runAndWait(_ command: String, context: String? = nil, origin: String = "", keepThread: Bool = false, resuming: RunLedger.Entry? = nil) async -> String {
         // If another run is in progress, wait for it first: run() would otherwise ignore this command and
         // the caller would get that run's reply.
+        let asked = Date()
         while isBusy { _ = await withCheckedContinuation { c in completions.append(c) } }
-        run(command, context: context, origin: origin, keepThread: keepThread)
-        return await withCheckedContinuation { c in
-            if isBusy { completions.append(c) } else { c.resume(returning: finalText) }
-        }
+        if Crew.shared.stoppedAt > asked { return "Stopped." }
+        run(command, context: context, origin: origin, keepThread: keepThread, resuming: resuming)
+        return await outcome()
     }
 
     /// The agent returns to this chat by itself, once whatever it is doing is over.
     @discardableResult
     func comeBack(_ text: String, display: String) async -> String {
+        let asked = Date()
         while isBusy { _ = await withCheckedContinuation { c in completions.append(c) } }
+        if Crew.shared.stoppedAt > asked { return "Stopped." }
         let before = costUSD
         cameBack = true
-        run(text, origin: "Wake", keepThread: true, display: "⏰ " + display)
-        let reply = await withCheckedContinuation { c in
-            if isBusy { completions.append(c) } else { c.resume(returning: finalText) }
-        }
+        run(text, origin: isMain ? "Wake" : home, keepThread: true, display: "⏰ " + display)
+        let reply = await outcome()
         cameBack = false
         Heartbeat.shared.charge(max(0, costUSD - before))
+        await Gateway.shared.pass(reply, from: self)
         return reply
     }
 
+    /// The last run was stopped, so nothing that still comes of it may start another one.
+    private(set) var stopped = false
+
+    /// Stop: the tool that is running ends, those in line never start, and whoever works only for this agent stops too.
     func cancel() {
+        let first = isBusy && !stopped
+        if isBusy { stopped = true }
         task?.cancel()
+        turn?.stop()
+        if first {
+            SubagentHub.shared.stopAll(of: self)
+            CrewLink.shared.stopped(self)
+        }
         resolveApproval(false)
         if let turn { keepPartial(turn, "Stopped by the user.") }
-        if isBusy { finalText = "Stopped."; setPhase(.failed) }
+        guard isBusy else { return }
+        for i in steps.indices where steps[i].state == .running { steps[i].state = .failed }
+        finalText = "Stopped."
+        setPhase(.failed)
     }
 
     /// Its agent left the crew: it stops, and nothing wakes it again.
@@ -499,7 +552,7 @@ final class AgentSession: ObservableObject, Identifiable {
     /// The run stays open between calls, so what it does is one run in Activity, with one Stop.
     func actOutside(_ input: [String: Any], title: String, origin: String) async -> [String: Any] {
         if !isBusy {
-            steps = []; finalText = ""; note = ""; liveText = ""; offers = []; repeats = [:]
+            steps = []; finalText = ""; note = ""; liveText = ""; offers = []; repeats = [:]; stopped = false
             self.origin = origin; lastCommand = title; startedAt = Date()
             undoGroupID = "u-" + UUID().uuidString.prefix(8).lowercased(); canUndo = false
             still = StillGuard()
@@ -535,22 +588,32 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// The pill shows a notice, not the outcome of a run.
     private(set) var showsNotice = false
+    /// It can be read in the chat as well.
+    private(set) var noticeInChat = false
 
     /// A short confirmation shown as a finished pill (e.g. "Scheduled every 30m …").
-    func showNotice(_ message: String) {
-        guard !isBusy else { return }
-        showsNotice = true
+    /// While the agent works it gets a pill of its own beside the one that shows the work.
+    func showNotice(_ message: String, inChat: Bool = false) {
+        guard !isBusy else {
+            let crew = Crew.shared
+            (crew.sessions.first { $0.isSubtask && $0.showsNotice && !$0.isBusy && $0.agent.id == agent.id } ?? crew.subtaskSession(for: agent)).showNotice(message, inChat: inChat)
+            return
+        }
+        showsNotice = true; noticeInChat = inChat
         steps = []; note = ""; liveText = ""; goal = nil
         undoGroupID = nil; canUndo = false
         finalText = message
         setPhase(.done)
     }
 
+    /// What its pill says is the answer to something the user did a moment ago.
+    var answersUser: Bool { showsNotice || (phase == .done || phase == .failed) && Date().timeIntervalSince(askedAt) < 120 }
+
     /// Reverses every file change this run made.
     func undo() {
         guard let gid = undoGroupID, canUndo else { return }
         let r = UndoJournal.shared.undo(gid)
-        canUndo = false
+        canUndo = UndoJournal.shared.canUndo(gid)
         withAnimation(.easeOut(duration: 0.2)) { finalText = r }
         scheduleHide()
     }
@@ -573,7 +636,8 @@ final class AgentSession: ObservableObject, Identifiable {
             guard let last = ConversationStore.shared.lastChat(agent.id) else { return }
             open(last.id)
         }
-        guard !transcript.isEmpty else { return }
+        // The user started fresh there, so what came before stays out of it.
+        guard transcript.contains(where: { $0.role != .notice }) else { title = ""; return }
         continued = true
         if !messages.isEmpty, Self.weight(messages) <= 48_000 { return }
         let end = Self.recap(transcript, unread: Self.unread(messages))
@@ -611,6 +675,15 @@ final class AgentSession: ObservableObject, Identifiable {
             + lines.reversed().joined(separator: "\n\n")
         if !unread.isEmpty { out += "\n\nYou haven't answered this yet:\n" + String(unread.joined(separator: "\n").suffix(8000)) }
         return out + "\n</earlier_conversation>"
+    }
+
+    /// The user wants to begin again. A line in the chat says so, and it is saved, so that a restart doesn't bring the old talk back.
+    func startFresh() {
+        guard !isBusy, transcript.last?.role != .notice, !transcript.isEmpty || ConversationStore.shared.lastChat(agent.id) != nil else { return }
+        startNewConversation()
+        steps = []; finalText = ""; goal = nil; origin = ""
+        transcript = [ChatItem(role: .notice, text: "Starting fresh")]
+        saveConversation()
     }
 
     /// Starts a fresh conversation (the previous one is already saved).
@@ -657,7 +730,7 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// Opens a saved conversation so the next message continues it.
     func open(_ id: String) {
-        guard !isBusy, let c = ConversationStore.shared.load(id, agentID: agent.id) else { return }
+        guard !isBusy, let c = ConversationStore.shared.load(id, agentID: agent.parentID ?? agent.id) else { return }
         talkSeen = .distantPast
         conversationID = c.meta.id; title = c.meta.title; transcript = c.transcript; messages = c.messages
         created = c.meta.created; steps = []; finalText = ""; note = ""; liveText = ""; costUSD = 0
@@ -673,11 +746,26 @@ final class AgentSession: ObservableObject, Identifiable {
     }
 
     /// Resumes a run that a restart interrupted: reopens its conversation and continues it.
-    func resume(_ e: RunLedger.Entry) {
-        guard !isBusy else { return }
-        open(e.conversationID)
-        guard conversationID == e.conversationID else { return }
+    @discardableResult
+    func resume(_ e: RunLedger.Entry) -> Bool {
+        guard !isBusy else { return false }
+        if conversationID != e.conversationID || transcript.isEmpty { open(e.conversationID) }
+        guard conversationID == e.conversationID else { return false }
         run(RunLedger.resumeNote(for: e), origin: e.origin, keepThread: true, resuming: e)
+        return true
+    }
+
+    /// The reply of the run that is going, once it is over.
+    func outcome() async -> String {
+        await withCheckedContinuation { c in
+            if isBusy { completions.append(c) } else { c.resume(returning: finalText) }
+        }
+    }
+
+    /// What a run that starts by itself is filed under, so it stays with the talk it belongs to.
+    private var home: String {
+        if !origin.isEmpty, !isMain { return origin }
+        return groupID != nil ? "Group" : Gateway.shared.contact(of: self).map(Gateway.origin) ?? "Wake"
     }
 
     private func saveConversation() {
@@ -704,7 +792,7 @@ final class AgentSession: ObservableObject, Identifiable {
                                 input: $0.input.map { String($0.prefix(3000)) }, output: $0.output.map { String($0.prefix(4000)) },
                                 detail: $0.detail.map { String($0.prefix(6000)) }, blocked: $0.state == .blocked ? true : nil)
         }
-        transcript.append(ChatItem(role: .assistant, text: finalText, steps: records, costUSD: costUSD,
+        transcript.append(ChatItem(role: .assistant, text: finalText, steps: records, costUSD: max(0, costUSD - costBefore),
                                    seconds: elapsed, undoGroup: canUndo ? undoGroupID : nil, failed: phase == .failed,
                                    offers: offers.isEmpty ? nil : offers))
         saveConversation()
@@ -713,9 +801,9 @@ final class AgentSession: ObservableObject, Identifiable {
         if let p = agent.parentID, let parent = Crew.shared.agents.first(where: { $0.id == p }) { logAs = parent }
         MemoryStore.shared.logTurn(agent: logAs, channel: agent.parentID != nil ? "sub-agent \(agent.name)" : channel,
                                    request: lastCommand, outcome: (rehearsing ? "(dry run, nothing was changed) " : "") + finalText, ok: phase == .done)
-        // What a dry run "did" is nothing to learn from.
+        // What a dry run "did" is nothing to learn from, and after Stop nothing asks a model any more.
         if !isSubtask, goal == nil, !rehearsing {
-            Learning.review(agent: agent, request: lastCommand, previous: previousExchange, outcome: finalText, steps: steps.map(\.title))
+            if !stopped { Learning.review(agent: agent, request: lastCommand, previous: previousExchange, outcome: finalText, steps: steps.map(\.title)) }
             previousExchange = "User: \(lastCommand.prefix(1500))\nAgent: \(finalText.prefix(1500))"
             if phase == .done, groupID == nil { SecondLook.after(self, request: lastCommand, reply: finalText, steps: steps) }
         }
@@ -734,8 +822,9 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         // What it said so far stands by itself while it works; `finishTurn` ends the reply of a run that is done.
         if p != .done, speaksAloud { Speaker.shared.finished(agent) }
+        if p == .failed, speaksAloud { VoiceConversation.shared.replyEnded() }
         if p == .done || p == .failed, let gid = undoGroupID, !canUndo {
-            canUndo = UndoJournal.shared.finish(gid)
+            canUndo = UndoJournal.shared.finish(gid, open: working.contains(gid))
         }
         if p == .done || p == .failed {
             audit("end", title: p == .done ? "Finished" : "Failed", output: String(finalText.prefix(4000)), ok: p == .done)
@@ -765,13 +854,27 @@ final class AgentSession: ObservableObject, Identifiable {
         if !isBusy, recordTurn == false, let i = transcript.lastIndex(where: { $0.role == .assistant }) {
             transcript[i].offers = (transcript[i].offers ?? []) + [o]
             saveConversation()
+            GroupChats.shared.offered(o, by: self)
         }
+        // Nobody looks into a helper's own talk: what only the user can give is asked for in the agent's chat.
+        if isSubtask, !origin.hasPrefix("Dashboard ·"), o.actions.contains(where: { Need($0) != nil }) {
+            let chat = Crew.shared.session(for: Crew.shared.agents.first { $0.id == agent.parentID ?? agent.id } ?? Crew.shared.chief)
+            if !chat.isBusy, chat.transcript.last?.role != .assistant { chat.post(offer: o) } else { chat.addOffer(o) }
+        }
+    }
+
+    /// A card on its own line, when there is no reply it could go under.
+    private func post(offer o: Offer) {
+        guard !offers.contains(where: { $0.title == o.title }) else { return }
+        withAnimation(Motion.reveal) { transcript.append(ChatItem(role: .assistant, text: "", offers: [o])) }
+        saveConversation()
     }
 
     func resolveOffer(_ id: String, with label: String) {
         if let i = offers.firstIndex(where: { $0.id == id }) { offers[i].resolved = label }
         for t in transcript.indices { if let j = transcript[t].offers?.firstIndex(where: { $0.id == id }) { transcript[t].offers?[j].resolved = label } }
         saveConversation()
+        if let groupID { GroupChats.shared.resolved(id, with: label, in: groupID) }
     }
 
     func dismissHUD() { hideWork?.cancel(); withAnimation(.easeIn(duration: 0.22)) { hudVisible = false }; if isSubtask { setPhase(.idle) } }
@@ -805,16 +908,20 @@ final class AgentSession: ObservableObject, Identifiable {
         if apiKey != nil, !isSubtask, goal == nil, resumingRun == nil, attachments.isEmpty, origin.isEmpty, context == nil || parts.count == 1 && earlier != nil,
            messages.isEmpty || continued, !continued || command.split(separator: " ").count > 3, said == nil && !continued || !SharedTalk.leansBack(command) {
             let t0 = Date()
-            if let local = await LocalModel.fastReply(command, name: agent.name, style: Personality.shared.compactStyle) {
+            let quick = await LocalModel.fastReply(command, name: agent.name, style: Personality.shared.compactStyle)
+            if Task.isCancelled { return }
+            if let local = quick {
                 completeLocally(command, answer: local, note: String(format: "Answered on-device · %.1f s", Date().timeIntervalSince(t0)))
                 return
             }
         }
         guard var key = apiKey else {
             if LocalModel.available, let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac. You have no tools; say so if the request needs them.") {
+                if Task.isCancelled { return }
                 completeLocally(command, answer: local, note: "No API key — answered by the on-device model")
                 return
             }
+            if Task.isCancelled { return }
             finalText = "Add an Anthropic or OpenAI API key, or connect another model, in Settings (menu bar ◉ › Settings… › Brain)."
             setPhase(.failed); return
         }
@@ -880,7 +987,10 @@ final class AgentSession: ObservableObject, Identifiable {
         var liveReply = ""
         repeats = [:]
 
-        for _ in 0..<maxSteps {
+        // Counted, not a range: a goal the user adds on the way gives it more room.
+        var turns = 0
+        while turns < maxSteps {
+            turns += 1
             if Task.isCancelled { return }
             if let stop = Spend.shared.blocked(agentID: agent.id) {
                 finalText = stop + " Raise it in Usage to continue — say \"continue\" afterwards."
@@ -910,7 +1020,7 @@ final class AgentSession: ObservableObject, Identifiable {
             do {
                 if !trouble.isEmpty { throw trouble.removeFirst() }
                 resp = try await client.stream(body, apiKey: key) { [weak self] ev in
-                    guard let self else { return }
+                    guard let self, !exec.stopped else { return }
                     switch ev {
                     case .textDelta(let t):
                         if exec.thought != nil { self.closeThought(exec); exec.thinking = "" }
@@ -961,19 +1071,19 @@ final class AgentSession: ObservableObject, Identifiable {
                         // An act call's steps have been running as they streamed; the tool run finishes it.
                         if let id = block["id"] as? String, let a = exec.acts[id] {
                             a.feed.finish()
-                            exec.chain = Task { @MainActor in
+                            exec.queue(Task { @MainActor in
                                 await prev?.value
                                 await a.task?.value
                                 exec.results[id] = await self.execute(block, invalidJSON: invalid, exec: exec)
-                            }
+                            })
                             return
                         }
                         // Start this tool now, while the model keeps streaming; other tools run one after another.
-                        exec.chain = Task { @MainActor in
+                        exec.queue(Task { @MainActor in
                             await prev?.value
                             let r = await self.execute(block, invalidJSON: invalid, exec: exec)
                             exec.results[block["id"] as? String ?? ""] = r
-                        }
+                        })
                     }
                 }
             } catch {
@@ -1020,6 +1130,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 // Offline: the on-device model answers what it can, so you're never left with nothing.
                 if error is URLError, !acted, LocalModel.available,
                    let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac that is offline right now. You have no tools. Answer if you can from general knowledge; otherwise say briefly that it needs a connection.") {
+                    if Task.isCancelled { return }
                     finalText = local
                     addStep(icon: "wifi.slash", title: "Offline — answered by the on-device model", state: .ok)
                     messages.append(["role": "assistant", "content": [["type": "text", "text": local]]])
@@ -1104,9 +1215,15 @@ final class AgentSession: ObservableObject, Identifiable {
                     appendUser([["type": "text", "text": "Keep going toward the goal. If it is truly achieved, verify it and call complete_goal with evidence. If you are blocked on something only the user can do, call complete_goal with status \"blocked\" and say exactly what is needed."]])
                     continue
                 }
-                finalText = whole(reply).ifEmpty(goal?.outcome != nil ? (goal?.progress.last ?? "Done.") : "Done.")
                 note = ""
-                setPhase(goal?.outcome == "blocked" ? .failed : .done)
+                if let g = goal, g.outcome == nil {
+                    // Out of time or out of pushes, and never shown to be done.
+                    finalText = [whole(reply), "I stopped before I could show that this goal is reached."].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    setPhase(.failed)
+                } else {
+                    finalText = whole(reply).ifEmpty(goal?.progress.last ?? "Done.")
+                    setPhase(goal.map { $0.outcome != "done" } ?? false ? .failed : .done)
+                }
                 finishTurn()
                 return
             }
@@ -1128,7 +1245,7 @@ final class AgentSession: ObservableObject, Identifiable {
             if Task.isCancelled { return }
 
             if let g = goal, let outcome = g.outcome {
-                finalText = g.progress.last ?? (outcome == "done" ? "Goal complete." : "Blocked.")
+                finalText = [g.progress.last ?? (outcome == "done" ? "Goal complete." : "Blocked."), outcome == "blocked" ? nil : g.unverified].compactMap { $0 }.joined(separator: "\n\n")
                 setPhase(outcome == "done" ? .done : .failed)
                 finishTurn()
                 return
@@ -1195,7 +1312,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 for s in speech.flush() { Speaker.shared.enqueue(s, as: agent) }
             }
         }
-        if speaksAloud { Speaker.shared.finished(agent) }
+        if speaksAloud { Speaker.shared.finished(agent); VoiceConversation.shared.replyEnded() }
         if goal != nil { writeGoalFile() }
         scheduleKeepWarm()
     }
@@ -1310,7 +1427,20 @@ final class AgentSession: ObservableObject, Identifiable {
     final class ExecState { var chain: Task<Void, Never>?; var parallel: [Task<Void, Never>] = []; var results: [String: [String: Any]] = [:]; var blocks: [[String: Any]] = []; var started: Set<String> = []; var computerBatchFailed = false; var thinking = ""
         var thought: Int?; var thoughtStart = Date()
         /// `act` calls whose steps run while their input is still streaming, by tool_use id.
-        var acts: [String: ActStream] = [:] }
+        var acts: [String: ActStream] = [:]
+        /// The calls that run one after another; `chain` is the last of them.
+        private var calls: [Task<Void, Never>] = []
+        private(set) var stopped = false
+
+        func queue(_ call: Task<Void, Never>) { chain = call; calls.append(call) }
+
+        /// Ends the call that is running and the ones behind it. They run in tasks of their own, which don't end with the run's.
+        func stop() {
+            stopped = true
+            for c in calls + parallel { c.cancel() }
+            for a in acts.values { a.halted = true; a.run?.stopped = true; a.task?.cancel(); a.feed.finish() }
+        }
+    }
 
     /// An `act` call in flight: steps arrive from the stream one by one and run as they come.
     final class ActStream {
@@ -1377,6 +1507,7 @@ final class AgentSession: ObservableObject, Identifiable {
                         if !self.isSubtask, !self.userAppForward {
                             self.userAppForward = true
                             if WorldState.shared.reactivateUserApp() { try? await Task.sleep(nanoseconds: 150_000_000) }
+                            if Task.isCancelled { continue }
                         }
                         Takeover.shared.agentInput(false, begin: true); driving = true
                     }
@@ -1391,7 +1522,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 case .ask, .deny: a.halted = true; continue
                 }
                 await Front.$asked.withValue(self.askedAt) { await Hand.$current.withValue(self.hand) { _ = await Act.perform(step, r) } }
-                if let i = a.stepIndex { self.updateStep(i, title: "\(r.appName.map { "Acting in \($0)" } ?? "Acting") · \(r.done) step\(r.done == 1 ? "" : "s")", state: .running, ms: 0) }
+                if let i = a.stepIndex, !exec.stopped { self.updateStep(i, title: "\(r.appName.map { "Acting in \($0)" } ?? "Acting") · \(r.done) step\(r.done == 1 ? "" : "s")", state: .running, ms: 0) }
             }
         }
     }
@@ -1450,10 +1581,18 @@ final class AgentSession: ObservableObject, Identifiable {
                 result["content"] = "\(running.count) helper(s) are still running: \(running.map { "\($0.id) \($0.name)" }.joined(separator: ", ")). Wait for them (subagents action wait) or stop them before completing the goal."
                 return result
             }
-            if name == "complete_goal", (input["status"] as? String) != "blocked", g.judgeRejections < 2 {
+            if name == "complete_goal", (input["status"] as? String) != "blocked" {
                 // An independent judge checks the claim against the work actually done before the goal can close.
                 let stepIndex = addStep(icon: "checkmark.seal", title: "Verifying the goal is really done…", state: .running)
-                if let missing = await judgeGoal(g, summary: input["summary"] as? String ?? "", evidence: input["evidence"] as? String ?? "") {
+                let verdict = await judgeGoal(g, summary: input["summary"] as? String ?? "", evidence: input["evidence"] as? String ?? "")
+                if Task.isCancelled { return fail("Stopped.") }
+                if let now = goal, now.objective != g.objective {
+                    updateStep(stepIndex, title: "You added to the goal", state: .ok, ms: 0)
+                    result["is_error"] = true
+                    result["content"] = "The user added to the goal while this was being verified. It is now:\n\(now.objective)\nContinue with that, then call complete_goal again."
+                    return result
+                }
+                if case .missing(let missing) = verdict, g.judgeRejections < 2 {
                     g.judgeRejections += 1
                     g.progress.append("Verifier: not done yet — \(missing)")
                     goal = g; writeGoalFile()
@@ -1462,11 +1601,15 @@ final class AgentSession: ObservableObject, Identifiable {
                     result["content"] = "An independent verifier reviewed your claim and the work log and judged the goal NOT done yet:\n\(missing)\nContinue working on what is missing, verify it, then call complete_goal again with concrete evidence."
                     return result
                 }
-                updateStep(stepIndex, title: "Verified", state: .ok, ms: 0)
+                g.unverified = Self.unverified(verdict)
+                if case .missing = verdict { g.disproved = true }
+                if g.unverified == nil { updateStep(stepIndex, title: "Verified", state: .ok, ms: 0) }
+                else { updateStep(stepIndex, title: "Not verified", state: .failed, ms: 0) }
             }
             if name == "complete_goal" {
-                g.outcome = (input["status"] as? String) == "blocked" ? "blocked" : "done"
+                g.outcome = (input["status"] as? String) == "blocked" ? "blocked" : g.disproved ? "unproven" : "done"
                 if let ev = input["evidence"] as? String, !ev.isEmpty { g.progress.append("Evidence: \(ev)") }
+                if let u = g.unverified, g.outcome != "blocked" { g.progress.append(u) }
                 if let summary = input["summary"] as? String { g.progress.append(summary) }
             }
             goal = g; writeGoalFile()
@@ -1492,9 +1635,11 @@ final class AgentSession: ObservableObject, Identifiable {
             return fail(why)
         case .ask(let what):
             let pv = await ActionPreview.make(name, input)
+            if Task.isCancelled { Act.streamed[id] = nil; return fail("Stopped.") }
             let ok = await askApproval(Approval(title: what, detail: Self.describe(name, input), preview: pv.text, image: pv.image))
             audit("approval", title: (ok ? "Approved: " : "Declined: ") + what, tool: name,
                   input: Step.pretty(use["input"], cap: 4000), output: pv.text.isEmpty ? nil : pv.text, ok: ok)
+            if Task.isCancelled { Act.streamed[id] = nil; return fail("Stopped.") }
             if !ok {
                 Act.streamed[id] = nil
                 addStep(icon: "xmark.circle.fill", title: "Declined: \(what)", state: .blocked)
@@ -1506,6 +1651,7 @@ final class AgentSession: ObservableObject, Identifiable {
             setPhase(.acting)
         case .dryRun(let what) where name != "act":
             await Hand.$current.withValue(hand) { await DryRun.point(name, input) }
+            if Task.isCancelled { return fail("Stopped.") }
             addStep(icon: Self.icon(name), title: "Would have \(what)", state: .ok)
             audit("dry run", title: "Would have \(what)", tool: name, input: Step.pretty(use["input"], cap: 4000), ok: true)
             result["content"] = DryRun.result(what)
@@ -1546,6 +1692,7 @@ final class AgentSession: ObservableObject, Identifiable {
         if !isSubtask, !userAppForward, drives {
             userAppForward = true
             if WorldState.shared.reactivateUserApp() { try? await Task.sleep(nanoseconds: 150_000_000) }
+            if Task.isCancelled { return fail("Stopped.") }
         }
         // You outrank the agent: while you're using the mouse or keyboard, screen actions wait for you to let go.
         // Working at the same time as you, an agent has its own way in: inside an app, by name.
@@ -1553,8 +1700,9 @@ final class AgentSession: ObservableObject, Identifiable {
         if alongside {
             updateStep(stepIndex, title: "You have control — continuing when you pause", state: .running, ms: 0)
             guard await Takeover.shared.letGo() else {
+                if Task.isCancelled { return fail("Stopped.") }
                 updateStep(stepIndex, title: "Left the mouse and keyboard to you", state: .ok, ms: 0)
-                return fail(Task.isCancelled ? "Stopped." : "Not done: the user is working with the mouse and keyboard themselves, in another app. Do this inside the app it is about instead, by naming it: `act` with `app`, `ax_act`, `menu`, or a script without keystrokes. That runs alongside them.")
+                return fail("Not done: the user is working with the mouse and keyboard themselves, in another app. Do this inside the app it is about instead, by naming it: `act` with `app`, `ax_act`, `menu`, or a script without keystrokes. That runs alongside them.")
             }
             updateStep(stepIndex, title: Self.pendingTitle(name, input, working: helpersAtWork), state: .running, ms: 0)
         } else if !isSubtask, drives, Takeover.shared.userActive {
@@ -1575,19 +1723,24 @@ final class AgentSession: ObservableObject, Identifiable {
         // Note every file this call writes, so it shows up in Files and in this chat's file list later.
         let cwdBefore = tools.cwd
         let watch = name == "bash" || name == "coding_agent" ? FileWatch() : nil
-        let opsBefore = UndoJournal.shared.group(undoGroupID)?.ops.count ?? 0
+        let gid = undoGroupID
+        let opsBefore = UndoJournal.shared.group(gid)?.ops.count ?? 0
+        if let gid { working.append(gid) }
         runLog.info("tool start \(name, privacy: .public)")
         defer { runLog.info("tool end \(name, privacy: .public) \(Int(Date().timeIntervalSince(t0) * 1000))ms") }
         var out = name == "coding_agent"
             ? await Tools.runWorker(input, ctx: tools) { [weak self] line in self?.updateStep(stepIndex, title: String(line.prefix(90)), state: .running, ms: 0) }
             : await Front.$asked.withValue(askedAt) { await Hand.$current.withValue(hand) { await Tools.run(name, input, ctx: tools) } }
+        if let gid, let i = working.firstIndex(of: gid) { working.remove(at: i) }
+        // Stopped while it ran: the run is over, and the next one may have begun. What was done is still on record.
+        if Task.isCancelled { afterStop(gid, name, use, out, since: t0, opsBefore: opsBefore, watched: watch?.stop() ?? []); return fail("Stopped.") }
         if out.isError, let sending { SendOnce.undo(sending) }
         if name != "act", !Self.screenTools.contains(name), !DryRun.readsOnly(name, input) { Hand.$current.withValue(hand) { KeyboardGuard.loosen() } }
         if !out.isError, Tools.computerToolsetMembers.contains(name), !["screenshot", "zoom", "cursor_position", "wait"].contains(name) {
             HandsStats.shared.record(background: false)
         }
         if !out.isError, name == "menu" { HandsStats.shared.record(background: !((out.content as? String) ?? "").contains("forward for a moment")) }
-        let newOps = Array((UndoJournal.shared.group(undoGroupID)?.ops ?? []).dropFirst(opsBefore))
+        let newOps = Array((UndoJournal.shared.group(gid)?.ops ?? []).dropFirst(opsBefore))
         let roots = [cwdBefore, tools.cwd] + [input["cwd"], input["dir"], input["directory"]].compactMap { ($0 as? String).map { ($0 as NSString).expandingTildeInPath } }
         FileHistory.shared.collect(session: self, outcome: out, input: input, since: t0, ops: newOps, watched: watch?.stop() ?? [], roots: roots)
         updateStep(stepIndex, title: out.summary, state: out.isError ? .failed : .ok, ms: Int(Date().timeIntervalSince(t0) * 1000))
@@ -1632,10 +1785,46 @@ final class AgentSession: ObservableObject, Identifiable {
         return result
     }
 
-    /// Asks a cheap model whether the goal is truly achieved. Returns what is missing, or nil if done
-    /// (or if the verifier can't be reached — it fails open so it never traps the agent).
-    private func judgeGoal(_ g: Goal, summary: String, evidence: String) async -> String? {
-        guard Settings.shared.hasAnyKey else { return nil }
+    /// The runs that have a tool at work, by their undo group. One that was stopped can still be ending its tool.
+    private var working: [String] = []
+
+    /// A tool that was cut short may have changed something all the same: that shows up in Files, in Activity and in Undo.
+    private func afterStop(_ gid: String?, _ name: String, _ use: [String: Any], _ out: Tools.Outcome, since t0: Date, opsBefore: Int,
+                           watched: [(path: String, created: Bool)]) {
+        let input = use["input"] as? [String: Any] ?? [:], ops = Array((UndoJournal.shared.group(gid)?.ops ?? []).dropFirst(opsBefore))
+        FileHistory.shared.collect(session: self, outcome: out, input: input, since: t0, ops: ops, watched: watched, roots: [tools.cwd])
+        guard let gid else { return }
+        Audit.shared.log(.init(run: gid, agent: agent.name, agentID: agent.id, kind: "tool", title: "Stopped: " + String(out.summary.prefix(280)), tool: name,
+                               input: Step.pretty(input, cap: 4000), output: Step.pretty(out.content, cap: 6000), ok: false, ms: Int(Date().timeIntervalSince(t0) * 1000), origin: origin.isEmpty ? nil : origin))
+        guard !working.contains(gid) else { return }
+        let undoable = UndoJournal.shared.finish(gid)
+        guard undoGroupID == gid, !isBusy, undoable, !canUndo else { return }
+        canUndo = true
+        if let i = transcript.lastIndex(where: { $0.role == .assistant }) { transcript[i].undoGroup = gid; saveConversation() }
+    }
+
+    /// What the user is told about a goal that closes without the check behind it. It never traps the agent, but it isn't hidden.
+    static func unverified(_ v: Verdict) -> String? {
+        switch v {
+        case .done: return nil
+        case .missing(let what): return "Not verified: an independent check still found this missing: \(what)"
+        case .unchecked(let why): return "Not verified: \(why)"
+        }
+    }
+
+    /// The check's answer, read. One that can't be read says nothing either way.
+    static func verdict(_ text: String) -> Verdict {
+        guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let v = out["verdict"] as? String, ["done", "continue"].contains(v) else {
+            return .unchecked("the check's answer couldn't be read.")
+        }
+        if v == "done" { return .done }
+        let missing = (out["missing"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return .missing(missing.isEmpty ? "the success criteria are not yet shown to be met" : missing)
+    }
+
+    /// Asks a cheap model whether the goal is truly achieved.
+    private func judgeGoal(_ g: Goal, summary: String, evidence: String) async -> Verdict {
+        guard Settings.shared.hasAnyKey else { return .unchecked("there is no model to check it with.") }
         let judge = Settings.shared.resolve("cheap")
         let log = steps.suffix(40).map { "- [\($0.state)] \($0.title)" }.joined(separator: "\n")
         let prompt = """
@@ -1661,13 +1850,10 @@ final class AgentSession: ObservableObject, Identifiable {
             "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": schema]],
             "messages": [["role": "user", "content": prompt]],
         ]
-        guard let resp = try? await AnthropicClient().stream(body, onEvent: { _ in }) else { return nil }
+        guard let resp = try? await AnthropicClient().stream(body, onEvent: { _ in }) else { return .unchecked("the check couldn't be made.") }
         tallyCost(resp, model: judge, kind: "goal-judge")
         let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
-        guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-              out["verdict"] as? String == "continue" else { return nil }
-        let missing = (out["missing"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return missing.isEmpty ? "the success criteria are not yet shown to be met" : missing
+        return Self.verdict(text)
     }
 
     /// Stable text form of a tool input (sorted keys) for repeat detection.

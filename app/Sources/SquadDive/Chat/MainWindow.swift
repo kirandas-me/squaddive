@@ -282,9 +282,10 @@ struct KnowledgePage: View {
 /// SquadDive is a regular app while it runs: an icon in the Mac's Dock, ⌘Tab, and a menu bar with the standard commands.
 /// With "Show in the Mac's Dock" off, that lasts only while the main window is open.
 @MainActor
-final class MainMenu: NSObject, NSWindowDelegate {
+final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
     static let shared = MainMenu()
-    weak var controller: ChatWindowController?
+    /// The menus work before the window has been open.
+    private var controller: ChatWindowController? { ChatWindowController.shared }
 
     var inDock: Bool {
         get { UserDefaults.standard.object(forKey: "showInMacDock") as? Bool ?? true }
@@ -305,6 +306,11 @@ final class MainMenu: NSObject, NSWindowDelegate {
 
     func activate() {
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        install()
+    }
+
+    /// Without an icon in the Mac's Dock the menu bar isn't seen, but ⌘C, ⌘V and ⌘A in every field still come from it.
+    func install() {
         if NSApp.mainMenu?.item(withTitle: "View") == nil { NSApp.mainMenu = build() }
     }
 
@@ -345,7 +351,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
         submenu("File", [
             item("New Agent…", #selector(newAgent), "n"),
             item("Start Fresh with This Agent", #selector(newChat), "n", [.command, .option]),
-            item("New Task", #selector(openTasks), "n", [.command, .shift]),
+            item("New Task", #selector(newTask), "n", [.command, .shift]),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w", responder: true),
         ])
@@ -380,7 +386,17 @@ final class MainMenu: NSObject, NSWindowDelegate {
         return main
     }
 
+    /// What is about one agent has nobody to be about in a group.
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        switch i.action {
+        case #selector(newChat): return controller?.canStartFresh ?? false
+        case #selector(openAgents): return controller?.group == nil
+        default: return true
+        }
+    }
+
     @objc func newChat() { controller?.go(.chat); controller?.newChat() }
+    @objc func newTask() { controller?.newTask = true; controller?.go(.tasks) }
     @objc func openChats() { controller?.go(.chat) }
     @objc func openTasks() { controller?.go(.tasks) }
     @objc func openMemory() { controller?.go(.memory) }

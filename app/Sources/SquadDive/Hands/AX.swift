@@ -252,11 +252,33 @@ enum AX {
         AXUIElementSetMessagingTimeout(el, 2)
         defer { AXUIElementSetMessagingTimeout(el, 0) }
         let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
-        return err == .success || err == .cannotComplete
+        return took(err) != .no
     }
 
-    /// The same, waiting for the answer beside the main thread.
-    static func pressing(_ el: AXUIElement) async -> Bool { await OwnHands.aside { press(el) } }
+    /// Whether a press has arrived. Only an answer that says it can't have (no such action, no such control) allows pressing
+    /// again another way; after any other error the control may have been pressed.
+    enum Took { case yes, unsure, no }
+    nonisolated static func took(_ err: AXError) -> Took {
+        switch err {
+        case .success, .cannotComplete: return .yes
+        case .actionUnsupported, .attributeUnsupported, .notImplemented, .invalidUIElement, .illegalArgument, .apiDisabled: return .no
+        default: return .unsure
+        }
+    }
+
+    /// The same for any action, waiting for the answer beside the main thread.
+    static func trying(_ el: AXUIElement, _ action: String = kAXPressAction) async -> Took {
+        let c = OwnHands.Carry(it: el)
+        return await OwnHands.aside {
+            AXUIElementSetMessagingTimeout(c.it, 2)
+            defer { AXUIElementSetMessagingTimeout(c.it, 0) }
+            return took(AXUIElementPerformAction(c.it, action as CFString))
+        }
+    }
+
+    static func pressing(_ el: AXUIElement) async -> Bool { await trying(el) != .no }
+
+    nonisolated static let unsure = "the app answered with an error, so it may or may not have been taken: look before pressing again"
 
     static func act(id: Int, action: String, value: String?) async -> String {
         guard let el = registry[id]?.el else { return "Error: element [\(id)] not found — take a fresh ax_snapshot (ids change each snapshot)." }
@@ -282,7 +304,12 @@ enum AX {
         }
         let err: AXError
         switch action {
-        case "press": err = await pressing(el) ? .success : .actionUnsupported
+        case "press":
+            switch await trying(el) {
+            case .yes: err = .success
+            case .unsure: return "Pressed, but \(unsure)."
+            case .no: err = .actionUnsupported
+            }
         case "show_menu": err = AXUIElementPerformAction(el, kAXShowMenuAction as CFString)
         case "confirm": err = AXUIElementPerformAction(el, kAXConfirmAction as CFString)
         case "raise": err = AXUIElementPerformAction(el, kAXRaiseAction as CFString)

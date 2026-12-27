@@ -36,13 +36,15 @@ enum BoardData {
         return (big, unit)
     }
 
-    /// The line under a number: what it is, how it moved, and what is worth saying about it.
-    static func caption(_ d: [String: Any], title: String) -> String? {
-        var parts: [String] = []
-        for k in ["label", "delta", "note"] {
-            if let t = text(d, k), t.lowercased() != title.lowercased(), !parts.contains(t) { parts.append(t) }
+    /// The line under a number: how it moved, then what is worth saying about it, then what it is, as far as `room` letters go.
+    static func caption(_ d: [String: Any], title: String, room: Int = 60) -> String? {
+        var out: String?
+        for k in ["delta", "note", "label"] {
+            guard let t = text(d, k), t.lowercased() != title.lowercased(), out?.lowercased().contains(t.lowercased()) != true else { continue }
+            guard let so = out else { out = t; continue }
+            if so.count + t.count + 2 <= room { out = so + ", " + t }
         }
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+        return out
     }
 
     /// "9:30" today, "Mon" within the week, "4 Jan" later.
@@ -122,7 +124,7 @@ struct BoardBody: View {
         case "list": ListBody(items: BoardData.items(d), tall: tall)
         case "events": AgendaBody(items: BoardData.items(d), tint: tint)
         case "checklist": ChecklistBody(widget: widget, tint: tint)
-        case "metric": NumberBody(value: BoardData.value(d), caption: BoardData.caption(d, title: widget.title), values: BoardData.numbers(d, "trend"), labels: BoardData.texts(d, "labels"),
+        case "metric": NumberBody(value: BoardData.value(d), caption: BoardData.caption(d, title: widget.title, room: wide ? 44 : 30), values: BoardData.numbers(d, "trend"), labels: BoardData.texts(d, "labels"),
                                   marks: BoardData.texts(d, "marks"), bars: BoardData.text(d, "style") == "bar", unit: BoardData.text(d, "unit"), wide: wide, tint: tint)
         case "chart": ChartBody(d: d, title: widget.title, wide: wide, tint: tint)
         case "kv": KVBody(rows: BoardData.items(d, "rows"))
@@ -130,7 +132,9 @@ struct BoardBody: View {
         case "progress": ProgressBody(d: d, tint: tint)
         case "countdown": CountdownBody(target: BoardData.date(d, "target"), label: BoardData.text(d, "label"))
         case "image": ImageBody(d: d)
-        case "html": HTMLWidget(html: BoardData.text(d, "html") ?? "").clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        case "html":
+            // Only a whole page has a paper of its own to round; a snippet may use the last corner.
+            HTMLWidget(widget: widget).clipShape(RoundedRectangle(cornerRadius: (BoardData.text(d, "html") ?? "").lowercased().contains("<html") ? 12 : 2, style: .continuous))
         case "weather": WeatherBody(d: d)
         case "activity": ActivityBody()
         case "reminders": RemindersBody()
@@ -162,8 +166,8 @@ private struct NumberBody: View {
             if !marks.isEmpty { MarkGrid(marks: marks) }
             else if values.count > 1 {
                 if bars || lit != nil { LabelledBars(values: values, labels: labels, tint: tint, lit: lit, unit: unit) }
-                else if wide { AreaChart(values: values, labels: labels, tint: tint) { BoardNumber.text($0, unit: unit) }.frame(minHeight: 60, idealHeight: 88) }
-                else { SteppedLine(values: values, tint: tint).frame(height: 44) }
+                else if wide { AreaChart(values: labels.count == values.count ? values : BoardNumber.fewer(values, 24), labels: labels, tint: tint) { BoardNumber.text($0, unit: unit) }.frame(minHeight: 60, idealHeight: 88) }
+                else { SteppedLine(values: BoardNumber.fewer(values, 8), tint: tint).frame(height: 44) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -394,11 +398,11 @@ private struct ProgressBody: View {
     let d: [String: Any]
     let tint: Color
     var body: some View {
-        let v = min(1, max(0, BoardData.number(d, "value") ?? 0))
+        let n = BoardData.number(d, "value") ?? 0, of = BoardData.number(d, "of").flatMap { $0 > 0 ? $0 : nil }, v = min(1, max(0, n / (of ?? 1)))
         HStack(spacing: 14) {
             BoardRing(fraction: v, tint: tint)
             VStack(alignment: .leading, spacing: 2) {
-                Big(text: "\(Int((v * 100).rounded()))%")
+                if let of { Big(text: BoardNumber.text(n), small: "of \(BoardNumber.text(of))") } else { Big(text: "\(Int((v * 100).rounded()))%") }
                 if let l = BoardData.text(d, "label") { BoardNote(l, lines: 3) }
             }
             Spacer(minLength: 0)
@@ -507,9 +511,9 @@ private struct ReminderRow: View {
         .contentShape(Rectangle()).onHover { hover = $0 }
     }
     static func time(_ a: Alarm) -> String {
-        guard let r = a.repeatRule, !r.isEmpty else { return BoardData.moment(a.due) }
+        guard let r = a.repeatRule, !r.isEmpty else { return BoardData.moment(a.at) }
         let every = r.hasPrefix("every:") ? "every \(r.dropFirst(6)) min" : r
-        return "\(BoardData.moment(a.due)), \(every)"
+        return "\(BoardData.moment(a.at)), \(every)"
     }
 }
 

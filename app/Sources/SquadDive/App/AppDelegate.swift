@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static var summonLabel = "⌥Space or ⌃⌥Space"
 
     private var bar: CommandBarController!
+    private var started = false, links: [URL] = []
     private var hud: HUDController!
     private var dock: DockController!
     private var bubble: DropBubbleController!
@@ -29,8 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Extensions.shared.reload()
         Crew.shared.load()
-        if MainMenu.shared.inDock { MainMenu.shared.activate() }   // its menu bar is there before any window is
-        ConversationStore.shared.reloadIndex()
+        if MainMenu.shared.inDock { MainMenu.shared.activate() } else { MainMenu.shared.install() }   // its menu bar is there before any window is
+        ConversationStore.shared.readIndex()
         GroupChats.shared.load()
         GoogleAccount.shared.restoreIfNeeded()
         MCPHub.shared.sync()
@@ -45,11 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         bar = CommandBarController()
         hud = HUDController()
-        hud.onOpenGroup = { id in ChatWindowController.shared.showGroup(id) }
-        hud.onOpenBar = { agent in
-            let s = Crew.shared.sessions.first { $0.agent.id == agent.id && $0.hudVisible }
-            ChatWindowController.shared.pour(from: agent.id) { $0.show(agent: agent, conversation: s?.isSubtask == false ? nil : s?.conversationID) }
-        }
+        hud.onOpen = { s in ChatWindowController.shared.pour(from: s.groupID.map { "group." + $0 } ?? s.agent.parentID ?? s.agent.id) { $0.show(run: s) } }
+        ApprovalKeys.shared.onChange = { [weak self] in self?.crewChanged() }
         bubble = DropBubbleController()
         bubble.onRun = { [weak self] agent, target, prompt in
             CommandRouter.handle(prompt, explicitAgent: agent, viaVoice: self?.bubble.spoken == true, context: target.contextLine, attachments: target.paths, about: target.place)
@@ -100,10 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Work a crash, quit or reboot interrupted picks up where it left off (Settings › Advanced › Resume interrupted work).
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             let interrupted = RunLedger.shared.takeInterrupted()
-            for e in interrupted where Settings.shared.resumeInterrupted {
-                guard let agent = Crew.shared.agents.first(where: { $0.id == e.agentID }) else { continue }
-                Crew.shared.session(for: agent).resume(e)
-            }
+            if Settings.shared.resumeInterrupted { RunLedger.shared.resume(interrupted) }
             // Then whoever was waiting for something: helpers and replies that were cut off, and waits that can go on.
             Waiters.shared.rearm(without: Expectations.shared.settleAfterRestart())
         }
@@ -131,7 +126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         VoiceEngine.shared.onTranscript = { [weak self] text in
             guard let self else { return }
             let moment = self.spoken.take(for: text)
-            if ChatWindowController.shared.isKey {
+            if let a = VoiceEngine.shared.partner {
+                CommandRouter.handle(text, explicitAgent: a.isChief ? nil : a, viaVoice: true, moment: moment)
+            } else if ChatWindowController.shared.isKey {
                 let c = ChatWindowController.shared
                 c.draft = c.draft.isEmpty ? text : c.draft + " " + text
                 c.send()
@@ -163,11 +160,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CommandRouter.handle(t, explicitAgent: nil, viaVoice: false) }
         }
         Updater.shared.start()
+        started = true
+        for u in links { Inbound.handle(url: u, bar: bar) }
+        links = []
         if Welcome.isDue { Welcome.shared.show() }
     }
 
     /// squaddive:// links from other apps.
     func application(_ application: NSApplication, open urls: [URL]) {
+        // The one that starts the app comes before there is anybody to take it.
+        guard started else { links += urls; return }
         for u in urls { Inbound.handle(url: u, bar: bar) }
     }
 
@@ -187,16 +189,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return m
     }
 
-    func applicationWillTerminate(_ notification: Notification) { MCPHub.shared.stopAll(); ConversationStore.shared.flush() }
+    /// A recording's file can only be played once it is finished.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let r = ScreenRecorder.shared
+        guard r.isBusy else { return .terminateNow }
+        Task {
+            for _ in 0..<50 where r.isBusy && !r.recording { try? await Task.sleep(nanoseconds: 100_000_000) }
+            _ = await r.stop()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { MCPHub.shared.stopAll(); Gateway.shared.stopTunnel(); ConversationStore.shared.flush(); AgentBrowser.shared.quit() }
 
     /// Approval and stop hotkeys exist only while needed, so they never steal keystrokes otherwise.
     private func crewChanged() {
         let crew = Crew.shared
-        if crew.oldestAwaitingApproval != nil {
+        ApprovalKeys.shared.look()
+        if ApprovalKeys.shared.session != nil {
             if approvalKey == nil {
-                approvalKey = Hotkeys.shared.register(keyCode: kVK_Return, modifiers: Int(optionKey)) {
-                    Crew.shared.oldestAwaitingApproval?.resolveApproval(true)
-                }
+                approvalKey = Hotkeys.shared.register(keyCode: kVK_Return, modifiers: Int(optionKey)) { ApprovalKeys.shared.answer(true) }
             }
         } else if let k = approvalKey { Hotkeys.shared.unregister(k); approvalKey = nil }
 
@@ -210,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if cancelKey == nil {
                 cancelKey = Hotkeys.shared.register(keyCode: kVK_Escape, modifiers: Int(optionKey)) {
                     if VoiceEngine.shared.isActive { VoiceEngine.shared.cancel(); return }
-                    if let s = Crew.shared.oldestAwaitingApproval { s.resolveApproval(false) }
+                    if ApprovalKeys.shared.answer(false) {}
                     else if ChatWindowController.shared.isFront, ChatWindowController.shared.stopWhatShows() {}
                     else { Crew.shared.busySessions.last?.cancel() }
                 }

@@ -12,7 +12,7 @@ import os
 /// those are often switched off, which made the previous implementation fail silently.
 ///
 /// "Hey SquadDive, what's on my calendar" runs in one go; "Hey SquadDive" … (pause) … "what's on my calendar" also works:
-/// after a bare wake phrase the next utterance (within 8 s) is the request.
+/// after a bare wake phrase whatever is started within 8 s is the request, however long it gets.
 @MainActor
 final class WakeWord: ObservableObject {
     static let shared = WakeWord()
@@ -36,7 +36,11 @@ final class WakeWord: ObservableObject {
     private var paused = false
     private var statTicks = 0
     private var busy = false
-    private var queue: [(samples: [Float], rate: Double)] = []
+    private var queue: [WakeTap.Utterance] = []
+    /// A long request as far as it has been said: it is for an agent, and it isn't over yet.
+    private var held: WakeTap.Utterance?
+    /// No request goes on longer than this; what was said by then is sent.
+    nonisolated static let longest: TimeInterval = 90
     /// After a bare "Hey SquadDive": the agent waiting for the request, and until when.
     private var awaiting: (agent: String?, until: Date)?
 
@@ -74,6 +78,8 @@ final class WakeWord: ObservableObject {
 
     func start() {
         guard enabled else { return }
+        // One listener at a time: Live mode hands over when it ends.
+        if LiveMode.shared.isListening { LiveMode.shared.wakeAfter = true; return }
         if isListening { return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .notDetermined:
@@ -87,8 +93,8 @@ final class WakeWord: ObservableObject {
         default: break
         }
         VoiceEngine.shared.preload()   // the speech model (downloads once, ~0.5 GB)
-        WakeTap.shared.onUtterance = { samples, rate in
-            Task { @MainActor in WakeWord.shared.enqueue(samples, rate: rate) }
+        WakeTap.shared.onUtterance = { u in
+            Task { @MainActor in WakeWord.shared.enqueue(u) }
         }
         // The watchdog runs even when there's no mic yet, so listening starts by itself once one is connected.
         watchdog?.invalidate()
@@ -104,13 +110,13 @@ final class WakeWord: ObservableObject {
     func stop() {
         watchdog?.invalidate(); watchdog = nil
         teardownEngine()
-        queue.removeAll(); awaiting = nil
+        queue.removeAll(); awaiting = nil; held = nil
         state = .off
         detail = ""; problem = nil; badChecks = 0
     }
 
     /// Push-to-talk takes the mic over while it records.
-    func pause() { guard state != .off, !paused else { return }; paused = true; WakeTap.shared.enabled = false; WakeTap.shared.reset() }
+    func pause() { guard state != .off, !paused else { return }; paused = true; held = nil; WakeTap.shared.enabled = false; WakeTap.shared.reset() }
     func resume() {
         guard paused else { return }
         paused = false
@@ -119,7 +125,7 @@ final class WakeWord: ObservableObject {
     }
 
     /// ✕ on the "I'm listening" pill: forget the wake phrase.
-    func cancelHeard() { awaiting = nil; VoiceConversation.shared.closeFollowUp(); if isHeard { state = .listening } }
+    func cancelHeard() { awaiting = nil; held = nil; VoiceConversation.shared.closeFollowUp(); if isHeard { state = .listening } }
 
     /// After a spoken reply: show the listening pill while a follow-up needs no wake phrase.
     func followUpOpened() { if state == .listening { state = .heard("") } }
@@ -195,6 +201,8 @@ final class WakeWord: ObservableObject {
             Self.log.info("wake: microphone stalled — restarting")
             restartEngine()
         }
+        // Somebody who started in time may still be talking.
+        guard held == nil, !busy, queue.isEmpty, WakeTap.shared.soFar() == nil else { return }
         if let a = awaiting, a.until < Date() { awaiting = nil; if isHeard { state = .listening } }
         if awaiting == nil, isHeard, !VoiceConversation.shared.isListeningForFollowUp,
            case .heard(let c) = state, c.isEmpty { state = .listening }
@@ -217,24 +225,34 @@ final class WakeWord: ObservableObject {
 
     // MARK: Utterances
 
-    private func enqueue(_ samples: [Float], rate: Double) {
+    private func enqueue(_ u: WakeTap.Utterance) {
         guard state != .off, !paused, !VoiceEngine.shared.isActive else { return }
-        queue.append((samples, rate))
-        if queue.count > 3 { queue.removeFirst(queue.count - 3) }
+        queue.append(u)
+        // Too far behind: the oldest goes, but never a piece out of a long request.
+        if queue.count > 3, held == nil, let i = queue.firstIndex(where: { !$0.goesOn && !$0.continues }) { queue.remove(at: i) }
+        if queue.count > 10 { queue.removeFirst() }
         pump()
     }
 
     private func pump() {
         guard !busy, !queue.isEmpty else { return }
         busy = true
-        let u = queue.removeFirst()
-        Task { @MainActor in
+        var u = queue.removeFirst()
+        if u.continues, let h = held {
+            u = h.joined(u)
+            if u.goesOn, u.seconds < Self.longest { held = u; busy = false; pump(); return }
+        }
+        held = nil
+        Task { @MainActor [u] in
             defer { busy = false; pump() }
             do {
                 // "Hey SquadDive" is in Latin letters, whatever the language of the request.
                 let l = SpeechLanguage.parakeet(SpeechLanguage.picked)
                 let text = try await VoiceEngine.shared.transcribe(u.samples, rate: u.rate, language: l?.script == .latin ? l?.rawValue : nil, by: .parakeet)
-                if !text.isEmpty { await handle(text, samples: u.samples, rate: u.rate) }
+                if text.isEmpty { return }
+                // Still talking: when it is for an agent, the rest belongs to it. Otherwise it is somebody else's conversation.
+                if u.goesOn, u.seconds < Self.longest { if isMeant(text, at: u.started) { held = u; state = .heard("") } }
+                else { await handle(text, u) }
             } catch {
                 Self.log.error("wake: transcription failed — \(error.localizedDescription, privacy: .public)")
                 detail = "Speech model: \(error.localizedDescription)"
@@ -242,7 +260,14 @@ final class WakeWord: ObservableObject {
         }
     }
 
-    private func handle(_ heard: String, samples: [Float], rate: Double) async {
+    private func isMeant(_ text: String, at started: Date) -> Bool {
+        if awaiting.map({ $0.until > started }) ?? false { return true }
+        if case .followUp = VoiceConversation.shared.classify(text, at: started) { return true }
+        return Self.findWake(in: text, names: names.keys.filter { !$0.hasPrefix("call:") }) != nil || Self.findCall(in: text, phrases: phrases) != nil
+    }
+
+    private func handle(_ heard: String, _ u: WakeTap.Utterance) async {
+        let samples = u.samples, rate = u.rate, started = u.started
         var text = heard
         lastHeard = String(text.suffix(100))
         Self.log.info("wake: heard \(text.count) chars")
@@ -254,7 +279,7 @@ final class WakeWord: ObservableObject {
 
         // It is for an agent, so the engine picked in Settings reads it properly.
         let engine = SpeechEngines.shared.chosen
-        if engine != .parakeet, hit != nil || awaiting.map({ $0.until > Date() }) ?? false || convo.isAttentive, convo.classify(text) != .echo {
+        if engine != .parakeet, hit != nil || awaiting.map({ $0.until > started }) ?? false || convo.isAttentive(at: started), convo.classify(text, at: started) != .echo {
             do {
                 let better = try await VoiceEngine.shared.transcribe(samples, rate: rate, language: SpeechLanguage.picked, by: engine)
                 let again = find(better)
@@ -273,37 +298,43 @@ final class WakeWord: ObservableObject {
         }
 
         // While SquadDive is talking (or just finished): its own echo, "stop", "cancel", or you talking over it.
-        switch convo.classify(text) {
+        let verdict = convo.classify(text, at: started)
+        switch verdict {
         case .echo:
             Self.log.info("wake: ignored own voice (echo)")
             return
-        case .stop:
+        case .stop, .cancel:
+            let whole = VoiceConversation.ending(text, talking: convo.talking(at: started)), partner = convo.followUp?.agent.flatMap { Crew.shared.agent(named: $0) }
             Speaker.shared.stop(); convo.closeFollowUp(); awaiting = nil
+            switch whole {
+            case .everything: Crew.shared.busySessions.forEach { $0.cancel() }
+            case .work: CommandRouter.working(.one, for: partner ?? Crew.shared.chief).forEach { $0.cancel() }
+            case .speech, nil: break
+            }
             return
-        case .cancel:
-            Speaker.shared.stop(); convo.closeFollowUp(); awaiting = nil
-            Crew.shared.busySessions.last?.cancel()
-            return
+        case .followUp where hit != nil:
+            break   // called by name all the same: the request may still be coming
         case .followUp(let agent):
             guard await VoiceID.shared.check(samples, rate: rate) else { Self.log.info("wake: not the owner's voice"); return }
             Speaker.shared.stop(); convo.closeFollowUp()
             NSSound(named: "Tink")?.play()
-            let rest = hit.map { String(text[$0.end...]) } ?? text
-            submit(rest, agent: hit.flatMap { table[$0.key] } ?? (agent?.isEmpty == false ? agent : nil))
+            // "Maya, stop" is for Maya, whoever was talking.
+            submit(text, agent: agent?.isEmpty == false && LiveInstant.stop(in: text) == nil ? agent : nil)
             return
         case .none:
             break
         }
 
-        if let a = awaiting, a.until > Date() {
+        if let a = awaiting, a.until > started {
             awaiting = nil
             guard await VoiceID.shared.check(samples, rate: rate) else { return }
             submit(text, agent: a.agent)
             return
         }
         guard let hit else { return }
-        // Called without a "hey", which is how people talk about somebody too: it has to be a voice that taught this agent.
-        let by = hit.key.hasPrefix("call:") ? String(hit.key.dropFirst(5)) : nil
+        // Called without a "hey", which is how people talk about somebody too: it has to be a voice that taught this agent, unless
+        // the user is in a conversation anyway.
+        let by = verdict == .none && hit.key.hasPrefix("call:") ? String(hit.key.dropFirst(5)) : nil
         guard await VoiceID.shared.check(samples, rate: rate, taught: by.flatMap { VoiceID.shared.whoTaught($0).isEmpty ? nil : $0 }) else {
             Self.log.info("wake: wake phrase, but not a voice that may use it — ignored")
             return
@@ -452,6 +483,9 @@ final class WakeTap: @unchecked Sendable {
     private var noise: Float = 0.004
     private var _last = Date.distantPast
     private var _enabled = false
+    private var started = Date.distantPast
+    /// Pieces of this utterance have been handed over already.
+    private var continuing = false
     private var peak: Float = 0
     private var utterances = 0
     private var watch = MicrophoneWatch()
@@ -468,7 +502,26 @@ final class WakeTap: @unchecked Sendable {
         lock.lock(); defer { peak = 0; utterances = 0; lock.unlock() }
         return (peak, noise, utterances)
     }
-    var onUtterance: (([Float], Double) -> Void)?
+    var onUtterance: ((Utterance) -> Void)?
+
+    /// Something somebody said, or a piece of it: speech without a pause arrives in pieces, so whoever is called in it is
+    /// noticed on the way.
+    struct Utterance {
+        var samples: [Float]
+        let rate: Double
+        /// When they started talking.
+        let started: Date
+        /// They are still talking, and the next piece is on its way.
+        var goesOn = false
+        /// It isn't the first piece.
+        var continues = false
+
+        var seconds: TimeInterval { Double(samples.count) / rate }
+        func joined(_ next: Utterance) -> Utterance {
+            Utterance(samples: samples + next.samples, rate: rate, started: started, goesOn: next.goesOn, continues: continues)
+        }
+    }
+    static let piece: TimeInterval = 12
 
     var enabled: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _enabled }
@@ -477,7 +530,7 @@ final class WakeTap: @unchecked Sendable {
     var lastAudio: Date { lock.lock(); defer { lock.unlock() }; return _last }
 
     func configure(rate r: Double) { lock.lock(); rate = r; lock.unlock(); reset() }
-    func reset() { lock.lock(); preroll = []; current = []; inSpeech = false; loudRun = 0; quiet = 0; lock.unlock() }
+    func reset() { lock.lock(); preroll = []; current = []; inSpeech = false; continuing = false; loudRun = 0; quiet = 0; lock.unlock() }
 
     static let tapBlock: AVAudioNodeTapBlock = shared.block
     /// Hands what an engine's microphone delivers to this tap.
@@ -490,14 +543,12 @@ final class WakeTap: @unchecked Sendable {
         var sum: Float = 0
         for v in frame { sum += v * v }
         let rms = (sum / Float(max(n, 1))).squareRoot()
-        var emit: [Float]?
-        var r: Double = 0
+        var emit: Utterance?
         lock.lock()
         _last = Date()
         watch.heard(rms: rms)
         _level = _level * 0.55 + min(1, Double(rms) * 14) * 0.45
         guard _enabled else { lock.unlock(); return }
-        r = rate
         peak = max(peak, rms)
         let dur = Double(n) / rate
         let threshold = max(noise * 3.2, 0.006)
@@ -508,17 +559,20 @@ final class WakeTap: @unchecked Sendable {
             let keep = Int(rate * 0.45)
             if preroll.count > keep { preroll.removeFirst(preroll.count - keep) }
             loudRun = rms > threshold ? loudRun + 1 : 0
-            if loudRun >= 2 { inSpeech = true; current = preroll; quiet = 0 }
+            if loudRun >= 2 { inSpeech = true; current = preroll; quiet = 0; started = Date().addingTimeInterval(-Double(preroll.count) / rate) }
         } else {
             current.append(contentsOf: frame)
             quiet = rms < threshold * 0.75 ? quiet + dur : 0
             let length = Double(current.count) / rate
-            if quiet >= 0.8 || length >= 12 {
-                if length >= 0.45 { emit = current; utterances += 1 }
-                current = []; preroll = []; inSpeech = false; loudRun = 0; quiet = 0
+            if quiet >= 0.8 {
+                if length >= 0.45 || continuing { emit = Utterance(samples: current, rate: rate, started: started, continues: continuing); utterances += 1 }
+                current = []; preroll = []; inSpeech = false; continuing = false; loudRun = 0; quiet = 0
+            } else if length >= Self.piece {
+                emit = Utterance(samples: current, rate: rate, started: started, goesOn: true, continues: continuing)
+                current = []; continuing = true
             }
         }
         lock.unlock()
-        if let emit { onUtterance?(emit, r) }
+        if let emit { onUtterance?(emit) }
     }
 }

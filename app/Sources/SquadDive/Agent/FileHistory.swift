@@ -222,7 +222,7 @@ final class FileHistory: ObservableObject {
         backfilling = true
         defer { backfilling = false; save(); UserDefaults.standard.set(Self.backfillVersion, forKey: key) }
         let store = ConversationStore.shared
-        if store.index.isEmpty { store.reloadIndex() }
+        await store.known()
         for agent in Crew.shared.agents {
             for meta in store.list(agent.id) {
                 guard let c = store.load(meta.id, agentID: agent.id) else { continue }

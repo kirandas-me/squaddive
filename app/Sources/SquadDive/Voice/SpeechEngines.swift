@@ -98,7 +98,9 @@ final class SpeechEngines: ObservableObject {
 
     // MARK: State
 
-    func refresh() {
+    /// What this returns ends when Apple's state is known too: macOS has to be asked for it.
+    @discardableResult
+    func refresh() -> Task<Void, Never>? {
         let voice = VoiceEngine.shared
         func keep(_ now: EngineState?, _ found: EngineState) -> EngineState {
             switch now { case .fetching?, .stopping?, .failed?: return found == .ready ? .ready : now!; default: return found }
@@ -113,8 +115,8 @@ final class SpeechEngines: ObservableObject {
         let s = Speaker.shared
         speaking[.phonon] = s.state(of: .phonon)
         speaking[.kokoro] = keep(speaking[.kokoro], s.state(of: .kokoro))
-        guard AppleHearing.supported else { hearing[.apple] = .unavailable("Needs macOS 26"); return }
-        Task {
+        guard AppleHearing.supported else { hearing[.apple] = .unavailable("Needs macOS 26"); return nil }
+        return Task {
             await AppleHearing.refresh()
             let st = await AppleHearing.status(SpeechLanguage.picked)
             appleLanguage = st?.name ?? ""
@@ -151,8 +153,12 @@ final class SpeechEngines: ObservableObject {
             }
         } done: { [weak self] problem in
             self?.hearing[e] = problem.map(EngineState.failed) ?? .absent(partly: true)
-            self?.refresh()
-            if thenUse, problem == nil, self?.hearing[e] == .ready { Settings.shared.hearingEngine = e; self?.warm() }
+            let known = self?.refresh()
+            guard thenUse, problem == nil else { return }
+            Task {
+                await known?.value
+                if self?.hearing[e] == .ready { Settings.shared.hearingEngine = e; self?.warm() }
+            }
         }
     }
 

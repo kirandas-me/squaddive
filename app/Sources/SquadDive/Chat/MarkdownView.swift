@@ -347,7 +347,7 @@ struct MarkdownDocView: View {
                 Spacer()
                 PillTabs(selection: $raw, options: [(false, "Preview"), (true, "Source")], small: true)
             }
-            if raw { CodeText(url: url, wrap: true, pretty: false, lines: .constant(0)) }
+            if raw { CodeText(url: url, wrap: true, pretty: false) }
             else {
                 ScrollView {
                     MarkdownView(text: text, fontSize: 14.5)
@@ -357,6 +357,9 @@ struct MarkdownDocView: View {
                 }
             }
         }
-        .onAppear { text = (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+        .task(id: url) {
+            let u = url
+            text = await Task.detached { TextFile.read(u)?.shown ?? "" }.value
+        }
     }
 }

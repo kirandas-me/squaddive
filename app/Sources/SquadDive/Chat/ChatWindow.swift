@@ -9,9 +9,9 @@ final class ChatWindowController: ObservableObject {
     @Published var agentID: String = Crew.shared.chief.id
     @Published var canvasVisible = false
     /// What is written but not sent, and the files with it: every chat keeps its own, also over a restart.
-    struct Draft: Codable, Equatable { var text = "", files: [String] = [] }
+    struct Draft: Codable, Equatable { var text = "", files: [String] = [], goal: Bool? }
     @Published private var drafts: [String: Draft] = (UserDefaults.standard.data(forKey: "chat.drafts").flatMap { try? JSONDecoder().decode([String: Draft].self, from: $0) }) ?? [:]
-    private var place: String { groupID ?? agentID }
+    private var place: String { group?.id ?? agentID }
     var draft: String { get { drafts[place]?.text ?? "" } set { drafts[place, default: Draft()].text = newValue } }
     var pendingAttachments: [String] { get { drafts[place]?.files ?? [] } set { drafts[place, default: Draft()].files = newValue } }
     func keepDrafts() { UserDefaults.standard.set(try? JSONEncoder().encode(drafts.filter { $0.value != Draft() }), forKey: "chat.drafts") }
@@ -20,16 +20,25 @@ final class ChatWindowController: ObservableObject {
     @Published var over: Over?
     enum Over { case background, details }
     /// Keep going until the next message is done, however many steps that takes.
-    @Published var asGoal = false
+    var asGoal: Bool { get { drafts[place]?.goal == true } set { drafts[place, default: Draft()].goal = newValue ? true : nil } }
     /// The widget the next message is about, clicked on the board.
     @Published var about: DashWidget?
     /// Flips to put the cursor in the message box.
     @Published var wantsFocus = false
+    /// Why what is written can't be done as a command.
+    @Published var problem: String?
     /// Where each thing on the rail is, from the window's top left.
     var railSpots: [String: CGRect] = [:]
     /// The group chat shown instead of an agent's chat, if any.
     @Published var groupID: String?
     var group: GroupChat? { groupID.flatMap { GroupChats.shared.room($0) } }
+    /// Work of the agent in view apart from its own chat (on a schedule, on the side, for somebody else), shown instead of it
+    /// until the user goes elsewhere.
+    @Published private(set) var side: AgentSession?
+    /// A talk to scroll back to in the chat in view.
+    @Published var wanted: String?
+    /// File › New Task: the Tasks page opens its form.
+    @Published var newTask = false
     let settingsModel = SettingsModel()
     @Published var activityTab: ActivityTab = .runs
     @Published var memoryTab: MemoryTab = .knowledge
@@ -47,6 +56,7 @@ final class ChatWindowController: ObservableObject {
         route = d.route
         withAnimation(Motion.sheet) { over = d.details ? .details : nil }
         show()
+        if d.route == .chat { saw(place) }
     }
 
     /// An agent's chat, from the rail or the background list.
@@ -56,6 +66,26 @@ final class ChatWindowController: ObservableObject {
         route = .chat
         show(agent: a)
         saw(id)
+    }
+
+    /// A group is about to go. On another page it was still the one to come back to.
+    func leave(room id: String) {
+        drafts[id] = nil
+        guard groupID == id else { return }
+        if route == .chat { look(at: Crew.shared.chief.id) } else { groupID = nil; agentID = Crew.shared.chief.id; side = nil }
+    }
+
+    /// Where a run can be followed and answered: the agent's chat, its group, or the run by itself.
+    func show(run s: AgentSession) {
+        if let g = s.groupID, GroupChats.shared.room(g) != nil { showGroup(g); return }
+        look(at: Crew.shared.agents.first { $0.id == (s.agent.parentID ?? s.agent.id) }?.id ?? Crew.shared.chief.id)
+        if !s.isMain { side = s }
+    }
+
+    /// Whether the user has this run in front of them.
+    func isShowing(_ s: AgentSession) -> Bool {
+        guard NSApp?.isActive == true, isKey, route == .chat else { return false }
+        return group.map { s.groupID == $0.id } ?? (s === (side ?? Crew.shared.mainSession(of: agentID)))
     }
 
     /// Opens or closes what lies over the page.
@@ -75,8 +105,18 @@ final class ChatWindowController: ObservableObject {
 
     /// Whether something was said here since then.
     func unread(_ id: String) -> Bool {
-        let last = GroupChats.shared.room(id).map { $0.messages.last { $0.from != "you" }?.at } ?? Crew.shared.mainSession(of: id)?.transcript.last { $0.role == .assistant }?.at
+        let last: Date? = if let g = GroupChats.shared.room(id) { g.messages.last { $0.from != "you" }?.at }
+        // After a restart its talk is only on disk.
+        else { Crew.shared.mainSession(of: id)?.transcript.last { $0.role == .assistant }?.at ?? ConversationStore.shared.list(id).first(where: ChatThread.belongs)?.updated }
         return last.map { $0 > seen[id] ?? since } ?? false
+    }
+
+    /// Something was let go over a chat: files go along with the message, a link goes into it.
+    func take(_ urls: [URL]) -> Bool {
+        attach(urls.filter(\.isFileURL))
+        for u in urls where !u.isFileURL { draft += (draft.isEmpty || draft.last?.isWhitespace == true ? "" : " ") + u.absoluteString + " " }
+        wantsFocus.toggle()
+        return !urls.isEmpty
     }
 
     /// Something was let go over a face on the rail.
@@ -109,7 +149,7 @@ final class ChatWindowController: ObservableObject {
     func place(_ r: NSRect) { window?.setFrame(r, display: true) }
     var isKey: Bool { window?.isKeyWindow ?? false }
     var agent: AgentProfile { Crew.shared.agents.first { $0.id == agentID } ?? Crew.shared.chief }
-    var session: AgentSession { Crew.shared.session(for: agent) }
+    var session: AgentSession { side ?? Crew.shared.session(for: agent) }
 
     init() {
         CanvasModel.shared.onShow = { [weak self] reveal in
@@ -126,15 +166,21 @@ final class ChatWindowController: ObservableObject {
         }
     }
 
-    /// Opens one of an agent's saved chats (from Files, for example).
+    /// Goes to where something was said (from Files, for example): a place in the agent's chat, a group, or a run by itself.
     func openChat(agentID: String, conversation: String?) {
+        if let g = GroupChats.shared.rooms.first(where: { conversation.map($0.conversations.values.contains) ?? false }) { showGroup(g.id); return }
+        if let s = Crew.shared.sessions.first(where: { $0.conversationID == conversation }) { show(run: s); return }
         guard let a = Crew.shared.agents.first(where: { $0.id == agentID }) else { return }
-        withAnimation(.easeOut(duration: 0.15)) { route = .chat }
-        show(agent: a, conversation: conversation)
+        look(at: a.id)
+        guard let m = conversation.flatMap(ConversationStore.shared.find) else { return }
+        if ChatThread.belongs(m) { wanted = m.id; return }
+        let s = AgentSession(agent: a, isSubtask: true)
+        s.open(m.id); s.origin = m.origin
+        side = s
     }
 
     func showGroup(_ id: String) {
-        groupID = id
+        groupID = id; side = nil
         if over != nil { withAnimation(Motion.sheet) { over = nil } }
         route = .chat
         show()
@@ -142,7 +188,7 @@ final class ChatWindowController: ObservableObject {
     }
 
     func show(agent: AgentProfile? = nil, conversation: String? = nil) {
-        if let agent { if agentID != agent.id { about = nil }; agentID = agent.id; groupID = nil }
+        if let agent { if agentID != agent.id { about = nil }; agentID = agent.id; groupID = nil; side = nil }
         if let conversation { session.open(conversation) }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
@@ -167,7 +213,6 @@ final class ChatWindowController: ObservableObject {
             }
             w.setFrameAutosaveName("SquadDiveWindow")
             w.delegate = MainMenu.shared
-            MainMenu.shared.controller = self
             window = w
             for n in [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didExitFullScreenNotification] {
                 NotificationCenter.default.addObserver(forName: n, object: w, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.placeLights() } }
@@ -178,7 +223,6 @@ final class ChatWindowController: ObservableObject {
             for n in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification] {
                 NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.keepDrafts(); self?.frontChanged() } }
             }
-            ConversationStore.shared.reloadIndex()
         }
         bringToFront()
         placeLights()
@@ -306,9 +350,32 @@ final class ChatWindowController: ObservableObject {
 
     func close() { if !pourAway() { window?.orderOut(nil) } }
 
+    /// Does what a line with a slash says. False when it is an ordinary message.
+    func sendCommand() -> Bool {
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines), room = group, s = session
+        guard let c = CommandRouter.slash(in: typed, group: room != nil) else { return false }
+        if case .wrong(let why) = c { problem = why; return true }
+        // A skill is for whoever in the group takes it, and one for a single agent is an ordinary message to them.
+        if case .skill = c { return false }
+        if case .goal = c, room == nil, !session.isBusy { return false }
+        let files = c.takesFiles ? pendingAttachments : []
+        draft = ""; if c.takesFiles { pendingAttachments = [] }
+        keepDrafts()
+        CommandRouter.perform(c, by: room == nil ? agent : Crew.shared.chief, alone: room != nil, attachments: files, said: room == nil ? { s.answered($0, to: typed) } : nil)
+        return true
+    }
+
     func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sendCommand() { return }
+        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines), display: String?
         guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
+        if group == nil {
+            switch CommandRouter.slash(in: text) {
+            case .goal(let what): display = text; text = what; asGoal = true
+            case .skill(let name, let rest): display = text; text = CommandRouter.use(skill: name, rest)
+            default: break
+            }
+        }
         let files = pendingAttachments
         let widget = about.map { Dashboard.shared.widget($0.id) ?? $0 }, subject = widget.map { "the “\($0.title)” widget [\($0.id)] on the user's board" }, shows = widget.map { "It shows: \($0.data.prefix(3000))" }, goal = asGoal
         draft = ""; pendingAttachments = []; about = nil; asGoal = false; keepDrafts()
@@ -317,9 +384,10 @@ final class ChatWindowController: ObservableObject {
         let moment: Task<ScreenMoment, Never>? = alone ? Task { ScreenMoment(world: await WorldState.shared.reading(app: false)) } : nil
         if let g = group { GroupChats.shared.post(text, to: g, attachments: files); return }
         // While the agent works, a message steers the current run (after the current step).
-        if session.isBusy { session.steer(text.isEmpty ? "See the attached files." : text, attachments: files, moment: moment, about: subject.map { "\($0). \(shows ?? "")" }); return }
+        if session.isBusy { session.steer(text.isEmpty ? "See the attached files." : text, attachments: files, moment: moment, about: subject.map { "\($0). \(shows ?? "")" }, asGoal: goal); return }
+        if let side { Crew.shared.rejoin(side) }
         session.run(text.isEmpty ? "Take a look at the attached file\(files.count == 1 ? "" : "s")." : text,
-                    context: subject.map { "The user is asking about \($0). \(shows ?? "")" }, asGoal: goal, attachments: files, keepThread: true, moment: moment, about: subject)
+                    context: subject.map { "The user is asking about \($0). \(shows ?? "")" }, asGoal: goal, origin: side?.origin ?? "", attachments: files, keepThread: true, display: display, moment: moment, about: subject)
     }
 
     /// Stops what is running in the chat in view. False when nothing is.
@@ -330,7 +398,9 @@ final class ChatWindowController: ObservableObject {
         session.cancel(); return true
     }
 
-    func newChat() { groupID = nil; guard !session.isBusy else { return }; session.startNewConversation(); session.steps = []; session.finalText = "" }
+    /// Whether the agent in view can start fresh: a group has nobody to do that, and what is running is finished first.
+    var canStartFresh: Bool { group == nil && !(Crew.shared.mainSession(of: agentID)?.isBusy ?? false) }
+    func newChat() { guard canStartFresh else { return }; side = nil; session.startFresh() }
 
     func attach(_ urls: [URL]) { pendingAttachments += urls.map(\.path).filter { !pendingAttachments.contains($0) } }
 }
@@ -376,23 +446,28 @@ struct ChatRootView: View {
     @ViewBuilder private var content: some View {
         switch controller.route {
         case .chat:
-            HStack(spacing: 0) {
-                Group {
-                    if let g = controller.group { GroupChatView(controller: controller, room: g).id(g.id) }
-                    else { AgentChat(controller: controller, session: controller.session).id(controller.agentID) }
-                }
-                .frame(minWidth: 420, maxWidth: .infinity)
-                if controller.canvasVisible {
-                    // The canvas floats as an inset sheet beside the chat, not a split pane.
-                    CanvasView(conversationIDs: controller.group.map { Array($0.conversations.values) } ?? [controller.session.conversationID],
-                               controller: controller) { withAnimation(Motion.sheet) { controller.canvasVisible = false } }
-                        .background(DS.tile)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(DS.line, lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.07), radius: 24, x: -4, y: 8)
-                        .padding(.vertical, 10).padding(.trailing, 10)
-                        .frame(minWidth: 380, idealWidth: 540, maxWidth: .infinity)
-                        .transition(.slideIn)
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    // In a small window the canvas takes the chat's place until it is closed.
+                    if !controller.canvasVisible || g.size.width >= 800 {
+                        Group {
+                            if let g = controller.group { GroupChatView(controller: controller, room: g).id(g.id) }
+                            else { AgentChat(controller: controller, session: controller.session).id(controller.session.id) }
+                        }
+                        .frame(minWidth: 420, maxWidth: .infinity)
+                    }
+                    if controller.canvasVisible {
+                        // The canvas floats as an inset sheet beside the chat, not a split pane.
+                        CanvasView(conversationIDs: controller.group.map { Array($0.conversations.values) } ?? [controller.session.conversationID],
+                                   controller: controller) { withAnimation(Motion.sheet) { controller.canvasVisible = false } }
+                            .background(DS.tile)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(DS.line, lineWidth: 0.5))
+                            .shadow(color: .black.opacity(0.07), radius: 24, x: -4, y: 8)
+                            .padding(.vertical, 10).padding(.trailing, 10).padding(.leading, g.size.width >= 800 ? 0 : 10)
+                            .frame(minWidth: 380, idealWidth: 540, maxWidth: .infinity)
+                            .transition(.slideIn)
+                    }
                 }
             }
         case .dashboard: DashboardPage()
@@ -427,21 +502,40 @@ private struct WindowSheet: View {
 
 /// Finds local file paths in text so they can be opened in the canvas.
 enum PathFinder {
-    private static let re = try! NSRegularExpression(pattern: #"(~|/Users|/private/tmp|/tmp|/Volumes|/Applications)/[^\s"'`),;]+\.[A-Za-z0-9]{1,6}"#)
+    private static let start = try! NSRegularExpression(pattern: #"(~|/Users|/private/tmp|/tmp|/Volumes|/Applications)/"#)
+    private static let ends = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`”’),;:.]*>"))
     private static let memo = Memo<[String]>()
 
     /// Existing files mentioned in a reply (shown as "Open" chips). Memoized: it checks the disk.
     static func paths(in text: String) -> [String] { memo.value(for: text) { find(in: text) } }
 
-    private static func find(in text: String) -> [String] {
+    static func find(in text: String) -> [String] {
         var out: [String] = []
-        for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let r = Range(m.range, in: text) else { continue }
-            var p = String(text[r]).trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            p = (p as NSString).expandingTildeInPath
-            if FileManager.default.fileExists(atPath: p), !out.contains(p) { out.append(p) }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let line = String(line)
+            var from = line.startIndex
+            while from < line.endIndex, let m = start.firstMatch(in: line, range: NSRange(from..., in: line)), let r = Range(m.range, in: line) {
+                guard let (p, end) = file(in: line[r.lowerBound...].prefix(400)) else { from = r.upperBound; continue }
+                if !out.contains(p) { out.append(p) }
+                from = end
+            }
         }
         return Array(out.prefix(6))
+    }
+
+    /// The file a stretch of text starts with. Names can have spaces and commas in them, so it is the longest one that exists.
+    private static func file(in s: Substring) -> (String, String.Index)? {
+        var end = s.endIndex
+        while end > s.startIndex {
+            let part = String(s[..<end])
+            if part.range(of: #"\.[A-Za-z0-9]{1,6}$"#, options: .regularExpression) != nil {
+                for p in [part, part.replacingOccurrences(of: "\\ ", with: " "), part.removingPercentEncoding ?? part].map({ ($0 as NSString).expandingTildeInPath }) where FileManager.default.fileExists(atPath: p) { return (p, end) }
+            }
+            // Back to before the next thing a name can end at.
+            guard let cut = s[..<end].lastIndex(where: { $0.unicodeScalars.allSatisfy(ends.contains) }) else { return nil }
+            end = cut
+        }
+        return nil
     }
 }
 
@@ -450,23 +544,36 @@ struct MarkdownText: View {
     var body: some View { MarkdownView(text: text) }
 }
 
+/// Opens a file or folder beside the chat, and says so when it isn't there any more.
+struct OpenFile<Label: View>: View {
+    let path: String
+    @ViewBuilder var label: () -> Label
+    @State private var gone = false
+    var body: some View {
+        Button { gone = CanvasModel.shared.open(path).hasPrefix("Error") } label: {
+            HStack(spacing: 6) {
+                label()
+                if gone { Text("Moved or deleted").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.amber).fixedSize() }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(path)
+    }
+}
+
 struct AttachmentChips: View {
     let paths: [String]
     var label: String? = nil
     var body: some View {
         FlowLayout(spacing: 6) {
             ForEach(paths, id: \.self) { p in
-                Button { CanvasModel.shared.open(p) } label: {
-                    HStack(spacing: 6) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 15, height: 15)
-                        Text((p as NSString).lastPathComponent).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1)
-                        if let label { Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.accent) }
-                    }
-                    .padding(.horizontal, 8).frame(height: 26)
-                    .tile(radius: DS.rControl)
+                OpenFile(path: p) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 15, height: 15)
+                    Text((p as NSString).lastPathComponent).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1)
+                    if let label { Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.accent) }
                 }
-                .buttonStyle(.plain)
-                .help("Open in canvas: \(p)")
+                .padding(.horizontal, 8).frame(height: 26)
+                .tile(radius: DS.rControl)
             }
         }
     }
@@ -497,8 +604,8 @@ struct LiveTurnView: View {
                         .tile(radius: DS.rControl)
                     ApprovalPreview(a: a)
                     HStack {
-                        Button("Approve") { session.resolveApproval(true) }.buttonStyle(.pill(.primary))
-                        Button("Deny") { session.resolveApproval(false) }.buttonStyle(.pill)
+                        Button("Approve") { session.resolveApproval(true) }.buttonStyle(.pill(.primary)).keyHint("⌥↩", session)
+                        Button("Deny") { session.resolveApproval(false) }.buttonStyle(.pill).keyHint("⌥⎋", session)
                     }
                     .controlSize(.small)
                 }

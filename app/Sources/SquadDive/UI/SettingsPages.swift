@@ -137,28 +137,10 @@ private struct AboutSettings: View {
 private struct ModelSettings: View {
     @ObservedObject var settings = Settings.shared
     @AppStorage("localModel.fast") private var localFast = true
-    @State private var keyDraft = ""
-    @State private var keySaved = Settings.shared.hasAPIKey
-    @State private var openAIDraft = ""
-    @State private var openAISaved = Settings.shared.hasOpenAIKey
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SecureField(keySaved ? "Anthropic key stored in Keychain ✓  (paste to replace)" : "Paste an Anthropic API key", text: $keyDraft)
-                    .textFieldStyle(.tile)
-                Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }.disabled(keyDraft.isEmpty)
-            }
-            Text(settings.keySource.isEmpty ? "One key is enough, from any of the three providers. You can also put ANTHROPIC_API_KEY=… in \(Brand.dataPath)/.env."
-                 : "Using the Anthropic key from \(settings.keySource == "Keychain" ? "the Keychain" : (settings.keySource as NSString).abbreviatingWithTildeInPath).")
-                .font(.system(size: 11)).foregroundStyle(DS.ink2)
-            HStack {
-                SecureField(openAISaved ? "OpenAI key stored in Keychain ✓  (paste to replace)" : "Paste an OpenAI API key", text: $openAIDraft)
-                    .textFieldStyle(.tile)
-                Button("Save") { openAISaved = settings.saveOpenAIKey(openAIDraft); openAIDraft = "" }.disabled(openAIDraft.isEmpty)
-            }
-            Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in \(Brand.dataPath)/.env. With several keys, every agent and chat can use any of those providers' models."
-                 : "Using the OpenAI key from \(settings.openAIKeySource == "Keychain" ? "the Keychain" : (settings.openAIKeySource as NSString).abbreviatingWithTildeInPath).")
-                .font(.system(size: 11)).foregroundStyle(DS.ink2)
+            ProviderKey(provider: .anthropic, hint: "One key is enough, from any of the three providers. You can also put ANTHROPIC_API_KEY=… in \(Brand.dataPath)/.env.")
+            ProviderKey(provider: .openai, hint: "Or put OPENAI_API_KEY=… in \(Brand.dataPath)/.env. With several keys, every agent and chat can use any of those providers' models.")
             GeminiKey()
             Hairline()
             OtherModels()
@@ -252,6 +234,11 @@ private struct FollowUpSettings: View {
     @ObservedObject var pro = Proactive.shared
     @ObservedObject var away = AwayMode.shared
     @AppStorage("autoExtract") private var autoExtract = true
+
+    private func clock(_ s: Binding<String>) -> Binding<Date> {
+        Binding(get: { Alarms.parseWhen(s.wrappedValue) ?? Date() }, set: { s.wrappedValue = Proactive.clock($0) })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Regular check-ins: \(Brand.appName) looks at what's coming up and goes over what it did, and acts without being asked. A free check on this Mac comes first; a closer look is a model call", isOn: $beat.enabled)
@@ -273,8 +260,8 @@ private struct FollowUpSettings: View {
             Divider().opacity(0.3)
             Toggle("Morning and evening briefings", isOn: $pro.briefingsOn)
             HStack(spacing: 8) {
-                Text("Morning at"); TextField("08:00", text: $pro.morningAt).textFieldStyle(.tile).frame(width: 74)
-                Text("Evening at").padding(.leading, 6); TextField("18:30", text: $pro.eveningAt).textFieldStyle(.tile).frame(width: 74)
+                DatePicker("Morning at", selection: clock($pro.morningAt), displayedComponents: .hourAndMinute).fixedSize()
+                DatePicker("Evening at", selection: clock($pro.eveningAt), displayedComponents: .hourAndMinute).fixedSize().padding(.leading, 6)
             }
             .disabled(!pro.briefingsOn)
             Toggle("Read the summary aloud", isOn: $pro.speakBriefings).disabled(!pro.briefingsOn)
@@ -297,6 +284,7 @@ private struct FollowUpSettings: View {
 
 private struct ScreenSettings: View {
     @ObservedObject var privacy = ScreenPrivacy.shared
+    @ObservedObject var background = BackgroundMode.shared
     @AppStorage("screenAwareness") private var screenAware = true
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -304,7 +292,7 @@ private struct ScreenSettings: View {
             MacDockToggle()
             AgentCursorToggle()
             Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))
-            Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { BackgroundMode.shared.isOn }, set: { BackgroundMode.shared.set($0) }))
+            Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { background.isOn }, set: { background.set($0) }))
             Toggle("Screen awareness: agents see your selected text and the document in front (secure fields are never read)", isOn: $screenAware)
         }
     

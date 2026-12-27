@@ -87,8 +87,9 @@ final class VoiceTeacher: ObservableObject {
         VoiceEngine.shared.preload()
         Task { _ = await VoiceID.shared.load() }
         Speaker.shared.stop()
+        if LiveMode.shared.isOn { LiveMode.shared.stop() }   // one listener at a time
         WakeWord.shared.pause(); micWasOpen = true
-        tap.onUtterance = { samples, rate in Task { @MainActor [weak self] in self?.heard(samples, rate: rate) } }
+        tap.onUtterance = { u in Task { @MainActor [weak self] in self?.heard(u.samples, rate: u.rate) } }
         guard openMicrophone() else { return }
         listening = true
         ticker = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in Task { @MainActor in self?.beat() } }
@@ -170,7 +171,14 @@ final class VoiceTeacher: ObservableObject {
         guard isDone, !recordings.isEmpty else { return }
         let r = recordings, c = VoiceID.Call(phrase: call, heard: VoiceLesson.spellings(heard, call: call))
         recordings = []
-        Task { await VoiceID.shared.learn(r, agent: agent, call: c, person: person.map { $0.lowercased() }, name: person ?? "") }
+        Task {
+            if await VoiceID.shared.learn(r, agent: agent, call: c, person: person.map { $0.lowercased() }, name: person ?? "") { return }
+            VoiceEngine.shared.show(problem: Self.unsaved(person, why: VoiceID.shared.status))
+        }
+    }
+
+    static func unsaved(_ person: String?, why: String) -> String {
+        "\(person.map { $0.isEmpty ? "The" : $0 + "’s" } ?? "Your") voice wasn’t saved. \(why.isEmpty ? "The recordings were too short." : why) Teach it again from the agent’s details."
     }
 
     /// For pictures of the lesson.

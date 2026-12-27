@@ -6,21 +6,28 @@ extension DashWidget {
     /// How much of the grid it takes. A size the user or an agent set in columns and rows wins; otherwise it follows from the kind.
     var span: BoardPacker.Span {
         var s: BoardPacker.Span
+        // One number fills a row at most: taller only adds emptiness around it.
+        let number = ["weather", "metric", "counter", "progress", "countdown"].contains(kind)
         switch size {
         case "s": s = .init()
-        case "l": s = ["html", "chart", "image"].contains(kind) ? .init(cols: 2, rows: 2) : .init(cols: 1, rows: 2)
+        case "l" where number: s = .init(cols: kind == "metric" ? 2 : 1)
+        case "l": s = ["events", "checklist", "reminders", "people", "kv"].contains(kind) ? .init(cols: 1, rows: 2) : .init(cols: 2, rows: 2)
         case "wide": s = .init(cols: 4)
         case "full": s = .init(cols: 4, rows: 2)
-        default: s = ["weather", "metric", "counter", "progress", "countdown"].contains(kind) ? .init() : .init(cols: 2)
+        default: s = number ? .init() : .init(cols: 2)
         }
         if let cols { s.cols = max(1, min(4, cols)) }
         if let rows { s.rows = max(1, min(4, rows)) }
+        guard sized != true else { return s }
+        if number { s.rows = 1 }
+        // Three lines or one button need no second row.
+        if s.rows > 1, blank || kind == "list" && (dataObject["items"] as? [Any] ?? []).count <= 3 { s.rows = 1 }
         return s
     }
 
     /// Its title. The weather is named after its place.
     var heading: String {
-        guard kind == "weather", title == "Weather" else { return title }
+        guard kind == "weather", title.localizedCaseInsensitiveContains("weather") else { return title }
         let place = (dataObject["place"] as? String) ?? (dataObject["location"] as? String) ?? ""
         return place.split(separator: ",").first.map(String.init) ?? title
     }

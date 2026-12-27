@@ -134,7 +134,7 @@ enum MCPServer {
 
     private static let widgetProps: [String: Any] = [
         "title": ["type": "string"], "kind": ["type": "string", "description": "notes, markdown, list, events, checklist, metric, chart, kv, counter, progress, countdown, image, html, weather, activity, reminders, people (GET kinds for data shapes)"],
-        "size": ["type": "string", "enum": ["s", "m", "l", "wide", "full"]], "icon": ["type": "string"], "accent": ["type": "string"],
+        "size": ["type": "string", "enum": ["s", "m", "l", "wide", "full"]], "icon": ["type": "string"],
         "data": ["type": "object"], "recipe": ["type": "string"], "prompt": ["type": "string"],
         "source": ["type": "object", "description": "{type: agent|script|url|mcp|push, prompt, script, url, path, tool, args, every (seconds)}"],
         "actions": ["type": "array", "items": ["type": "object"]],

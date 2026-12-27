@@ -129,6 +129,3 @@ Read-only study of the three projects (2026-12-06). Adopted now:
 - **Cheap scheduled work** (Hermes wake gate, OpenBot `checkScript`, OpenClaw `NO_REPLY`): pre-check scripts, `[SILENT]`, previous-result carry-over, unattended preamble.
 - **Subscriptions the legitimate way** (OpenBot, OpenClaw CLI runtime): run the unmodified `claude` / `codex` CLIs; SquadDive never reads or forwards their tokens and strips its own API key from their environment. Hermes' and OpenClaw's token-impersonation paths were deliberately not copied.
 - **Untrusted-content markers** (OpenClaw): web page text is labelled as data.
-
-OpenBot was read again for the new design (2026-12-27), for ideas only, because its licence is noncommercial. Not adopted: an event store in
-SQLite, threads and tabs, and workflow graphs. SquadDive keeps one conversation per agent.

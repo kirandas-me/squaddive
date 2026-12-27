@@ -69,11 +69,21 @@ final class BrainSetup: ObservableObject {
                     note = ("The key works, but the Keychain wouldn’t store it. Unlock the login keychain and try again.", false); return
                 }
                 settings.model = settings.resolve(settings.model)   // an OpenAI-only setup starts on an OpenAI model
-                key = ""; note = ("\(p.label) is connected.", true)
+                let used = settings.keySource(for: p)
+                key = ""
+                note = used == "Keychain" ? ("\(p.label) is connected.", true)
+                    : ("Saved, but the \(p.label) key in \((used as NSString).abbreviatingWithTildeInPath) goes first. Take that one out to use this one.", false)
             case .rejected: note = ("\(p.label) didn’t accept this key. Copy it again, or make a new one.", false)
             case .failed(let why): note = (why, false)
             }
         }
+    }
+
+    /// Forgets the key in the Keychain. The default model moves to a provider that is left.
+    func remove(_ p: Settings.Provider) {
+        settings.removeKey(for: p)
+        settings.model = settings.resolve(settings.model)
+        note = ("Removed.", true)
     }
 
     /// The ChatGPT plan, Gemini, OpenRouter or a local server: checked and listed by the catalog. A button makes it the default

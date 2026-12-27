@@ -39,8 +39,7 @@ enum ShortcutCatalog {
                 Item(name: "New agent", keys: "⌘N"),
                 Item(name: "Start fresh", keys: "⌥⌘N"),
                 Item(name: "New task", keys: "⇧⌘N"),
-                Item(name: "Send a message", keys: "↩"),
-                Item(name: "Steer a running task", keys: "⌘↩"),
+                Item(name: "Send a message, also while they work", keys: "↩"),
                 Item(name: "Toggle the canvas", keys: "⌥⌘C"),
             ]),
             Group(title: "Commands", note: "Type them in the command bar or a chat. Type / to see them all.", items: [

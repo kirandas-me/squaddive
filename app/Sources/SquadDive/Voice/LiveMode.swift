@@ -61,6 +61,8 @@ final class LiveMode: ObservableObject {
     @Published private(set) var problem: String?
 
     var isOn: Bool { state != .off }
+    /// It has the microphone, or is about to.
+    var isListening: Bool { state == .loading || state == .listening }
 
     var speed: Speed {
         get { Speed(rawValue: UserDefaults.standard.string(forKey: "live.speed") ?? "") ?? .fast }
@@ -68,7 +70,10 @@ final class LiveMode: ObservableObject {
     }
 
     private let listener = LiveListener()
-    private var wakeWasOn = false
+    /// The wake word listens again once Live mode is over.
+    var wakeAfter = false
+    /// The last turn on its way through `heard`.
+    private var checking: Task<Void, Never>?
     private var stall: Timer?
     private var health: Timer?
     private var reopened = Date.distantPast
@@ -85,7 +90,7 @@ final class LiveMode: ObservableObject {
 
     private init() {
         listener.onPartial = { [weak self] t in self?.partial(t) }
-        listener.onTurn = { [weak self] t in self?.turn(t) }
+        listener.onTurn = { [weak self] t in self?.heard(t) }
         listener.onLevel = { [weak self] l in self?.push(level: l) }
     }
 
@@ -105,10 +110,11 @@ final class LiveMode: ObservableObject {
             return
         case .granted: break
         }
+        // Live mode owns the microphone: the wake listener and push-to-talk step aside.
+        wakeAfter = WakeWord.shared.state != .off
         state = .loading
         caption = ""
-        // Live mode owns the microphone: the wake listener and push-to-talk step aside.
-        wakeWasOn = WakeWord.shared.state != .off
+        if VoiceID.shared.isLimited { Task { _ = await VoiceID.shared.load() } }
         WakeWord.shared.stop()
         if VoiceEngine.shared.isActive { VoiceEngine.shared.stop(submit: false) }
         applyProfile()
@@ -159,13 +165,13 @@ final class LiveMode: ObservableObject {
     /// Esc twice: stop the agent and leave Live mode.
     func stopEverything() {
         Speaker.shared.stop()
-        for s in Crew.shared.sessions where s.isBusy { s.cancel() }
+        Crew.shared.stopEverything()
         stop()
     }
 
     private func restoreWake() {
-        if wakeWasOn, WakeWord.shared.enabled { WakeWord.shared.start() }
-        wakeWasOn = false
+        if wakeAfter, WakeWord.shared.enabled { WakeWord.shared.start() }
+        wakeAfter = false
     }
 
     private func fail(_ m: String) {
@@ -216,7 +222,8 @@ final class LiveMode: ObservableObject {
         // You started speaking: open the connection to the model now, while you finish the sentence.
         Crew.shared.session(for: Crew.shared.chief).warmConnection()
         // Barge-in: you started talking over SquadDive's spoken reply (and it isn't SquadDive hearing itself).
-        if Speaker.shared.speaking, t.split(separator: " ").count >= 2, !VoiceConversation.isEcho(t, of: Speaker.shared.recentlySpoken) {
+        // When only known voices count, whose it is has to be known first (`heard`).
+        if Speaker.shared.speaking, !VoiceID.shared.isLimited, t.split(separator: " ").count >= 2, !VoiceConversation.isEcho(t, of: Speaker.shared.recentlySpoken) {
             Speaker.shared.stop()
         }
     }
@@ -268,10 +275,24 @@ final class LiveMode: ObservableObject {
     /// Screenshot long edge while live: about half the image tokens of a full-size shot.
     static let liveLongEdge: CGFloat = 1024
 
-    private func turn(_ t: LiveListener.Turn) {
+    /// With "only the voices it knows" on, somebody else's words go nowhere. Anyone may say stop.
+    private func heard(_ t: LiveListener.Turn) {
+        let moment = spokenAt.take(for: t.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard VoiceID.shared.isLimited else { return turn(t, moment: moment) }
+        let before = checking
+        checking = Task { [weak self] in
+            let known = if VoiceConversation.ending(t.text, talking: false) != nil { true } else { await VoiceID.shared.check(t.audio, rate: t.rate) }
+            await before?.value   // turns stay in order
+            guard let self else { return }
+            if known { self.turn(t, moment: moment); return }
+            Self.log.info("live: not a voice it knows")
+            if self.state == .listening { self.caption = "" }
+        }
+    }
+
+    private func turn(_ t: LiveListener.Turn, moment: Task<ScreenMoment, Never>) {
         guard state == .listening else { return }
         var text = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let moment = spokenAt.take(for: text)
         if let h = held {
             held = nil; h.give.cancel()
             if text.count >= 2 { text = SquadSpeech.joined(h.text, text) } else { return pass(h.text, h.turn, moment: moment) }
@@ -303,12 +324,17 @@ final class LiveMode: ObservableObject {
         var timing = Timing(text: text,
                             endMs: max(0, Int(t.endDetected.timeIntervalSince(t.speechEnd) * 1000)),
                             textMs: Int(t.ready.timeIntervalSince(t.endDetected) * 1000))
-        let session = Crew.shared.session(for: Crew.shared.chief)
-
-        switch VoiceConversation.command(text) {
-        case .stop: Speaker.shared.stop(); record(timing); return
-        case .cancel: Speaker.shared.stop(); session.cancel(); record(timing); return
-        case .other: break
+        // "Maya, stop" is for Maya. Talking over a reply may have silenced it before the turn was over.
+        let member = Crew.shared.route(text).0
+        let talking = Speaker.shared.speaking || t.speechEnd.timeIntervalSince(Speaker.shared.lastSpoke) < 2
+        if let end = VoiceConversation.ending(text, talking: talking, named: !member.isChief) {
+            Speaker.shared.stop()
+            switch end {
+            case .speech: break
+            case .work: CommandRouter.working(.one, for: member).forEach { $0.cancel() }
+            case .everything: Crew.shared.busySessions.forEach { $0.cancel() }
+            }
+            record(timing); return
         }
         if Self.isSignOff(text) { record(timing); stop(); return }
 

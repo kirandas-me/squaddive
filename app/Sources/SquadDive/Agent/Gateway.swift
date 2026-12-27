@@ -71,20 +71,31 @@ final class Gateway: ObservableObject {
     @Published private(set) var pending: [PairingRequest] = []
     @Published private(set) var webhooks: [WebhookDef] = []
     @Published var status: [String: String] = [:]
-    @Published var port: Int = 8765 { didSet { if oldValue != port, loaded || server != nil { persist(); startServer() } } }   // not while load() runs: start() listens next
+    @Published var port: Int = 8765 {
+        didSet {
+            guard oldValue != port, loaded || server != nil else { return }   // not while load() runs: start() listens next
+            guard Self.isPort(port) else { port = oldValue; serverStatus = "Ports go from 1 to 65535. Still using \(oldValue)."; return }
+            persist(); startServer()
+            if tunnelRunning { stopTunnel(); startTunnel() }   // it leads to the port it was started with
+        }
+    }
     @Published var publicURL: String = "" { didSet { if oldValue != publicURL { persist() } } }
     @Published private(set) var ownerCode = Gateway.newCode()
     @Published private(set) var serverStatus = "Stopped"
     @Published private(set) var tunnelRunning = false
+    /// Where the running tunnel can be reached. It is gone with the tunnel, so it is never kept, and never put over the user's own address.
+    @Published private(set) var tunnelURL = ""
 
     /// Recent webhook payloads (for wait_for kind=webhook).
     private(set) var events: [(name: String, at: Date, body: String)] = []
 
     private var server: HTTPServer?
+    private var serverRun = 0
     private var loops: [String: Task<Void, Never>] = [:]
     private var sessions: [String: AgentSession] = [:]
     private var lastCodeSent: [String: Date] = [:]
     private var tunnel: Process?
+    private var tunnelRun = 0
     private var loaded = false
 
     private var file: URL { Brand.dataDir.appendingPathComponent("gateway.json") }
@@ -93,6 +104,8 @@ final class Gateway: ObservableObject {
 
     static func newCode() -> String { String(format: "%06d", Int.random(in: 0..<1_000_000)) }
     static func newToken() -> String { (0..<24).map { _ in "abcdefghijkmnpqrstuvwxyz23456789".randomElement()! }.map(String.init).joined() }
+
+    nonisolated static func isPort(_ n: Int) -> Bool { (1...65_535).contains(n) }
 
     // MARK: Persistence
 
@@ -110,7 +123,8 @@ final class Gateway: ObservableObject {
         // Channels that no longer exist (saved by an older version) are dropped.
         let live = ["telegram", "imessage", "sms"]
         contacts = s.contacts.filter { live.contains($0.channel) }; pending = s.pending.filter { live.contains($0.channel) }
-        webhooks = s.webhooks; port = s.port; publicURL = s.publicURL
+        webhooks = s.webhooks; port = Self.isPort(s.port) ? s.port : 8765
+        publicURL = s.publicURL.contains("trycloudflare.com") ? "" : s.publicURL   // an older version kept the tunnel's, long dead by now
         enabled = Set(s.enabled).intersection(Self.channels.map(\.id))
     }
 
@@ -132,13 +146,31 @@ final class Gateway: ObservableObject {
 
     func startServerIfNeeded() { if server == nil { startServer() } }
 
-    func startServer() {
+    func startServer() { serverStatus = "Starting…"; listen() }
+
+    private func listen() {
         server?.stop()
+        serverRun += 1
+        let run = serverRun
         do {
-            server = try HTTPServer(port: UInt16(port), handler: { req in await Gateway.shared.route(req) })
-            serverStatus = "Listening on 127.0.0.1:\(port)"
+            // Whether the port could be had is only known a moment after asking for it.
+            server = try HTTPServer(port: UInt16(exactly: port) ?? 0, state: { [weak self] s in Task { @MainActor in self?.server(run, is: s) } },
+                                    handler: { req in await Gateway.shared.route(req) })
         } catch {
             serverStatus = "Couldn't listen on port \(port): \(error.localizedDescription)"
+        }
+    }
+
+    private func server(_ run: Int, is state: NWListener.State) {
+        guard run == serverRun else { return }   // word from one that has been replaced
+        switch state {
+        case .ready: serverStatus = "Listening on 127.0.0.1:\(port)"
+        case .failed(let e), .waiting(let e):
+            serverStatus = e == .posix(.EADDRINUSE) ? "Port \(port) is taken by another app. Choose another." : "Couldn't listen on port \(port): \(e.localizedDescription)"
+            guard case .failed = state else { return }
+            // It may be free soon: after an update, the app that is quitting still has it for a moment.
+            Task { try? await Task.sleep(for: .seconds(5)); if run == serverRun { listen() } }
+        default: break
         }
     }
 
@@ -203,7 +235,7 @@ final class Gateway: ObservableObject {
             return "Hi — I'm \(Crew.shared.chief.name), a personal assistant. I don't know you yet. Pairing code: \(code). The owner can approve it in \(Brand.appName) › Settings › Advanced › Messages from other apps."
         }
         let s = session(for: c)
-        let origin = "\(Self.label(channel)) · \(c.name)"
+        let origin = Self.origin(c)
         let framed: String
         if c.owner {
             if let handled = AwayMode.shared.handle(text) { return handled }
@@ -254,7 +286,29 @@ final class Gateway: ObservableObject {
         return s
     }
 
+    /// The contact whose talk this session is.
+    func contact(of s: AgentSession) -> ChannelContact? {
+        guard s.isChannel, let id = sessions.first(where: { $0.value === s })?.key else { return nil }
+        return contacts.first { $0.id == id }
+    }
+
+    /// A contact's talk after a restart, with the conversation it was in. Nil when they are no longer paired.
+    func session(contact id: String, conversation: String) -> AgentSession? {
+        guard let c = contacts.first(where: { $0.id == id }) else { return nil }
+        let s = session(for: c)
+        if s.transcript.isEmpty { s.open(conversation) }
+        return s
+    }
+
+    static func origin(_ c: ChannelContact) -> String { "\(label(c.channel)) · \(c.name)" }
+
     // MARK: Outbound
+
+    /// What a run came to that no message of theirs is waiting for goes out to the contact by itself.
+    func pass(_ reply: String, from s: AgentSession) async {
+        guard let c = contact(of: s), !reply.isEmpty, !reply.contains("[SILENT]") else { return }
+        if let e = await send(channel: c.channel, handle: c.handle, text: reply) { s.showNotice("Couldn't send the answer to \(c.name). \(e)") }
+    }
 
     /// Sends a message. Returns an error description, or nil on success.
     func send(channel: String, handle: String, text: String) async -> String? {
@@ -319,22 +373,28 @@ final class Gateway: ObservableObject {
 
     private func telegramLoop() async {
         guard let token = Vault.shared.secretForGateway("TELEGRAM_BOT_TOKEN") else { status["telegram"] = "Add the bot token below"; return }
-        var offset = 0
-        var me = "bot"
-        if let r = (await Self.get("https://api.telegram.org/bot\(token)/getMe"))?["result"] as? [String: Any] { me = "@" + (r["username"] as? String ?? "bot") }
-        // Skip anything sent while SquadDive was off: start after the newest pending update.
-        if let r = (await Self.get("https://api.telegram.org/bot\(token)/getUpdates?offset=-1&timeout=0"))?["result"] as? [[String: Any]],
-           let last = r.last?["update_id"] as? Int { offset = last + 1 }
-        status["telegram"] = "Connected as \(me)"
+        let api = "https://api.telegram.org/bot\(token)/"
+        var me = ""
+        func connected() -> String { me.isEmpty ? "Connected" : "Connected as @\(me)" }
+        var offset: Int?   // nil until it is known where "now" is: what was sent while SquadDive was off isn't run
         while !Task.isCancelled {
-            guard let j = await Self.get("https://api.telegram.org/bot\(token)/getUpdates?offset=\(offset)&timeout=50", timeout: 60) else {
-                status["telegram"] = "Can't reach Telegram — retrying"
-                try? await Task.sleep(nanoseconds: 5_000_000_000); continue
+            let j = await Self.get(api + (offset.map { "getUpdates?offset=\($0)&timeout=50" } ?? "getUpdates?offset=-1&timeout=0"), timeout: offset == nil ? 20 : 60)
+            guard !Task.isCancelled else { return }
+            if let t = Self.telegramTrouble(j) {
+                status["telegram"] = t.why
+                guard let s = t.retry else { return }
+                try? await Task.sleep(for: .seconds(s)); continue
             }
-            if j["ok"] as? Bool == false { status["telegram"] = "Telegram: \(j["description"] as? String ?? "error") — check the token"; return }
-            status["telegram"] = "Connected as \(me)"
-            for u in j["result"] as? [[String: Any]] ?? [] {
-                offset = max(offset, (u["update_id"] as? Int ?? 0) + 1)
+            let updates = j?["result"] as? [[String: Any]] ?? []
+            if offset == nil {
+                offset = (updates.last?["update_id"] as? Int).map { $0 + 1 } ?? 0
+                me = ((await Self.get(api + "getMe"))?["result"] as? [String: Any])?["username"] as? String ?? ""
+                guard !Task.isCancelled else { return }
+                status["telegram"] = connected(); continue
+            }
+            status["telegram"] = connected()
+            for u in updates {
+                offset = max(offset ?? 0, (u["update_id"] as? Int ?? 0) + 1)
                 guard let m = u["message"] as? [String: Any], let chat = m["chat"] as? [String: Any], let chatID = chat["id"] as? Int else { continue }
                 let from = m["from"] as? [String: Any] ?? [:]
                 let name = [from["first_name"] as? String, from["last_name"] as? String].compactMap { $0 }.joined(separator: " ")
@@ -346,6 +406,19 @@ final class Gateway: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    /// What an answer from Telegram says is wrong, and in how many seconds to try again: never, when it doesn't know the token.
+    nonisolated static func telegramTrouble(_ j: [String: Any]?) -> (why: String, retry: Double?)? {
+        guard let j else { return ("Can't reach Telegram — retrying", 5) }
+        guard j["ok"] as? Bool == false else { return nil }
+        switch j["error_code"] as? Int ?? 0 {
+        case 401, 404: return ("Telegram doesn't know this bot token", nil)
+        case 409: return ("Another app is using this bot — retrying", 10)
+        default:
+            let wait = (j["parameters"] as? [String: Any])?["retry_after"] as? Double ?? 5
+            return ("Telegram: \(j["description"] as? String ?? "error") — retrying", max(wait, 5))
         }
     }
 
@@ -364,6 +437,7 @@ final class Gateway: ObservableObject {
         while !Task.isCancelled {
             let after = lastRow
             let (rows, err) = await Task.detached { Self.readMessages(path: path, after: after) }.value   // SQLite off the main thread
+            guard !Task.isCancelled else { return }
             if let err {
                 status["imessage"] = err
                 try? await Task.sleep(nanoseconds: 10_000_000_000); continue
@@ -462,17 +536,22 @@ final class Gateway: ObservableObject {
         return .json(["ok": true, "accepted": true], status: 202)
     }
 
-    func addWebhook(name: String, agentID: String?, instructions: String, runAgent: Bool) {
+    /// Why it can't be added, or nil when it was.
+    @discardableResult
+    func addWebhook(name: String, agentID: String?, instructions: String, runAgent: Bool) -> String? {
         let n = name.lowercased().replacingOccurrences(of: #"[^a-z0-9_-]"#, with: "-", options: .regularExpression)
-        guard !n.isEmpty, !webhooks.contains(where: { $0.name == n }) else { return }
+        guard !n.isEmpty else { return "Give it a name." }
+        guard !webhooks.contains(where: { $0.name == n }) else { return "There is already a webhook called \(n)." }
         webhooks.append(WebhookDef(name: n, token: Self.newToken(), agentID: agentID, instructions: instructions, runAgent: runAgent))
         persist()
+        return nil
     }
 
     func removeWebhook(_ w: WebhookDef) { webhooks.removeAll { $0.id == w.id }; persist() }
 
     func webhookURL(_ w: WebhookDef) -> String {
-        "\(publicURL.isEmpty ? "http://127.0.0.1:\(port)" : publicURL)/hook/\(w.name)?token=\(w.token)"
+        let base = [tunnelURL, publicURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))].first { !$0.isEmpty } ?? "http://127.0.0.1:\(port)"
+        return "\(base)/hook/\(w.name)?token=\(w.token)"
     }
 
     nonisolated static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
@@ -489,26 +568,29 @@ final class Gateway: ObservableObject {
 
     func startTunnel() {
         guard tunnel == nil, let bin = Self.cloudflared else { return }
+        tunnelRun += 1
+        let run = tunnelRun
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(port)"]
         let pipe = Pipe()
         p.standardError = pipe; p.standardOutput = pipe
-        pipe.fileHandleForReading.readabilityHandler = { h in
-            let s = String(decoding: h.availableData, as: UTF8.self)
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return }
+            let s = String(decoding: d, as: UTF8.self)
             if let r = s.range(of: #"https://[a-z0-9-]+\.trycloudflare\.com"#, options: .regularExpression) {
                 let url = String(s[r])
-                Task { @MainActor in Gateway.shared.publicURL = url; Gateway.shared.restartChannels() }
+                Task { @MainActor in if self?.tunnelRun == run { self?.tunnelURL = url } }
             }
         }
-        p.terminationHandler = { _ in Task { @MainActor in Gateway.shared.tunnel = nil; Gateway.shared.tunnelRunning = false } }
+        p.terminationHandler = { [weak self] _ in Task { @MainActor in if self?.tunnelRun == run { self?.stopTunnel() } } }
         do { try p.run(); tunnel = p; tunnelRunning = true } catch { serverStatus = "cloudflared failed: \(error.localizedDescription)" }
     }
 
     func stopTunnel() {
-        tunnel?.terminate(); tunnel = nil; tunnelRunning = false
-        if publicURL.contains("trycloudflare.com") { publicURL = "" }
-        restartChannels()
+        tunnelRun += 1   // what the old one still says doesn't count
+        tunnel?.terminate(); tunnel = nil; tunnelRunning = false; tunnelURL = ""
     }
 
     // MARK: For agents
@@ -550,7 +632,7 @@ final class HTTPServer: @unchecked Sendable {
     private let handler: @Sendable (Request) async -> Response
     private let queue = DispatchQueue(label: "squaddive.http")
 
-    init(port: UInt16, handler: @escaping @Sendable (Request) async -> Response) throws {
+    init(port: UInt16, state: (@Sendable (NWListener.State) -> Void)? = nil, handler: @escaping @Sendable (Request) async -> Response) throws {
         let params = NWParameters.tcp
         params.requiredInterfaceType = .loopback
         params.allowLocalEndpointReuse = true
@@ -558,6 +640,7 @@ final class HTTPServer: @unchecked Sendable {
         listener = try NWListener(using: params, on: p)
         self.handler = handler
         listener.newConnectionHandler = { [weak self] c in self?.accept(c) }
+        listener.stateUpdateHandler = state
         listener.start(queue: queue)
     }
 

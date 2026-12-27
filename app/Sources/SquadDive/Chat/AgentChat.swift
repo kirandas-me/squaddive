@@ -19,6 +19,10 @@ final class ChatThread: ObservableObject {
     @Published private(set) var ready = false
     /// Counts up each time a talk has been opened and its end read.
     @Published private(set) var opened = 0
+    /// Counts up each time an earlier talk has been read, so that the top of the talk looks again whether it needs more.
+    @Published private(set) var loads = 0
+    /// The first message of each earlier talk.
+    private(set) var starts: [String: String] = [:]
     private var agentID = "", current = "", read: Set<String> = [], loading = false
 
     /// Its own talks with the user. What it did for others, on a clock or in a group has its own place.
@@ -30,7 +34,7 @@ final class ChatThread: ObservableObject {
     }
 
     /// Whether there is something to show that hasn't been read yet, so that nobody is greeted as if for the first time.
-    func isReading(for agentID: String) -> Bool { !ready && ConversationStore.shared.lastChat(agentID) != nil }
+    func isReading(for agentID: String) -> Bool { !ready && (!ConversationStore.shared.loaded || ConversationStore.shared.lastChat(agentID) != nil) }
 
     /// What comes before `now`, when the end of `earlier` is how `now` begins.
     nonisolated static func above(_ now: [ChatItem], in earlier: [ChatItem]) -> [ChatItem]? {
@@ -47,7 +51,11 @@ final class ChatThread: ObservableObject {
 
     /// Follows `session`. When it starts another conversation, the one before joins what is above it.
     func follow(_ session: AgentSession) async {
+        // A run apart from the chat is only itself.
+        guard session.isMain else { if !ready { ready = true; opened += 1 }; return }
         guard session.agent.id != agentID || session.conversationID != current else { return }
+        await ConversationStore.shared.known()
+        if Task.isCancelled { return }
         let other = session.agent.id != agentID
         defer { ready = true; if other { opened += 1 } }
         if session.agent.id == agentID, read.contains(session.conversationID), let rest = Self.above(session.transcript, in: earlier), !waiting(but: session.conversationID).contains(where: { $0.id == current }) {
@@ -55,12 +63,18 @@ final class ChatThread: ObservableObject {
             earlier = rest; current = session.conversationID; read.remove(current)
             return
         }
-        if session.agent.id != agentID || read.contains(session.conversationID) { earlier = []; read = [] }
+        if session.agent.id != agentID || read.contains(session.conversationID) { earlier = []; read = []; starts = [:] }
         agentID = session.agent.id; current = session.conversationID
         // The one that was open a moment ago is the newest of what came before.
         if let newest = waiting.first, !read.isEmpty { await take(newest, atEnd: true) }
-        if read.isEmpty { await loadMore(); if earlier.count < 12 { await loadMore() } }
+        if read.isEmpty { while earlier.count < 12, !loading, !waiting.isEmpty { await loadMore() } }
         more = !waiting.isEmpty
+    }
+
+    /// Reads back until a talk is here. Returns its first message.
+    func reach(_ conversation: String) async -> String? {
+        while !read.contains(conversation), more, !Task.isCancelled { if loading { try? await Task.sleep(for: .milliseconds(20)) } else { await loadMore() } }
+        return starts[conversation]
     }
 
     func loadMore() async {
@@ -75,8 +89,10 @@ final class ChatThread: ObservableObject {
         read.insert(m.id)
         let items = await ConversationStore.shared.transcript(m.id, agentID: m.agentID)
         guard of == agentID else { return }
+        starts[m.id] = items.first { !$0.isEmpty }?.id
         if atEnd { earlier += items } else { earlier = items + earlier }
         more = !waiting.isEmpty
+        loads += 1
     }
 
     /// The messages with a day over each stretch of talk.
@@ -102,23 +118,39 @@ struct AgentChat: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var session: AgentSession
     @ObservedObject private var hub = SubagentHub.shared
+    @ObservedObject private var crew = Crew.shared
     @StateObject private var thread = ChatThread()
     @State private var atEnd = true
 
+    /// What was said in the session itself. A run that nobody typed starts with what it is for: its brief is between the app and the agent.
+    private var now: [ChatItem] {
+        guard session.isSubtask, !session.origin.isEmpty, let i = session.transcript.firstIndex(where: { $0.role == .user }) else { return session.transcript }
+        var t = session.transcript
+        t[i].role = .notice; t[i].text = Background.title(of: session)
+        return t
+    }
+
+    /// Other work of this agent that has a question for the user.
+    private var asking: [AgentSession] {
+        crew.sessions.filter { $0 !== session && $0.groupID == nil && $0.approval != nil && ($0.agent.parentID ?? $0.agent.id) == controller.agentID }
+    }
+
     var body: some View {
-        let rows = ChatThread.rows(ChatThread.joined(thread.earlier, session.transcript)), helpers = hub.children(of: session).filter { $0.status == "running" }
+        let rows = ChatThread.rows(ChatThread.joined(thread.earlier, now)), helpers = hub.children(of: session).filter { $0.status == "running" }
         ZStack(alignment: .top) {
             let works = !helpers.isEmpty || session.isBusy && session.phase != .awaitingApproval
             if works { Aura(tint: session.agent.tint) }
             VStack(spacing: 0) {
                 if rows.isEmpty, !session.isBusy { if thread.isReading(for: session.agent.id) { Color.clear } else { hello } } else { talk(rows, helpers) }
+                ForEach(asking) { AskingRow(session: $0, controller: controller).transition(.riseUp) }
                 ChatComposer(controller: controller, session: session, working: works)
             }
+            .animation(Motion.row, value: asking.map(\.id))
             WhoPill(controller: controller, session: session).padding(.top, 12)
         }
         .animation(.easeInOut(duration: 0.3), value: session.isBusy || !helpers.isEmpty)
         .task(id: session.conversationID + session.agent.id) { await thread.follow(session) }
-        .dropDestination(for: URL.self) { urls, _ in controller.attach(urls.filter(\.isFileURL)); return true }
+        .dropDestination(for: URL.self) { urls, _ in controller.take(urls) }
     }
 
     // MARK: Nothing said yet
@@ -150,6 +182,7 @@ struct AgentChat: View {
                                 let top = rows.first?.id
                                 Task { await thread.loadMore(); if atEnd { proxy.scrollTo("end", anchor: .bottom) } else if let top { proxy.scrollTo(top, anchor: .top) } }
                             }
+                            .id("more \(thread.loads)")
                         }
                         ForEach(rows) { r in
                             if let d = r.day { DayLabel(text: ChatThread.day(d)) }
@@ -187,6 +220,17 @@ struct AgentChat: View {
                         if Task.isCancelled { return }
                         atEnd = true; proxy.scrollTo("end", anchor: .bottom)
                     }
+                }
+                // Back to a talk somebody asked for, once the chat has opened at its end.
+                .task(id: "\(thread.opened) \(controller.wanted ?? "")") {
+                    guard let w = controller.wanted, thread.opened > 0 else { return }
+                    guard let first = await thread.reach(w) else { controller.wanted = nil; return }
+                    for ms in [240, 60, 120] {
+                        try? await Task.sleep(for: .milliseconds(ms))
+                        if Task.isCancelled { return }
+                        atEnd = false; proxy.scrollTo(first, anchor: UnitPoint(x: 0.5, y: 0.12))
+                    }
+                    controller.wanted = nil
                 }
             }
         }
@@ -284,10 +328,12 @@ struct SquadNote: Identifiable, Equatable {
         }
     }
 
-    /// A message another agent sent, kept as "Juno: …".
+    /// A message another agent sent, kept as "Juno: …". Talks from before it was noted who said something only have the name to go by.
     @MainActor static func received(_ i: ChatItem, by me: AgentProfile) -> SquadNote? {
-        guard i.role == .user, let c = i.text.range(of: ": "), let a = Crew.shared.agents.first(where: { $0.name == i.text[..<c.lowerBound] && $0.id != me.id }) else { return nil }
-        return SquadNote(id: i.id, from: a.name, to: me.name, text: String(i.text[c.upperBound...]))
+        guard i.role == .user, i.from != "you", let c = i.text.range(of: ": ") else { return nil }
+        let name = String(i.text[..<c.lowerBound])
+        guard i.from != nil || Crew.shared.agents.contains(where: { $0.name == name && $0.id != me.id }) else { return nil }
+        return SquadNote(id: i.id, from: name, to: me.name, text: String(i.text[c.upperBound...]))
     }
 }
 
@@ -367,7 +413,7 @@ struct MessageRow: View {
                     if !item.text.isEmpty { MarkdownView(text: item.text, fontSize: 13.5, leading: Leading.spare(13.5)).padding(.vertical, Leading.spare(13.5) / 2).foregroundStyle(item.failed ? DS.red : DS.ink) }
                     let paths = PathFinder.paths(in: item.text)
                     if !paths.isEmpty { AttachmentChips(paths: paths, label: "Open") }
-                    if let g = item.undoGroup, UndoJournal.shared.canUndo(g) { Button("Undo these changes") { _ = UndoJournal.shared.undo(g) }.buttonStyle(.pill(.secondary, small: true)) }
+                    if let g = item.undoGroup { UndoRun(group: g) }
                     ForEach(item.offers ?? []) { OfferCard(offer: $0, session: session) }
                 }
                 .padding(.top, 3)
@@ -457,6 +503,21 @@ private struct SessionJob: View {
     }
 }
 
+/// Other work of the agent in view that waits for a yes. A click goes to it.
+private struct AskingRow: View {
+    @ObservedObject var session: AgentSession
+    var controller: ChatWindowController
+    var body: some View {
+        Button { controller.show(run: session) } label: {
+            JobRow(title: session.approval?.title ?? "", detail: "Waiting for your OK, in “\(Background.title(of: session))”") { AgentAvatar(agent: session.agent, phase: .awaitingApproval, size: 30) } trail: {
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 30, height: 30)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).frame(maxWidth: 660).padding(.horizontal, 28).padding(.top, 6)
+    }
+}
+
 /// Something the agent won't do without a yes.
 struct AskRow: View {
     @ObservedObject var session: AgentSession
@@ -479,9 +540,9 @@ struct AskRow: View {
             }
             .frame(maxWidth: 600)
             HStack(spacing: 7) {
-                Button(yes) { session.resolveApproval(true) }.buttonStyle(AskButton(main: true)).help("⌥↩")
+                Button(yes) { session.resolveApproval(true) }.buttonStyle(AskButton(main: true)).keyHint("⌥↩", session)
                 Button("Edit") { controller.wantsFocus.toggle() }.buttonStyle(AskButton()).help("Say what to change")
-                Button(no) { session.resolveApproval(false) }.buttonStyle(AskButton()).help("⌥⎋")
+                Button(no) { session.resolveApproval(false) }.buttonStyle(AskButton()).keyHint("⌥⎋", session)
             }
         }
     }
@@ -610,6 +671,7 @@ struct ChatComposer: View {
                 LiveButton().padding(.leading, 3).padding(.bottom, 1)
             }
         }
+        .modifier(SlashList(controller: controller, place: .chat) { controller.send() })
         .composerBox(working: working)
         .padding(.top, 6).padding(.horizontal, 28).padding(.bottom, 18)
         .animation(Motion.snap, value: anything).animation(Motion.snap, value: session.isBusy)

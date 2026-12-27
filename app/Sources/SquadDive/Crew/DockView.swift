@@ -51,6 +51,7 @@ struct DockView: View {
             .gesture(move)
         }
         .padding(18)
+        .opacity(controller.unseen ? 0 : 1).contentShape(Rectangle())
         .onHover { h in controller.hoverChanged(h) }
         .contextMenu { menu }
         .fixedSize()
@@ -200,8 +201,8 @@ private struct DockFace: View {
     @ViewBuilder private var agentMenu: some View {
         Button("Talk to \(agent.name)") { controller.onTalk?(agent) }
         Button("Open \(agent.name)'s Chat") { open() }
-        if let s = session(of: agent), s.isBusy { Button("Stop \(agent.name)") { s.cancel() } }
-        Button("Open \(agent.name)'s Folder (SOUL.md, MEMORY.md)") { Crew.shared.openFolder(agent.id) }
+        if crew.busySessions.contains(where: { $0.agent.id == agent.id }) { Button("Stop \(agent.name)") { crew.stopWork(of: agent.id) } }
+        Button("Open \(agent.name)'s Folder\(agent.id.hasPrefix("plugin-") ? "" : " (SOUL.md, MEMORY.md)")") { Crew.shared.openFolder(agent.id) }
         if !agent.isChief && !agent.id.hasPrefix("plugin-") {
             Divider()
             Button("Remove \(agent.name)") { Crew.shared.remove(agent.id) }

@@ -58,7 +58,7 @@ struct ExtensionsPage: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 10) {
-                if titled { Text("Connectors").font(.system(size: 23, weight: .medium)).tracking(-0.6).foregroundStyle(DS.ink).accessibilityAddTraits(.isHeader) }
+                if titled { Text("Connectors").font(.system(size: 23, weight: .medium)).tracking(-0.6).foregroundStyle(DS.ink).lineLimit(1).fixedSize().accessibilityAddTraits(.isHeader) }
                 Menu { addMenu } label: { LineIcon(.plus, size: 15).foregroundStyle(DS.ink2).frame(width: 30, height: 30).background(Circle().fill(DS.board)).contentShape(Circle()) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Add your own").accessibilityLabel("Add your own")
                     .opacity(overTitle || !titled ? 1 : 0)
@@ -202,7 +202,7 @@ struct FindField: View {
                 Button { text = "" } label: { LineIcon(.close, size: 11).foregroundStyle(DS.ink2).iconHitArea(18) }.buttonStyle(.plain).help("Clear").accessibilityLabel("Clear")
             }
         }
-        .padding(.horizontal, 13).frame(width: 220, height: 34)
+        .padding(.horizontal, 13).frame(minWidth: 110, idealWidth: 220, maxWidth: 220).frame(height: 34)
         .background(Capsule(style: .continuous).fill(DS.board)).contentShape(Capsule()).onTapGesture { typing = true }
     }
 }

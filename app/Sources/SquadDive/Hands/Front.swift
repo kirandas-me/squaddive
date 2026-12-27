@@ -28,7 +28,8 @@ enum Front {
         if taken { await withCheckedContinuation { waiting.append($0) } } else { taken = true }
         defer { if waiting.isEmpty { taken = false } else { waiting.removeFirst().resume() } }
         await Takeover.shared.opening()
-        while isLent { try? await Task.sleep(nanoseconds: 10_000_000) }
+        // A stopped task doesn't sleep, and must still let the others go on.
+        while isLent { await whole { try? await Task.sleep(nanoseconds: 10_000_000) } }
         let user = NSWorkspace.shared.frontmostApplication
         guard !app.isActive else { await body(); return true }
         isLent = true; times += 1; last = "\(app.localizedName ?? "?") in \(by)"
@@ -57,7 +58,7 @@ enum Front {
 
     /// macOS may turn down a request from an app that isn't in front itself; accessibility is allowed to insist.
     @discardableResult
-    private static func bring(_ app: NSRunningApplication) async -> Bool {
+    static func bring(_ app: NSRunningApplication) async -> Bool {
         if app.processIdentifier == ProcessInfo.processInfo.processIdentifier { NSApp.activate(ignoringOtherApps: true) } else { app.activate() }
         // Every moment here is one the user's keys wait.
         if await wait(4, { app.isActive }) { return true }

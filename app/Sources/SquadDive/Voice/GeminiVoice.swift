@@ -26,6 +26,28 @@ enum GeminiVoice {
         return k
     }
 
+    // MARK: What it costs
+
+    /// Google's list prices for a million tokens in and out. Speaking doubles in 2027.
+    static func prices(_ model: String, on day: Date = Date()) -> (input: Double, output: Double) {
+        if model == hearingModel { return (1.25, 7.5) }
+        return day < DateComponents(calendar: .init(identifier: .gregorian), timeZone: .gmt, year: 2027).date! ? (0.5, 9) : (1, 18)
+    }
+
+    /// What a request comes to, from the numbers in the reply. Without them (a reply that was cut off has none) it goes by the
+    /// length of the sound, 25 tokens a second, and about 175 tokens for a minute of written speech.
+    static func usage(_ reply: [String: Any]?, model: String, seconds: TimeInterval, text: String = "", on day: Date = Date()) -> [String: Any] {
+        let hearing = model == hearingModel, sound = Int((seconds * 25).rounded(.up))
+        let input = reply?["total_input_tokens"] as? Int ?? (hearing ? sound : text.count / 4 + 1)
+        let output = reply?["total_output_tokens"] as? Int ?? (hearing ? Int((seconds / 60 * 175).rounded(.up)) : sound)
+        let p = prices(model, on: day)
+        return ["input_tokens": input, "output_tokens": output, "cost_usd": (Double(input) * p.input + Double(output) * p.output) / 1_000_000]
+    }
+
+    private static func count(_ usage: [String: Any], _ model: String) async {
+        await MainActor.run { _ = Spend.shared.record(["usage": usage], model: model, agentID: "voice", kind: "voice") }
+    }
+
     // MARK: Hearing
 
     static func hearingBody(_ wav: Data, language: String?, hints: [String]) -> [String: Any] {
@@ -48,6 +70,8 @@ enum GeminiVoice {
         let (d, resp) = try await ModelCatalog.session.data(for: r)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw Failure(message: "Gemini: \(CompatibleClient.errorMessage(d, status: status).prefix(200))") }
+        let reply = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        await count(usage(reply?["usage"] as? [String: Any], model: hearingModel, seconds: Double(samples.count) / 16_000), hearingModel)
         return try transcript(d)
     }
 
@@ -91,6 +115,13 @@ enum GeminiVoice {
         return .samples(samples(d))
     }
 
+    /// What Google counted, on the line that ends the stream.
+    static func counted(_ line: String) -> [String: Any]? {
+        guard line.hasPrefix("data:"), line.contains("interaction.completed"),
+              let j = (try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8))) as? [String: Any] else { return nil }
+        return (j["interaction"] as? [String: Any])?["usage"] as? [String: Any]
+    }
+
     /// 16-bit little-endian samples.
     static func samples(_ d: Data) -> [Float] {
         d.withUnsafeBytes { raw in (0..<raw.count / 2).map { Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))) / 32_768 } }
@@ -99,6 +130,7 @@ enum GeminiVoice {
     static func speech(_ text: String, voice: String) -> AsyncThrowingStream<[Float], Error> {
         AsyncThrowingStream { out in
             let t = Task {
+                var made = 0, reported: [String: Any]?
                 do {
                     let (bytes, resp) = try await ModelCatalog.session.bytes(for: try request(speakingBody(text, voice: voice), key: key()))
                     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -109,13 +141,15 @@ enum GeminiVoice {
                     }
                     for try await line in bytes.lines {
                         switch piece(line) {
-                        case .samples(let s): out.yield(s)
+                        case .samples(let s): made += s.count; out.yield(s)
                         case .failed(let why): throw Failure(message: "Gemini: \(why)")
-                        case .other: break
+                        case .other: reported = counted(line) ?? reported
                         }
                     }
                     out.finish()
                 } catch { out.finish(throwing: error) }
+                // Sound that arrived is paid for, also when nobody listened to the end.
+                if made > 0 || reported != nil { await count(usage(reported, model: speakingModel, seconds: Double(made) / 24_000, text: text), speakingModel) }
             }
             out.onTermination = { _ in t.cancel() }
         }

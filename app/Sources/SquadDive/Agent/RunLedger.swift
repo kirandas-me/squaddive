@@ -23,6 +23,7 @@ final class RunLedger {
         var updatedAt: Date
         var resumes = 0              // how many times it was already resumed (resume at most twice)
         var dryRun: Bool?            // it was a dry run, and stays one when it resumes
+        var place: String?           // where the talk is, as in `Seat`; nil in the agent's own chat
         var sent: [Sent]?            // what went out since the agent last got its results (see SendOnce)
     }
 
@@ -58,6 +59,14 @@ final class RunLedger {
         save()
     }
 
+    /// The user made it a goal while it ran.
+    func goal(_ id: String, _ objective: String) {
+        load()
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[i].goalObjective = objective
+        save()
+    }
+
     func sent(_ id: String, _ s: Sent) {
         load()
         guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
@@ -89,6 +98,29 @@ final class RunLedger {
         save()
         return fresh
     }
+
+    /// Takes interrupted runs up again, each in the talk it was in. One whose agent is busy there waits its turn, and stays listed
+    /// until it starts. Returns the sessions they go on in.
+    @discardableResult
+    func resume(_ list: [Entry]) -> [AgentSession] {
+        list.compactMap { e in
+            guard let s = Seat(agentID: e.agentID.hasPrefix("guest-") ? String(e.agentID.dropFirst(6)) : e.agentID, conversationID: e.conversationID, place: e.place ?? "chat").session() else { return nil }
+            begin(e)
+            takeUp(e, in: s)
+            return s
+        }
+    }
+
+    private func takeUp(_ e: Entry, in s: AgentSession) {
+        // Not listed any more: the user went on with that talk themselves.
+        guard entries.contains(where: { $0.id == e.id }) else { return }
+        if s.isBusy { Task { _ = await s.outcome(); self.takeUp(e, in: s) }; return }
+        guard s.resume(e) else { end(e.id); return }
+        GroupChats.shared.room(for: s)?.goOn(e.agentID)
+        if s.isChannel { Task { await Gateway.shared.pass(await s.outcome(), from: s) } }
+    }
+
+    func holds(command: String) -> Bool { load(); return entries.contains { $0.command == command } }
 
     /// What an interrupted run is told when it resumes (wording after OpenClaw's restart-recovery prompt).
     static func resumeNote(for e: Entry, at: Date = Date()) -> String {

@@ -11,8 +11,18 @@ final class DockController: ObservableObject {
     @Published var pointed: String?
     @Published var edge: Edge
     @Published var vertical: Bool
-    @Published var autoHide: Bool { didSet { UserDefaults.standard.set(autoHide, forKey: "dock.autoHide"); place(animated: true) } }
+    @Published var autoHide: Bool {
+        didSet {
+            guard autoHide != oldValue else { return }
+            Self.save(["dock.autoHide": autoHide])
+            // Hiding takes an edge to hide at.
+            if autoHide, edge == .floating { snap(to: nearestEdge.edge) } else { place(animated: true) }
+            hideIfAway()
+        }
+    }
     @Published var collapsed = false                 // auto-hidden into the edge
+    /// Tucked away where another display goes on past the edge, so there is nowhere to slide to and only a strip takes the pointer.
+    @Published private(set) var unseen = false
     @Published var draggingAgent: AgentProfile?
     @Published var hoveredTarget: DropTarget?
 
@@ -30,6 +40,8 @@ final class DockController: ObservableObject {
     var onGroupDrop: (([AgentProfile], DropTarget, NSPoint) -> Void)?
     var onGroupChat: (([AgentProfile]) -> Void)?
     @Published var basket: [AgentProfile] = []
+    /// Who was in the tray when it was emptied, while it fades away.
+    @Published var trayLeaving: [AgentProfile] = []
     var basketPanel: HUDPanel?
     var basketMoveOrigin: (mouse: NSPoint, panel: NSPoint)?
     let ghostModel = GhostModel()
@@ -45,6 +57,8 @@ final class DockController: ObservableObject {
     let hint = HintBar()
 
     var panel: HUDPanel!
+    /// The display it was put on, by the name macOS keeps for it. It waits elsewhere while that one is away.
+    private var display: String?
     private var anchor: CGPoint            // floating: top-left in Cocoa coords; edges: center along the edge (fraction 0…1 in x)
     private var hideWork: DispatchWorkItem?
     private var moveOrigin: NSPoint?
@@ -54,6 +68,9 @@ final class DockController: ObservableObject {
     var ghost: HUDPanel?
     var highlight: HUDPanel?
     var lastProbe = Date.distantPast
+    /// A question about what's under the pointer is out, the point that comes next, and how often the answer stopped mattering.
+    private var probing = false, probes = 0
+    private var probeWaits: (CGPoint, (DropTarget?) -> Void)?
     let highlightModel = HighlightModel()
     /// Where the drag is and whether ⇧ is held. `--drops-probe` stands in for the user's hand here.
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
@@ -65,11 +82,15 @@ final class DockController: ObservableObject {
         vertical = d.object(forKey: "dock.vertical") as? Bool ?? true
         autoHide = d.object(forKey: "dock.autoHide") as? Bool ?? false
         anchor = CGPoint(x: d.double(forKey: "dock.anchorX"), y: d.object(forKey: "dock.anchorY") as? Double ?? 0.5)
+        display = d.string(forKey: "dock.display")
         if edge == .left || edge == .right { vertical = true } else if edge != .floating { vertical = false }
         panel = PanelFactory.make(HUDPanel.self, root: DockView(controller: self), size: NSSize(width: 100, height: 460))
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         PanelFactory.onContentSize(panel) { [weak self] s in self?.contentSizeChanged(s) }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.place(animated: false) }
+        }
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -81,6 +102,7 @@ final class DockController: ObservableObject {
         place(animated: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
+        hideIfAway()
         guard !aside else { return }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.25; panel.animator().alphaValue = 1 }
     }
@@ -105,11 +127,22 @@ final class DockController: ObservableObject {
         })
     }
 
-    func toggle() { panel.isVisible ? hide() : show() }
+    func toggle() {
+        let hiding = panel.isVisible
+        hiding ? hide() : show()
+        // The window's own rail is there instead, so nothing would seem to happen.
+        guard aside else { return }
+        hint.show(hiding ? "Dock off" : "Dock on: it shows when the window is away", down: false, near: NSEvent.mouseLocation)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in if self?.draggingAgent == nil { self?.hint.hide() } }
+    }
 
     // MARK: Layout
 
-    private var screen: NSScreen { panel.flatMap { p in NSScreen.screens.first { $0.frame.contains(p.frame.center) } } ?? NSScreen.main ?? NSScreen.screens[0] }
+    /// The display it belongs on, or the one it is on. None for a moment while displays change.
+    private var screen: NSScreen? {
+        NSScreen.screens.first { $0.uuid == display && display != nil } ?? under ?? NSScreen.main ?? NSScreen.screens.first
+    }
+    private var under: NSScreen? { panel.flatMap { p in NSScreen.screens.first { $0.frame.contains(p.frame.center) } } }
 
     /// What the dock's content needs. The panel's own size lags behind it while a move is animating.
     private var contentSize: NSSize?
@@ -120,26 +153,41 @@ final class DockController: ObservableObject {
         place(animated: false)
     }
 
-    /// Positions the panel for the current edge/anchor, honoring auto-hide (leaving a 7 pt sliver on screen).
-    func place(animated: Bool) {
-        let vf = screen.visibleFrame, sf = screen.frame
-        let s = contentSize ?? panel.frame.size
-        var o = NSPoint.zero
+    /// Where the dock goes on a display. Tucked in, it slides over the edge up to a sliver, unless another display goes on there:
+    /// then the sliver is all there is of it.
+    nonisolated static func spot(_ edge: Edge, anchor: CGPoint, size s: NSSize, tucked: Bool, on sf: NSRect, visible vf: NSRect, others: [NSRect]) -> (frame: NSRect, unseen: Bool) {
         let sliver: CGFloat = 7
-        let tucked = autoHide && collapsed && edge != .floating
+        var o: NSPoint, gone: NSRect
         switch edge {
         case .left:
-            o = NSPoint(x: tucked ? sf.minX - s.width + sliver : vf.minX + 8, y: vf.minY + (vf.height - s.height) * anchor.y)
+            o = NSPoint(x: vf.minX + 8, y: vf.minY + (vf.height - s.height) * anchor.y)
+            gone = NSRect(x: sf.minX - s.width + sliver, y: o.y, width: s.width, height: s.height)
         case .right:
-            o = NSPoint(x: tucked ? sf.maxX - sliver : vf.maxX - s.width - 8, y: vf.minY + (vf.height - s.height) * anchor.y)
+            o = NSPoint(x: vf.maxX - s.width - 8, y: vf.minY + (vf.height - s.height) * anchor.y)
+            gone = NSRect(x: sf.maxX - sliver, y: o.y, width: s.width, height: s.height)
         case .top:
-            o = NSPoint(x: vf.minX + (vf.width - s.width) * anchor.x, y: tucked ? vf.maxY - sliver : vf.maxY - s.height - 8)
+            o = NSPoint(x: vf.minX + (vf.width - s.width) * anchor.x, y: vf.maxY - s.height - 8)
+            gone = NSRect(x: o.x, y: vf.maxY - sliver, width: s.width, height: s.height)
         case .bottom:
-            o = NSPoint(x: vf.minX + (vf.width - s.width) * anchor.x, y: tucked ? sf.minY - s.height + sliver : vf.minY + 8)
+            o = NSPoint(x: vf.minX + (vf.width - s.width) * anchor.x, y: vf.minY + 8)
+            gone = NSRect(x: o.x, y: sf.minY - s.height + sliver, width: s.width, height: s.height)
         case .floating:
             o = NSPoint(x: min(max(anchor.x, vf.minX), vf.maxX - s.width), y: min(max(anchor.y - s.height, vf.minY), vf.maxY - s.height))
+            return (NSRect(origin: o, size: s), false)
         }
-        let target = NSRect(origin: o, size: s)
+        guard tucked else { return (NSRect(origin: o, size: s), false) }
+        // Under the menu bar, `gone` is still on this display, which is as it always was.
+        guard others.contains(where: { $0.intersects(gone) }) else { return (gone, false) }
+        return (gone.intersection(sf), true)
+    }
+
+    /// Positions the panel for the current edge/anchor, honoring auto-hide (leaving a 7 pt sliver on screen).
+    func place(animated: Bool) {
+        guard let screen else { return }
+        let r = Self.spot(edge, anchor: anchor, size: contentSize ?? panel.frame.size, tucked: autoHide && collapsed, on: screen.frame, visible: screen.visibleFrame,
+                          others: NSScreen.screens.filter { $0 != screen }.map(\.frame))
+        if unseen != r.unseen { unseen = r.unseen }
+        let target = r.frame
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.32; ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
@@ -153,7 +201,7 @@ final class DockController: ObservableObject {
 
     /// How many faces fit along the dock with the drops and tools around them.
     var faces: Int {
-        let vf = screen.visibleFrame
+        guard let vf = screen?.visibleFrame else { return 2 }
         let long: CGFloat = vertical ? vf.height : vf.width, tools: CGFloat = vertical ? 114 : 132
         // Around the faces: the shadow's room, two drops, the gaps between the pieces, and the capsules' ends.
         let around: CGFloat = 36 + 92 + 24 + 32
@@ -171,13 +219,12 @@ final class DockController: ObservableObject {
 
     func dockDragEnded() {
         moveOrigin = nil; panelOrigin = nil
-        let f = panel.frame, vf = screen.visibleFrame
-        let snap: CGFloat = 110
-        let distances: [(Edge, CGFloat)] = [(.left, f.minX - vf.minX), (.right, vf.maxX - f.maxX), (.top, vf.maxY - f.maxY), (.bottom, f.minY - vf.minY)]
-        let nearest = distances.min { $0.1 < $1.1 }!
+        display = (under ?? screen)?.uuid
+        let f = panel.frame, vf = screen?.visibleFrame ?? f
+        let nearest = nearestEdge
         withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
-            if nearest.1 < snap {
-                edge = nearest.0
+            if nearest.away < 110 || autoHide {
+                edge = nearest.edge
                 vertical = edge == .left || edge == .right
                 if vertical { anchor = CGPoint(x: 0, y: max(0, min(1, (f.minY - vf.minY) / max(1, vf.height - f.height)))) }
                 else { anchor = CGPoint(x: max(0, min(1, (f.minX - vf.minX) / max(1, vf.width - f.width))), y: 0) }
@@ -190,6 +237,11 @@ final class DockController: ObservableObject {
         DispatchQueue.main.async { self.place(animated: true) }
     }
 
+    private var nearestEdge: (edge: Edge, away: CGFloat) {
+        let f = panel.frame, vf = screen?.visibleFrame ?? f
+        return [(.left, f.minX - vf.minX), (.right, vf.maxX - f.maxX), (.top, vf.maxY - f.maxY), (.bottom, f.minY - vf.minY)].min { $0.1 < $1.1 }!
+    }
+
     func setOrientation(vertical v: Bool) {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { vertical = v }
         if edge != .floating { edge = v ? (edge == .top || edge == .bottom ? .left : edge) : (edge == .left || edge == .right ? .bottom : edge) }
@@ -198,6 +250,7 @@ final class DockController: ObservableObject {
 
     func snap(to e: Edge) {
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)   // a trackpad tick as it docks
+        if e == .floating { autoHide = false }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
             edge = e; vertical = e == .left || e == .right || (e == .floating && vertical)
             anchor = e == .floating ? CGPoint(x: panel.frame.minX, y: panel.frame.maxY) : CGPoint(x: 0.5, y: 0.5)
@@ -206,6 +259,7 @@ final class DockController: ObservableObject {
     }
 
     private func persist() {
+        if let display { Self.save(["dock.display": display]) }
         Self.save(["dock.edge": edge.rawValue, "dock.vertical": vertical, "dock.anchorX": Double(anchor.x), "dock.anchorY": Double(anchor.y)])
     }
 
@@ -216,6 +270,11 @@ final class DockController: ObservableObject {
     }
 
     // MARK: Auto-hide
+
+    /// Away it goes without the pointer having to come by first.
+    private func hideIfAway() {
+        if !autoHide { collapsed = false; place(animated: true) } else if !panel.frame.contains(NSEvent.mouseLocation) { hoverChanged(false) }
+    }
 
     func hoverChanged(_ inside: Bool) {
         hideWork?.cancel()
@@ -256,7 +315,7 @@ final class DockController: ObservableObject {
         guard panel.isVisible, let r = orbFrames[id], r.width > 0 else { return nil }
         var c = NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.maxY - r.midY)
         if autoHide, collapsed {
-            let s = screen.frame
+            guard let s = screen?.frame else { return nil }
             c = NSPoint(x: min(max(c.x, s.minX), s.maxX), y: min(max(c.y, s.minY), s.maxY))
         }
         return NSRect(x: c.x - 16, y: c.y - 16, width: 32, height: 32)
@@ -305,7 +364,7 @@ final class DockController: ObservableObject {
         let orb = labelOrb, m = DockTipView.margin, gap = 12 + max(0, (54 - orb.width) / 2)
         var side = edge
         if edge == .floating {
-            let vf = screen.visibleFrame
+            guard let vf = screen?.visibleFrame else { return }
             side = vertical ? (orb.maxX + gap + size.width < vf.maxX ? .left : .right) : (orb.maxY + gap + size.height < vf.maxY ? .bottom : .top)
         }
         let origin: NSPoint
@@ -375,11 +434,25 @@ final class DockController: ObservableObject {
         hint.show(DragHint.text(grouping: grouping, name: agent.name, tray: basket.map(\.name)), down: grouping, near: m)
         guard Date().timeIntervalSince(lastProbe) > 0.06 else { return }
         lastProbe = Date()
-        let t = grouping || over != nil || onRail(m) ? nil : TargetDetector.target(at: m.cgPoint)
-        if t != hoveredTarget {
-            hoveredTarget = t
-            showHighlight(t, agent: agent)
+        probe(grouping || over != nil || onRail(m) ? nil : m.cgPoint) { [weak self] t in
+            guard let self, self.draggingAgent?.id == agent.id, t != self.hoveredTarget else { return }
+            self.hoveredTarget = t
+            self.showHighlight(t, agent: agent)
             if t != nil { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+        }
+    }
+
+    /// What's under a point, for a drag. One question at a time: while an app takes its time, only the newest point waits.
+    func probe(_ p: CGPoint?, _ found: @escaping (DropTarget?) -> Void) {
+        guard let p else { probeWaits = nil; probes += 1; found(nil); return }
+        guard !probing else { probeWaits = (p, found); return }
+        probing = true
+        let n = probes
+        Task {
+            let t = await TargetDetector.under(p)
+            probing = false
+            if n == probes { found(t) }
+            if let w = probeWaits { probeWaits = nil; probe(w.0, w.1) }
         }
     }
 
@@ -406,17 +479,24 @@ final class DockController: ObservableObject {
         if let over {
             settle(g, at: m, tint: DS.accentNS)
             join(agent, with: over)
-        } else if let target = onRail(m) ? nil : TargetDetector.target(at: m.cgPoint) ?? held {
-            settle(g, at: m, tint: DS.accentNS)
-            onDrop?(agent, target, m)
+        } else if onRail(m) {
+            flyHome(g, agent, home)
         } else {
-            let to = home ?? orbCenter(agent.id) ?? panel.frame.center
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.3
-                g.animator().alphaValue = 0
-                g.animator().setFrame(NSRect(x: to.x - g.frame.width / 2, y: to.y - g.frame.height / 2, width: g.frame.width, height: g.frame.height), display: true)
-            }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
+            Task {
+                guard let target = await TargetDetector.under(m.cgPoint) ?? held else { flyHome(g, agent, home); return }
+                settle(g, at: m, tint: DS.accentNS)
+                onDrop?(agent, target, m)
+            }
         }
+    }
+
+    private func flyHome(_ g: NSPanel, _ agent: AgentProfile, _ home: NSPoint?) {
+        let to = home ?? orbCenter(agent.id) ?? panel.frame.center
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.3
+            g.animator().alphaValue = 0
+            g.animator().setFrame(NSRect(x: to.x - g.frame.width / 2, y: to.y - g.frame.height / 2, width: g.frame.width, height: g.frame.height), display: true)
+        }, completionHandler: { Task { @MainActor in g.orderOut(nil) } })
     }
 
     /// Let go on another agent, the two become a group. Let go on a group, it joins.
@@ -477,3 +557,11 @@ final class DockController: ObservableObject {
 }
 
 extension NSRect { var center: NSPoint { NSPoint(x: midX, y: midY) } }
+
+extension NSScreen {
+    /// The name macOS keeps for a display, also after it was unplugged or the Mac restarted.
+    var uuid: String? {
+        guard let id = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID, let u = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, u) as String
+    }
+}

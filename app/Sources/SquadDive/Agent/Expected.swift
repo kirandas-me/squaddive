@@ -4,13 +4,18 @@ import Foundation
 struct Seat: Codable, Equatable {
     var agentID: String
     var conversationID: String
-    var place: String        // "chat", "side", or the id of a group
+    var place: String        // "chat", "side", "to:" and a contact in another app, or the id of a group
     var dry = false          // it was a dry run, and stays one
 
-    /// Nil for a helper made for one job and for guests: nobody can take their place later.
+    /// Nil for a helper made for one job: nobody can take its place later.
     @MainActor init?(_ s: AgentSession) {
-        guard Crew.shared.agents.contains(where: { $0.id == s.agent.id }) else { return nil }
-        self.init(agentID: s.agent.id, conversationID: s.conversationID, place: s.groupID ?? (s.isMain ? "chat" : "side"), dry: s.inheritsDryRun)
+        let id = s.isChannel ? s.agent.parentID ?? s.agent.id : s.agent.id
+        guard Crew.shared.agents.contains(where: { $0.id == id }) else { return nil }
+        self.init(agentID: id, conversationID: s.conversationID, place: Self.place(of: s), dry: s.inheritsDryRun)
+    }
+
+    @MainActor static func place(of s: AgentSession) -> String {
+        s.groupID ?? Gateway.shared.contact(of: s).map { "to:" + $0.id } ?? (s.isMain ? "chat" : "side")
     }
 
     init(agentID: String, conversationID: String, place: String = "chat", dry: Bool = false) {
@@ -29,6 +34,7 @@ struct Seat: Codable, Equatable {
         guard let agent = crew.agents.first(where: { $0.id == agentID }) else { return nil }
         switch place {
         case "chat": return crew.session(for: agent)
+        case _ where place.hasPrefix("to:"): return Gateway.shared.session(contact: String(place.dropFirst(3)), conversation: conversationID)
         case "side":
             if let s = crew.sessions.first(where: { $0.conversationID == conversationID && !$0.isMain }) { return s }
             let s = crew.subtaskSession(for: agent)

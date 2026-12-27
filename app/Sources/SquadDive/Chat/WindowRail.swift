@@ -18,6 +18,9 @@ struct WindowRail: View {
     @State private var hover: String?
     @State private var tip: String?
     @State private var over: String?
+    /// How far the squad is scrolled, and how much of it is out of sight at either end.
+    @State private var cut = Cut()
+    private struct Cut: Equatable { var top: CGFloat = 0, bottom: CGFloat = 0 }
 
     static let width: CGFloat = 88
 
@@ -27,11 +30,31 @@ struct WindowRail: View {
                 Button { controller.go(.dashboard) } label: { RailDrop(icon: .board, on: controller.route == .dashboard) }
                     .buttonStyle(.plain).accessibilityLabel("Board")
             }
-            ViewThatFits(in: .vertical) {
-                squad
-                ScrollView { squad }.scrollIndicators(.never).scrollBounceBehavior(.basedOnSize).clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous)).frame(width: 64)
+            let working = crew.sessions.contains { $0.isBusy } || hub.children.contains { $0.status == "running" }
+            if !crew.agents.isEmpty || !rooms.rooms.isEmpty {
+                ViewThatFits(in: .vertical) {
+                    squad.railCapsule(working: working).onAppear { cut = Cut() }
+                    GeometryReader { v in
+                        ScrollView {
+                            squad.frame(maxWidth: .infinity).background(GeometryReader { c in
+                                let r = c.frame(in: .named("squad")), now = Cut(top: max(0, -r.minY), bottom: max(0, r.maxY - v.size.height))
+                                Color.clear.onChange(of: now, initial: true) { _, new in cut = new }
+                            })
+                        }
+                        .coordinateSpace(name: "squad")
+                        .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+                    }
+                    // Faces fade out where there are more of them.
+                    .mask(VStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(1 - min(1, cut.top / 20)), .black], startPoint: .top, endPoint: .bottom).frame(height: 36)
+                        Color.black
+                        LinearGradient(colors: [.black, .black.opacity(1 - min(1, cut.bottom / 20))], startPoint: .top, endPoint: .bottom).frame(height: 36)
+                    })
+                    .anchorPreference(key: RailSpots.self, value: .bounds) { [Self.squadSpot: $0] }
+                    .railCapsule(working: working)
+                }
+                .layoutPriority(1)
             }
-            .layoutPriority(1)
             Button { Welcome.shared.show(.another) } label: { RailDrop(icon: .plus) }
                 .buttonStyle(.plain).help("New agent").accessibilityLabel("New agent")
             Spacer(minLength: 0)
@@ -47,6 +70,7 @@ struct WindowRail: View {
         .frame(width: Self.width).frame(maxHeight: .infinity)
         .overlayPreferenceValue(RailSpots.self) { spots in
             GeometryReader { g in
+                let _ = cut
                 if let tip, let a = spots[tip], let t = words(tip) {
                     let r = g[a]
                     RailTip(title: t.0, detail: t.1)
@@ -56,7 +80,7 @@ struct WindowRail: View {
                         .allowsHitTesting(false)
                         .id(tip)
                 }
-                Color.clear.onAppear { note(spots, g) }.onChange(of: spots.count) { _, _ in note(spots, g) }.onChange(of: g.size) { _, _ in note(spots, g) }
+                Color.clear.onChange(of: inSight(spots, g), initial: true) { _, new in controller.railSpots = new }
             }
         }
         .task(id: hover) {
@@ -68,21 +92,29 @@ struct WindowRail: View {
         }
     }
 
-    private func note(_ spots: [String: Anchor<CGRect>], _ g: GeometryProxy) { controller.railSpots = spots.mapValues { g[$0] } }
+    private static let squadSpot = "squad"
+
+    /// Where everything is now, without the faces that are scrolled out of sight.
+    private func inSight(_ spots: [String: Anchor<CGRect>], _ g: GeometryProxy) -> [String: CGRect] {
+        var out = spots.mapValues { g[$0] }
+        if let area = out.removeValue(forKey: Self.squadSpot) {
+            let faces = Set(crew.agents.map(\.id) + rooms.rooms.map(\.id))
+            out = out.filter { !faces.contains($0.key) || area.minY <= $0.value.midY && $0.value.midY <= area.maxY }
+        }
+        return out
+    }
 
     private var squad: some View {
-        let working = crew.sessions.contains { $0.isBusy } || hub.children.contains { $0.status == "running" }
-        return VStack(spacing: 4) {
+        VStack(spacing: 4) {
             ForEach(crew.agents) { a in
                 spot(a.id) { AgentCell(agent: a, controller: controller, hover: hover == a.id, over: over == a.id) }
                     .modifier(TakesDrops(id: a.id, over: $over) { controller.dropped($0, on: a.id) })
             }
-            ForEach(rooms.rooms.prefix(12)) { r in
+            ForEach(rooms.rooms) { r in
                 spot(r.id) { RoomCell(room: r, controller: controller, hover: hover == r.id, over: over == r.id) }
                     .modifier(TakesDrops(id: r.id, over: $over) { controller.dropped($0, on: r.id) })
             }
         }
-        .railCapsule(working: working)
     }
 
     private func tool(_ id: String, _ icon: LineIcon.Name, _ name: String, on: Bool, _ go: @escaping () -> Void) -> some View {
@@ -120,17 +152,21 @@ private struct AgentCell: View {
         let own = crew.sessions.filter { $0.agent.id == agent.id }, helping = SubagentHub.shared.children.contains { $0.status == "running" && $0.parent?.agent.id == agent.id }
         let shown = own.first { $0.phase == .awaitingApproval } ?? own.first { $0.isBusy }
         let on = controller.route == .chat && controller.groupID == nil && controller.agentID == agent.id
-        RailFace(members: [agent], phase: { _ in shown?.phase ?? (helping ? .acting : .idle) }, on: on, hover: hover, unread: !(on && controller.isFront) && controller.unread(agent.id),
-                 needsYou: shown?.phase == .awaitingApproval, over: over)
-        .opacity(carried ? 0.35 : 1)
-        .contentShape(Rectangle())
-        .onTapGesture { controller.look(at: agent.id) }
+        // A real button: it also takes the click that brings the window to the front.
+        Button { if !carried { controller.look(at: agent.id) } } label: {
+            RailFace(members: [agent], phase: { _ in shown?.phase ?? (helping ? .acting : .idle) }, on: on, hover: hover, unread: !(on && controller.isFront) && controller.unread(agent.id),
+                     needsYou: shown?.phase == .awaitingApproval, over: over)
+            .opacity(carried ? 0.35 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         // Off the rail and onto a folder, a file, a window or another face, as from the dock.
-        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
+        .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { _ in carried = true; controller.onCarry?(agent) }
-            .onEnded { _ in carried = false; controller.onLetGo?(agent, controller.railCenter(agent.id)) })
-        .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
-        .accessibilityAction { controller.look(at: agent.id) }
+            .onEnded { _ in
+                controller.onLetGo?(agent, controller.railCenter(agent.id))
+                DispatchQueue.main.async { carried = false }   // letting go over the face itself is no click
+            })
         .accessibilityLabel("\(agent.name): \(Background.shared.line(for: agent))")
         .contextMenu {
             Button("About \(agent.name)") { controller.look(at: agent.id); controller.toggle(.details) }
@@ -160,7 +196,7 @@ private struct RoomCell: View {
         .contextMenu {
             Button("Rename…") { name = room.title; naming = true }
             if room.busy { Button("Stop everyone") { GroupChats.shared.stop(room) } }
-            Button("Delete chat", role: .destructive) { if on { controller.look(at: Crew.shared.chief.id) }; GroupChats.shared.delete(room) }
+            Button("Delete chat", role: .destructive) { controller.leave(room: room.id); GroupChats.shared.delete(room) }
         }
         .popover(isPresented: $naming, arrowEdge: .trailing) {
             TextField("Name", text: $name).textFieldStyle(.tile).frame(width: 200).padding(12)

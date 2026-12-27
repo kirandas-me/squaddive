@@ -14,6 +14,7 @@ extension DockController {
     func addToBasket(_ agent: AgentProfile, at m: NSPoint, ghost g: HUDPanel?, after: TimeInterval = 0) {
         let fresh = !trayShown || basket.isEmpty
         trayJoined = fresh ? nil : agent.id
+        trayLeaving = []
         if !basket.contains(where: { $0.id == agent.id }) {
             withAnimation(fresh ? nil : Motion.bump) { basket.append(agent) }
         }
@@ -62,19 +63,22 @@ extension DockController {
     }
 
     func removeFromBasket(_ agent: AgentProfile) {
+        if basket.map(\.id) == [agent.id] { clearBasket(); return }
         withAnimation(Motion.snap) { basket.removeAll { $0.id == agent.id } }
-        if basket.isEmpty { clearBasket() }
     }
 
+    /// It is empty at once, so whoever comes next starts a new group; only the picture of it takes a moment to go.
     func clearBasket() {
         guard let b = basketPanel, trayShown else { basket = []; return }
+        trayLeaving = basket
+        basket = []
         withAnimation(.easeOut(duration: 0.18)) { trayShown = false }
         trayCarried = false; trayOver = nil; trayTakes = false; basketMoveOrigin = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             // Someone may have been let go here in the meantime.
             guard let self, !self.trayShown else { return }
             b.orderOut(nil)
-            self.basket = []
+            self.trayLeaving = []
         }
     }
 
@@ -99,29 +103,32 @@ extension DockController {
         b.setFrameOrigin(NSPoint(x: o.panel.x + m.x - o.mouse.x, y: o.panel.y + m.y - o.mouse.y))
         guard Date().timeIntervalSince(lastProbe) > 0.06 else { return }
         lastProbe = Date()
-        let t = onRail(m) ? nil : TargetDetector.target(at: m.cgPoint)
-        if t != hoveredTarget {
-            hoveredTarget = t; trayOver = t
-            showHighlight(t, agent: lead)
+        probe(onRail(m) ? nil : m.cgPoint) { [weak self] t in
+            guard let self, self.basketMoveOrigin != nil, t != self.hoveredTarget else { return }
+            self.hoveredTarget = t; self.trayOver = t
+            self.showHighlight(t, agent: lead)
             if t != nil { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
         }
     }
 
     func basketDragEnded() {
         guard let lead = basket.first, let b = basketPanel else { return }
-        let m = pointer(), target = onRail(m) ? nil : (TargetDetector.target(at: m.cgPoint) ?? hoveredTarget)
+        let m = pointer(), held = hoveredTarget
         showHighlight(nil, agent: lead)
         hoveredTarget = nil; trayOver = nil; basketMoveOrigin = nil
         withAnimation(.easeInOut(duration: 0.25)) { trayCarried = false }
-        guard let target else {
-            // It waits where it was let go.
-            b.setFrame(PanelFactory.clamp(b.frame), display: true)
-            return
+        let rail = onRail(m)
+        Task {
+            guard !rail, let target = await TargetDetector.under(m.cgPoint) ?? held, !basket.isEmpty else {
+                // It waits where it was let go.
+                b.setFrame(PanelFactory.clamp(b.frame), display: true)
+                return
+            }
+            let members = basket
+            Ripple.play(at: m, tint: members.count > 1 ? DS.accentNS : lead.nsTint)
+            clearBasket()
+            onGroupDrop?(members, target, m)
         }
-        let members = basket
-        Ripple.play(at: m, tint: members.count > 1 ? DS.accentNS : lead.nsTint)
-        clearBasket()
-        onGroupDrop?(members, target, m)
     }
 
     /// Test hook: fills the tray with these agents next to the dock.
@@ -137,7 +144,7 @@ struct BasketView: View {
     @ObservedObject var controller: DockController
 
     var body: some View {
-        let team = controller.basket, shape = Capsule(style: .continuous)
+        let team = controller.basket.isEmpty ? controller.trayLeaving : controller.basket, shape = Capsule(style: .continuous)
         HStack(spacing: 13) {
             HStack(spacing: 13) {
                 HStack(spacing: -13) {
