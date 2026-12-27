@@ -110,7 +110,7 @@ struct DashboardPage: View {
     private var askBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "sparkle").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.accent)
-            TextField("Ask \(Brand.appName) to add anything to this page", text: $ask)
+            TextField("Ask \(Crew.chiefName) to add anything to this page", text: $ask)
                 .textFieldStyle(.plain).font(.system(size: 14))
                 .focused($askFocused)
                 .onSubmit(send)
@@ -1094,7 +1094,7 @@ struct WidgetFix: View {
                 } else if let o = Offers.fromError(tool: widget.source?.tool ?? "", text: error), let a = o.actions.first {
                     pill(a.label, primary: true) { await Offers.perform(a, offer: o, session: nil) }
                 }
-                pill(widget.error == nil ? "Set up with \(Brand.appName)" : "Fix with \(Brand.appName)", primary: widget.fix == nil && widget.error == nil) {
+                pill(widget.error == nil ? "Set up with \(Crew.chiefName)" : "Fix with \(Crew.chiefName)", primary: widget.fix == nil && widget.error == nil) {
                     await Offers.perform(Offer.Action(label: "", kind: "prompt",
                         value: "The dashboard widget “\(widget.title)” (id \(widget.id)) can't show real data yet: \(error). Fix it end to end — install/sign in to what it needs (use offer_options if I have to click something) or repair its source — then refresh it and confirm it shows data."),
                         offer: Offer(title: "", actions: []), session: nil)

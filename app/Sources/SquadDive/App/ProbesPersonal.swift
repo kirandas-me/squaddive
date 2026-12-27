@@ -196,7 +196,7 @@ extension Probes {
     /// `--wake-probe`: wake-phrase matching, plus the real pipeline end to end — speech synthesised to a file, cut into
     /// utterances by the voice-activity detector, transcribed by the on-device model, wake phrase found.
     static func wake() async {
-        let names = ["squaddive", "maya", "atlas", "fred"]
+        let names = ["squaddive", "friday", "maya", "atlas", "iris"]
         func hit(_ s: String) -> (String, String)? {
             WakeWord.findWake(in: s, names: names).map { ($0.key, String(s[$0.end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))) }
         }
@@ -206,7 +206,7 @@ extension Probes {
         check(hit("Okay squad dive play music")?.0 == "squaddive", "“squad dive” heard as two words matches")
         check(hit("SquadDive, set a timer for ten minutes")?.0 == "squaddive", "a leading “SquadDive, …” addresses the chief")
         check(hit("I installed SquadDive this morning") == nil, "the name inside a sentence doesn't trigger")
-        check(hit("hey fred") != nil && hit("hey ted") == nil, "short names need an exact match")
+        check(hit("hey iris") != nil && hit("hey ted") == nil, "short names need an exact match")
 
         // End to end through the real model.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("squaddive-wake-\(UUID().uuidString)")
@@ -214,7 +214,7 @@ extension Probes {
         let file = dir.appendingPathComponent("say.aiff")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        p.arguments = ["-o", file.path, "[[slnc 600]] Hey SquadDive, what's the weather like tomorrow? [[slnc 1200]]"]
+        p.arguments = ["-o", file.path, "[[slnc 600]] Hey Friday, what's the weather like tomorrow? [[slnc 1200]]"]
         p.runToEnd()
         guard let f = try? AVAudioFile(forReading: file),
               let pcm = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
@@ -243,7 +243,7 @@ extension Probes {
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
             print("  transcript (\(ms) ms): \(text)")
             let h = WakeWord.findWake(in: text, names: names)
-            check(h?.key == "squaddive", "on-device model heard the wake phrase")
+            check(h?.key == "friday", "on-device model heard the wake phrase")
             if let h { check(String(text[h.end...]).lowercased().contains("weather"), "request after the wake phrase survives") }
         } catch { check(false, "transcription: \(error.localizedDescription)") }
         await conversation(dir: dir)
@@ -282,8 +282,8 @@ extension Probes {
         }
         let id = VoiceID.shared
         guard await id.load() != nil else { check(false, "speaker model loads (\(id.status))"); return }
-        guard let a1 = audio("Samantha", "Hey SquadDive, what's on my calendar today?"),
-              let a2 = audio("Samantha", "Hey SquadDive, turn on focus mode for an hour."),
+        guard let a1 = audio("Samantha", "Hey Friday, what's on my calendar today?"),
+              let a2 = audio("Samantha", "Hey Friday, turn on focus mode for an hour."),
               let a3 = audio("Samantha", "Remind me to call the bank tomorrow morning please."),
               let b1 = audio("Daniel", "Remind me to call the bank tomorrow morning please.") else { check(false, "synthesised voice samples"); return }
         guard let e1 = await id.embed(a1.0, rate: a1.1), let e2 = await id.embed(a2.0, rate: a2.1),

@@ -331,7 +331,7 @@ final class LiveMode: ObservableObject {
     nonisolated static func isSignOff(_ text: String) -> Bool {
         let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
         return ["stop listening", "go offline", "end live mode", "exit live mode", "stop live mode", "that's all", "thats all",
-                "that's all for now", "goodbye squaddive", "bye squaddive", "goodbye squad dive", "bye squad dive"].contains(t)
+                "that's all for now", "goodbye friday", "bye friday", "goodbye squaddive", "bye squaddive", "goodbye squad dive", "bye squad dive"].contains(t)
     }
 
     /// Situational note sent with each live request.
@@ -358,9 +358,9 @@ final class LiveMode: ObservableObject {
 
     /// Situational note for a crew member the user spoke to by name during Live mode.
     static let crewContext = """
-    The user said this to you by name while working live with SquadDive, who is operating their screen. Work without \
-    taking the screen: do anything inside apps with act naming the app, so the user and SquadDive keep the pointer, \
-    keyboard and front app. Anything more they say to you arrives as <user_steer> notes. SquadDive and the rest of the \
+    The user said this to you by name while working live with \(Crew.chiefName), who is operating their screen. Work without \
+    taking the screen: do anything inside apps with act naming the app, so the user and \(Crew.chiefName) keep the pointer, \
+    keyboard and front app. Anything more they say to you arrives as <user_steer> notes. \(Crew.chiefName) and the rest of the \
     crew work at the same time: <crew_now> shows what they are doing, and the crew tool lets you hand them results \
     or ask them for what you need. When you're done, reply in 1–3 short plain sentences that read well aloud.
     """

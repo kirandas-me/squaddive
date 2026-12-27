@@ -20,9 +20,9 @@ extension Probes {
         dock.snap(to: .bottom); dock.show()
         c.homeOf = { [weak dock] in dock?.orbCenter($0) }
         let jobs: [(agent: String, bundle: String, app: String, steps: [[String: Any]])] = [
-            ("squaddive", "com.apple.calculator", "Calculator", [["click": "5"], ["wait": 500], ["click": "add"], ["wait": 500], ["click": "7"], ["wait": 500], ["click": "equals"], ["wait": 900], ["click": "2"]]),
+            ("friday", "com.apple.calculator", "Calculator", [["click": "5"], ["wait": 500], ["click": "add"], ["wait": 500], ["click": "7"], ["wait": 500], ["click": "equals"], ["wait": 900], ["click": "2"]]),
             ("maya", "com.apple.Dictionary", "Dictionary", [["type": "serendipity", "into": "Search"], ["wait": 900], ["key": "return"], ["wait": 900], ["scroll": "down"]]),
-            ("fred", "com.apple.FontBook", "Font Book", [["click": "search field"], ["wait": 400], ["type": "Helvetica"], ["wait": 900], ["key": "cmd+a"]]),
+            ("iris", "com.apple.FontBook", "Font Book", [["click": "search field"], ["wait": 400], ["type": "Helvetica"], ["wait": 900], ["key": "cmd+a"]]),
         ]
         let before = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = false
@@ -110,7 +110,7 @@ extension Probes {
         try? await Task.sleep(nanoseconds: 3_200_000_000)
         check(c.cursors.isEmpty, "finished agents' cursors went home (\(c.cursors.count) left)")
         // A shortcut with nowhere to point makes no cursor up.
-        AgentCursors.shared.act(Hand(key: "x", agentID: "fred", name: "Fred", color: "#FF9F45"), .menu("File › Save"), at: nil, pid: front, label: "")
+        AgentCursors.shared.act(Hand(key: "x", agentID: "iris", name: "Iris", color: "#FF9F45"), .menu("File › Save"), at: nil, pid: front, label: "")
         check(c.cursors.isEmpty, "a menu pick with no pointer or caret shows no cursor")
         check(LiveEyes.shared.pictures.isEmpty, "pictures are dropped when the work ends")
         watcher.cancel(); ChatWindowController.shared.close()

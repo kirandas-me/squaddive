@@ -11,7 +11,7 @@ enum TestEnv {
         return url
     }()
 
-    /// Who a brand-new user starts with, before the tests add the specialists.
+    /// Who a brand-new user starts with, before the tests add the sample crew.
     @MainActor private(set) static var starters: [String] = []
 
     @MainActor static func loadCrew() {
@@ -19,7 +19,8 @@ enum TestEnv {
         guard Crew.shared.agents.isEmpty else { return }
         Crew.shared.load()
         starters = Crew.shared.agents.map(\.name)
-        Crew.shared.available.forEach { Crew.shared.add($0) }
+        for a in Crew.samples { Crew.shared.save(a) }
+        Crew.shared.load()
     }
 }
 
@@ -29,23 +30,50 @@ struct AgentTests {
 
     // MARK: Crew
 
-    @Test func newUsersStartWithSquadDiveAlone() {
-        #expect(TestEnv.starters == ["SquadDive"])
-        #expect(Crew.shared.chief.name == "SquadDive")
+    @Test func newUsersStartWithFridayAlone() {
+        #expect(TestEnv.starters == ["Friday"])
+        #expect(Crew.shared.chief.name == "Friday")
         #expect(Brand.dataDir.path.hasPrefix(TestEnv.dataDir.path))
     }
 
-    @Test func specialistsCanBeAdded() {
-        let names = Crew.shared.agents.map(\.name)
-        for n in ["SquadDive", "Fred", "Maya", "Atlas"] { #expect(names.filter { $0 == n }.count == 1) }
-        #expect(Crew.shared.available.isEmpty)
+    @Test func theUserNamesNewAgentsAndCanRenameThem() throws {
+        let crew = Crew.shared
+        crew.hire(Crew.roles[0], name: "Mary Ann")
+        var a = try #require(crew.agent(named: "mary ann"))
+        defer { try? FileManager.default.removeItem(at: crew.dir.appendingPathComponent(a.id)); crew.load() }
+        #expect(a.soul.hasPrefix("# Mary Ann — Web Operator") && a.role == Crew.roles[0].does)
+        #expect(crew.route("Mary Ann, open the site") == (a, "open the site"))
+        #expect(crew.route("hey Mary, open the site") == (a, "open the site"))
+        crew.rename(a.id, to: "Juno")
+        a = try #require(crew.agent(named: "Juno"))
+        #expect(a.soul.hasPrefix("# Juno — Web Operator") && a.id == "maryann" && crew.agent(named: "Mary") == nil)
+        crew.rename(crew.chief.id, to: "Bob")
+        #expect(crew.chief.name == "Friday")
+    }
+
+    @Test("Names nobody could be called by, or that are taken, are refused", arguments: ["", "  ", "42", "maya", "Maya Lee", "Friday", "SquadDive", "A name that goes on and on and on"])
+    func badNames(_ name: String) { #expect(Crew.shared.problem(withName: name) != nil) }
+
+    @Test func goodNames() {
+        #expect(["Nova", "Zoë", "अर्जुन", "R2"].allSatisfy { Crew.shared.problem(withName: $0) == nil })
+        #expect(Crew.shared.problem(withName: "maya", for: "maya") == nil)
+        #expect(Crew.shared.problem(withName: "Nova", besides: ["nova"]) != nil)
+    }
+
+    @Test func aChiefWithTheAppsNameBecomesFriday() throws {
+        let crew = Crew.shared, before = crew.chief
+        defer { crew.save(before); crew.load() }
+        var old = before
+        old.name = "SquadDive"; old.soul = "# SquadDive, Chief of Staff\nMine (Fred: web, Maya: files & research, Atlas: code & terminal)."
+        crew.save(old); crew.load()
+        #expect(crew.chief.id == before.id && crew.chief.name == "Friday" && crew.chief.soul == "# Friday, Chief of Staff\nMine.")
     }
 
     @Test("Spoken requests route to the named agent", arguments: [
         ("Maya, find the pricing terms", "Maya", "find the pricing terms"),
         ("hey Atlas run the tests", "Atlas", "run the tests"),
-        ("Fredd: open the site", "Fred", "open the site"),
-        ("what's on my calendar", "SquadDive", "what's on my calendar"),
+        ("Irris: open the site", "Iris", "open the site"),
+        ("what's on my calendar", "Friday", "what's on my calendar"),
     ])
     func routing(_ said: String, _ agent: String, _ rest: String) {
         let (a, r) = Crew.shared.route(said)
@@ -54,11 +82,11 @@ struct AgentTests {
     }
 
     @Test("A request to several members goes to the chief whole, so all of them start", arguments: [
-        "Maya, add up the figures. Atlas, make the slide. Fred, write the memo.",
-        "Maya, add up the figures, Atlas, make the slide, and Fred, write the memo",
+        "Maya, add up the figures. Atlas, make the slide. Iris, write the memo.",
+        "Maya, add up the figures, Atlas, make the slide, and Iris, write the memo",
         "Maya add up the figures while Atlas makes the slide",
-        "Maya and Fred, compare these two plans",
-        "Maya, Fred and Atlas: each take one city",
+        "Maya and Iris, compare these two plans",
+        "Maya, Iris and Atlas: each take one city",
     ])
     func routingToSeveral(_ said: String) {
         let (a, r) = Crew.shared.route(said)
@@ -67,16 +95,16 @@ struct AgentTests {
     }
 
     @Test("Mentioning another member still reaches the one addressed", arguments: [
-        "Maya, ask Fred about the pricing page",
-        "Maya, compare notes with Atlas and Fred",
-        "Maya, email Atlas, Fred and Bob the notes",
+        "Maya, ask Iris about the pricing page",
+        "Maya, compare notes with Atlas and Iris",
+        "Maya, email Atlas, Iris and Bob the notes",
         "Maya, finish what you and Atlas were doing",
     ])
     func routingWithMentions(_ said: String) { #expect(Crew.shared.route(said).0.name == "Maya") }
 
     @Test func waitingSaysWhoFor() {
         func title(_ names: [String]) -> String { AgentSession.pendingTitle("wait_for", ["kind": "subagents", "target": "all"], working: names) }
-        #expect(title(["Maya", "Atlas", "Fred", "Maya"]).hasPrefix("Waiting for Maya, Atlas"))
+        #expect(title(["Maya", "Atlas", "Iris", "Maya"]).hasPrefix("Waiting for Maya, Atlas"))
         #expect(title([]) == "Waiting for helpers…")
         #expect(AgentSession.pendingTitle("wait_for", ["kind": "file"]) == "Waiting for a file…")
         #expect(AgentSession.pendingTitle("wait_for", ["kind": "list"]) == "Wait For")

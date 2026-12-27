@@ -56,7 +56,7 @@ final class DropBubbleController: ObservableObject {
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         withAnimation(Motion.arrive) { visible = true }
-        let reveal = { [panel] in NSAnimationContext.runAnimationGroup { $0.duration = 0.14; panel?.animator().alphaValue = 1 } }
+        let reveal = { [panel] in NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel?.animator().alphaValue = 1 } }
         let source = from.flatMap(Pour.shared.spout) ?? NSRect(x: p.x - 13, y: p.y - 13, width: 26, height: 26)
         if !Pour.shared.out("bubble", from: source, to: { [weak self] in self?.body ?? .zero }, corner: 20, tint: agent.face, landed: reveal) { reveal() }
         // A click elsewhere closes it, unless something is already typed.

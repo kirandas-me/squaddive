@@ -13,39 +13,41 @@ struct PourForm: Equatable {
     func path(_ g: Double) -> Path {
         let g = min(max(g, 0), 1), full = Path(roundedRect: target, cornerRadius: min(corner, min(target.width, target.height) / 2), style: .continuous)
         if g >= 1 { return full }
-        let travel = Self.ease(g, 0, 0.72), grow = Self.ease(g, 0.34, 0.94), small = radius * 2.1
+        let travel = Self.ease(g, 0, 0.86), grow = Self.ease(g, 0.26, 1), small = radius * 2.1
         let w = small + (target.width - small) * grow, h = small + (target.height - small) * grow
         let c = CGPoint(x: source.x + (target.midX - source.x) * travel, y: source.y + (target.midY - source.y) * travel)
         let round = min(w, h) / 2
         let bend = min(round, corner * grow + round * (1 - grow))
         var out = Path(roundedRect: CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h), cornerRadius: bend, style: .continuous)
         // What stays behind shrinks into the dock.
-        let left = radius * (g < 0.12 ? 0.8 + 0.35 * g / 0.12 : 1.15 * (1 - Self.ease(g, 0.12, 0.64)))
+        let left = radius * (g < 0.12 ? 0.8 + 0.35 * g / 0.12 : 1.15 * (1 - Self.ease(g, 0.12, 0.7)))
         if left > 1 { out = out.union(Path(ellipseIn: CGRect(x: source.x - left, y: source.y - left, width: left * 2, height: left * 2))) }
 
         // The neck between the two gets thinner as it gets longer, breaks, and each end pulls back.
-        // It leaves the drop at its near side, following the bend of its corner, so the outline runs on without a step.
-        let thick = min(round, radius * 1.05)
+        // It starts as wide as the drop's near end is round, so one outline runs into the other without a corner.
+        let thick = min(bend, radius * 2.2)
         let hub = CGPoint(x: min(max(source.x, c.x - w / 2 + bend), c.x + w / 2 - bend), y: min(max(source.y, c.y - h / 2 + bend), c.y + h / 2 - bend))
         let far = hypot(hub.x - source.x, hub.y - source.y), gap = far - max(0, bend - thick)
         guard gap > 2 else { return out }
         let u = CGPoint(x: (hub.x - source.x) / far, y: (hub.y - source.y) / far)
         let join = CGPoint(x: source.x + u.x * gap, y: source.y + u.y * gap)
         let cap: CGFloat = 130, away = Self.ease(Double(gap), Double(cap), Double(cap) * 2)
-        let waist = min(left, thick) * 0.85 * (1 - Self.ease(g, 0, 0.46)) * (1 - away)
-        let hold = 1 - Self.ease(g, 0.46, 0.68), reach = min(gap / 2, cap) * hold
+        let hold = 1 - Self.ease(g, 0.36, 0.68), reach = min(gap / 2, cap) * hold
+        // Never thinner than a bead, so the ends stay round like a liquid's instead of turning into needles.
+        let waist = min(left, thick, radius) * max(0.85 * (1 - Self.ease(g, 0, 0.46)) * (1 - away), 0.2 * hold)
         if left > 1 { out = out.union(Self.taper(from: source, along: u, base: left, length: reach, tip: waist)) }
         return out.union(Self.taper(from: join, along: CGPoint(x: -u.x, y: -u.y), base: thick, length: reach, tip: waist))
     }
 
-    /// Half a neck: wide where it leaves, narrowing smoothly to its tip.
+    /// Half a neck: wide where it leaves, narrowing smoothly to its round tip.
     private static func taper(from p: CGPoint, along u: CGPoint, base: CGFloat, length: CGFloat, tip: CGFloat) -> Path {
         guard length > 1 else { return Path() }
         func at(_ along: CGFloat, _ side: CGFloat) -> CGPoint { CGPoint(x: p.x + u.x * along - u.y * side, y: p.y + u.y * along + u.x * side) }
         var out = Path()
         out.move(to: at(0, base))
         out.addCurve(to: at(length, tip), control1: at(length * 0.35, base), control2: at(length * 0.45, tip))
-        out.addLine(to: at(length, -tip))
+        out.addCurve(to: at(length + tip, 0), control1: at(length + tip * 0.55, tip), control2: at(length + tip, tip * 0.55))
+        out.addCurve(to: at(length, -tip), control1: at(length + tip, -tip * 0.55), control2: at(length + tip * 0.55, -tip))
         out.addCurve(to: at(0, -base), control1: at(length * 0.45, -tip), control2: at(length * 0.35, -base))
         out.closeSubpath()
         return out
@@ -77,25 +79,39 @@ final class Pour {
     /// False when macOS is set to reduce motion.
     var allowed: () -> Bool = { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    static let outTime = 0.56, backTime = 0.42
+    static let outTime = 0.68, backTime = 0.54
     /// When what opens starts to show, and when the glass has the panel's exact shape. The glass clears after that.
-    nonisolated static let landing = 0.74, arrival = 0.86
+    nonisolated static let landing = 0.76, arrival = 0.86
 
     @MainActor fileprivate final class Flow {
         let panel: HUDPanel, source: NSRect, target: () -> NSRect, corner: CGFloat, tint: Color
-        var from: Double, out: Bool, since = Date(), turn = 0
+        var out: Bool, turn = 0
+        private(set) var progress: Double
+        private var last: Date?
+        /// Called once each, when the glass gets that far: opening, when it is time to show the panel; closing, when the glass covers it.
+        var landed: (() -> Void)?, done: (() -> Void)?
 
         init(panel: HUDPanel, source: NSRect, target: @escaping () -> NSRect, corner: CGFloat, tint: Color, out: Bool) {
             self.panel = panel; self.source = source; self.target = target; self.corner = corner; self.tint = tint
-            self.out = out; from = out ? 0 : 1
+            self.out = out; progress = out ? 0 : 1
         }
 
-        func progress(_ now: Date) -> Double {
-            let d = max(0, now.timeIntervalSince(since))
-            return out ? min(1, from + d / Pour.outTime) : max(0, from - d / Pour.backTime)
+        /// Moves on to this frame. Time starts with the first frame on screen, and a frame that comes late makes the glass wait
+        /// rather than jump, so nothing the app is busy with shows as a skip.
+        func frame(_ now: Date) -> Double {
+            guard panel.isVisible else { return progress }
+            let d = last.map { min(max(0, now.timeIntervalSince($0)), 1.0 / 40) } ?? 0
+            last = now
+            progress = out ? min(1, progress + d / Pour.outTime) : max(0, progress - d / Pour.backTime)
+            if landed != nil, out ? progress >= Pour.landing : progress <= Pour.arrival { land() }
+            if done != nil, progress == (out ? 1 : 0) { finish() }
+            return progress
         }
 
-        var remaining: TimeInterval { let p = progress(Date()); return out ? (1 - p) * Pour.outTime : p * Pour.backTime }
+        func land() { if let f = landed { landed = nil; DispatchQueue.main.async(execute: f) } }
+        func finish() { land(); if let f = done { done = nil; DispatchQueue.main.async(execute: f) } }
+
+        var remaining: TimeInterval { out ? (1 - progress) * Pour.outTime : progress * Pour.backTime }
 
         /// In the panel's own coordinates, which start at its top left.
         var form: PourForm {
@@ -116,30 +132,33 @@ final class Pour {
     /// calls `landed` when it is time to show what is there. Returns false, without calling it, when there is nothing to pour.
     @discardableResult
     func out(_ key: String, from source: NSRect?, to target: @escaping () -> NSRect, corner: CGFloat, tint: Color, landed: @escaping () -> Void) -> Bool {
-        guard allowed(), let source, target().width > 1 else { flows.removeValue(forKey: key)?.panel.orderOut(nil); return false }
-        let flow = start(key, source, target, corner, tint, out: true)
-        let turn = flow.turn, wait = max(0, (Self.landing - flow.from) * Self.outTime)
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if flow.turn == turn { landed() } }
+        guard allowed(), let source, target().width > 1 else { drop(key); return false }
+        start(key, source, target, corner, tint, out: true, landed: landed)
         return true
     }
 
-    /// The way back. The caller hides its panel; the glass takes its place.
+    /// The way back. The caller hides its panel; the glass takes its place, calls `covered` when it has, and `home` when it is back.
     @discardableResult
-    func back(_ key: String, from target: NSRect, to source: NSRect?, corner: CGFloat, tint: Color) -> Bool {
-        guard allowed(), let source, target.width > 1 else { flows.removeValue(forKey: key)?.panel.orderOut(nil); return false }
-        _ = start(key, source, { target }, corner, tint, out: false)
+    func back(_ key: String, from target: NSRect, to source: NSRect?, corner: CGFloat, tint: Color, covered: (() -> Void)? = nil, home: (() -> Void)? = nil) -> Bool {
+        guard allowed(), let source, target.width > 1 else { drop(key); return false }
+        start(key, source, { target }, corner, tint, out: false, landed: covered, home: home)
         return true
     }
 
-    private func start(_ key: String, _ source: NSRect, _ target: @escaping () -> NSRect, _ corner: CGFloat, _ tint: Color, out: Bool) -> Flow {
+    private func drop(_ key: String) {
+        guard let old = flows.removeValue(forKey: key) else { return }
+        old.turn += 1; old.landed = nil; old.done = nil
+        old.panel.orderOut(nil)
+    }
+
+    private func start(_ key: String, _ source: NSRect, _ target: @escaping () -> NSRect, _ corner: CGFloat, _ tint: Color, out: Bool, landed: (() -> Void)?, home: (() -> Void)? = nil) {
         let flow: Flow
         if let f = flows[key], f.out != out, f.source == source {
             // Closed while opening, or the other way round: it turns around where it is.
-            f.from = f.progress(Date()); f.out = out; f.since = Date(); f.turn += 1
+            f.out = out; f.turn += 1
             flow = f
         } else {
-            flows[key]?.turn += 1
-            flows.removeValue(forKey: key)?.panel.orderOut(nil)
+            drop(key)
             let area = source.union(target()).insetBy(dx: -60, dy: -60)
             let panel = PanelFactory.make(HUDPanel.self, root: EmptyView(), size: area.size)
             panel.ignoresMouseEvents = true
@@ -154,12 +173,15 @@ final class Pour {
             if let dock = dockWindow() { panel.order(.below, relativeTo: dock) } else { panel.orderFrontRegardless() }
         }
         let turn = flow.turn
-        DispatchQueue.main.asyncAfter(deadline: .now() + flow.remaining + 0.03) { [weak self] in
+        flow.landed = landed.map { f in { if flow.turn == turn { f() } } }
+        flow.done = { [weak self] in
             guard flow.turn == turn, self?.flows[key] === flow else { return }
             self?.flows[key] = nil
             flow.panel.orderOut(nil); flow.panel.contentView = nil
+            home?()
         }
-        return flow
+        // No frames come while the screen sleeps. What was asked for shows all the same.
+        DispatchQueue.main.asyncAfter(deadline: .now() + flow.remaining + 0.6) { if flow.turn == turn { flow.finish() } }
     }
 }
 
@@ -168,11 +190,11 @@ private struct PourView: View {
 
     var body: some View {
         TimelineView(.animation) { now in
-            let p = flow.progress(now.date), g = min(1, p / Pour.arrival)
-            let shape = PourShape(form: flow.form, g: g)
-            // It leaves in the agent's colour and clears to plain glass on the way.
+            let p = flow.frame(now.date), g = min(1, p / Pour.arrival)
+            let shape = PourShape(form: flow.form, g: g), color = 0.6 * (1 - PourForm.ease(g, 0.1, 0.52))
+            // It leaves in the agent's colour and clears to plain glass while it is still small.
             Color.clear.modifier(GlassSurface(shape: shape))
-                .overlay(shape.fill(flow.tint.opacity(0.6 * (1 - PourForm.ease(g, 0.15, 0.8)))))
+                .overlay { if color > 0 { shape.fill(flow.tint.opacity(color)) } }
                 .opacity(1 - PourForm.ease(p, Pour.arrival, 1))
         }
         .ignoresSafeArea()

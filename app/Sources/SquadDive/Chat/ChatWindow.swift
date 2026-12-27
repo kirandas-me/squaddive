@@ -19,7 +19,7 @@ final class ChatWindowController: ObservableObject {
     @Published var activityTab: ActivityTab = .runs
     @Published var memoryTab: MemoryTab = .knowledge
     private var window: NSWindow?
-    var isVisible: Bool { window?.isVisible ?? false }
+    var isVisible: Bool { !closing && window?.isVisible == true }
     /// Visible and not fully covered by other windows.
     var isOnScreen: Bool { isVisible && window?.occlusionState.contains(.visible) == true }
     var windowNumber: Int? { window?.windowNumber }
@@ -102,7 +102,7 @@ final class ChatWindowController: ObservableObject {
     /// (the crew dock), hotkeys and agents — cases where a plain `makeKeyAndOrderFront` leaves it behind.
     func bringToFront() {
         guard let w = window else { return }
-        closing = false
+        finishClosing(false)
         MainMenu.shared.activate()
         w.collectionBehavior.insert(.moveToActiveSpace)
         if w.isMiniaturized { w.deminiaturize(nil) }
@@ -132,13 +132,14 @@ final class ChatWindowController: ObservableObject {
 
     /// Opens the window out of the dock, from an agent or a button. When it is open already it only comes forward.
     func pour(from place: String, _ open: (ChatWindowController) -> Void) {
+        finishClosing()     // still on its way out: it turns around
         let hidden = !isVisible && window?.isMiniaturized != true
         if hidden { window?.alphaValue = 0 }
         open(self)
         guard hidden, let w = window else { return }
         openedFrom = place
         w.alphaValue = 0
-        let reveal = { NSAnimationContext.runAnimationGroup { $0.duration = 0.16; w.animator().alphaValue = 1 } }
+        let reveal = { NSAnimationContext.runAnimationGroup { $0.duration = 0.2; w.animator().alphaValue = 1 } }
         if !Pour.shared.out("window", from: Pour.shared.spout(place), to: { w.frame }, corner: 16, tint: glassTint, landed: reveal) { w.alphaValue = 1 }
     }
 
@@ -147,15 +148,20 @@ final class ChatWindowController: ObservableObject {
     /// Closes the window into the dock. False when there is no dock to go to, and then nothing has happened.
     func pourAway() -> Bool {
         guard !closing, let w = window, w.isVisible, w.isOnActiveSpace, !w.styleMask.contains(.fullScreen),
-              Pour.shared.back("window", from: w.frame, to: Pour.shared.spout(openedFrom), corner: 16, tint: glassTint) else { return false }
+              // The glass is in place before the window goes, so the desktop doesn't flash through.
+              Pour.shared.back("window", from: w.frame, to: Pour.shared.spout(openedFrom), corner: 16, tint: glassTint, covered: { [weak self] in
+                  if self?.closing == true { w.alphaValue = 0; w.ignoresMouseEvents = true }
+              }, home: { [weak self] in self?.finishClosing() }) else { return false }
         closing = true
-        // The glass is in place before the window goes, so the desktop doesn't flash through.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, self.closing else { return }
-            self.closing = false
-            w.close(); w.alphaValue = 1
-        }
         return true
+    }
+
+    /// Taking a window away holds the app up for a few frames, so it waits until the glass is home.
+    private func finishClosing(_ close: Bool = true) {
+        guard closing, let w = window else { return }
+        closing = false
+        if close { w.close() }
+        w.alphaValue = 1; w.ignoresMouseEvents = false
     }
 
     static func activateApp() {

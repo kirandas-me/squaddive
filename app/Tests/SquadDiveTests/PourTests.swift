@@ -20,14 +20,14 @@ import Testing
     /// No frame leaves the panel that draws it, and nothing jumps between two frames at 60 a second.
     @Test(arguments: forms) func movesSmoothlyInsideItsPanel(_ f: PourForm) {
         let room = f.target.union(CGRect(x: f.source.x - 16, y: f.source.y - 16, width: 32, height: 32)).insetBy(dx: -40, dy: -40)
-        let steps = 29, front = { (b: CGRect) in max(abs(b.minX - f.source.x), abs(b.maxX - f.source.x)) + max(abs(b.minY - f.source.y), abs(b.maxY - f.source.y)) }
+        let steps = 35, front = { (b: CGRect) in max(abs(b.minX - f.source.x), abs(b.maxX - f.source.x)) + max(abs(b.minY - f.source.y), abs(b.maxY - f.source.y)) }
         let far = front(f.target)
         var last = front(f.path(0).boundingRect)
         for i in 1...steps {
             let b = f.path(Double(i) / Double(steps)).boundingRect
             #expect(room.contains(b), "frame \(i): \(b)")
             // The front of it, seen from the dock. What is left behind there vanishes on its own.
-            #expect(abs(front(b) - last) < far * 0.1 + 4, "frame \(i) moved \(front(b) - last)")
+            #expect(abs(front(b) - last) < far * 0.075 + 4, "frame \(i) moved \(front(b) - last)")
             last = front(b)
         }
     }

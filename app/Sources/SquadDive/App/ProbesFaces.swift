@@ -34,7 +34,7 @@ extension UIDemo {
         let dir = Brand.dataDir.appendingPathComponent("ui-shots/faces-\(dark ? "dark" : "light")", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let agents = [("SquadDive", "#559CFF"), ("Atlas", "#4BE3A0"), ("Fred", "#FF9F45"), ("Maya", "#B57CFF")].map {
+        let agents = [("SquadDive", "#559CFF"), ("Atlas", "#4BE3A0"), ("Iris", "#FF9F45"), ("Maya", "#B57CFF")].map {
             AgentProfile(id: $0.0, name: $0.0, color: $0.1, icon: "circle", role: "")
         }
         let model = FacesModel()
@@ -45,9 +45,9 @@ extension UIDemo {
         w.orderFrontRegardless()
         try? await Task.sleep(for: .seconds(0.5))
         let steps: [(Double, String, AgentSession.Phase)] = [
-            (0.4, "Maya", .thinking), (0.7, "Fred", .acting), (1.0, "Atlas", .thinking), (1.4, "SquadDive", .acting), (2.3, "Maya", .acting),
-            (3.2, "Fred", .awaitingApproval), (3.4, "Atlas", .done), (3.8, "SquadDive", .done), (4.1, "Maya", .done),
-            (4.4, "Fred", .acting), (4.7, "Fred", .done),   // turns around in the air
+            (0.4, "Maya", .thinking), (0.7, "Iris", .acting), (1.0, "Atlas", .thinking), (1.4, "SquadDive", .acting), (2.3, "Maya", .acting),
+            (3.2, "Iris", .awaitingApproval), (3.4, "Atlas", .done), (3.8, "SquadDive", .done), (4.1, "Maya", .done),
+            (4.4, "Iris", .acting), (4.7, "Iris", .done),   // turns around in the air
         ]
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
               let target = content.windows.first(where: { $0.windowID == CGWindowID(w.windowNumber) }) else { print("window not found"); return }
@@ -66,7 +66,7 @@ extension UIDemo {
         }
         w.close()
         // The same faces as a Retina display shows them, at rest and at work.
-        for (name, phases) in [("rest", [:]), ("work", ["SquadDive": .acting, "Atlas": .thinking, "Fred": .awaitingApproval, "Maya": .thinking])] as [(String, [String: AgentSession.Phase])] {
+        for (name, phases) in [("rest", [:]), ("work", ["SquadDive": .acting, "Atlas": .thinking, "Iris": .awaitingApproval, "Maya": .thinking])] as [(String, [String: AgentSession.Phase])] {
             let still = FacesModel(); still.phases = phases
             let r = ImageRenderer(content: FacesStage(model: still, agents: agents).environment(\.displayScale, 2).environment(\.colorScheme, dark ? .dark : .light))
             r.scale = 2

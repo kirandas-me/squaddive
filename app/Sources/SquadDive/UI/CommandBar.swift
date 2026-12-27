@@ -47,7 +47,7 @@ final class CommandBarController: ObservableObject {
         panel.makeKeyAndOrderFront(nil)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { visible = true }
         clickAway.watch(panel) { [weak self] in self?.hide() }      // what was typed is still there next time
-        let reveal = { [panel] in NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.16; panel?.animator().alphaValue = 1 } }
+        let reveal = { [panel] in NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.2; panel?.animator().alphaValue = 1 } }
         // It takes the keyboard at once; the glass only decides when it shows.
         if !Pour.shared.out("bar", from: Pour.shared.spout(home.id), to: { [weak self] in self?.body ?? .zero }, corner: 26, tint: home.face, landed: reveal) { reveal() }
     }
@@ -218,7 +218,7 @@ struct CommandBarView: View {
                     }
                     ZStack(alignment: .leading) {
                         if controller.text.isEmpty {
-                            ShimmerText(text: controller.target.map { "What should \($0.name) do?" } ?? "What should I do?  ·  try “Maya, …” or /goal",
+                            ShimmerText(text: controller.target.map { "What should \($0.name) do?" } ?? "What should I do?  ·  try \(Crew.shared.exampleName.map { "“\($0), …” or " } ?? "")/goal",
                                         font: .system(size: 22, weight: .light),
                                         active: true, base: Color.primary.opacity(0.38))
                                 .allowsHitTesting(false)

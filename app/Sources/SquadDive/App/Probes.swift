@@ -14,7 +14,7 @@ enum Probes {
         Crew.shared.load()
         let v = Vault.shared
         let secret = "sk-test-" + UUID().uuidString.prefix(12).lowercased()
-        let agent = Crew.shared.agents.first(where: \.isChief) ?? AgentProfile(id: "squaddive", name: "SquadDive", color: "#fff", icon: "x", role: "")
+        let agent = Crew.shared.agents.first(where: \.isChief) ?? AgentProfile(id: "friday", name: "Friday", color: "#fff", icon: "x", role: "")
         check(v.save(VaultEntry(name: "probe key", kind: "api_key", note: "probe", shell: true), value: secret), "save to Keychain")
         check(v.entry("PROBE_KEY") != nil, "name normalised to PROBE_KEY")
         check(!v.describe(for: agent).contains(secret), "listing never contains the value")

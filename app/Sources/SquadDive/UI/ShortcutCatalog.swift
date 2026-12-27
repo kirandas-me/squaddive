@@ -7,10 +7,10 @@ enum ShortcutCatalog {
     struct Item: Identifiable { let name: String; let keys: String; var kind: Kind = .keys; var id: String { name + keys } }
     struct Group: Identifiable { let title: String; let note: String?; let items: [Item]; var id: String { title } }
 
-    static var groups: [Group] {
+    @MainActor static var groups: [Group] {
         [
             Group(title: "Anywhere on your Mac", note: "These work from any app.", items: [
-                Item(name: "Ask \(Brand.appName)", keys: "⌥Space or ⌃⌥Space"),
+                Item(name: "Ask \(Crew.chiefName)", keys: "⌥Space or ⌃⌥Space"),
                 Item(name: "Talk", keys: "hold Right ⌥"),
                 Item(name: "Live mode — always listening, acts as you talk", keys: "⌃⌥L"),
                 Item(name: "Stop everything (agents and Live mode)", keys: "Esc Esc"),
@@ -53,9 +53,9 @@ enum ShortcutCatalog {
                 Item(name: "Run a saved skill", keys: "/<skill name>", kind: .command),
             ]),
             Group(title: "Say it", note: "Hold Right ⌥, or turn on the wake word in Settings → Voice.", items: [
-                Item(name: "Wake word", keys: "“Hey \(Brand.appName), …”", kind: .phrase),
+                Item(name: "Wake word", keys: "“Hey \(Crew.chiefName), …”", kind: .phrase),
                 Item(name: "Do one thing now, with no model", keys: "“Scroll down” · “Open Safari”", kind: .phrase),
-                Item(name: "Talk to one agent", keys: "“Maya, …”", kind: .phrase),
+                Item(name: "Talk to one agent", keys: "“\(Crew.shared.exampleName ?? "Name"), …”", kind: .phrase),
                 Item(name: "Start teaching", keys: "“Watch this and learn”", kind: .phrase),
                 Item(name: "Finish and name it", keys: "“Done, call it Weekly report”", kind: .phrase),
                 Item(name: "Stop talking / stop the task", keys: "“Stop” · “Cancel”", kind: .phrase),

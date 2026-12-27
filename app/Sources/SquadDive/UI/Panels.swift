@@ -4,6 +4,13 @@ import SwiftUI
 /// Borderless floating panel that can take keyboard input without activating SquadDive,
 /// so the user's app stays "frontmost" (like Spotlight / Raycast).
 final class KeyPanel: NSPanel {
+    /// macOS offers completions in a panel of its own, which can flash up empty beside the text as the field takes the keyboard.
+    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+        let editor = super.fieldEditor(createFlag, for: object)
+        (editor as? NSTextView)?.isAutomaticTextCompletionEnabled = false
+        return editor
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }

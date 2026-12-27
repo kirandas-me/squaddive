@@ -233,7 +233,7 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
   browser through its own APIs. Move the mouse or type and a driving agent pauses.
 - **You can watch it think.** Every turn shows its reasoning, tool calls with their inputs and outputs, and how long each
   took. Finished turns fold into one line; open it to see the whole chain.
-- **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey SquadDive", or turn on Live mode and keep talking. Speech
+- **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey Friday", or turn on Live mode and keep talking. Speech
   recognition (Parakeet) and the agents' voices (Phonon) run on your Mac, so your audio never leaves it and costs nothing.
 - **Repeatable routines.** Let SquadDive watch a repetitive task once and save it as a routine that replays in seconds, with no
   model calls.

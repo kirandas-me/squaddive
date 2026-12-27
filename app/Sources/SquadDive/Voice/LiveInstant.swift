@@ -229,7 +229,7 @@ enum LiveInstant {
 
     // MARK: Words around a command
 
-    private static let leads = ["squaddive", "squad dive", "please", "now", "ok", "okay", "and", "then"]
+    private static let leads = ["hey friday", "friday", "squaddive", "squad dive", "please", "now", "ok", "okay", "and", "then"]
 
     private static func withoutLead(_ s: String) -> String {
         for lead in leads where s.lowercased().hasPrefix(lead) {

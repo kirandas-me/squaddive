@@ -65,8 +65,8 @@ Hold Right ⌥, or turn on the wake word in Settings.
 
 | | |
 |---|---|
-| "Hey SquadDive, …" | Wake word |
-| "Maya, …" | Talk to one agent |
+| "Hey Friday, …" | Wake word ("Hey SquadDive" works too) |
+| "Maya, …" | Talk to one agent, by the name you gave them |
 | "Watch this and learn" | Start teaching |
 | "Done, call it Weekly report" | Finish and name it |
 | "Stop" · "Cancel" | Stop talking, or stop the task |
@@ -118,8 +118,10 @@ Esc closes the voice pill without sending anything.
 
 ### Your squad
 
-- **Agents:** you start with one agent, SquadDive, which leads the squad. Setup offers three ready-made specialists (Fred, Maya, Atlas), and you can create your
-  own. Each has its own soul, memory, model (Claude or OpenAI), voice and permissions. Agents can edit their own `SOUL.md` and write skills, with backups and rollback.
+- **Agents:** you start with Friday, who leads the squad. You name everyone else. Setup offers three ready-made roles (web, files and
+  research, engineer): give one a name and it joins. The Agents page adds more, from a role or your own description, and renames
+  them. Each has its own soul, memory, model (Claude or OpenAI), voice and permissions. Agents can edit their own `SOUL.md` and write
+  skills, with backups and rollback.
 - **Agent dock:** a draggable rail with everyone on it. Click an agent to talk to them. Each one wears its initial in pixels, which
   fly apart into a moving orb while it works and settle back when it's done. If it needs your OK, you see the letter again.
 - **Liquid glass:** what you open flows out of the agent or button you opened it from: the talk box, voice and agent pills, the main

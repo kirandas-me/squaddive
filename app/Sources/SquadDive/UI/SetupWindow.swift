@@ -93,8 +93,8 @@ struct SetupView: View {
     @ObservedObject private var access = AccessModel.shared
     @AppStorage("wakeWord") private var wakeWord = true
     @ObservedObject private var crew = Crew.shared
-    /// Who joins when the crew step is done. A crew of one starts with everybody ticked.
-    @State private var joining: Set<String> = Crew.shared.agents.count > 1 ? [] : Set(Crew.specialists.map(\.id))
+    /// What the user calls each ready-made role; the ones with a name join when the crew step is done.
+    @State var names: [String: String] = [:]
     @State private var key = ""
     @State private var checking = false
     @State private var note: (text: String, good: Bool)?
@@ -105,7 +105,7 @@ struct SetupView: View {
     private var titles: [(String, String)] {
         [("Give \(Brand.appName) a brain", "Paste a key from Anthropic or OpenAI. One is enough, and you can add the other any time."),
          ("Let it use your Mac", "Each one is your choice. \(Brand.appName) works with what you allow."),
-         ("Meet your squad", "They work side by side, and you can drag them onto things. Add or make more any time."),
+         ("Name your squad", "\(Crew.chiefName) leads it. Give a name to anyone you want beside them, and add more any time."),
          ("You're set", "Four things to try first.")]
     }
 
@@ -140,7 +140,7 @@ struct SetupView: View {
                 if step == 0, !settings.hasAnyKey { Button("Not now") { move(1) }.buttonStyle(.pill(.quiet)) }
                 Button(step == 3 ? "Open \(Brand.appName)" : "Continue") { step == 3 ? done() : move(1) }
                     .buttonStyle(.pill(.primary)).keyboardShortcut(key.isEmpty ? .defaultAction : nil)
-                    .disabled(step == 0 && !settings.hasAnyKey)
+                    .disabled(step == 0 && !settings.hasAnyKey || step == 2 && nameProblem != nil)
             }
         }
         .padding(.horizontal, 36).padding(.top, 44).padding(.bottom, 26)
@@ -150,7 +150,10 @@ struct SetupView: View {
     }
 
     private func move(_ by: Int) {
-        if step == 2, by > 0 { crew.available.filter { joining.contains($0.id) }.forEach(crew.add) }
+        if step == 2, by > 0 {
+            for r in Crew.roles where !named(r).isEmpty { crew.hire(r, name: named(r)) }
+            names = [:]
+        }
         withAnimation(Motion.snap) { step += by }
     }
 
@@ -296,23 +299,52 @@ struct SetupView: View {
 
     private var crewStep: some View {
         VStack(spacing: 8) {
-            ForEach([crew.chief] + Crew.specialists) { a in
-                HStack(spacing: 12) {
-                    AgentAvatar(agent: a, size: 34)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink)
-                        Text(a.role).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    if crew.agents.contains(where: { $0.id == a.id }) { Chip(text: "In your squad", dot: DS.green) }
-                    else {
-                        Toggle("Add \(a.name)", isOn: Binding(get: { joining.contains(a.id) }, set: { if $0 { joining.insert(a.id) } else { joining.remove(a.id) } }))
-                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+            crewRow(crew.chief.name, crew.chief.role) { AgentAvatar(agent: crew.chief, size: 34) } trailing: { Chip(text: "Leads", dot: DS.green) }
+            ForEach(Crew.roles) { r in
+                let typed = named(r)
+                if let a = crew.agents.first(where: { $0.role == r.does }) {
+                    crewRow(a.name, a.role) { AgentAvatar(agent: a, size: 34) } trailing: { Chip(text: "In your squad", dot: DS.green) }
+                } else {
+                    crewRow(typed.isEmpty ? r.title : typed, typed.isEmpty ? r.work : r.does) {
+                        if typed.isEmpty {
+                            Image(systemName: r.icon).font(.system(size: 14, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 34, height: 34)
+                                .overlay(Circle().strokeBorder(DS.ink.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                        } else {
+                            AgentAvatar(agent: r.profile(named: typed, id: r.id), size: 34)
+                        }
+                    } trailing: {
+                        TextField("Name", text: Binding(get: { names[r.id] ?? "" }, set: { names[r.id] = $0 }))
+                            .textFieldStyle(.tile).frame(width: 130).accessibilityLabel("Name for the \(r.title)")
                     }
                 }
-                .padding(12).tile()
             }
+            Hint(nameProblem ?? "Leave a name empty to skip that one.").frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
         }
+    }
+
+    private func crewRow(_ title: String, _ detail: String, @ViewBuilder avatar: () -> some View, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            avatar()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink)
+                Text(detail).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(12).tile()
+    }
+
+    private func named(_ r: Crew.Role) -> String { (names[r.id] ?? "").trimmingCharacters(in: .whitespaces) }
+
+    /// The first thing wrong with the names typed so far.
+    private var nameProblem: String? {
+        var before: [String] = []
+        for n in Crew.roles.map(named) where !n.isEmpty {
+            if let why = crew.problem(withName: n, besides: before) { return why }
+            before.append(n)
+        }
+        return nil
     }
 
     // MARK: 4 · Ready
@@ -325,7 +357,7 @@ struct SetupView: View {
             tip("⌃⌥ Z", "Undo what an agent did to your files", "File changes are backed up first, so you can take them back.")
             Toggle(isOn: $wakeWord) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Listen for \u{201C}Hey \(Brand.appName)\u{201D}").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink)
+                    Text("Listen for \u{201C}Hey \(Crew.chiefName)\u{201D}").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink)
                     Text("Keeps the microphone on. Speech is recognized on this Mac.").font(.system(size: 12)).foregroundStyle(DS.ink2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

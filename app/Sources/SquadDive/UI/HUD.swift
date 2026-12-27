@@ -115,7 +115,7 @@ final class HUDController: ObservableObject {
 
     func refresh() {
         // Whatever happens to the glass, a pill is never left unseen: it may be asking for an OK.
-        if changed.timeIntervalSinceNow < -1.2 { for key in pills where !landed.contains(key) { land(key) } }
+        if changed.timeIntervalSinceNow < -1.8 { for key in pills where !landed.contains(key) { land(key) } }
         let ids = Self.shownSessions.map(\.id)
         if ids != visibleIDs { visibleIDs = ids; DispatchQueue.main.async { [weak self] in self?.layout() } }
         if ProcessInfo.processInfo.environment["SQUADDIVE_HUD_TRACE"] == "1" {

@@ -75,8 +75,8 @@ enum UIDemo {
         let now = Date()
         var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
         var t2 = TaskItem(title: "Call the dentist"); t2.status = .inbox
-        var t3 = TaskItem(title: "Draft Q4 investor update", notes: "Keep it under 300 words.", agentID: "squaddive", priority: .high); t3.status = .running
-        var t4 = TaskItem(title: "Email Jake the renewal summary", agentID: "fred"); t4.status = .needsYou
+        var t3 = TaskItem(title: "Draft Q4 investor update", notes: "Keep it under 300 words.", agentID: "friday", priority: .high); t3.status = .running
+        var t4 = TaskItem(title: "Email Jake the renewal summary", agentID: "iris"); t4.status = .needsYou
         var t5 = TaskItem(title: "Report installed git version", agentID: "atlas"); t5.status = .done; t5.lastResult = "Git 2.50.1 at /usr/bin/git."
         var t6 = TaskItem(title: "Rename screenshots by date", agentID: "maya"); t6.status = .todo
         TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6])
@@ -165,22 +165,22 @@ enum UIDemo {
             fflush(stdout)
         }
         let maya = crew.agent(named: "maya") ?? crew.chief
-        let fred = crew.agent(named: "fred") ?? crew.chief
+        let iris = crew.agent(named: "iris") ?? crew.chief
         let atlas = crew.agent(named: "atlas") ?? crew.chief
 
         // Sample tasks (in memory only).
         let now = Date()
         var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(4 * 86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
-        var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "fred"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
+        var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "iris"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
         var t3 = TaskItem(title: "Call the dentist"); t3.status = .inbox
-        var t4 = TaskItem(title: "Draft Q4 investor update from Notion notes", notes: "Pull metrics from the dashboard, keep it under 300 words.", agentID: "squaddive", priority: .high); t4.status = .running
-        var t5 = TaskItem(title: "Email Jake the renewal summary", agentID: "fred"); t5.status = .needsYou
+        var t4 = TaskItem(title: "Draft Q4 investor update from Notion notes", notes: "Pull metrics from the dashboard, keep it under 300 words.", agentID: "friday", priority: .high); t4.status = .running
+        var t5 = TaskItem(title: "Email Jake the renewal summary", agentID: "iris"); t5.status = .needsYou
         var t6 = TaskItem(title: "Report installed git version", agentID: "atlas"); t6.status = .done; t6.lastResult = "Git 2.50.1 (Apple Git-155) at /usr/bin/git."
         var t7 = TaskItem(title: "Rename screenshots on Desktop by date", agentID: "maya"); t7.status = .todo
         TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6, t7])
         let liveA = crew.subtaskSession(for: crew.chief); liveA.steps = [Step(icon: "puzzlepiece.extension", title: "notion › search · \"Q4 metrics\"", state: .running)]; liveA.phase = .acting
         TaskBoard.shared.demoLive(t4.id, liveA)
-        let liveB = crew.subtaskSession(for: fred); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Renewal"); liveB.phase = .awaitingApproval
+        let liveB = crew.subtaskSession(for: iris); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Renewal"); liveB.phase = .awaitingApproval
         TaskBoard.shared.demoLive(t5.id, liveB)
         liveA.hudVisible = false; liveB.hudVisible = false
 
@@ -247,11 +247,11 @@ enum UIDemo {
                 SetupWindow.shared.window?.close()
             }
             if want("groupchat") {
-                let room = GroupChats.shared.start(members: [maya, atlas, fred], target: GroupTarget(target), request: nil)
+                let room = GroupChats.shared.start(members: [maya, atlas, iris], target: GroupTarget(target), request: nil)
                 room.messages += [
                     GroupMessage(from: "you", kind: .user, text: "Go through the Deal Room and build a pricing comparison sheet."),
-                    GroupMessage(from: "maya", kind: .post, text: "Split: I'll extract the terms. @Fred, current list prices. @Atlas, build pricing.xlsx once we've posted."),
-                    GroupMessage(from: "fred", kind: .post, text: "Found the pricing page: 4 tiers, annual billing."),
+                    GroupMessage(from: "maya", kind: .post, text: "Split: I'll extract the terms. @Iris, current list prices. @Atlas, build pricing.xlsx once we've posted."),
+                    GroupMessage(from: "iris", kind: .post, text: "Found the pricing page: 4 tiers, annual billing."),
                     GroupMessage(from: "atlas", kind: .reply, text: "Built pricing.xlsx with the net-30/net-60 conflict highlighted."),
                 ]
                 chat.showGroup(room.id); await wait(1.4)
@@ -285,13 +285,13 @@ enum UIDemo {
                 bubble.open(agent: maya, target: target, at: m); await wait(1.0)
                 await shot(bubble.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-bubble.png")
                 bubble.text = "Compare these and flag what conflicts"
-                bubble.open(team: [maya, atlas, fred], target: target, at: m); bubble.text = "Compare these and flag what conflicts"; await wait(0.8)
+                bubble.open(team: [maya, atlas, iris], target: target, at: m); bubble.text = "Compare these and flag what conflicts"; await wait(0.8)
                 await shot(bubble.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-bubble-group.png")
                 bubble.close(); await wait(0.3)
             }
             if want("group") {
                 dock.snap(to: .right); dock.show(); await wait(0.6)
-                dock.demoBasket([maya, atlas, fred]); await wait(1.0)
+                dock.demoBasket([maya, atlas, iris]); await wait(1.0)
                 if let f = dock.basketPanel?.frame { await shot(f, "\(mode)-panel-group.png") }
                 dock.clearBasket(); await wait(0.3); dock.hide()
             }
@@ -299,7 +299,7 @@ enum UIDemo {
                 let hl = HighlightModel(); hl.visible = true
                 let hp = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: hl), size: NSSize(width: 460, height: 280))
                 hp.setFrameOrigin(NSPoint(x: 300, y: 300))
-                for (name, team, place, group) in [("one", [maya], nil, false), ("over", [maya], target, false), ("add", [atlas], nil, true), ("team", [maya, atlas, fred], target, false)] as [(String, [AgentProfile], DropTarget?, Bool)] {
+                for (name, team, place, group) in [("one", [maya], nil, false), ("over", [maya], target, false), ("add", [atlas], nil, true), ("team", [maya, atlas, iris], target, false)] as [(String, [AgentProfile], DropTarget?, Bool)] {
                     hl.tint = team.count > 1 ? DS.accent : team[0].face
                     if place != nil { hp.orderFrontRegardless() } else { hp.orderOut(nil) }
                     dock.lift(team); dock.ghostModel.target = place; dock.ghostModel.grouping = group; dock.carry(to: hp.frame.center); await wait(0.8)
@@ -398,15 +398,15 @@ enum UIDemo {
 
         // Group basket (⇧-drag orbs into it) and the bubble when the basket lands on a folder.
         let atlasA = crew.agent(named: "atlas") ?? crew.chief
-        let fredA = crew.agent(named: "fred") ?? crew.chief
-        dock.demoBasket([maya, atlasA, fredA]); await wait(1.0)
+        let irisA = crew.agent(named: "iris") ?? crew.chief
+        dock.demoBasket([maya, atlasA, irisA]); await wait(1.0)
         if let bf = dock.basketPanel?.frame { await shot(bf, "05b-group-basket.png") }
         dock.clearBasket(); await wait(0.3)
-        bubble.open(team: [maya, atlasA, fredA], target: target, at: m); await wait(1.0)
+        bubble.open(team: [maya, atlasA, irisA], target: target, at: m); await wait(1.0)
         await shot(bubble.frame, "05c-group-drop-bubble.png")
         bubble.close(); await wait(0.3)
 
-        // HUD: voice pill + parallel agents (chief delegating to Maya and Fred), approval, done.
+        // HUD: voice pill + parallel agents (chief delegating to Maya and Iris), approval, done.
         let hud = HUDController()
         let voice = VoiceEngine.shared
         voice.state = .listening
@@ -415,14 +415,14 @@ enum UIDemo {
         let chief = crew.session(for: crew.chief)
         chief.lastCommand = "Prep me for the Acme renewal call"
         chief.steps = [Step(icon: "person.2.wave.2", title: "Maya is working on it…", state: .running),
-                       Step(icon: "person.2.wave.2", title: "Fred is working on it…", state: .running)]
+                       Step(icon: "person.2.wave.2", title: "Iris is working on it…", state: .running)]
         chief.phase = .acting; chief.hudVisible = true
         let ms = crew.subtaskSession(for: maya)
         ms.steps = [Step(icon: "terminal", title: "~/Documents/Deal_Room $ pdftotext Contract_v2.pdf - | grep -i -n price · 41 ms", state: .ok, ms: 41),
                     Step(icon: "doc.text", title: "View Pricing_Schedule.xlsx", state: .running)]
         ms.phase = .acting; ms.hudVisible = true
-        let fred = crew.agent(named: "fred") ?? crew.chief
-        let fs = crew.subtaskSession(for: fred)
+        let iris = crew.agent(named: "iris") ?? crew.chief
+        let fs = crew.subtaskSession(for: iris)
         fs.steps = [Step(icon: "eye", title: "Read UI · Google Chrome — window — 212 elements in 61 ms", state: .running)]
         fs.phase = .acting; fs.hudVisible = true
         hud.refresh(); await wait(1.4)
@@ -450,17 +450,17 @@ enum UIDemo {
         // Tasks with sample data (in memory only — your real board is untouched).
         let now = Date()
         var t1 = TaskItem(title: "Tidy Downloads into folders by type", notes: "Move files into Images/, PDFs/, Archives/, Installers/. Don't delete anything.", agentID: "maya"); t1.runAt = now.addingTimeInterval(4 * 86_400); t1.nextRun = t1.runAt; t1.status = .scheduled
-        var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "fred"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
+        var t2 = TaskItem(title: "Summarize top 5 Hacker News stories", agentID: "iris"); t2.recurrence = .init(dailyAt: "09:00", weekdays: [2, 3, 4, 5, 6]); t2.nextRun = t2.recurrence!.next(after: now); t2.status = .scheduled
         var t3 = TaskItem(title: "Call the dentist"); t3.status = .inbox
-        var t4 = TaskItem(title: "Draft Q4 investor update from Notion notes", notes: "Pull metrics from the dashboard, keep it under 300 words.", agentID: "squaddive", priority: .high); t4.status = .running
-        var t5 = TaskItem(title: "Email Jake the Acme renewal summary", agentID: "fred"); t5.status = .needsYou
+        var t4 = TaskItem(title: "Draft Q4 investor update from Notion notes", notes: "Pull metrics from the dashboard, keep it under 300 words.", agentID: "friday", priority: .high); t4.status = .running
+        var t5 = TaskItem(title: "Email Jake the Acme renewal summary", agentID: "iris"); t5.status = .needsYou
         var t6 = TaskItem(title: "Report installed git version", agentID: "atlas"); t6.status = .done; t6.lastResult = "Git 2.50.1 (Apple Git-155) at /usr/bin/git."
         var t7 = TaskItem(title: "Rename screenshots on Desktop by date", agentID: "maya"); t7.status = .todo
         var t8 = TaskItem(title: "Check free disk space", agentID: "atlas"); t8.recurrence = .init(everyMinutes: 120); t8.nextRun = now.addingTimeInterval(3000); t8.status = .scheduled
         TaskBoard.shared.loadDemo([t1, t2, t3, t4, t5, t6, t7, t8])
         let liveA = crew.subtaskSession(for: crew.chief); liveA.steps = [Step(icon: "puzzlepiece.extension", title: "notion › search · \"Q4 metrics\"", state: .running)]; liveA.phase = .acting
         TaskBoard.shared.demoLive(t4.id, liveA)
-        let liveB = crew.subtaskSession(for: fred); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Acme renewal"); liveB.phase = .awaitingApproval
+        let liveB = crew.subtaskSession(for: iris); liveB.approval = Approval(title: "Send email to Jake Moreno", detail: "To: jake@example.com\nSubject: Acme renewal"); liveB.phase = .awaitingApproval
         TaskBoard.shared.demoLive(t5.id, liveB)
         liveA.hudVisible = false; liveB.hudVisible = false
 
@@ -513,11 +513,11 @@ enum UIDemo {
         await winShot("13d-chat-canvas-hidden.png")
         chat.canvasVisible = true
         // A group chat (sample messages, deleted afterwards).
-        let room = GroupChats.shared.start(members: [maya, atlasA, fredA], target: GroupTarget(target), request: nil)
+        let room = GroupChats.shared.start(members: [maya, atlasA, irisA], target: GroupTarget(target), request: nil)
         room.messages += [
             GroupMessage(from: "you", kind: .user, text: "Go through the Deal Room: pull every pricing term, check the vendor's site for current list prices, and build a comparison sheet."),
-            GroupMessage(from: "maya", kind: .post, text: "Split: I'll extract the terms from the PDFs. @Fred, current list prices from the vendor site. @Atlas, build pricing.xlsx once we've posted our numbers."),
-            GroupMessage(from: "fred", kind: .post, text: "Found the pricing page: 4 tiers, annual billing. Posting the table in a minute."),
+            GroupMessage(from: "maya", kind: .post, text: "Split: I'll extract the terms from the PDFs. @Iris, current list prices from the vendor site. @Atlas, build pricing.xlsx once we've posted our numbers."),
+            GroupMessage(from: "iris", kind: .post, text: "Found the pricing page: 4 tiers, annual billing. Posting the table in a minute."),
             GroupMessage(from: "maya", kind: .reply, text: "Extracted **6 pricing terms** from 3 PDFs. One conflict: Contract_v2.pdf p.4 says net-60, Order_Form.pdf p.2 says net-30."),
             GroupMessage(from: "atlas", kind: .reply, text: "Built pricing.xlsx: contract terms next to current list prices, with the net-30/net-60 conflict highlighted."),
         ]
@@ -620,7 +620,7 @@ enum UIDemo {
         let iso = ISO8601DateFormatter()
         func at(_ h: Double) -> String { iso.string(from: Date().addingTimeInterval(h * 3600)) }
         func add(_ title: String, _ kind: String, _ size: String, _ icon: String, _ data: Any, prompt: String? = nil, every: Int = 3600) {
-            let w = d.add(DashWidget(id: "", title: title, kind: kind, size: size, icon: icon, owner: "squaddive", data: Dashboard.json(data)))
+            let w = d.add(DashWidget(id: "", title: title, kind: kind, size: size, icon: icon, owner: "friday", data: Dashboard.json(data)))
             d.update(w.id) { x in
                 x.lastRefresh = Date().addingTimeInterval(-420)
                 if let prompt { x.source = DashSource(type: "agent", prompt: prompt, every: every) }
@@ -665,7 +665,7 @@ enum UIDemo {
         ps.upsert(Person(name: "Sam Lee", relation: "manager", details: "Weekly 1:1 on Tuesdays. Cares about hiring and metrics."))
 
         let mem = MemoryStore.shared
-        let me = AgentProfile(id: "squaddive", name: "SquadDive", color: "#fff", icon: "x", role: "")
+        let me = AgentProfile(id: "friday", name: "Friday", color: "#fff", icon: "x", role: "")
         _ = mem.upsert(entities: [["name": "Northwind", "type": "org", "summary": "The user's company"], ["name": "Onboarding v3", "type": "project", "summary": "3-step onboarding redesign"],
                                   ["name": "Dosa", "type": "preference", "summary": "Favourite breakfast"], ["name": "SFO trip", "type": "trip", "summary": "Mar 14–28, San Francisco"]],
                        relations: [["from": "user", "relation": "works at", "to": "Northwind", "exclusive": true], ["from": "Arjun", "relation": "works on", "to": "Onboarding v3"],

@@ -52,12 +52,11 @@ final class WakeWord: ObservableObject {
         on ? start() : stop()
     }
 
-    /// Wake names: "squaddive" plus every crew agent's name and aliases (lower-case → display name).
+    /// Wake names: "squaddive" plus whatever every crew agent is called (lower-case → display name).
     private var names: [String: String] {
-        var out: [String: String] = ["squaddive": Crew.shared.agents.first(where: \.isChief)?.name ?? "SquadDive"]
+        var out: [String: String] = ["squaddive": Crew.shared.agents.first(where: \.isChief)?.name ?? Crew.chiefName]
         for a in Crew.shared.agents where !a.id.hasPrefix("plugin-") {
-            out[Self.norm(Substring(a.name))] = a.name
-            for al in a.aliases { out[Self.norm(Substring(al))] = a.name }
+            for call in a.calls { out[Self.norm(Substring(call))] = a.name }
         }
         return out
     }
@@ -336,10 +335,18 @@ final class WakeWord: ObservableObject {
             if s < i { let w = norm(text[s..<i]); if !w.isEmpty { words.append((s..<i, w)) } }
         }
         let leads: Set<String> = ["hey", "hi", "ok", "okay", "hay", "heyy", "yo"]
+        // "Okay, Friday works for me" is about the day, so a name like that takes a clear "hey" and no guessing.
+        let days: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], calling: Set<String> = ["hey", "heyy", "hay", "hi"]
         var best: (String.Index, String)?
         for k in words.indices where leads.contains(words[k].1) && k + 1 < words.count {
+            let one = words[k + 1].1
+            // A name of two words, before a name that is only the first of them.
+            if k + 2 < words.count, names.contains(one + words[k + 2].1) { best = (words[k + 2].0.upperBound, one + words[k + 2].1); continue }
             for key in names {
-                let one = words[k + 1].1
+                if days.contains(key) {
+                    if one == key, calling.contains(words[k].1) { best = (words[k + 1].0.upperBound, key); break }
+                    continue
+                }
                 if matches(one, key) { best = (words[k + 1].0.upperBound, key); break }
                 // Speech recognition often writes a compound name as two words.
                 if k + 2 < words.count, matches(one + words[k + 2].1, key) { best = (words[k + 2].0.upperBound, key); break }

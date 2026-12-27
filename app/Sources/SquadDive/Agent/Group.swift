@@ -314,7 +314,7 @@ final class GroupChats: ObservableObject {
 
     static func matches(_ a: AgentProfile, _ name: String) -> Bool {
         let n = name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@ ,.:;!?"))
-        return n == a.id || n == a.name.lowercased() || a.aliases.map { $0.lowercased() }.contains(n)
+        return a.calls.contains(n) || n == a.id
     }
 
     /// Members named with @Name anywhere, or by name at the very start ("Maya, take the PDFs").

@@ -48,9 +48,13 @@ extension UIDemo {
         let cfg = SCStreamConfiguration()
         cfg.width = 1280; cfg.height = Int(1280 * screen.frame.height / screen.frame.width); cfg.showsCursor = false
         let t0 = Date()
-        var next = 0, count = 0, worst = 0.0, last = Date()
+        var next = 0, count = 0, slow: [String] = [], last = Date()
         // How long the main thread is ever held up: a hitch the eye would see.
-        let beat = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in MainActor.assumeIsolated { worst = max(worst, Date().timeIntervalSince(last)); last = Date() } }
+        let beat = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in MainActor.assumeIsolated {
+            let held = Date().timeIntervalSince(last)
+            if held > 0.03 { slow.append(String(format: "%.2f s: %.0f ms", last.timeIntervalSince(t0), held * 1000)) }
+            last = Date()
+        } }
         RunLoop.main.add(beat, forMode: .common)
         while Date().timeIntervalSince(t0) < 9.2 {
             let t = Date().timeIntervalSince(t0)
@@ -66,6 +70,6 @@ extension UIDemo {
         withExtendedLifetime(hud) {}
         dock.hide()
         try? await Task.sleep(for: .seconds(0.6))
-        print("dir \(dir.path)\n\(count) pictures in 9.2 s, longest hitch \(Int(worst * 1000)) ms")
+        print("dir \(dir.path)\n\(count) pictures in 9.2 s, held up: \(slow.isEmpty ? "never" : slow.joined(separator: ", "))")
     }
 }

@@ -145,7 +145,7 @@ final class Gateway: ObservableObject {
         contacts.removeAll { $0.id == r.id }
         contacts.append(ChannelContact(channel: r.channel, handle: r.handle, name: r.name, owner: owner))
         persist()
-        Task { _ = await send(channel: r.channel, handle: r.handle, text: "You're paired with \(Brand.appName). Ask me anything.") }
+        Task { _ = await send(channel: r.channel, handle: r.handle, text: "You're paired with \(Crew.chiefName). Ask me anything.") }
     }
 
     func deny(_ r: PairingRequest) { pending.removeAll { $0.id == r.id }; persist() }
@@ -176,7 +176,7 @@ final class Gateway: ObservableObject {
             pending.removeAll { $0.id == "\(channel):\(handle)" }
             pending.append(PairingRequest(channel: channel, handle: handle, name: name, code: code, text: String(text.prefix(200))))
             persist()
-            return "Hi — I'm \(Brand.appName), a personal assistant. I don't know you yet. Pairing code: \(code). The owner can approve it in \(Brand.appName) › Settings › Channels."
+            return "Hi — I'm \(Crew.chiefName), a personal assistant. I don't know you yet. Pairing code: \(code). The owner can approve it in \(Brand.appName) › Settings › Channels."
         }
         let s = session(for: c)
         let origin = "\(Self.label(channel)) · \(c.name)"

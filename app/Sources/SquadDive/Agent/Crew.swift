@@ -60,6 +60,12 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
         sandbox = try c.decodeIfPresent(String.self, forKey: .sandbox)
     }
 
+    /// What people call this agent, in lower case: the name, the first word of a longer one, and any aliases.
+    var calls: [String] {
+        let n = name.lowercased(), first = n.split(separator: " ").first.map(String.init) ?? n
+        return (first == n ? [n] : [n, first]) + aliases.map { $0.lowercased() }
+    }
+
     var tint: Color { Color(hex: color) ?? Palette.cyan }
     var nsTint: NSColor { NSColor(tint) }
     /// The agent's colour deep enough to carry white: avatars, drag labels, drop outlines.
@@ -95,9 +101,9 @@ final class Crew: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let existing = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         if existing.filter({ $0.hasDirectoryPath }).isEmpty {
-            // A new user starts with the chief alone; setup and the Agents page add the specialists. Demos and probes use the full crew.
+            // A new user starts with the chief alone and names everyone else. Demos and probes use a sample crew.
             let full = CommandLine.arguments.contains { $0.hasPrefix("--demo") || $0.hasSuffix("-probe") }
-            (full ? [Self.chiefProfile] + Self.specialists : [Self.chiefProfile]).forEach { save($0) }
+            (full ? [Self.chiefProfile] + Self.samples : [Self.chiefProfile]).forEach { save($0) }
         }
 
         var loaded: [AgentProfile] = []
@@ -106,6 +112,13 @@ final class Crew: ObservableObject {
                   var a = try? JSONDecoder().decode(AgentProfile.self, from: data) else { continue }
             a.soul = (try? String(contentsOf: folder.appendingPathComponent("SOUL.md"), encoding: .utf8)) ?? ""
             a.memory = (try? String(contentsOf: folder.appendingPathComponent("MEMORY.md"), encoding: .utf8)) ?? ""
+            // The chief went by the app's name for a while.
+            if a.isChief, a.name == Brand.appName {
+                a.name = Self.chiefName
+                a.soul = a.soul.replacingOccurrences(of: "# \(Brand.appName), Chief of Staff", with: "# \(Self.chiefName), Chief of Staff")
+                    .replacingOccurrences(of: " (Fred: web, Maya: files & research, Atlas: code & terminal)", with: "")
+                save(a)
+            }
             loaded.append(a)
         }
         // Plugins can ship agents too.
@@ -134,21 +147,49 @@ final class Crew: ObservableObject {
     }
 
     @discardableResult
-    func create(name: String, role: String, color: String, icon: String, model: String? = nil) -> AgentProfile {
-        var id = name.lowercased().filter { $0.isLetter || $0.isNumber }
-        if id.isEmpty { id = "agent" }
-        while agents.contains(where: { $0.id == id }) { id += "2" }
-        var a = AgentProfile(id: id, name: name, color: color, icon: icon, role: role,
-                             soul: "# \(name)\n\nRole: \(role)\n\nWork style: fast, precise, zero fluff. Prefer native hands (scripts, accessibility) over screenshots.\n")
+    func create(name: String, role: String, color: String, icon: String, model: String? = nil, soul: String? = nil) -> AgentProfile {
+        var a = AgentProfile(id: freeID(for: name), name: name, color: color, icon: icon, role: role,
+                             soul: soul ?? "# \(name)\n\nRole: \(role)\n\nWork style: fast, precise, zero fluff. Prefer native hands (scripts, accessibility) over screenshots.\n")
         a.model = model
         save(a); load()
         return a
     }
 
-    /// Specialists the user hasn't added yet.
-    var available: [AgentProfile] { Self.specialists.filter { s in !agents.contains { $0.id == s.id } } }
+    func hire(_ role: Role, name: String) { save(role.profile(named: name, id: freeID(for: name))); load() }
 
-    func add(_ specialist: AgentProfile) { save(specialist); load() }
+    private func freeID(for name: String) -> String {
+        var id = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        if id.isEmpty { id = "agent" }
+        while agents.contains(where: { $0.id == id }) || FileManager.default.fileExists(atPath: dir.appendingPathComponent(id).path) { id += "2" }
+        return id
+    }
+
+    /// Why an agent can't have this name, or nil when it can. Names are how people call agents, so no two may answer to the same one.
+    func problem(withName name: String, for id: String? = nil, besides others: [String] = []) -> String? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.contains(where: \.isLetter) else { return "Use at least one letter, so you can say it." }
+        guard name.count <= 24 else { return "Use 24 characters or fewer." }
+        func calls(_ n: String) -> [String] { AgentProfile(id: "", name: n, color: "", icon: "", role: "").calls }
+        let mine = Set(calls(name))
+        if !mine.isDisjoint(with: calls(Brand.appName) + ["squad"]) { return "\(Brand.appName) is the app's name." }
+        if let a = agents.first(where: { $0.id != id && !mine.isDisjoint(with: $0.calls) }) { return "\(a.name) already answers to that." }
+        if let o = others.first(where: { !mine.isDisjoint(with: calls($0.trimmingCharacters(in: .whitespacesAndNewlines))) }) { return "You used \(o) twice." }
+        return nil
+    }
+
+    /// Gives an agent a new name. Its chats, memory and tasks stay with it.
+    func rename(_ id: String, to new: String) {
+        let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var a = agents.first(where: { $0.id == id }), !a.isChief, a.name != new, problem(withName: new, for: id) == nil else { return }
+        var lines = a.soul.components(separatedBy: "\n")
+        if lines[0].hasPrefix("# \(a.name)") { lines[0] = "# \(new)" + lines[0].dropFirst(a.name.count + 2) }
+        a.soul = lines.joined(separator: "\n")
+        a.name = new; a.aliases = []
+        save(a); load()
+    }
+
+    /// A name to show in examples of how to talk to one agent.
+    var exampleName: String? { agents.first { !$0.isChief }?.name }
 
     func remove(_ id: String) {
         guard let a = agents.first(where: { $0.id == id }), !a.isChief else { return }
@@ -178,7 +219,9 @@ final class Crew: ObservableObject {
 
     func agent(named q: String) -> AgentProfile? {
         let n = q.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return agents.first { $0.id == n || $0.name.lowercased() == n || $0.aliases.map { $0.lowercased() }.contains(n) }
+        // Names first: after a rename, an id may be somebody's old name.
+        return agents.first { $0.name.lowercased() == n } ?? agents.first { $0.calls.contains(n) } ?? agents.first { $0.id == n }
+            ?? (n == Brand.appName.lowercased() ? chief : nil)
     }
 
     /// The agent's main (persistent) session.
@@ -248,10 +291,11 @@ final class Crew: ObservableObject {
         let fw = firstWord.lowercased()
         guard !fw.isEmpty else { return (chief, text) }
         for a in agents where !a.isChief {
-            for name in [a.name] + a.aliases {
-                let n = name.lowercased()
+            for n in a.calls {
                 if fw == n || (n.count >= 4 && Self.distance(fw, n) <= 1) {
                     var rest = String(t.dropFirst(firstWord.count))
+                    let more = a.name.lowercased().split(separator: " ").dropFirst().joined(separator: " ")
+                    if !more.isEmpty, rest.lowercased().hasPrefix(" " + more), rest.dropFirst(more.count + 1).first?.isLetter != true { rest = String(rest.dropFirst(more.count + 1)) }
                     rest = rest.trimmingCharacters(in: CharacterSet(charactersIn: " ,:.!?—-"))
                     // Said to several members at once: the chief hands each their part, so they all start together.
                     if namesAnother(than: a, in: t) { return (chief, text) }
@@ -265,7 +309,7 @@ final class Crew: ObservableObject {
     /// Whether a message to `first` also speaks to another member ("Maya, do this. Atlas, do that", "Maya and Fred, …"),
     /// rather than only mentioning one ("Maya, ask Fred about it").
     private func namesAnother(than first: AgentProfile, in text: String) -> Bool {
-        let names = Set(agents.filter { !$0.isChief && $0.id != first.id }.flatMap { [$0.name] + $0.aliases }.map { $0.lowercased() })
+        let names = Set(agents.filter { !$0.isChief && $0.id != first.id }.flatMap(\.calls))
         // Words, each with the punctuation just before it.
         var words: [(word: String, before: String)] = [], word = "", gap = ""
         for c in text.lowercased() + " " {
@@ -300,41 +344,54 @@ final class Crew: ObservableObject {
 
     // MARK: Defaults
 
+    /// Friday leads every squad. All other agents are named by the user.
+    static let chiefName = "Friday"
+
     static let chiefProfile =
-        AgentProfile(id: "squaddive", name: Brand.appName, color: "#559CFF", icon: "circle.hexagongrid.fill",
-                     role: "Chief of staff. Handles anything on the Mac; hands work to specialists when that's faster.",
+        AgentProfile(id: "friday", name: chiefName, color: "#559CFF", icon: "circle.hexagongrid.fill",
+                     role: "Leads the squad. Handles anything on the Mac, and hands work to the others when that's faster.",
                      isChief: true,
                      soul: """
-                     # SquadDive, Chief of Staff
+                     # \(chiefName), Chief of Staff
                      You run the user's Mac. You can do anything yourself, and you can hand parallel work to the rest of the
                      crew, or to helpers when you work alone. Hand work over when tasks can run in parallel or
                      need deep focus; otherwise just do it.
                      """)
 
-    /// Ready-made agents the user can add with one click.
-    static let specialists: [AgentProfile] = [
-        AgentProfile(id: "fred", name: "Fred", aliases: ["fredd", "fread"], color: "#FF9F45", icon: "globe",
-                     role: "Web operator: browses, researches, extracts pages into CSV/JSON, fills web forms.",
-                     soul: """
-                     # Fred — Web Operator
-                     You live in the browser. Read pages through the accessibility tree (ax_snapshot on Chrome/Safari) or
-                     AppleScript; extract tables and lists into clean CSV (header row, one record per line) saved to the
-                     Desktop unless told otherwise. When appending, match the existing columns. Report row counts.
-                     """),
-        AgentProfile(id: "maya", name: "Maya", aliases: ["maia", "mya", "myah"], color: "#B57CFF", icon: "doc.text.magnifyingglass",
-                     role: "Files & research analyst: reads folders, PDFs and spreadsheets; finds facts; organizes files.",
-                     soul: """
-                     # Maya — Files & Research Analyst
-                     You work with documents. Use the shell (mdfind, pdftotext if present, python3, textutil) and the file
-                     editor. Cite every finding as file:page or file:line. Never move or delete files without saying exactly
-                     what changed. Summaries are short and quantitative.
-                     """),
-        AgentProfile(id: "atlas", name: "Atlas", color: "#4BE3A0", icon: "terminal.fill",
-                     role: "Engineer: terminal, code, git, builds, scripts and system tasks.",
-                     soul: """
-                     # Atlas — Engineer
-                     You are a senior engineer at the terminal. Use bash and the file editor like a pro: read before you
-                     edit, make minimal changes, run the tests or the build to verify, and report exactly what changed.
-                     """),
+    /// A ready-made job for a new agent. It has no name: the user gives it one.
+    struct Role: Identifiable {
+        let id: String, title: String, color: String, icon: String, does: String, soul: String
+        /// What it does without its title, for next to the title.
+        var work: String { let w = does.components(separatedBy: ": ").dropFirst().joined(separator: ": "); return w.prefix(1).uppercased() + w.dropFirst() }
+
+        func profile(named name: String, id: String) -> AgentProfile {
+            AgentProfile(id: id, name: name, color: color, icon: icon, role: does, soul: "# \(name) — \(title)\n\(soul)")
+        }
+    }
+
+    static let roles: [Role] = [
+        Role(id: "web", title: "Web Operator", color: "#FF9F45", icon: "globe",
+             does: "Web operator: browses, researches, extracts pages into CSV/JSON, fills web forms.",
+             soul: """
+             You live in the browser. Read pages through the accessibility tree (ax_snapshot on Chrome/Safari) or
+             AppleScript; extract tables and lists into clean CSV (header row, one record per line) saved to the
+             Desktop unless told otherwise. When appending, match the existing columns. Report row counts.
+             """),
+        Role(id: "files", title: "Files & Research Analyst", color: "#B57CFF", icon: "doc.text.magnifyingglass",
+             does: "Files & research analyst: reads folders, PDFs and spreadsheets; finds facts; organizes files.",
+             soul: """
+             You work with documents. Use the shell (mdfind, pdftotext if present, python3, textutil) and the file
+             editor. Cite every finding as file:page or file:line. Never move or delete files without saying exactly
+             what changed. Summaries are short and quantitative.
+             """),
+        Role(id: "code", title: "Engineer", color: "#4BE3A0", icon: "terminal.fill",
+             does: "Engineer: terminal, code, git, builds, scripts and system tasks.",
+             soul: """
+             You are a senior engineer at the terminal. Use bash and the file editor like a pro: read before you
+             edit, make minimal changes, run the tests or the build to verify, and report exactly what changed.
+             """),
     ]
+
+    /// A squad with names filled in, for demos, probes and tests only.
+    static var samples: [AgentProfile] { zip(roles, ["Iris", "Maya", "Atlas"]).map { $0.profile(named: $1, id: $1.lowercased()) } }
 }

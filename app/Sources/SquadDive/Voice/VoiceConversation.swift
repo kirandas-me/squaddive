@@ -199,7 +199,7 @@ final class VoiceID: ObservableObject {
 
     func startEnrolment() {
         samples = []; enrolling = Self.needed
-        status = "Say “Hey SquadDive, …” \(Self.needed) times in your normal voice"
+        status = "Say “Hey \(Crew.chiefName), …” \(Self.needed) times in your normal voice"
         Task { _ = await load() }
     }
 

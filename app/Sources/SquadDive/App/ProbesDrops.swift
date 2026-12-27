@@ -22,8 +22,8 @@ extension Probes {
             return
         }
         Crew.shared.load()
-        guard let maya = Crew.shared.agent(named: "maya"), let atlas = Crew.shared.agent(named: "atlas"), let fred = Crew.shared.agent(named: "fred") else {
-            check(false, "default crew has Maya, Atlas and Fred"); return
+        guard let maya = Crew.shared.agent(named: "maya"), let atlas = Crew.shared.agent(named: "atlas"), let iris = Crew.shared.agent(named: "iris") else {
+            check(false, "default crew has Maya, Atlas and Iris"); return
         }
         let before = NSWorkspace.shared.frontmostApplication, pointer0 = NSEvent.mouseLocation
 
@@ -163,18 +163,18 @@ extension Probes {
         line("— Dropping a group —")
         mark("group", env)
         let basketAt = NSPoint(x: win.maxX - 40, y: top - win.maxY - 90)
-        for a in [maya, atlas, fred] {
+        for a in [maya, atlas, iris] {
             hand = orb(a); shift = true
             await glide(to: basketAt, 0.6) { dock.orbDragChanged(a) }
             dock.orbDragEnded(a); shift = false; await wait(0.35)
         }
-        check(dock.basket.map(\.name) == [maya.name, atlas.name, fred.name], "⇧-drag collects the selected agents in the basket")
+        check(dock.basket.map(\.name) == [maya.name, atlas.name, iris.name], "⇧-drag collects the selected agents in the basket")
         _ = await finder()
         dropped = nil; hand = dock.basketPanel?.frame.center ?? basketAt
         // An empty spot in the window stands for the folder it shows.
         await glide(to: cocoa(CGPoint(x: win.midX - 120, y: win.maxY - 40))) { dock.basketDragChanged() }
         await wait(0.45); dock.basketDragEnded(); await wait(0.9)
-        check(dropped?.who == [maya.name, atlas.name, fred.name] && dropped?.target.kind == .folder && same(dropped?.target.path, root), "dropping the basket in the window puts all three on the folder it shows")
+        check(dropped?.who == [maya.name, atlas.name, iris.name] && dropped?.target.kind == .folder && same(dropped?.target.path, root), "dropping the basket in the window puts all three on the folder it shows")
         check(bubble.isGroup && dock.basket.isEmpty, "the bubble is for the group and the basket is empty again")
         await type("Compare these and flag what conflicts"); await wait(1.2)
         if live {
@@ -203,7 +203,7 @@ extension Probes {
         await drag(atlas, to: cocoa(CGPoint(x: win.midX, y: win.midY)))
         check(dropped?.target.kind == .app && dropped?.target.appName == "TextEdit" && dropped?.target.title.contains("Order form") == true, "on an app's window: that app and window (\(dropped?.target.shortLabel ?? "nothing"))")
         bubble.close(); await wait(0.4)
-        await drag(atlas, to: orb(fred))
+        await drag(atlas, to: orb(iris))
         check(dropped == nil && !bubble.isOpen, "let go over the dock: nothing happens")
 
         line("— What \"this\" means —")

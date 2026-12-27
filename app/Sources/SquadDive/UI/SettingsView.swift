@@ -168,14 +168,14 @@ struct GeneralTab: View {
                 Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))
                 Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { BackgroundMode.shared.isOn }, set: { BackgroundMode.shared.set($0) }))
                 LiveModeSettings()
-                Toggle("Wake word: say “Hey SquadDive” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
+                Toggle("Wake word: say “Hey \(Crew.chiefName)” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
                 if case .unavailable(let why) = wake.state { Hint(why) }
                 else if let p = wake.problem { Hint(p) }
                 else if wake.enabled {
-                    Hint("Always listening, fully on-device (Parakeet on the Neural Engine) — works even with Siri/Dictation off. Say “Hey SquadDive, …” or “Hey SquadDive” then your request. \(wake.detail)")
+                    Hint("Always listening, fully on-device (Parakeet on the Neural Engine) — works even with Siri/Dictation off. Say “Hey \(Crew.chiefName), …” or “Hey \(Crew.chiefName)” then your request. \(wake.detail)")
                     if !wake.lastHeard.isEmpty { Hint("Last heard: “\(wake.lastHeard)”") }
                 }
-                Toggle("Conversation mode: after a spoken reply, keep listening ~8 s for a follow-up — no “Hey SquadDive” needed. Talk over \(Brand.appName) to interrupt; say “stop” to silence it or “cancel” to stop the task", isOn: Binding(get: { convo.enabled }, set: { convo.setEnabled($0) }))
+                Toggle("Conversation mode: after a spoken reply, keep listening ~8 s for a follow-up — no “Hey \(Crew.chiefName)” needed. Talk over \(Brand.appName) to interrupt; say “stop” to silence it or “cancel” to stop the task", isOn: Binding(get: { convo.enabled }, set: { convo.setEnabled($0) }))
                 HStack(spacing: 10) {
                     Text("Voice ID: \(voiceID.status)").font(.system(size: 12.5))
                     Spacer()
@@ -201,12 +201,12 @@ struct GeneralTab: View {
                             }
                         }
                         .pill("Voice")
-                        Button("Preview") { speaker.say("Hi, I'm \(Brand.appName). Sorted 14 receipts and flagged a duplicate charge of $212.40.") }
+                        Button("Preview") { speaker.say("Hi, I'm \(Crew.chiefName). Sorted 14 receipts and flagged a duplicate charge of $212.40.") }
                             .disabled(!speaker.neuralReady)
                     }
                     Text(speaker.neuralStatus).font(.system(size: 11)).foregroundStyle(DS.ink2)
                 }
-                Hint("Hold Right ⌥ anywhere, speak, release. Start with an agent's name (“Maya, …”) to address them. Audio never leaves your Mac.")
+                Hint("Hold Right ⌥ anywhere, speak, release. Start with an agent's name to address them. Audio never leaves your Mac.")
             }
         }
         SettingsSection(title: "Shortcuts") {
@@ -222,6 +222,8 @@ struct GeneralTab: View {
 struct CrewTab: View {
     @ObservedObject var crew = Crew.shared
     @State private var name = ""
+    /// The ready-made role it starts from; empty when the user describes their own.
+    @State private var start = Crew.roles[0].id
     @State private var role = ""
     @State private var color = Color(hex: "#FF6B9A")!
     @State private var icon = "sparkles"
@@ -229,58 +231,56 @@ struct CrewTab: View {
     private let icons = ["sparkles", "globe", "doc.text.magnifyingglass", "terminal.fill", "envelope.fill", "calendar", "chart.bar.fill",
                          "paintbrush.fill", "music.note", "cart.fill", "dollarsign.circle.fill", "brain.head.profile", "hammer.fill", "camera.fill"]
 
+    private var ready: Crew.Role? { Crew.roles.first { $0.id == start } }
+    private var problem: String? { name.isEmpty ? nil : crew.problem(withName: name) }
+
     var body: some View {
         SettingsSection(title: "Your squad") {
             VStack(spacing: 10) {
                 ForEach(crew.agents) { a in AgentRow(agent: a) }
             }
         }
-        if !crew.available.isEmpty {
-            SettingsSection(title: "Add a specialist") {
-                VStack(spacing: 10) {
-                    ForEach(crew.available) { a in
-                        HStack(spacing: 12) {
-                            AgentAvatar(agent: a, size: 34)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(a.name).font(.system(size: 13.5, weight: .medium))
-                                Text(a.role).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
-                            }
-                            Spacer()
-                            Button("Add") { withAnimation(Motion.soft) { crew.add(a) } }.buttonStyle(.pill(.secondary, small: true))
-                        }
+        SettingsSection(title: "Add an agent") {
+            VStack(alignment: .leading, spacing: 10) {
+                PillTabs(selection: $start, options: [("web", "Web"), ("files", "Files & research"), ("code", "Engineer"), ("", "Your own")])
+                HStack {
+                    TextField("Name", text: $name).textFieldStyle(.tile).frame(width: 180).onSubmit(create)
+                    if ready == nil {
+                        ColorPicker("", selection: $color).labelsHidden()
+                        Picker("", selection: $icon) { ForEach(icons, id: \.self) { Label($0, systemImage: $0).labelStyle(.iconOnly).tag($0) } }
+                            .pill()
                     }
                 }
-            }
-        }
-        SettingsSection(title: "Create your own") {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    TextField("Name (e.g. Nova)", text: $name).textFieldStyle(.tile).frame(width: 180)
-                    ColorPicker("", selection: $color).labelsHidden()
-                    Picker("", selection: $icon) { ForEach(icons, id: \.self) { Label($0, systemImage: $0).labelStyle(.iconOnly).tag($0) } }
-                        .pill()
-                }
-                TextField("Role — what they're great at (e.g. inbox triage and email replies)", text: $role).textFieldStyle(.tile)
+                if let ready { Hint(ready.does) }
+                else { TextField("Role: what they're great at", text: $role).textFieldStyle(.tile) }
                 Picker("Model", selection: $hireModel) {
                     Text("Default model (\(SidebarFooter.modelName(Settings.shared.model)))").tag("")
                     ModelOptions()
                 }
                 .pill("Model")
                 HStack {
-                    Button("Create") {
-                        let ns = NSColor(color).usingColorSpace(.sRGB)
-                        let hex = ns.map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#FF6B9A"
-                        let a = crew.create(name: name.trimmingCharacters(in: .whitespaces), role: role, color: hex, icon: icon,
-                                            model: hireModel.isEmpty ? nil : hireModel)
-                        name = ""; role = ""; hireModel = ""
-                        Crew.shared.openFolder(a.id)
-                    }
-                    .buttonStyle(.pill(.primary, small: true))
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || role.isEmpty)
-                    Hint("Opens their folder: edit SOUL.md to shape personality and rules. Changes apply on their next task.")
+                    Button("Create", action: create).buttonStyle(.pill(.primary, small: true)).disabled(!canCreate)
+                    Hint(problem ?? "You call them by this name, out loud or typed. Their folder holds SOUL.md, for personality and rules.")
                 }
             }
         }
+    }
+
+    private var canCreate: Bool { !name.isEmpty && problem == nil && (ready != nil || !role.trimmingCharacters(in: .whitespaces).isEmpty) }
+
+    private func create() {
+        guard canCreate else { return }
+        let called = name.trimmingCharacters(in: .whitespaces), model = hireModel.isEmpty ? nil : hireModel
+        withAnimation(Motion.soft) {
+            if let ready {
+                crew.create(name: called, role: ready.does, color: ready.color, icon: ready.icon, model: model, soul: ready.profile(named: called, id: "").soul)
+            } else {
+                let ns = NSColor(color).usingColorSpace(.sRGB)
+                let hex = ns.map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#FF6B9A"
+                crew.create(name: called, role: role, color: hex, icon: icon, model: model)
+            }
+        }
+        name = ""; role = ""; hireModel = ""
     }
 }
 
@@ -321,7 +321,7 @@ struct AgentRow: View {
             .disabled(agent.id.hasPrefix("plugin-"))
             Button { showOptions = true } label: { Image(systemName: "slider.horizontal.3") }
                 .buttonStyle(.icon(28))
-                .help("Voice, tone, autonomy and sandbox for \(agent.name)")
+                .help("\(agent.isChief ? "Voice" : "Name, voice"), tone, autonomy and sandbox for \(agent.name)")
                 .popover(isPresented: $showOptions, arrowEdge: .bottom) { AgentOptions(agent: agent) }
                 .disabled(agent.id.hasPrefix("plugin-"))
             Button { Crew.shared.openFolder(agent.id) } label: { Image(systemName: "folder") }.buttonStyle(.icon(28)).help("Open SOUL.md / MEMORY.md / memory/")
@@ -505,12 +505,17 @@ struct AvatarMenu: View {
 /// Per-agent personality and limits: speaking voice, tone, autonomy and shell sandbox.
 struct AgentOptions: View {
     @State var agent: AgentProfile
+    @State private var name = ""
     @ObservedObject var speaker = Speaker.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(agent.name).font(.system(size: 14, weight: .medium))
             Form {
+                if !agent.isChief {
+                    TextField("Name", text: $name).onSubmit(rename)
+                    if let why = name.isEmpty ? nil : Crew.shared.problem(withName: name, for: agent.id) { Hint(why) }
+                }
                 Picker("Voice", selection: Binding(get: { agent.voice ?? "" }, set: { agent.voice = $0.isEmpty ? nil : $0; save() })) {
                     Text("Default (\(Settings.shared.ttsVoice))").tag("")
                     ForEach(speaker.voices, id: \.self) { Text($0).tag($0) }
@@ -537,7 +542,13 @@ struct AgentOptions: View {
         }
         .padding(16)
         .frame(width: 400)
-        .onDisappear(perform: save)
+        .onAppear { name = agent.name }
+        .onDisappear { save(); rename() }
+    }
+
+    private func rename() {
+        Crew.shared.rename(agent.id, to: name)
+        if let now = Crew.shared.agents.first(where: { $0.id == agent.id }) { agent.name = now.name }
     }
 
     private func save() {
@@ -602,7 +613,7 @@ struct LiveModeSettings: View {
                 ForEach(LiveMode.Speed.allCases) { s in Text("\(s.label) — \(s.detail)").tag(s) }
             }
             .pill("Live speed")
-            Hint("Speech is transcribed on this Mac as you talk. Each pause hands your words to \(Brand.appName) right away; keep talking to steer it. Moving your mouse or typing pauses its clicks until you stop.")
+            Hint("Speech is transcribed on this Mac as you talk. Each pause hands your words to \(Crew.chiefName) right away; keep talking to steer it. Moving your mouse or typing pauses its clicks until you stop.")
             if let t = live.lastTiming {
                 Hint(String(format: "Last turn: end of speech detected in %d ms, text ready %d ms later%@", t.endMs, t.textMs,
                             t.actMs.map { String(format: ", acting %.1f s after you stopped talking", Double($0) / 1000) } ?? ""))
