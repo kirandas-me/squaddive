@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Finds what someone means by "this", "the Invoices folder" or "the Notes window": the same `DropTarget` a drag would land on.
 /// It answers only when one thing fits. Several that fit are all returned, so the user can be asked; it never picks one for them.
@@ -135,6 +136,8 @@ enum NamedTarget {
 
     // MARK: Looking around
 
+    private static let log = Logger(subsystem: Brand.bundleID, category: "targets")
+
     static func file(_ path: String) -> DropTarget? {
         var isDir: ObjCBool = false
         let p = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
@@ -173,16 +176,18 @@ enum NamedTarget {
               set out to out & "s\\t" & POSIX path of f & "\\n"
             end repeat
           end try
-          repeat with w in Finder windows
+          repeat with i from 1 to (count Finder windows)
             try
+              set w to Finder window i
               set b to bounds of w
-              set out to out & "w\\t" & POSIX path of (target of w as alias) & "\\t" & (item 1 of b) & "\\t" & (item 2 of b) & "\\t" & (item 3 of b) & "\\t" & (item 4 of b) & "\\n"
+              set out to out & "w\\t" & (POSIX path of ((target of w) as alias)) & "\\t" & (item 1 of b) & "\\t" & (item 2 of b) & "\\t" & (item 3 of b) & "\\t" & (item 4 of b) & "\\n"
             end try
           end repeat
           return out
         end tell
         end timeout
         """, language: .appleScript, timeout: 2.5)
+        if !r.ok { Self.log.error("finder: \(r.output, privacy: .public)") }
         return r.ok ? parse(finder: r.output) : Open()
     }
 
@@ -250,7 +255,17 @@ enum NamedTarget {
             // Cut short, what it had found so far could be one of several.
             return p.terminationReason == .exit && p.terminationStatus == 0 ? String(decoding: d, as: UTF8.self) : nil
         }.value
-        return (out ?? "").split(separator: "\n").map(String.init).filter { matches(($0 as NSString).lastPathComponent, name) && isUsers($0) }
+        return (out ?? "").split(separator: "\n").map(String.init).filter { matches(($0 as NSString).lastPathComponent, name) && isUsers($0) && !inProject($0) }
+    }
+
+    /// Inside a code project, where names like "invoices" are parts of a program. The project itself counts.
+    static func inProject(_ path: String, home: String = NSHomeDirectory()) -> Bool {
+        var p = (path as NSString).deletingLastPathComponent
+        while p.count > home.count, p.hasPrefix(home) {
+            if FileManager.default.fileExists(atPath: p + "/.git") { return true }
+            p = (p as NSString).deletingLastPathComponent
+        }
+        return false
     }
 
     /// The user's own things, not what apps and tools keep for themselves.

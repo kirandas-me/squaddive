@@ -185,6 +185,8 @@ final class AgentSession: ObservableObject, Identifiable {
     /// What the current run was told, in the squad's shared record, and up to when this conversation has seen that record.
     private var talk: [UUID] = []
     private var talkSeen = Date.distantPast
+    /// What the user had in front of them when they last spoke to this agent.
+    private(set) var moment: Task<ScreenMoment, Never>?
     /// Events for another conversation of this agent, or that arrived while busy elsewhere; run once idle.
     private var pendingWakes: [(conversationID: String, text: String, display: String)] = []
 
@@ -206,6 +208,7 @@ final class AgentSession: ObservableObject, Identifiable {
         let slot = UUID()
         inbox.append((slot, t))
         guard let moment, ScreenMoment.points(text) else { return }
+        self.moment = moment
         let entry = talk.last
         looking += 1
         Task {
@@ -304,6 +307,7 @@ final class AgentSession: ObservableObject, Identifiable {
         // The user means the windows in front of them now; a message from the crew is about the ones already in hand.
         if origin.isEmpty, resuming == nil { HeldWindows.letGo(hand: hand.key); HeldTabs.letGo(hand: hand.key) }
         startedAt = Date()
+        self.moment = moment
         keepWarm?.cancel()
         tools.agent = agent
         rehearsing = resuming?.dryRun == true || trust == .dryRun
@@ -1501,7 +1505,7 @@ final class AgentSession: ObservableObject, Identifiable {
         case "files": return "folder"
         case "browser_tabs", "browser_navigate", "browser_read", "browser_act", "browser_js": return "globe"
         case "load_skill": return "book.closed"
-        case "delegate", "spawn_subagents": return "person.2.wave.2"
+        case "delegate", "spawn_subagents", "squad": return "person.2.wave.2"
         case "schedule_loop", "list_loops", "cancel_loop", "create_task", "list_tasks", "update_task", "run_task", "delete_task", "show_task_board": return "rectangle.3.group"
         case "save_workflow": return "square.stack.3d.up"
         case "screenshot", "zoom": return "viewfinder"

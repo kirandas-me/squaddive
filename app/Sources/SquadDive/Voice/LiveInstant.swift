@@ -103,6 +103,12 @@ enum LiveInstant {
 
     /// `spoken`: transcribed speech, which ends in a full stop nobody said.
     static func command(for said: String, spoken: Bool, pointer: CGPoint = Input.cursor) -> Command? {
+        // "Open Safari, actually open Notes": only the last thing they settled on.
+        if let c = Correction.split(said), said.range(of: #"(?i)^\W*(please )?type\b"#, options: .regularExpression) == nil,
+           command(for: c.before, spoken: spoken, pointer: pointer) != nil {
+            return command(for: c.after, spoken: spoken, pointer: pointer)
+                ?? (c.before.lowercased().hasPrefix("open ") ? command(for: "open " + c.after, spoken: spoken, pointer: pointer) : nil)
+        }
         // What's typed and opened keeps its capitals and punctuation; everything else is matched on plain words.
         let raw = withoutLead(said.trimmingCharacters(in: .whitespacesAndNewlines))
         if let m = raw.wholeMatch(of: #/(?i)type:? +(.+)/#.dotMatchesNewlines()) { return typing(String(m.1), spoken: spoken) }

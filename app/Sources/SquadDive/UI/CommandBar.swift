@@ -96,7 +96,8 @@ enum CommandRouter {
         if context == nil, attachments.isEmpty {
             if stopped(text, agent) { return }
             // Several agents, the group basket, "drop Maya on this": as certain as a drag, so nobody has to think about it first.
-            if !settled {
+            // What's asked in the drop box is already for the agents that were dropped.
+            if !settled, context == nil {
                 let said = explicitAgent.map { $0.name + (raw.lowercased().hasPrefix("and ") ? " " : ", ") + raw } ?? raw
                 if SquadHands.shared.take(said, spoken: viaVoice, moment: moment, otherwise: {
                     handle(raw, explicitAgent: explicitAgent, viaVoice: viaVoice, moment: moment, settled: true)

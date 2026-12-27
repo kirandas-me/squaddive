@@ -148,8 +148,7 @@ final class SquadHands {
     }
 
     /// Agents go onto a target as if dropped there: with a request they start on it at once, without one the drop box asks.
-    func put(_ members: [AgentProfile], on t: DropTarget, request: String?, spoken: Bool = false, moment: Task<ScreenMoment, Never>? = nil, pointer: CGPoint? = nil,
-             dryRunBy: String? = nil) {
+    func put(_ members: [AgentProfile], on t: DropTarget, request: String?, spoken: Bool = false, moment: Task<ScreenMoment, Never>? = nil, pointer: CGPoint? = nil) {
         guard let dock, let lead = members.first else { return }
         let fromBasket = !dock.basket.isEmpty && Set(members.map(\.id)) == Set(dock.basket.map(\.id))
         let start = fromBasket ? dock.basketPanel?.frame.center : dock.orbCenter(lead.id)
@@ -160,7 +159,7 @@ final class SquadHands {
         if fromBasket { dock.clearBasket() }
         if let request, !request.isEmpty {
             if members.count > 1 {
-                let g = GroupChats.shared.start(members: members, target: GroupTarget(t), request: request, show: !spoken && !BackgroundMode.shared.isOn, dryRunBy: dryRunBy, moment: moment)
+                let g = GroupChats.shared.start(members: members, target: GroupTarget(t), request: request, show: !spoken && !BackgroundMode.shared.isOn, moment: moment)
                 g.announce = spoken
             } else {
                 CommandRouter.handle(request, explicitAgent: lead, viaVoice: spoken, context: t.contextLine, attachments: t.paths, moment: moment, about: t.place)
@@ -182,6 +181,58 @@ final class SquadHands {
         if r.contains(p) { return p }
         guard let s = NSScreen.screens.first(where: { $0.visibleFrame.intersects(r) }) else { return nil }
         return r.intersection(s.visibleFrame).center
+    }
+
+    // MARK: For the lead
+
+    static var toolDefinition: [String: Any] {
+        Tools.tool("squad",
+            "Move agents the way the user does by hand: into the group basket beside the dock (group), out of it (remove, empty), into a chat together (open_chat), or onto something on this Mac (send), where they start on the request at once, or ask the user what to do when there is none. Several agents sent together share a group chat. For what the user says about who goes where; `delegate` is for work you hand out yourself.",
+            ["action": ["type": "string", "enum": ["group", "remove", "empty", "open_chat", "send"]],
+             "agents": ["type": "array", "items": ["type": "string", "enum": Crew.shared.agents.map(\.name)], "description": "Left out: whoever is in the basket, or was last sent together."],
+             "target": ["type": "string", "description": "For send: a path, the name of a folder, file, open window or browser tab, or \"this\" for what the user was pointing at when they asked."],
+             "kind": ["type": "string", "enum": ["folder", "file", "window", "tab"], "description": "What the target is, when its name alone doesn't say."],
+             "request": ["type": "string", "description": "For send: what they should do there, in full."]],
+            required: ["action"])
+    }
+
+    func run(_ input: [String: Any], ctx: ToolContext) async -> Tools.Outcome {
+        func fail(_ s: String) -> Tools.Outcome { .init(content: s, isError: true, summary: String(s.prefix(60))) }
+        func ok(_ s: String) -> Tools.Outcome { .init(content: s, summary: s) }
+        guard dock != nil else { return fail("The dock isn't there.") }
+        var members: [AgentProfile] = []
+        for n in input["agents"] as? [String] ?? [] {
+            guard let a = Crew.shared.agents.first(where: { GroupChats.matches($0, n) }) else { return fail("No agent called \(n).") }
+            if !members.contains(where: { $0.id == a.id }) { members.append(a) }
+        }
+        let said = !members.isEmpty
+        if !said { members = !basket.isEmpty ? basket : agents(speech().lastTeam) }
+        switch input["action"] as? String ?? "" {
+        case "group": return said ? ok(gather(members)) : fail("Say which agents.")
+        case "remove": return said ? ok(takeOut(members)) : fail("Say which agents.")
+        case "empty": dock?.clearBasket(); return ok("Emptied the group")
+        case "open_chat": return members.count > 1 ? ok(openChat(members)) : fail("A group needs at least two agents.")
+        case "send":
+            guard !members.isEmpty else { return fail("Say which agents.") }
+            let name = (input["target"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return fail("Say what to send them to.") }
+            let kind: SquadSpeech.Kind? = switch input["kind"] as? String { case "folder": .folder; case "file": .file; case "window": .window; case "tab": .tab; default: nil }
+            let path = (name as NSString).expandingTildeInPath
+            var asked = ctx.session?.moment
+            if asked == nil { asked = Task { await WorldState.shared.moment(for: "this") } }
+            let m = await asked!.value
+            let found: NamedTarget.Found = if path.hasPrefix("/") { NamedTarget.file(path).map { .one($0) } ?? .none }
+                else { await find(["this", "that", "here", "these", "it"].contains(name.lowercased()) ? .here(kind) : .named(name, kind), m) }
+            switch found {
+            case .one(let t):
+                put(members, on: t, request: input["request"] as? String, spoken: ctx.session?.viaVoice == true, moment: asked, pointer: m.pointer)
+                return ok("\(GroupChats.list(members.map(\.name))) → \(t.place)")
+            case .several(let all): return fail("Several fit: \(all.prefix(6).map(\.place).joined(separator: "; ")). Ask the user which, unless the conversation says; then pass its path or full title.")
+            case .refused: return fail("The user keeps that app private.")
+            case .none: return fail("Nothing called \(name) is open, or found by that exact name.")
+            }
+        default: return fail("Unknown action.")
+        }
     }
 
     // MARK: Which one
@@ -311,7 +362,8 @@ extension DockController {
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = time
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.05, 0.15, 1)
-            g.animator().setFrameOrigin(NSPoint(x: p.x - Carried.size.width / 2, y: p.y - Carried.size.height / 2))
+            // The frame, not the origin: only that is animated.
+            g.animator().setFrame(NSRect(origin: NSPoint(x: p.x - Carried.size.width / 2, y: p.y - Carried.size.height / 2), size: g.frame.size), display: true)
         }, completionHandler: { Task { @MainActor in self.settle(g, at: p, tint: members.count > 1 ? DS.accentNS : lead.nsTint) } })
         return time + 0.1
     }

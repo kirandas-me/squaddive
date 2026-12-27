@@ -217,6 +217,13 @@ struct SquadSpeech {
         lead(&r)
         guard !r.done, !said.hasSuffix("?") else { return false }
         var n = r
+        // "Maya, find the figures. Atlas," has Atlas's part still to come.
+        if let first = names(&n), n.paused, !n.done {
+            let last = r.words[r.end - 1]
+            if let m = members.first(where: { $0.calls.contains(last.core) }), !first.contains(m.id), last.before.contains(where: { ".,;!\n".contains($0) })
+                || r.words[r.end - 2].core == "and" && r.words[r.end - 2].before.contains(where: { ".,;!".contains($0) }) { return true }
+        }
+        n = r
         // One name alone calls an agent; several, or a name with a comma after it, have something coming.
         if let ids = names(&n), n.done || (n.i == n.end - 1 && ["and", "both", "you"].contains(n.word)) {
             return ids.count > 1 || !n.done || said.hasSuffix(",")

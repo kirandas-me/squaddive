@@ -137,6 +137,9 @@ final class LiveMode: ObservableObject {
         }
     }
 
+    /// Probes only: another recording through the microphone's path.
+    func feed(_ file: URL) async { await listener.inject(file) }
+
     func stop() {
         guard isOn else { return }
         stall?.invalidate(); stall = nil
@@ -370,8 +373,9 @@ final class LiveMode: ObservableObject {
     func hand(_ text: String, to a: AgentProfile, moment: Task<ScreenMoment, Never>?) {
         let s = Crew.shared.session(for: a)
         if a.isChief { applyProfile() }
-        // The lead hears how it went if it is still working, so the two can build on each other's results.
-        else { CrewLink.shared.expectReply(from: a.id, to: Crew.shared.session(for: Crew.shared.chief)) }
+        // The lead hears how it went if it is working, so the two can build on each other's results. An idle lead isn't woken
+        // for it: its next run is told anyway (SharedTalk).
+        else if Crew.shared.session(for: Crew.shared.chief).isBusy { CrewLink.shared.expectReply(from: a.id, to: Crew.shared.session(for: Crew.shared.chief)) }
         if s.isBusy { s.steer(text, moment: moment) }
         else { s.run(text, context: a.isChief ? Self.context : Self.crewContext, viaVoice: true, keepThread: true, moment: moment) }
     }

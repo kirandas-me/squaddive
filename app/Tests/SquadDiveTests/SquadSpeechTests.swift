@@ -126,6 +126,16 @@ import Testing
         #expect(parts("Maya and Iris, read the reports. Atlas, prepare the slides.")?.map(\.who) == [["maya", "iris"], ["atlas"]])
     }
 
+    /// As the speech model writes it: commas for full stops, names in small letters, a sentence put together from two.
+    @Test func splitsWhatWasHeard() {
+        for said in ["Maya, list the files in the folder, iris, count the words in the report, atlas, Draw a chart of the sales.",
+                     "Maya, list the files in the folder. Iris, count the words in the report. Atlas, draw a chart of the sales."] {
+            guard case .parts(let p)? = read(said)?.first else { Issue.record("\(said) → \(String(describing: read(said)))"); continue }
+            #expect(p.map(\.who) == [["maya"], ["iris"], ["atlas"]] && p.allSatisfy(\.after.isEmpty), "\(p)")
+            #expect(p.map { $0.text.lowercased() } == ["list the files in the folder", "count the words in the report", "draw a chart of the sales"])
+        }
+    }
+
     @Test func ordersPartsThatNeedEachOther() {
         func parts(_ s: String) -> [S.Part]? { if case .parts(let p)? = read(s)?.first { p } else { nil } }
         #expect(parts("Maya, add up the invoices. Atlas, make a chart from Maya's numbers.")?.last?.after == ["maya"])
@@ -149,8 +159,8 @@ import Testing
 
     @Test func knowsAHalfSentence() {
         let s = squad()
-        for t in ["Maya and Atlas,", "Maya and Atlas.", "Drop Maya on", "Put Maya and Atlas on the", "Send Maya to", "Maya,"] { #expect(s.unfinished(t), "\(t)") }
-        for t in ["Maya", "Drop Maya on this", "Put Maya in the basket", "Open Safari", "Yes", "Stop", "Maya, find the totals"] { #expect(!s.unfinished(t), "\(t)") }
+        for t in ["Maya and Atlas,", "Maya and Atlas.", "Drop Maya on", "Put Maya and Atlas on the", "Send Maya to", "Maya,", "Maya, list the files. Iris, count the words, Atlas.", "Maya, find the figures, and Atlas,"] { #expect(s.unfinished(t), "\(t)") }
+        for t in ["Maya", "Drop Maya on this", "Put Maya in the basket", "Open Safari", "Yes", "Stop", "Maya, find the totals", "Do the same for the other one, Maya", "Maya, ask Atlas", "Maya, work with Iris and Atlas"] { #expect(!s.unfinished(t), "\(t)") }
     }
 
     /// Fast enough to try on every turn.
@@ -215,7 +225,7 @@ import Testing
     }
 
     @Test func leavesOutWhatIsNotTheUsers() {
-        #expect(NamedTarget.isUsers("/Users/a/Documents/Invoices", home: "/Users/a"))
-        for p in ["/Users/a/Library/Invoices", "/Users/a/code/node_modules/Invoices", "/Users/a/.cache/Invoices", "/Users/a/Apps/X.app/Contents/Invoices"] { #expect(!NamedTarget.isUsers(p, home: "/Users/a")) }
+        #expect(NamedTarget.isUsers("/home/a/Documents/Invoices", home: "/home/a"))
+        for p in ["/home/a/Library/Invoices", "/home/a/code/node_modules/Invoices", "/home/a/.cache/Invoices", "/home/a/Apps/X.app/Contents/Invoices"] { #expect(!NamedTarget.isUsers(p, home: "/home/a")) }
     }
 }
