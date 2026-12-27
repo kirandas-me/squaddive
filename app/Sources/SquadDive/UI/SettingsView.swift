@@ -89,7 +89,6 @@ struct GeneralTab: View {
                 Hint("Each agent can override the model on the Agents page, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider isn't set up runs on the same tier from the one you use.")
             }
         }
-        SettingsSection(title: "Google account") { GoogleAccountSettings() }
         SettingsSection(title: "Personality") { PersonalitySettings() }
         SettingsSection(title: "Autonomy") {
             VStack(alignment: .leading, spacing: 8) {
@@ -331,120 +330,6 @@ struct AgentRow: View {
 }
 
 // MARK: Extensions
-
-struct ExtensionsTab: View {
-    @ObservedObject var ext = Extensions.shared
-    @ObservedObject var hub = MCPHub.shared
-    @State private var serverName = ""
-    @State private var serverCommand = ""
-    @State private var serverEnv = ""
-    @State private var pluginSource = ""
-    @State private var message = ""
-    @State private var installing = false
-
-    var body: some View {
-        SettingsSection(title: "MCP servers") {
-            VStack(alignment: .leading, spacing: 10) {
-                if ext.servers.isEmpty { Hint("No servers yet. Add one below or import the ones you use in Claude.") }
-                ForEach(ext.servers) { s in
-                    let c = hub.clients[s.name]
-                    HStack(spacing: 10) {
-                        Circle().fill(s.disabled ? DS.ink3 : c?.status == "ready" ? DS.green : c?.status == "error" ? DS.red : DS.amber)
-                            .frame(width: 7, height: 7)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(s.name).font(.system(size: 13, weight: .medium))
-                            Text(s.isRemote ? (s.url ?? "") : ([s.command ?? ""] + s.args).joined(separator: " "))
-                                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
-                            if let err = c?.lastError, c?.status == "error" { Text(err).font(.system(size: 10.5)).foregroundStyle(DS.red).lineLimit(2) }
-                        }
-                        Spacer()
-                        if let c, c.status == "ready" { Text("\(c.tools.count) tools").font(.system(size: 11)).foregroundStyle(DS.ink2) }
-                        if s.source == "squaddive" {
-                            Toggle("", isOn: Binding(get: { !s.disabled }, set: { ext.setServer(s.name, disabled: !$0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                            Button { ext.removeServer(s.name) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this server")
-                        } else {
-                            Tag(text: s.source, color: DS.ink2)
-                        }
-                    }
-                }
-                Divider().opacity(0.4)
-                HStack {
-                    TextField("name", text: $serverName).textFieldStyle(.tile).frame(width: 110)
-                    TextField("command + args (npx -y @scope/server …)  or  https://… URL", text: $serverCommand).textFieldStyle(.tile)
-                }
-                HStack {
-                    TextField("env / headers: KEY=value, KEY2=value (optional)", text: $serverEnv).textFieldStyle(.tile)
-                    Button("Add") { addServer() }.disabled(serverName.isEmpty || serverCommand.isEmpty)
-                }
-                HStack {
-                    Button("Import from Claude Desktop / Claude Code") {
-                        let n = ext.importFromClaude()
-                        message = n == 0 ? "Nothing new to import." : "Imported \(n) server\(n == 1 ? "" : "s")."
-                    }
-                    Button("Open mcp.json") { NSWorkspace.shared.open(ext.mcpFile) }
-                    Text(message).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
-                }
-                Hint("Same format as Claude Code (mcpServers). Local servers run with your login shell's PATH. Remote servers accept static headers; OAuth isn't supported yet.")
-            }
-        }
-        SettingsSection(title: "Skills & workflows") {
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle("Use my Claude Code skills (~/.claude/skills)", isOn: $ext.useClaudeSkills)
-                if ext.skills.isEmpty { Hint("No skills found. Agents can save workflows here with save_workflow, or add folders with a SKILL.md.") }
-                ForEach(ext.skills.prefix(60)) { s in
-                    HStack(alignment: .top) {
-                        Text("/\(s.name)").font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(.primary)
-                        Text(s.description).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
-                        Spacer()
-                        Tag(text: s.source, color: DS.ink2)
-                    }
-                }
-                if ext.skills.count > 60 { Hint("…and \(ext.skills.count - 60) more") }
-                Button("Open skills folder") { NSWorkspace.shared.open(ext.skillsDir) }
-            }
-        }
-        SettingsSection(title: "Plugins") {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(ext.plugins) { p in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("\(p.name) \(p.version)").font(.system(size: 13, weight: .medium))
-                            Text(p.description).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(2)
-                        }
-                        Spacer()
-                        Toggle("", isOn: Binding(get: { p.enabled }, set: { ext.setPlugin(p.name, enabled: $0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                        Button { ext.uninstallPlugin(p) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Uninstall this plugin")
-                    }
-                }
-                HStack {
-                    TextField("git URL or local folder of a plugin", text: $pluginSource).textFieldStyle(.tile)
-                    Button(installing ? "Installing…" : "Install") {
-                        installing = true
-                        Task { let err = await ext.installPlugin(from: pluginSource); message = err ?? "Installed."; installing = false; if err == nil { pluginSource = "" } }
-                    }
-                    .disabled(pluginSource.isEmpty || installing)
-                }
-                Hint("Claude Code plugin layout: skills/, agents/*.md (they join your squad), .mcp.json. Only install plugins you trust — they run code on your Mac.")
-            }
-        }
-    }
-
-    private func addServer() {
-        var cfg = Extensions.ServerConfig(name: serverName.trimmingCharacters(in: .whitespaces))
-        let kv = Dictionary(serverEnv.split(separator: ",").compactMap { pair -> (String, String)? in
-            let p = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            return p.count == 2 ? (p[0], p[1]) : nil
-        }, uniquingKeysWith: { $1 })
-        let cmd = serverCommand.trimmingCharacters(in: .whitespaces)
-        if cmd.hasPrefix("http://") || cmd.hasPrefix("https://") { cfg.url = cmd; cfg.headers = kv }
-        else {
-            let parts = cmd.split(separator: " ").map(String.init)
-            cfg.command = parts.first; cfg.args = Array(parts.dropFirst()); cfg.env = kv
-        }
-        Extensions.shared.upsertServer(cfg)
-        serverName = ""; serverCommand = ""; serverEnv = ""
-    }
-}
 
 // MARK: Agents
 

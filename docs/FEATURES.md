@@ -36,7 +36,7 @@ Settings.
 
 | | |
 |---|---|
-| Dashboard, Chats, Tasks, Memory, Agents, Activity | ⌘0 – ⌘5 |
+| Dashboard, Chats, Tasks, Memory, Agents, Activity (Memory opens from the menus, the rest are in the sidebar too) | ⌘0 – ⌘5 |
 | Settings (Extensions, Channels, Vault, Usage, Access) | ⌘, |
 | New chat / new task | ⌘N / ⇧⌘N |
 | Steer a running task | ⌘↩ |
@@ -190,8 +190,16 @@ Esc closes the voice pill without sending anything.
 
 ### Extensible
 
-- **MCP servers** (stdio and HTTP, with OAuth sign-in), importable from Claude Desktop and Claude Code.
-- **Skills** (`SKILL.md`, including `~/.claude/skills`) and Claude Code-style **plugins**.
+- **Connectors:** 77 services in Settings › Extensions, each with its own page. Most sign in through your browser; the others take
+  a key, or an app you create once at the service, with the steps shown.
+  - **Several accounts** for the same service. Name them, switch one off, or sign in again; agents see which account is which.
+  - **What agents may do:** automatic, ask first, always allow or off, for a group of tools or a single one.
+  - Sign-ins and keys stay in your Mac's Keychain.
+- **Any other MCP server** (stdio or HTTP): search the public registry, add one by its address or command, or import the ones you
+  use in Claude Desktop and Claude Code.
+- **Skills** (`SKILL.md`, including `~/.claude/skills`): install a popular one, search [skills.sh](https://skills.sh), or add one from
+  a GitHub repository. You can read what a skill tells agents before you install it.
+- Claude Code-style **plugins**, with search.
 - **`SquadDive --mcp`:** a stdio MCP server, so other agents can give your squad tasks and follow them, look at the screen, act
   in apps, and program the dashboard. The same trust mode, private apps and Stop apply to them.
   [How to connect one](SETUP.md#optional-integrations).

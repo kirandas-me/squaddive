@@ -1,13 +1,12 @@
 import AppKit
 import CryptoKit
 import Foundation
-import Security
-import SwiftUI
 
 /// The user's Google account through Google's official remote MCP servers (Gmail, Calendar, Tasks, Contacts).
 /// Google has no dynamic client registration, so the user creates one OAuth client in their own Cloud project
-/// ("personal mode", marked for an AI agent) and pastes its ID and secret into Settings. One browser consent covers
-/// every service; the token is stored in the Keychain per server and refreshed automatically by `MCPAuth`.
+/// ("personal mode", marked for an AI agent) and pastes its ID and secret on the Google connector's page. One browser consent
+/// covers every service; the token is stored in the Keychain per server and refreshed automatically by `MCPAuth`.
+/// The first account's servers carry the plain names; each further account has a slot, added to them (`gmail-2`).
 @MainActor
 final class GoogleAccount: ObservableObject {
     static let shared = GoogleAccount()
@@ -38,12 +37,27 @@ final class GoogleAccount: ObservableObject {
         ["openid", "email"] + Array(Set(services.flatMap(\.scopes))).sorted().map { "https://www.googleapis.com/auth/" + $0 }
     }
 
+    /// Which account a server belongs to: "" for the first, else its slot ("2").
+    nonisolated static func slot(of server: String) -> String {
+        for s in services where server.hasPrefix(s.name + "-") { return String(server.dropFirst(s.name.count + 1)) }
+        return ""
+    }
+    nonisolated static func name(_ s: Service, _ slot: String) -> String { slot.isEmpty ? s.name : "\(s.name)-\(slot)" }
+
+    /// The slot for one more account.
+    var freeSlot: String {
+        if !connected { return "" }
+        var n = 2
+        while MCPAuth.token(for: Self.name(Self.services[0], "\(n)")) != nil { n += 1 }
+        return "\(n)"
+    }
+
     static var redirectURI: String { "http://127.0.0.1:\(Gateway.shared.port)/oauth/callback" }
 
     nonisolated static func handles(_ url: String) -> Bool { services.contains { $0.url == url } }
     nonisolated static func isGoogleName(_ s: String) -> Bool {
         let n = s.lowercased()
-        return n == "google" || services.contains { $0.name == n }
+        return n == "google" || services.contains { n == $0.name || n.hasPrefix($0.name + "-") }
     }
 
     @Published var clientID: String { didSet { UserDefaults.standard.set(clientID.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "google.clientID") } }
@@ -59,27 +73,13 @@ final class GoogleAccount: ObservableObject {
 
     // MARK: Client secret (Keychain)
 
-    private static let keychainService = "com.agentos.shell.google-oauth"
+    private static let store = SecretStore("google-oauth")
 
-    static func secret() -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
-                                kSecAttrAccount as String: "client_secret", kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data, let s = String(data: d, encoding: .utf8), !s.isEmpty else { return nil }
-        return s
-    }
+    static func secret() -> String? { store.read("client_secret").flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 } }
 
     func setSecret(_ s: String) {
         let v = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.keychainService, kSecAttrAccount as String: "client_secret"]
-        SecItemDelete(base as CFDictionary)
-        if !v.isEmpty {
-            var add = base
-            add[kSecValueData as String] = Data(v.utf8)
-            add[kSecAttrLabel as String] = "\(Brand.appName) — Google OAuth client secret"
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(add as CFDictionary, nil)
-        }
+        if v.isEmpty { Self.store.delete("client_secret") } else { Self.store.write(Data(v.utf8), "client_secret", label: "Google OAuth client secret") }
         objectWillChange.send()
     }
 
@@ -87,13 +87,13 @@ final class GoogleAccount: ObservableObject {
 
     struct SetupNeeded: Error, LocalizedError {
         var errorDescription: String? {
-            "Google isn't set up yet: the user must add their own Google OAuth client once in \(Brand.appName) › Settings › Google account (it walks them through it). Offer them a button that opens Settings; never ask for the client secret in chat."
+            "Google isn't set up yet: the user must add their own Google OAuth client once in \(Brand.appName) › Settings › Extensions › Google (it walks them through it). Offer them a button that opens it; never ask for the client secret in chat."
         }
     }
 
     /// One consent for every Google service, then the servers are installed (or reconnected) with the new token.
     /// `clientID`/`secret` default to the ones saved in Settings (overrides are for self-tests).
-    func signIn(clientID overrideID: String? = nil, secret overrideSecret: String? = nil) async throws {
+    func signIn(slot: String = "", clientID overrideID: String? = nil, secret overrideSecret: String? = nil) async throws {
         let id = (overrideID ?? clientID).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, let secret = overrideSecret ?? Self.secret() else { throw SetupNeeded() }
         busy = true; lastError = nil
@@ -109,10 +109,10 @@ final class GoogleAccount: ObservableObject {
             .init(name: "redirect_uri", value: redirect), .init(name: "scope", value: Self.allScopes.joined(separator: " ")),
             .init(name: "code_challenge", value: challenge), .init(name: "code_challenge_method", value: "S256"),
             .init(name: "state", value: state), .init(name: "access_type", value: "offline"),
-            .init(name: "prompt", value: "consent"), .init(name: "include_granted_scopes", value: "true"),
+            .init(name: "prompt", value: "select_account consent"), .init(name: "include_granted_scopes", value: "true"),
         ]
         do {
-            let params = try await MCPAuth.authorizeInBrowser(comps.url!, state: state)
+            let params = try await MCPAuth.authorizeInBrowser(comps.url!, state: state, server: Self.name(Self.services[0], slot))
             if let e = params["error"] { throw MCPAuth.AuthError("Google sign-in was not completed: \(params["error_description"] ?? e)") }
             guard let code = params["code"] else { throw MCPAuth.AuthError("Google returned no authorization code") }
             let json = try await MCPAuth.post(URL(string: Self.tokenURL)!, form: [
@@ -121,16 +121,17 @@ final class GoogleAccount: ObservableObject {
             ])
             let granted = Set((json["scope"] as? String ?? "").components(separatedBy: " "))
             let missing = Self.services.filter { s in !s.scopes.contains { granted.contains("https://www.googleapis.com/auth/" + $0) } }.map(\.title)
-            if let idToken = json["id_token"] as? String, let mail = Self.claim("email", in: idToken) {
-                email = mail; UserDefaults.standard.set(mail, forKey: "google.email")
-            }
+            let mail = (json["id_token"] as? String).flatMap { Self.claim("email", in: $0) }
+            // Signing in to an account that's already here refreshes it instead of adding it twice.
+            let slot = mail.flatMap { m in Extensions.shared.servers.first { Self.handles($0.url ?? "") && $0.account == m }.map { Self.slot(of: $0.name) } } ?? slot
+            if slot.isEmpty, let mail { email = mail; UserDefaults.standard.set(mail, forKey: "google.email") }
             for s in Self.services {
                 var t = try MCPAuth.parseToken(json, clientID: id, clientSecret: secret, tokenEndpoint: Self.tokenURL, resource: s.url, previousRefresh: nil)
                 t.omitResource = true
-                MCPAuth.store(t, for: s.name)
+                MCPAuth.store(t, for: Self.name(s, slot))
             }
-            installServers()
-            for s in Self.services { MCPHub.shared.reconnect(s.name) }
+            installServers(slot: slot, account: mail)
+            for s in Self.services { MCPHub.shared.reconnect(Self.name(s, slot)) }
             if !missing.isEmpty { lastError = "Signed in, but access to \(missing.joined(separator: ", ")) wasn't granted — sign in again and tick every box." }
             objectWillChange.send()
         } catch {
@@ -139,32 +140,42 @@ final class GoogleAccount: ObservableObject {
         }
     }
 
-    func signOut() async {
-        if let t = MCPAuth.token(for: Self.services[0].name) {
-            _ = try? await MCPAuth.post(URL(string: Self.revokeURL)!, form: ["token": t.refresh ?? t.access])
-        }
-        for s in Self.services { MCPAuth.signOut(s.name) }
-        for s in Self.services where Extensions.shared.servers.contains(where: { $0.name == s.name && $0.source == "squaddive" }) {
-            Extensions.shared.removeServer(s.name)
-        }
-        email = nil; UserDefaults.standard.removeObject(forKey: "google.email")
+    func signOut(slot: String = "") async {
+        let names = Self.services.map { Self.name($0, slot) }
+        let old = MCPAuth.token(for: names[0])
+        Extensions.shared.removeServers(Set(names))
+        if slot.isEmpty { email = nil; UserDefaults.standard.removeObject(forKey: "google.email"); promote() }
         objectWillChange.send()
+        if let old { _ = try? await MCPAuth.post(URL(string: Self.revokeURL)!, form: ["token": old.refresh ?? old.access]) }
+    }
+
+    /// With the first account gone, the next one takes its place: the calendar and mail watchers follow the first.
+    private func promote() {
+        guard let next = Extensions.shared.servers.first(where: { Self.handles($0.url ?? "") }) else { return }
+        let from = Self.slot(of: next.name)
+        for s in Self.services { MCPAuth.move(Self.name(s, from), to: s.name) }
+        Extensions.shared.removeServers(Set(Self.services.map { Self.name($0, from) }))
+        email = next.account
+        UserDefaults.standard.set(next.account, forKey: "google.email")
+        installServers(account: next.account)
     }
 
     /// Adds the Google servers to mcp.json (only once signed in, so unconnected accounts don't add tools to every request).
-    func installServers() {
+    func installServers(slot: String = "", account: String? = nil) {
         for s in Self.services {
-            let existing = Extensions.shared.servers.first { $0.name == s.name }
-            if existing?.url == s.url, existing?.disabled == false { continue }
-            var c = Extensions.ServerConfig(name: s.name)
-            c.url = s.url
+            let name = Self.name(s, slot), existing = Extensions.shared.servers.first { $0.name == name }
+            if let existing, existing.url == s.url, account == nil || existing.account == account, !existing.disabled { continue }
+            var c = existing ?? Extensions.ServerConfig(name: name)
+            c.url = s.url; c.disabled = false; c.connector = "google"
+            if let account { c.account = account }
             Extensions.shared.upsertServer(c)
         }
     }
 
     /// Re-adds the servers if a token exists but mcp.json lost them (e.g. edited by hand).
     func restoreIfNeeded() {
-        if connected { installServers() }
+        // An account switched off stays off.
+        if connected, !Self.services.allSatisfy({ s in Extensions.shared.servers.contains { $0.name == s.name } }) { installServers(account: email) }
     }
 
     // MARK: Direct calls (watchers)
@@ -173,9 +184,9 @@ final class GoogleAccount: ObservableObject {
 
     /// Calls a tool on one of the Google servers directly and decodes its JSON text result.
     func call(_ server: String, _ tool: String, _ args: [String: Any]) async -> CallResult {
-        guard connected else { return .notConnected("Google account not connected (Settings › Google account)") }
+        guard connected else { return .notConnected("Google account not connected (Settings › Extensions › Google)") }
         guard let c = MCPHub.shared.clients[server] else { installServers(); return .failed("\(server) is starting") }
-        if c.status != "ready" { return c.needsAuth ? .notConnected("Google sign-in expired — sign in again in Settings › Google account") : .failed("\(server): \(c.status)\(c.lastError.map { " — \($0)" } ?? "")") }
+        if c.status != "ready" { return c.needsAuth ? .notConnected("Google sign-in expired — sign in again in Settings › Extensions › Google") : .failed("\(server): \(c.status)\(c.lastError.map { " — \($0)" } ?? "")") }
         do {
             let r = try await c.call(tool, arguments: args, onInput: nil)
             let text = r.blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
@@ -217,92 +228,5 @@ final class GoogleAccount: ObservableObject {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         return f.date(from: s)
-    }
-}
-
-// MARK: - Settings
-
-struct GoogleAccountSettings: View {
-    @ObservedObject var g = GoogleAccount.shared
-    @ObservedObject var hub = MCPHub.shared
-    @State private var secret = ""
-    @State private var showSetup = false
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if g.connected {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
-                    Text("Connected\(g.email.map { " as \($0)" } ?? "")").font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    Button("Sign in again") { Task { try? await g.signIn() } }.controlSize(.small).disabled(g.busy)
-                    Button("Disconnect") { Task { await g.signOut() } }.controlSize(.small)
-                }
-                HStack(spacing: 12) {
-                    ForEach(GoogleAccount.services, id: \.name) { s in
-                        let c = hub.clients[s.name]
-                        HStack(spacing: 4) {
-                            Circle().fill(c?.status == "ready" && c?.needsAuth == false ? Color.green : c == nil ? .gray : .orange).frame(width: 6, height: 6)
-                            Text("\(s.title)\(c.map { $0.status == "ready" ? " · \($0.tools.count)" : " · \($0.status)" } ?? "")").font(.system(size: 11.5)).foregroundStyle(DS.ink2)
-                        }
-                    }
-                }
-                Text("Agents use Gmail, Google Calendar, Google Tasks and Google Contacts directly through Google's official connectors. Nothing is read from the Mac's Mail or Calendar apps.")
-                    .font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Connect Gmail, Google Calendar, Tasks and Contacts through Google's official connectors. Google needs you to create your own sign-in client once (about two minutes, free).")
-                    .font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                DisclosureGroup(isExpanded: $showSetup) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        step(1, "Open Google Cloud's personal setup and pick or create a project.") {
-                            Button("Open Google Cloud setup") { NSWorkspace.shared.open(URL(string: GoogleAccount.setupURL)!) }.controlSize(.small)
-                        }
-                        step(2, "Choose Web application, keep “Use this client for an AI-powered agent” ticked, and add this redirect URI:") {
-                            HStack {
-                                Text(GoogleAccount.redirectURI).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
-                                Button(copied ? "Copied" : "Copy") {
-                                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(GoogleAccount.redirectURI, forType: .string)
-                                    copied = true
-                                }.controlSize(.mini)
-                            }
-                        }
-                        step(3, "Accept and continue. Copy the Client ID and Client secret it shows into the fields below.") { EmptyView() }
-                        step(4, "If a service later says its API is disabled, enable them all here:") {
-                            Button("Enable Google APIs") { NSWorkspace.shared.open(URL(string: GoogleAccount.enableAPIsURL)!) }.controlSize(.small)
-                        }
-                    }.padding(.top, 4)
-                } label: { Text("How to set it up").font(.system(size: 12, weight: .medium)) }
-                TextField("Client ID (…apps.googleusercontent.com)", text: $g.clientID).textFieldStyle(.tile).font(.system(size: 12))
-                HStack {
-                    SecureField(g.hasSecret ? "Client secret saved in Keychain — paste to replace" : "Client secret", text: $secret)
-                        .textFieldStyle(.tile).font(.system(size: 12))
-                        .onSubmit { if !secret.isEmpty { g.setSecret(secret); secret = "" } }
-                    Button("Save") { g.setSecret(secret); secret = "" }.controlSize(.small).disabled(secret.isEmpty)
-                }
-                Button {
-                    if !secret.isEmpty { g.setSecret(secret); secret = "" }
-                    Task { try? await g.signIn() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if g.busy { ProgressView().controlSize(.mini) }
-                        Text(g.busy ? "Waiting for Google in your browser…" : "Sign in with Google")
-                    }
-                }
-                .buttonStyle(.pill(.primary)).controlSize(.small)
-                .disabled(g.busy || g.clientID.trimmingCharacters(in: .whitespaces).isEmpty || (!g.hasSecret && secret.isEmpty))
-            }
-            if let e = g.lastError { Text(e).font(.system(size: 11.5)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        }
-    }
-
-    private func step<V: View>(_ n: Int, _ text: String, @ViewBuilder _ extra: () -> V) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n)").font(.system(size: 11, weight: .semibold)).frame(width: 16, height: 16).background(Circle().fill(Color.primary.opacity(0.12)))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                extra()
-            }
-        }
     }
 }

@@ -165,6 +165,7 @@ final class ChatWindowController: ObservableObject {
     }
 
     static func activateApp() {
+        guard NSApp != nil else { return }   // unit tests have no app
         if #available(macOS 14.0, *) { NSApp.activate() }
         NSRunningApplication.current.activate(options: [.activateAllWindows])
     }

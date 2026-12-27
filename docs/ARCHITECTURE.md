@@ -130,13 +130,13 @@ All paths are under `app/Sources/SquadDive/`. Each file starts with a comment th
 | `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `squaddive://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), `--doctor`, updates (`Updater.swift`, `UpdateInstaller.swift`), and the on-device probes and screenshot demo |
 | `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`), proactive check-ins, away mode, alarms, spend and the run ledger |
 | `Hands/` | Ways to act on the Mac: shell and sandbox, AX tree, AppleScript, `act`, input events, screen capture, browser control, background hands, takeover, watch-and-learn and routines |
-| `Chat/` | The main window: chats, the canvas and its viewers, Markdown, and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs |
+| `Chat/` | The main window: chats, the canvas and its viewers, Markdown, how generated HTML is shown in light and dark (`WebPage.swift`), and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs, including Extensions (`ExtensionsPage.swift`, `ServicePage.swift`, `SkillPage.swift`) |
 | `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop box and the group tray |
 | `UI/` | Agents' named cursors (`AgentCursors.swift`), the command bar, HUD, floating panels, settings, the theme (`Theme.swift`), access map and shared views |
 | `Voice/` | Push-to-talk, wake word, Live mode, speech output and voice visuals |
 | `Memory/` | Knowledge graph, learning, personal index and graph view |
 | `Tasks/` | The task store and scheduler, and the Tasks page |
-| `Extensions/` | MCP client and OAuth, skills and plugins, the extension catalog, Google account |
+| `Extensions/` | The MCP client (`MCP.swift`) and its sign-in (`MCPAuth.swift`), the directory of known services and skills (`Directory.swift`), accounts and per-tool rules (`Connections.swift`), secrets in the Keychain (`SecretStore.swift`), logos, the registry, skill and plugin installs (`Catalog.swift`), Google account |
 | `Undo/` | The undo journal |
 
 Other parts of `app/`:

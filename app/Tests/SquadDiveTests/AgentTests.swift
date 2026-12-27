@@ -8,6 +8,7 @@ enum TestEnv {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("squaddive-tests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         setenv("SQUADDIVE_DATA_DIR", url.path, 1)
+        setenv("SQUADDIVE_KEYCHAIN", "memory", 1)   // sign-ins made by tests never reach the real Keychain
         return url
     }()
 

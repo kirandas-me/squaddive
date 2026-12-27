@@ -37,7 +37,19 @@ final class Extensions: ObservableObject {
         var headers: [String: String] = [:]
         var disabled = false
         var source: String = "squaddive"   // or "plugin:<name>"
+        /// The service it was added for (`Connector.id`), and which of the person's accounts it signs in to.
+        var connector: String? = nil
+        var account: String? = nil
+        /// What agents may do with single tools: "allow", "ask" or "off". Tools not listed follow the trust setting.
+        var rules: [String: String] = [:]
         var isRemote: Bool { url != nil }
+
+        /// Whether a running connection still fits (labels and rules can change without connecting again).
+        func connectsLike(_ o: ServerConfig) -> Bool {
+            var a = self, b = o
+            a.account = nil; b.account = nil; a.rules = [:]; b.rules = [:]; a.connector = nil; b.connector = nil
+            return a == b
+        }
     }
 
     @Published private(set) var skills: [Skill] = []
@@ -113,6 +125,13 @@ final class Extensions: ObservableObject {
         </skill>
         Files in this skill (paths relative to \(s.dir.path)): \(files.isEmpty ? "none" : files.joined(separator: ", "))
         """
+    }
+
+    /// Moves a skill the person installed to the Trash.
+    func removeSkill(_ s: Skill) {
+        guard s.source == "squaddive", s.file == nil else { return }
+        try? FileManager.default.trashItem(at: s.dir, resultingItemURL: nil)
+        reload()
     }
 
     static func frontMatter(_ text: String) -> [String: String] {
@@ -227,6 +246,9 @@ final class Extensions: ObservableObject {
             cfg.headers = c["headers"] as? [String: String] ?? [:]
             cfg.disabled = c["disabled"] as? Bool ?? false
             cfg.source = source
+            cfg.connector = c["connector"] as? String
+            cfg.account = c["account"] as? String
+            cfg.rules = c["tools"] as? [String: String] ?? [:]
             return (cfg.command != nil || cfg.url != nil) ? cfg : nil
         }.sorted { $0.name < $1.name }
     }
@@ -238,6 +260,9 @@ final class Extensions: ObservableObject {
             if let url = s.url { c["type"] = "http"; c["url"] = url; if !s.headers.isEmpty { c["headers"] = s.headers } }
             else { c["command"] = s.command ?? ""; c["args"] = s.args; if !s.env.isEmpty { c["env"] = s.env } }
             if s.disabled { c["disabled"] = true }
+            c["connector"] = s.connector
+            c["account"] = s.account
+            if !s.rules.isEmpty { c["tools"] = s.rules }
             dict[s.name] = c
         }
         let data = try? JSONSerialization.data(withJSONObject: ["mcpServers": dict], options: [.prettyPrinted, .sortedKeys])
@@ -252,8 +277,26 @@ final class Extensions: ObservableObject {
         writeServers(list); reload(); MCPHub.shared.sync()
     }
 
-    func removeServer(_ name: String) {
-        writeServers(servers.filter { $0.source == "squaddive" && $0.name != name }); reload(); MCPHub.shared.sync()
+    func removeServer(_ name: String) { removeServers([name]) }
+
+    /// Removes servers together with their sign-ins and keys.
+    func removeServers(_ names: Set<String>) {
+        writeServers(servers.filter { $0.source == "squaddive" && !names.contains($0.name) })
+        names.forEach(MCPAuth.signOut)
+        reload(); MCPHub.shared.sync()
+    }
+
+    /// Changes several servers with one write.
+    func update(_ names: Set<String>, _ change: (inout ServerConfig) -> Void) {
+        writeServers(servers.map { s in var s = s; if names.contains(s.name) { change(&s) }; return s })
+        reload(); MCPHub.shared.sync()
+    }
+
+    /// A name no other server has: the wanted one, else with a number behind it.
+    func freeName(_ base: String) -> String {
+        var name = base, n = 2
+        while servers.contains(where: { $0.name == name }) { name = "\(base)-\(n)"; n += 1 }
+        return name
     }
 
     func setServer(_ name: String, disabled: Bool) {

@@ -93,7 +93,7 @@ final class AgentSession: ObservableObject, Identifiable {
     /// picks aren't here: they reach an app in the background, so the user keeps their screen.
     static let screenTools: Set<String> = Tools.computerToolsetMembers.union(["press_keys"])
     static let inputActions: Set<String> = screenTools.subtracting(["screenshot", "zoom", "cursor_position"])
-    static let ownKeys: Set<String> = ["_label", "_readOnly", "_destructive", "_approved", "_actRun", "_startAt", "_dryRun"]
+    static let ownKeys: Set<String> = ["_label", "_readOnly", "_destructive", "_rule", "_does", "_approved", "_actRun", "_startAt", "_dryRun"]
     static func drivesScreen(_ name: String, _ input: [String: Any]) -> Bool {
         if screenTools.contains(name) { return true }
         // act drives the screen unless it works inside an app in the background.

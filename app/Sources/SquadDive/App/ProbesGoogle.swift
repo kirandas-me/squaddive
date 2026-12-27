@@ -4,7 +4,7 @@ import Foundation
 extension Probes {
     /// `--google-probe`: email/calendar/tasks/contacts through Google's official MCP servers, against the real
     /// endpoints. Without a connected account it checks reachability, the not-signed-in path and the OAuth plumbing
-    /// (loopback redirect → Google's real token endpoint). With one connected (Settings › Google account) it also makes
+    /// (loopback redirect → Google's real token endpoint). With one connected (Settings › Extensions › Google) it also makes
     /// real read-only calls and prints only counts.
     @MainActor static func google() async {
         print("— Google account —")
@@ -51,7 +51,7 @@ extension Probes {
         catch { failure = error.localizedDescription }
         let q = Dictionary((consent?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         let scope = q["scope"] ?? ""
-        check(consent?.host == "accounts.google.com" && q["access_type"] == "offline" && q["prompt"] == "consent" && q["code_challenge_method"] == "S256"
+        check(consent?.host == "accounts.google.com" && q["access_type"] == "offline" && q["prompt"] == "select_account consent" && q["code_challenge_method"] == "S256"
               && (q["code_challenge"]?.count ?? 0) >= 43, "consent URL: Google, offline access, PKCE S256")
         check(["gmail.modify", "gmail.compose", "calendar.events", "tasks", "contacts.readonly", "openid", "email"].allSatisfy { scope.contains($0) },
               "consent asks for Gmail, Calendar, Tasks and Contacts in one go")
@@ -143,7 +143,7 @@ extension Probes {
 
         // 8. Live, when the user's account is connected.
         guard GoogleAccount.shared.connected else {
-            print("   (Google account not connected — sign in under Settings › Google account, then rerun for live calls)")
+            print("   (Google account not connected — sign in under Settings › Extensions › Google, then rerun for live calls)")
             return
         }
         GoogleAccount.shared.installServers(); MCPHub.shared.sync()

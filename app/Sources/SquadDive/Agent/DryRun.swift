@@ -18,7 +18,7 @@ enum DryRun {
     private static let looking: Set<String> = [
         "screenshot", "zoom", "cursor_position", "wait", "ax_snapshot", "see_window", "browser_read", "browser_screenshot", "job_output",
         "files", "recall", "search_chats", "read_chat", "usage", "load_skill", "on_device_model", "list_tasks", "show_task_board", "show_ui",
-        "point_at", "delegate", "spawn_subagents", "subagents", "team", "team_up", "update_goal", "complete_goal",
+        "point_at", "find_connector_tools", "delegate", "spawn_subagents", "subagents", "team", "team_up", "update_goal", "complete_goal",
     ]
     /// Tools that both look and change things: the actions that only look, and the action a call without one means.
     private static let mixed: [String: (reads: Set<String>, usual: String)] = [

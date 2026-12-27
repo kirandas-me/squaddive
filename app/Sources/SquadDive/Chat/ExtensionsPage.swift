@@ -1,271 +1,348 @@
 import AppKit
 import SwiftUI
 
-/// Browse and install MCP servers, plugins and skills, in one place (like Claude Code's /plugin and Codex's MCP list).
+/// Where Settings › Extensions is. Kept outside the page so a chat button can point into it, and it's still there on return.
+@MainActor
+final class ExtensionsNav: ObservableObject {
+    static let shared = ExtensionsNav()
+    @Published var tab: ExtensionsPage.Tab = .connectors
+    @Published var place: ExtensionsPage.Place = .list
+    @Published var query = ""
+
+    func open(_ p: ExtensionsPage.Place) { withAnimation(Motion.soft) { place = p } }
+}
+
+/// Settings › Extensions: services to connect, skills and plugins. Opening one shows its own page in the same place.
 struct ExtensionsPage: View {
-    enum Mode: String, CaseIterable { case discover = "Discover", installed = "Installed" }
-    enum Kind: String, CaseIterable { case mcp = "MCP servers", plugins = "Plugins", skills = "Skills" }
+    enum Tab: String, CaseIterable { case connectors = "Connectors", skills = "Skills", plugins = "Plugins" }
 
-    @ObservedObject var ext = Extensions.shared
-    @ObservedObject var cat = Catalog.shared
-    @State private var mode: Mode = .discover
-    @State private var kind: Kind = .mcp
-    @State private var query = ""
-    @State private var category = "all"
-    @State private var configuring: Catalog.MCPEntry?
-    @State private var notice: Notice?
-    @State private var busy: Set<String> = []
-    @State private var newSource = ""
+    /// What's on screen: the lists, or the page of one thing in them.
+    enum Place: Hashable {
+        case list, service(String), entry(Catalog.MCPEntry), custom, skill(SkillPage.Item)
+    }
 
-    struct Notice: Identifiable { let id = UUID(); let title: String; let lines: [String]; let ok: Bool }
+    @ObservedObject private var nav = ExtensionsNav.shared
+    @State private var adding = false
+    @State private var note: String?
 
     var body: some View {
-        PageScaffold(title: "Extensions",
-                     subtitle: "\(ext.servers.count) MCP servers · \(ext.skills.count) skills · \(ext.plugins.count) plugins — every agent can use them, and can install more itself",
-                     actions: {
-                         PillTabs(selection: $mode, options: Mode.allCases.map { ($0, $0.rawValue) })
-                     }) {
-            if mode == .installed {
-                ExtensionsTab()
-            } else {
-                discover
+        ZStack(alignment: .topLeading) {
+            switch nav.place {
+            case .list: list.transition(.blurFade)
+            case .service(let id): ServicePage(id: id, back: back).id(id).transition(.rise)
+            case .entry(let e): EntryPage(entry: e, open: open, back: back).transition(.rise)
+            case .custom: CustomConnectorPage(open: open, back: back).transition(.rise)
+            case .skill(let s): SkillPage(item: s, back: back).transition(.rise)
             }
         }
-        .sheet(item: $configuring) { e in MCPSetupSheet(entry: e) { values in
-            configuring = nil
-            if let values { finish(Catalog.shared.install(e, values: values), [], what: e.title) }
-        } }
-        .alert(item: $notice) { n in
-            Alert(title: Text(n.title), message: Text(n.lines.isEmpty ? "" : n.lines.prefix(12).joined(separator: "\n")), dismissButton: .default(Text("OK")))
-        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(ScrollMemory(page: nav.place == .list ? "list" : "detail"))
     }
 
-    // MARK: Discover
+    private func open(_ p: Place) { nav.open(p) }
+    private func back() { open(.list) }
 
-    private var discover: some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 10) {
-                PillTabs(selection: $kind, options: Kind.allCases.map { ($0, $0.rawValue) })
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
-                    TextField(kind == .mcp ? "Search the MCP registry (e.g. notion, postgres, figma)" : "Filter", text: $query)
-                        .textFieldStyle(.plain).font(.system(size: 13))
-                        .onSubmit { if kind == .mcp { Task { await cat.searchMCP(query) } } }
-                    if cat.searchingMCP || cat.loadingPlugins || cat.loadingSkills { ProgressView().controlSize(.small) }
-                }
-                .padding(.horizontal, 12).frame(height: 34)
-                .background(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).fill(DS.tile))
-                .overlay(RoundedRectangle(cornerRadius: DS.rControl + 2, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-            }
-            switch kind {
-            case .mcp: mcpGrid
-            case .plugins: pluginGrid
-            case .skills: skillGrid
-            }
-        }
-        .onChange(of: kind) { _, k in load(k) }
-        .onAppear { load(kind) }
-    }
-
-    private func load(_ k: Kind) {
-        query = ""; category = "all"
-        if k == .plugins, cat.plugins.isEmpty { Task { await cat.refreshPlugins() } }
-        if k == .skills, cat.remoteSkills.isEmpty { Task { await cat.refreshSkills() } }
-    }
-
-    private let columns = [GridItem(.adaptive(minimum: 250), spacing: 12)]
-
-    private var mcpGrid: some View {
-        let featured = Catalog.featuredMCP.filter { query.isEmpty || "\($0.name) \($0.description)".localizedCaseInsensitiveContains(query) }
-        return VStack(alignment: .leading, spacing: 14) {
-            if !featured.isEmpty {
-                SectionLabel("Featured")
-                LazyVGrid(columns: columns, spacing: 12) { ForEach(featured) { mcpCard($0) } }
-            }
-            if !cat.mcpResults.isEmpty {
-                SectionLabel("MCP registry · \(cat.mcpResults.count)")
-                LazyVGrid(columns: columns, spacing: 12) { ForEach(cat.mcpResults) { mcpCard($0) } }
-            } else if !query.isEmpty, !cat.searchingMCP {
-                Hint("Press Return to search the official MCP registry for “\(query)”.")
-            }
-            customServer
-        }
-    }
-
-    private func mcpCard(_ e: Catalog.MCPEntry) -> some View {
-        let installed = ext.servers.contains { $0.name == e.name }
-        var badges: [String] = [e.config.isRemote ? "REMOTE" : "LOCAL"]
-        if !e.inputs.filter(\.required).isEmpty { badges.append("NEEDS KEY") }
-        if e.needsOAuth { badges.append("OAUTH") }
-        return ExtensionCard(icon: e.config.isRemote ? "cloud" : "server.rack", title: e.title, subtitle: e.name,
-                             text: e.description, badges: badges, installed: installed, working: false, link: e.website) {
-            if e.inputs.isEmpty { finish(cat.install(e, values: [:]), [], what: e.title) } else { configuring = e }
-        }
-    }
-
-    private var customServer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Add your own")
-            Hint("Paste a command (npx -y @scope/server …) or an https:// URL in Installed › MCP servers, or import the servers you already use in Claude Desktop and Claude Code.")
-            HStack {
-                Button("Import from Claude") {
-                    let n = ext.importFromClaude()
-                    notice = Notice(title: n == 0 ? "Nothing new to import" : "Imported \(n) server\(n == 1 ? "" : "s")", lines: [], ok: true)
-                }
-                Button("Add manually…") { mode = .installed }
-            }
-            .buttonStyle(.pill(.secondary, small: true))
-        }
-    }
-
-    private var pluginGrid: some View {
-        let cats = ["all"] + Array(Set(cat.plugins.map(\.category))).sorted()
-        let list = cat.plugins.filter { (category == "all" || $0.category == category) &&
-            (query.isEmpty || "\($0.name) \($0.description) \($0.author)".localizedCaseInsensitiveContains(query)) }
-        return VStack(alignment: .leading, spacing: 14) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(cats, id: \.self) { c in
-                        Button { category = c } label: {
-                            Text(c.capitalized).font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(category == c ? DS.ink : DS.ink2)
-                                .padding(.horizontal, 11).frame(height: 26)
-                                .background(Capsule(style: .continuous).fill(category == c ? DS.tile : DS.ink.opacity(0.04)))
-                                .overlay(Capsule(style: .continuous).strokeBorder(category == c ? DS.lineStrong : .clear, lineWidth: 1))
-                        }.buttonStyle(.plain)
+                PillTabs(selection: $nav.tab, options: Tab.allCases.map { ($0, $0.rawValue) })
+                Spacer(minLength: 12)
+                SearchField(prompt: nav.tab == .connectors ? "Search services" : nav.tab == .skills ? "Search skills" : "Search plugins", text: $nav.query)
+                    .frame(maxWidth: 230)
+                Menu {
+                    switch nav.tab {
+                    case .connectors:
+                        Button("Add your own…") { open(.custom) }
+                        Button("Import from Claude", action: importServers)
+                    case .skills:
+                        Button("From GitHub or a folder…") { withAnimation(Motion.soft) { adding.toggle() } }
+                        Button("Open skills folder") { NSWorkspace.shared.open(Extensions.shared.skillsDir) }
+                    case .plugins:
+                        Button("Add plugins or a marketplace…") { withAnimation(Motion.soft) { adding.toggle() } }
                     }
+                } label: { Label("Add", systemImage: "plus") }
+                    .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.pill).fixedSize()
+            }
+            if let note { Notice(text: note, ok: true) { withAnimation(Motion.soft) { self.note = nil } } }
+            Group {
+                switch nav.tab {
+                case .connectors: ConnectorList(query: nav.query, open: open)
+                case .skills: SkillList(query: nav.query, adding: $adding, open: open)
+                case .plugins: PluginList(query: nav.query, adding: $adding)
                 }
             }
-            SectionLabel("\(list.count) plugins · \(cat.marketplaces.joined(separator: ", "))")
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(list) { p in
-                    let installed = ext.plugins.contains { $0.name == p.name }
-                    ExtensionCard(icon: "puzzlepiece.extension", title: p.name, subtitle: p.author.isEmpty ? p.category : "\(p.author) · \(p.category)",
-                                  text: p.description, badges: p.source["kind"] == "command" ? ["CLI ONLY"] : [], installed: installed,
-                                  working: busy.contains(p.id), link: p.homepage) {
-                        busy.insert(p.id)
-                        Task { let (err, w) = await cat.install(p); busy.remove(p.id); finish(err, w, what: p.name) }
-                    }
-                }
-            }
-            sourceAdder(placeholder: "Add a marketplace: owner/repo (with .claude-plugin/marketplace.json)") { s in
-                if !cat.marketplaces.contains(s) { cat.marketplaces.append(s) }
-                Task { await cat.refreshPlugins() }
-            }
+            .id(nav.tab).transition(.blurFade)
         }
+        .onChange(of: nav.tab) { _, _ in nav.query = ""; adding = false; note = nil }
     }
 
-    private var skillGrid: some View {
-        let list = cat.remoteSkills.filter { query.isEmpty || "\($0.name) \($0.description)".localizedCaseInsensitiveContains(query) }
-        return VStack(alignment: .leading, spacing: 14) {
-            SectionLabel("\(list.count) skills · \(cat.skillSources.joined(separator: ", "))")
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(list) { s in
-                    let installed = ext.skills.contains { $0.name == s.name }
-                    ExtensionCard(icon: "book.closed", title: s.name, subtitle: s.source, text: s.description, badges: [],
-                                  installed: installed, working: false, link: "") {
-                        let (err, w) = cat.install(s); finish(err, w, what: s.name)
-                    }
-                }
-            }
-            sourceAdder(placeholder: "Add a skill source: owner/repo, a git URL, or a local folder with a SKILL.md") { s in
-                Task {
-                    busy.insert("skill-src")
-                    let (err, w) = await cat.installSkill(from: s)
-                    busy.remove("skill-src")
-                    finish(err, w, what: s)
-                }
-            }
-        }
-    }
-
-    private func sourceAdder(placeholder: String, _ add: @escaping (String) -> Void) -> some View {
-        HStack {
-            TextField(placeholder, text: $newSource).textFieldStyle(.tile)
-            Button("Add") { let s = newSource.trimmingCharacters(in: .whitespaces); newSource = ""; add(s) }
-                .disabled(newSource.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-    }
-
-    private func finish(_ err: String?, _ warnings: [String], what: String) {
-        if let err { notice = Notice(title: "Couldn't install \(what)", lines: [err], ok: false); return }
-        notice = warnings.isEmpty
-            ? Notice(title: "Installed \(what)", lines: ["Vetting found no risky patterns. Agents can use it from their next message."], ok: true)
-            : Notice(title: "Installed \(what) — review \(warnings.count) warning\(warnings.count == 1 ? "" : "s")",
-                     lines: warnings + ["", "It's installed; remove it in Installed if anything looks wrong."], ok: false)
+    private func importServers() {
+        let n = Extensions.shared.importFromClaude()
+        withAnimation(Motion.soft) { note = n == 0 ? "Nothing new to import from Claude." : "Imported \(n) connector\(n == 1 ? "" : "s") from Claude." }
     }
 }
 
-struct ExtensionCard: View {
-    let icon: String, title: String, subtitle: String, text: String
-    let badges: [String]
-    let installed: Bool, working: Bool
-    let link: String
-    let install: () -> Void
+/// Keeps the place in a long list while one of its items is open, and starts every item at the top.
+private struct ScrollMemory: NSViewRepresentable {
+    var page: String
+    final class Coordinator { var page = ""; var kept: CGFloat = 0 }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ v: NSView, context: Context) {
+        let c = context.coordinator
+        guard c.page != page else { return }
+        let first = c.page.isEmpty
+        c.page = page
+        guard !first, let scroll = v.enclosingScrollView else { return }
+        if page == "detail" { c.kept = scroll.contentView.bounds.origin.y }
+        let y = page == "list" ? c.kept : 0
+        DispatchQueue.main.async {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(y, max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height))))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+}
+
+// MARK: - Shared pieces
+
+/// Two columns of rows, one on a narrow window.
+struct ExtensionGrid<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 8)], spacing: 8, content: content)
+    }
+}
+
+/// One thing to connect or install: its picture, name and one line, with what can be done at the end.
+struct ExtensionRow<Icon: View, Trailing: View>: View {
+    var title: String
+    var line: String
+    var warn = false
+    var open: (() -> Void)?
+    @ViewBuilder var icon: () -> Icon
+    @ViewBuilder var trailing: () -> Trailing
     @State private var hover = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                IconTile(symbol: icon, size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    Text(subtitle).font(.system(size: 10.5)).foregroundStyle(DS.ink2).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if installed {
-                    Label("Installed", systemImage: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.green).labelStyle(.titleAndIcon)
-                } else if working {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button("Install", action: install).buttonStyle(.pill(hover ? .primary : .secondary, small: true)).disabled(badges.contains("CLI ONLY"))
-                }
+        HStack(spacing: 11) {
+            icon()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).text(.bodyMedium).lineLimit(1)
+                Text(line).text(.caption, warn ? DS.amber : DS.ink2).lineLimit(1).contentTransition(.opacity)
             }
-            Text(text).font(.system(size: 11.5)).foregroundStyle(DS.ink2).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-            Spacer(minLength: 0)
-            HStack(spacing: 5) {
-                ForEach(badges, id: \.self) { Tag(text: $0, color: DS.ink2) }
-                Spacer()
-                if let url = URL(string: link), !link.isEmpty {
-                    Button { NSWorkspace.shared.open(url) } label: { Image(systemName: "arrow.up.right.square") }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).help(link)
-                }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing()
         }
-        .padding(14)
-        .frame(minHeight: 128, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: DS.rBoard, style: .continuous).fill(hover ? DS.boardHover : DS.board))
+        .padding(.leading, 11).padding(.trailing, 10).frame(height: 56)
+        .tile(radius: 14, hover: hover)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture { open?() }
         .onHover { hover = $0 }
         .animation(.easeOut(duration: 0.12), value: hover)
+        .help(line)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityAction { open?() }
     }
 }
 
-/// Collects the API keys / settings an MCP server needs before installing it.
-struct MCPSetupSheet: View {
-    let entry: Catalog.MCPEntry
-    let done: ([String: String]?) -> Void
-    @State private var values: [String: String] = [:]
+/// The round button at the end of a row: add, busy, or done.
+struct RowAction: View {
+    enum State { case add, busy, done }
+    var state: State
+    var help: String
+    var act: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Set up \(entry.title)").font(.system(size: 16, weight: .medium))
-            Text(entry.description).font(.system(size: 12)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-            ForEach(entry.inputs, id: \.key) { i in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(i.key + (i.required ? "" : " (optional)")).font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    let b = Binding(get: { values[i.key] ?? i.defaultValue }, set: { values[i.key] = $0 })
-                    if i.secret { SecureField(i.help, text: b).textFieldStyle(.tile) }
-                    else { TextField(i.help, text: b).textFieldStyle(.tile) }
-                }
-            }
-            Hint("Stored in \(Brand.dataPath)/mcp.json (readable only by you) and passed to the server as \(entry.config.isRemote ? "headers" : "environment variables").")
-            HStack {
-                Spacer()
-                Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
-                Button("Install") { done(values) }.keyboardShortcut(.defaultAction).buttonStyle(.pill(.primary))
-                    .disabled(entry.inputs.contains { $0.required && (values[$0.key] ?? $0.defaultValue).trimmingCharacters(in: .whitespaces).isEmpty })
+        ZStack {
+            switch state {
+            case .add:
+                Button(action: act) { Image(systemName: "plus") }.buttonStyle(.icon(26)).help(help).accessibilityLabel(help).transition(.blurFade)
+            case .busy: ProgressView().controlSize(.small).transition(.blurFade)
+            case .done:
+                Image(systemName: "checkmark").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(DS.ink3).transition(.blurFade)
+                    .accessibilityLabel("Added")
             }
         }
-        .padding(22).frame(width: 460)
+        .frame(width: 26, height: 26)
+        .animation(Motion.soft, value: state)
+    }
+}
+
+/// A line about what just happened, with more under it when there's something to read.
+struct Notice: View {
+    var text: String
+    var lines: [String] = []
+    var ok: Bool
+    var close: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(ok ? DS.green : DS.amber)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(text).text(.bodyMedium).fixedSize(horizontal: false, vertical: true)
+                ForEach(lines.prefix(8), id: \.self) { Text($0).text(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                if lines.count > 8 { Text("and \(lines.count - 8) more").text(.caption, DS.ink3) }
+            }
+            Spacer(minLength: 8)
+            Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.icon(20)).accessibilityLabel("Close")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .tile(radius: 14)
+        .transition(.rise)
+    }
+}
+
+/// The way back from one item's page to the list it came from.
+struct BackButton: View {
+    var title: String
+    var back: () -> Void
+    var body: some View {
+        Button(action: back) { Label(title, systemImage: "chevron.left") }
+            .buttonStyle(.pill(.quiet, small: true)).padding(.leading, -10)
+            .keyboardShortcut(.cancelAction)
+    }
+}
+
+/// The top of one item's page.
+struct DetailHeader<Icon: View, Actions: View>: View {
+    var title: String
+    var line: String
+    @ViewBuilder var icon: () -> Icon
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            icon()
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).text(.title).lineLimit(1)
+                Text(line).text(.body, DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 16)
+            actions().controlSize(.regular)
+        }
+    }
+}
+
+// MARK: - Connectors
+
+struct ConnectorList: View {
+    var query: String
+    var open: (ExtensionsPage.Place) -> Void
+    @ObservedObject private var ext = Extensions.shared
+    @ObservedObject private var hub = MCPHub.shared
+    @ObservedObject private var cat = Catalog.shared
+    @ObservedObject private var connections = Connections.shared
+    @State private var category: Connector.Category?
+
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        let mine = connections.services(ext.servers), connected = Set(mine.map(\.id))
+        VStack(alignment: .leading, spacing: 26) {
+            if searching {
+                let found = Connector.matching(query)
+                let own = mine.filter { $0.connector == nil && $0.name.localizedCaseInsensitiveContains(query) }
+                if !own.isEmpty { section("Connected") { ForEach(own) { serviceRow($0) } } }
+                if !found.isEmpty { section("Services") { ForEach(found) { row($0, connected) } } }
+                if !cat.mcpResults.isEmpty {
+                    section("More", detail: "From the public MCP registry. We haven't checked these.") { ForEach(cat.mcpResults.prefix(40)) { entryRow($0) } }
+                } else if cat.searchingMCP {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Searching the public registry").text(.caption) }
+                } else if found.isEmpty && own.isEmpty {
+                    EmptyState(symbol: "magnifyingglass", title: "Nothing called “\(query)”", detail: "If the service has an MCP server, you can add it by its address.") {
+                        Button("Add your own…") { open(.custom) }.buttonStyle(.pill)
+                    }
+                }
+            } else {
+                if !mine.isEmpty { section("Connected") { ForEach(mine) { serviceRow($0) } } }
+                VStack(alignment: .leading, spacing: 16) {
+                    PillTabs(selection: $category, options: [(nil, "Popular")] + Connector.Category.allCases.map { ($0, $0.rawValue) }, small: true)
+                    ExtensionGrid {
+                        ForEach(category == nil ? Connector.featured.compactMap(Connector.find) : Connector.all.filter { $0.category == category }) { row($0, connected) }
+                    }
+                    .id(category).transition(.blurFade)
+                    if category == nil {
+                        Text("\(Connector.all.count) services ready to connect, and thousands more by search. Every agent can use what you connect.").text(.caption, DS.ink3)
+                    }
+                }
+            }
+        }
+        .task(id: query) {
+            guard searching else { cat.mcpResults = []; return }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if !Task.isCancelled { await cat.searchMCP(query) }
+        }
+    }
+
+    private func section<C: View>(_ title: String, detail: String? = nil, @ViewBuilder _ rows: @escaping () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title, detail: detail)
+            ExtensionGrid(content: rows)
+        }
+    }
+
+    private func row(_ c: Connector, _ connected: Set<String>) -> some View {
+        ExtensionRow(title: c.name, line: c.line, open: { open(.service(c.id)) }) { Logo(c, size: 34) } trailing: {
+            RowAction(state: connections.busy(c.id) ? .busy : connected.contains(c.id) ? .done : .add, help: "Connect \(c.name)") {
+                open(.service(c.id))
+                if c.readyToConnect { Task { await connections.connect(c) } }
+            }
+        }
+    }
+
+    private func serviceRow(_ s: Connections.Service) -> some View {
+        let state = Health(s, hub)
+        return ExtensionRow(title: s.name, line: state.line, warn: state.color == DS.amber, open: { open(.service(s.id)) }) {
+            if let c = s.connector { Logo(c, size: 34) } else { Logo(name: s.name, size: 34) }
+        } trailing: {
+            StatusDot(color: state.color, pulse: state.working).padding(.trailing, 6)
+        }
+    }
+
+    private func entryRow(_ e: Catalog.MCPEntry) -> some View {
+        ExtensionRow(title: e.title, line: e.description, open: { open(.entry(e)) }) { Logo(name: e.title, url: e.icon, size: 34) } trailing: {
+            RowAction(state: ext.servers.contains { $0.name == e.name } ? .done : .add, help: "Set up \(e.title)") { open(.entry(e)) }
+        }
+    }
+}
+
+extension Connector {
+    /// Whether pressing + can start right away.
+    @MainActor var readyToConnect: Bool { auth == .google ? GoogleAccount.shared.configured : oneClick && before == nil }
+}
+
+/// How a service or one of its accounts is doing, in a few words and a colour.
+@MainActor
+struct Health {
+    var line: String
+    var color: Color
+    var working = false
+
+    init(_ a: Connections.Account, _ hub: MCPHub) {
+        guard a.on else { line = "Off"; color = DS.ink3; return }
+        let clients = a.servers.compactMap { hub.clients[$0.name] }
+        let tools = clients.reduce(0) { $0 + $1.tools.count }
+        if clients.contains(where: \.needsAuth) {
+            line = MCPAuth.token(for: a.id)?.isKey == true ? "The key stopped working" : "Needs you to sign in again"; color = DS.amber
+        } else if let c = clients.first(where: { $0.status == "error" || $0.status == "stopped" }) {
+            line = c.lastError.map { "Not working: \($0)" } ?? "Not working"; color = DS.red
+        } else if clients.count < a.servers.count || clients.contains(where: { $0.status != "ready" }) {
+            line = "Connecting"; color = DS.ink3; working = true
+        } else { line = tools == 1 ? "1 tool" : "\(tools) tools"; color = DS.green }
+    }
+
+    init(_ s: Connections.Service, _ hub: MCPHub) {
+        let all = s.accounts.map { Health($0, hub) }
+        guard let first = all.first else { line = ""; color = DS.ink3; return }
+        let worst = all.first { $0.color == DS.red } ?? all.first { $0.color == DS.amber } ?? all.first { $0.color == DS.green } ?? first
+        color = worst.color; working = worst.working
+        line = worst.color == DS.green ? (all.count > 1 ? "\(all.count) accounts" : s.accounts[0].label ?? first.line) : worst.line
+    }
+}
+
+extension Connections {
+    func busy(_ id: String) -> Bool {
+        switch steps[id] { case .starting, .browser, .checking: return true; default: return false }
     }
 }

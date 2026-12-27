@@ -166,10 +166,18 @@ enum Policy {
 
         default:
             if tool.hasPrefix("mcp__") {
+                let does = "Use " + (input["_does"] as? String ?? tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " › "))
+                // What the person chose for this tool comes before the trust setting.
+                switch input["_rule"] as? String {
+                case "off": return .deny("The user turned this tool off in Settings › Extensions.")
+                case "ask": return .ask(does)
+                case "allow": return .allow
+                default: break
+                }
                 if trust == .autonomous || input["_readOnly"] as? Bool == true { return .allow }
-                if input["_destructive"] as? Bool == true { return .ask("Run \(tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " › "))") }
+                if input["_destructive"] as? Bool == true { return .ask(does) }
                 let n = tool.lowercased().replacingOccurrences(of: "_", with: " ")
-                return isRisky(n) || n.contains("create") || n.contains("update") || n.contains("write") ? .ask("Run \(tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " › "))") : .allow
+                return isRisky(n) || n.contains("create") || n.contains("update") || n.contains("write") ? .ask(does) : .allow
             }
             return .allow
         }

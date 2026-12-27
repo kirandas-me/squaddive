@@ -77,7 +77,7 @@ enum Prompt {
             if !people.isEmpty { s += "\n# People the user told you about (details: `people`)\n\(people)\n" }
         }
         let mcp = MCPHub.shared.summary
-        if !mcp.isEmpty { s += "\n# Connected MCP servers (tools named mcp__<server>__<tool>)\n\(mcp)\n" }
+        if !mcp.isEmpty { s += "\n# Connected services (tools named mcp__<server>__<tool>)\n\(mcp)\nWith several accounts of one service, use the one the user means. When `\(MCPHub.lookup)` is there, use it to get the tools you need.\n" }
         if goalMode { s += goalSection }
         return s
     }

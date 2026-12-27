@@ -514,6 +514,7 @@ final class HTTPServer: @unchecked Sendable {
         var status = 200
         var type = "text/plain; charset=utf-8"
         var body = Data()
+        var headers: [String: String] = [:]
         static func text(_ s: String, status: Int = 200) -> Response { Response(status: status, body: Data(s.utf8)) }
         static func html(_ s: String) -> Response { Response(type: "text/html; charset=utf-8", body: Data(s.utf8)) }
         static func json(_ o: [String: Any], status: Int = 200) -> Response {
@@ -568,8 +569,8 @@ final class HTTPServer: @unchecked Sendable {
                               query: query, headers: headers, body: Data(body.prefix(length)))
             Task {
                 let r = await self.handler(req)
-                let reason = [200: "OK", 201: "Created", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found"][r.status] ?? "OK"
-                var out = Data("HTTP/1.1 \(r.status) \(reason)\r\nContent-Type: \(r.type)\r\nContent-Length: \(r.body.count)\r\nConnection: close\r\n\r\n".utf8)
+                let reason = [200: "OK", 201: "Created", 202: "Accepted", 302: "Found", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found"][r.status] ?? "OK"
+                var out = Data("HTTP/1.1 \(r.status) \(reason)\r\nContent-Type: \(r.type)\r\nContent-Length: \(r.body.count)\r\n\(r.headers.map { "\($0.key): \($0.value)\r\n" }.joined())Connection: close\r\n\r\n".utf8)
                 out.append(r.body)
                 c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
             }

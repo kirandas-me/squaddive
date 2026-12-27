@@ -127,11 +127,11 @@ If a permission seems stuck after a rebuild, see [Troubleshooting](#troubleshoot
 
 All of these are off until you set them up, and each one is configured inside the app.
 
-- **Google (Gmail, Calendar, Tasks, Contacts):** Settings › General › Google Account. Google requires you to create your own
-  OAuth client once (about two minutes, free); the "How to set it up" section in the app walks through it.
+- **Google (Gmail, Calendar, Tasks, Contacts):** Settings › Extensions › Google. Google requires you to create your own
+  OAuth client once (about two minutes, free); that page shows the steps. After that, each account you add only needs a sign-in.
 - **Messaging channels (Telegram, iMessage/SMS):** Settings › Channels. Each channel lists what it needs; tokens go into the Vault, never into a file. New contacts must pair with a code before an agent answers
   them.
-- **MCP servers, skills and plugins:** Settings › Extensions. You can import the MCP servers you already use in Claude
+- **Connectors, skills and plugins:** Settings › Extensions. You can import the MCP servers you already use in Claude
   Desktop and Claude Code. Skills in `~/.claude/skills` are picked up too; switch that off in the same place.
 - **Claude Code and Codex as workers:** install the official `claude` and/or `codex` CLIs and sign in to them as usual.
   SquadDive runs them headless for big coding tasks and never reads their credentials.

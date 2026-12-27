@@ -229,7 +229,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let now = Int(Date().timeIntervalSince1970)
         guard let since = UserDefaults.standard.object(forKey: key) as? Int else {
             if GoogleAccount.shared.connected { UserDefaults.standard.set(now, forKey: key) }   // first run: start from now
-            status["mail"] = GoogleAccount.shared.connected ? "Watching Gmail from now" : "Google account not connected (Settings › Google account)"
+            status["mail"] = GoogleAccount.shared.connected ? "Watching Gmail from now" : "Google account not connected (Settings › Extensions › Google)"
             return
         }
         let r = await GoogleAccount.shared.call("gmail", "search_threads",

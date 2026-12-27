@@ -10,6 +10,12 @@ or linked below.
 `app/Vendor/ThinkingOrbsKit`: the animated agent orbs. MIT License, Copyright (c) 2026 Jakub Antalik. The full license is in
 [app/Vendor/ThinkingOrbsKit/LICENSE](app/Vendor/ThinkingOrbsKit/LICENSE).
 
+### Service logos
+
+`app/Resources/Logos`: small pictures of the services SquadDive can connect to and the authors of the skills it lists, taken from
+their own sites and used only to identify them. The names and logos are trademarks of their owners, who have not endorsed
+SquadDive, and they are not covered by SquadDive's license.
+
 ### Memory graph view
 
 `app/Resources/MemoryGraph/graph.js` is a minified bundle built from `app/Web/memory-graph` by

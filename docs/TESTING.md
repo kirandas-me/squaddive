@@ -23,12 +23,14 @@ The tests use [Swift Testing](https://developer.apple.com/documentation/testing)
 | `ParsingTests.swift` | Intervals and times for loops, alarms and tasks; CSV/TSV tables; Markdown blocks; HTTP query strings; skill names |
 | `CursorTests.swift` | When an agent's cursor counts as covered or off screen, and that its label never shows typed text |
 | `AgentTests.swift` | The default crew, routing by name, page names, widget refresh defaults, old channel settings, each agent's tool set, prompts free of secrets, CrewLink, Live mode's instant commands, step streaming, sentence chunking for speech |
+| `ConnectorTests.swift` | Connecting a service, against a small OAuth and MCP server the tests run themselves: sign-in, a second account, renewing a sign-in once for many calls, cancelling, keys, rules for tools, and finding a skill in a repository |
 | `WindowTests.swift` | Each agent keeps to its own window, page and tab |
 | `SetupTests.swift` | First-run setup: telling an Anthropic key from an OpenAI one, and never sending text that can't be a key |
 | `UndoTests.swift` | Undoing what a shell command changed, however it names the file, and recording nothing when nothing changed |
 | `BrandTests.swift` | The name as speech recognition writes it, and where the workspace lives |
 
-Agent tests run against a temporary data folder (`SQUADDIVE_DATA_DIR`), never `~/.squaddive`.
+Agent tests run against a temporary data folder (`SQUADDIVE_DATA_DIR`), never `~/.squaddive`, and keep secrets in memory
+(`SQUADDIVE_KEYCHAIN=memory`), never in your Keychain.
 
 `scripts/test.sh` is a thin wrapper around `swift test`. With only the Command Line Tools installed, it adds the framework
 paths Swift Testing needs; with Xcode, it is the same as `swift test`.

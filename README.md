@@ -249,8 +249,10 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
 - **Show me how.** Ask an agent to point instead of doing: its cursor circles or highlights the right place and waits for your click.
 - **Private apps.** Keep any app out of every picture and out of agents' reach. Password managers always are.
 - **Easy to stop.** Everything that floats has a close or a stop button, and Esc cancels what you're saying.
-- **Extensible.** MCP servers, Claude Code-style skills and plugins, and the Claude Code and Codex CLIs as workers. Other agents can
-  use your squad too, over MCP.
+- **Connects to what you use.** 77 services with their own page: sign in, add a second account, and choose what agents may do
+  with each one. Or any MCP server by its address.
+- **Extensible.** Popular skills to install in one click, Claude Code-style plugins, and the Claude Code and Codex CLIs as
+  workers. Other agents can use your squad too, over MCP.
 
 Every feature with its shortcut: [docs/FEATURES.md](docs/FEATURES.md).
 

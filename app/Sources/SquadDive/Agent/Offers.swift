@@ -46,10 +46,7 @@ enum Offers {
         switch a.kind {
         case "sign_in":
             if GoogleAccount.isGoogleName(a.value) {
-                guard GoogleAccount.shared.configured else {
-                    ChatWindowController.shared.go(.settings)
-                    return "Add your Google sign-in client in Settings › Google account, then press Sign in with Google."
-                }
+                guard GoogleAccount.shared.configured else { openConnector("google", session); return "" }
                 do {
                     try await GoogleAccount.shared.signIn()
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -58,15 +55,29 @@ enum Offers {
                 } catch { return "Sign-in failed: \(error.localizedDescription)" }
             }
             guard let cfg = Extensions.shared.servers.first(where: { $0.name == a.value }), let url = cfg.url else {
-                return "There's no remote connector named \(a.value)."
+                guard let c = Connector.named(a.value) else { return "There's no connector named \(a.value)." }
+                guard c.oneClick else { openConnector(c.id, session); return "" }
+                if let failure = await Connections.shared.connect(c) { return failure }
+                followUp(session, "I connected \(c.name). Carry on with what you were doing.")
+                return "Connected \(c.name)."
             }
+            // A pasted key is replaced on the service's page; there's nothing to sign in to.
+            if MCPAuth.token(for: cfg.name)?.isKey == true { openConnector(Connector.of(cfg)?.id ?? cfg.name, session); return "" }
             do {
                 try await MCPAuth.signIn(server: cfg.name, url: url)
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 followUp(session, "I connected \(cfg.name) (signed in). Carry on with what you were doing.")
                 return "Connected \(cfg.name)."
             } catch { return "Sign-in failed: \(error.localizedDescription)" }
+        case "connector": openConnector(a.value, session); return ""
         case "install":
+            // A service from the directory connects right here, or opens its page when it needs a key first.
+            if let c = Connector.named(a.value) {
+                guard c.oneClick, c.auth != .google || GoogleAccount.shared.configured else { openConnector(c.id, session); return "" }
+                if let failure = await Connections.shared.connect(c) { return failure }
+                followUp(session, "I connected \(c.name). Carry on with what you were doing.")
+                return "Connected \(c.name)."
+            }
             followUp(session, "Install and connect the \(a.value) connector from the extensions catalog (search it, install it, and sign in if it needs it), then carry on.")
             return "Installing \(a.value)…"
         case "settings":
@@ -97,6 +108,15 @@ enum Offers {
         }
     }
 
+    /// Opens a service's own page in Settings › Extensions. Once it's connected there, the work that needed it goes on.
+    static func openConnector(_ id: String, _ session: AgentSession?) {
+        ExtensionsNav.shared.tab = .connectors
+        ExtensionsNav.shared.open(.service(id))
+        let name = Connector.find(id)?.name ?? id
+        Connections.shared.then[id] = { [weak session] in if let session { followUp(session, "I connected \(name). Carry on with what you were doing.") } }
+        ChatWindowController.shared.go(.settings, settingsTab: .extensions)
+    }
+
     private static func followUp(_ session: AgentSession?, _ text: String) {
         let s = session ?? Crew.shared.session(for: Crew.shared.chief)
         if s.isBusy { s.steer(text, attachments: []) } else { s.run(text, keepThread: true) }
@@ -114,8 +134,9 @@ enum Offers {
                              icon: "person.badge.key", actions: [.init(label: "Sign in with Google", kind: "sign_in", value: "google")])
             }
             if t.contains("needs sign-in") || t.contains("unauthorized"), !server.isEmpty {
-                return Offer(title: "Sign in to \(server)", body: "This connector needs you to sign in once. SquadDive opens the provider's page; you approve; it connects.",
-                             icon: "person.badge.key", actions: [.init(label: "Sign in to \(server)", kind: "sign_in", value: server)])
+                let name = Extensions.shared.servers.first { $0.name == server }.flatMap(Connector.of)?.name ?? server
+                return Offer(title: "Sign in to \(name)", body: "\(name) wants you to sign in again. It opens in your browser and connects once you allow it.",
+                             icon: "person.badge.key", actions: [.init(label: "Sign in to \(name)", kind: "sign_in", value: server)])
             }
         }
         if t.contains("-1743") || t.contains("not authorized to send apple events") || t.contains("not allowed to send apple events") {
@@ -187,8 +208,8 @@ extension Tools {
                       "value": ["type": "string"], "widget": ["type": "object"]], "required": ["label", "do"]]]],
                  required: ["title", "options"]),
             tool("connect_account",
-                 "Sign the user in to a remote MCP connector that answered \"needs sign-in\" (OAuth). Opens their browser on the provider's consent page and waits up to 5 minutes for them to approve, then reconnects it so its tools are available. `google` connects the user's Google account (Gmail, Google Calendar, Google Tasks, Google Contacts) in one sign-in. Use when they ask to connect, when a connector needs sign-in, or when the task needs an account that isn't connected yet.",
-                 ["server": ["type": "string", "description": "connector name as listed in Extensions, or `google`"]], required: ["server"]),
+                 "Connect one of the user's services, or sign in again to one that answered \"needs sign-in\". Opens the service's own sign-in page in their browser, waits for them to approve, and makes its tools available. `google` connects the user's Google account (Gmail, Google Calendar, Google Tasks, Google Contacts) in one sign-in. Use when they ask to connect, when a connector needs sign-in, or when the task needs an account that isn't connected yet.",
+                 ["server": ["type": "string", "description": "the service's name, or the connector name as listed in Extensions; `google` for Google"]], required: ["server"]),
         ]
     }
 
@@ -217,7 +238,7 @@ extension Tools {
             let g = GoogleAccount.shared
             guard g.configured else {
                 ctx.session?.addOffer(Offer(title: "Connect your Google account", body: "Google needs you to create your own sign-in client once; Settings walks you through it (about two minutes).",
-                                            icon: "person.badge.key", actions: [.init(label: "Open Google account settings", kind: "open_view", value: "settings")]))
+                                            icon: "person.badge.key", actions: [.init(label: "Set up Google", kind: "connector", value: "google")]))
                 return Outcome(content: GoogleAccount.SetupNeeded().localizedDescription + " A button to open Settings is already shown under your reply.", isError: true, summary: "Google not set up")
             }
             do {
@@ -234,6 +255,16 @@ extension Tools {
             }
         }
         guard let cfg = Extensions.shared.servers.first(where: { $0.name.lowercased() == name.lowercased() }) else {
+            if let c = Connector.named(name) {
+                guard c.oneClick else {
+                    ctx.session?.addOffer(Offer(title: "Connect \(c.name)", body: "\(c.name) needs a key or an app from your account there. Its page shows where to get it.",
+                                                icon: "person.badge.key", actions: [.init(label: "Set up \(c.name)", kind: "connector", value: c.id)]))
+                    return Outcome(content: "\(c.name) can't be connected without the user: it needs a key or an app they create there. A button to its setup page is already shown under your reply. Never ask for the key in chat.", isError: true, summary: "\(c.name) needs setup")
+                }
+                if let failure = await Connections.shared.connect(c) { return Outcome(content: "Couldn't connect \(c.name): \(failure)", isError: true, summary: "Not connected") }
+                let tools = MCPHub.shared.clients.values.first { $0.config.connector == c.id }?.tools.count ?? 0
+                return Outcome(content: "Connected \(c.name) with \(tools) tools (available from your next step).", summary: "Connected \(c.name)")
+            }
             let known = Extensions.shared.servers.filter(\.isRemote).map(\.name).joined(separator: ", ")
             return Outcome(content: "No connector named \(name). Remote connectors: \(known.isEmpty ? "none — install one from the catalog first" : known).", isError: true, summary: "Unknown connector")
         }

@@ -88,12 +88,37 @@ MainActor.assumeIsolated {
             let c = Catalog.shared
             let t0 = Date()
             await c.refreshPlugins(); print("plugins: \(c.plugins.count) in \(String(format: "%.1f", Date().timeIntervalSince(t0)))s; kinds: \(Dictionary(grouping: c.plugins, by: { $0.source["kind"] ?? "" }).mapValues(\.count))")
-            await c.searchMCP("notion"); print("mcp 'notion': \(c.mcpResults.count) → " + c.mcpResults.prefix(4).map { "\($0.name) [\($0.config.command ?? $0.config.url ?? "")] inputs=\($0.inputs.map(\.key)) oauth=\($0.needsOAuth)" }.joined(separator: " | "))
-            let t1 = Date()
-            await c.refreshSkills(); print("skills: \(c.remoteSkills.count) in \(String(format: "%.1f", Date().timeIntervalSince(t1)))s: " + c.remoteSkills.prefix(8).map(\.name).joined(separator: ", "))
-            var flagged = 0
-            for s in c.remoteSkills { let w = Catalog.vet(s.dir); if !w.isEmpty { flagged += 1; if flagged <= 4 { print("  vet \(s.name): \(w.prefix(3))") } } }
-            print("skills with warnings: \(flagged)/\(c.remoteSkills.count)")
+            await c.searchMCP("weather"); print("registry 'weather': \(c.mcpResults.count) → " + c.mcpResults.prefix(4).map { "\($0.name) [\($0.config.command ?? $0.config.url ?? "")] inputs=\($0.inputs.map(\.key)) picture=\($0.icon != nil)" }.joined(separator: " | "))
+            // Services that sign in from the browser: do they say how, and let an app register itself? (Reads their public description only.)
+            await withTaskGroup(of: String?.self) { g in
+                for k in Connector.all where k.auth == .browser {
+                    guard let u = k.url.flatMap(URL.init) else { continue }
+                    g.addTask {
+                        do {
+                            let p = try await MCPAuth.provider(for: u)
+                            return p.registration == nil ? "\(k.id): no way to register an app" : p.issuer == nil ? "\(k.id): no sign-in description, guessing \(p.authorize)" : nil
+                        } catch { return "\(k.id): \(error.localizedDescription)" }
+                    }
+                }
+                var odd: [String] = []
+                for await r in g { if let r { odd.append(r) } }
+                print("browser sign-in: \(Connector.all.filter { $0.auth == .browser }.count) services, \(odd.count) odd" + odd.sorted().map { "\n  " + $0 }.joined())
+            }
+            // Services that need nothing: really connect.
+            await withTaskGroup(of: String.self) { g in
+                for k in Connector.all where k.auth == .open && k.url != nil {
+                    g.addTask { @MainActor in
+                        let failure = await Connections.shared.connect(k)
+                        return "  \(k.id): " + (failure ?? "\(MCPHub.shared.clients[k.id]?.tools.count ?? 0) tools")
+                    }
+                }
+                print("open services:"); for await r in g { print(r) }
+            }
+            await c.searchSkills("spreadsheet"); print("skills.sh 'spreadsheet': \(c.foundSkills.count) → " + c.foundSkills.prefix(4).map(\.id).joined(separator: ", "))
+            for s in PopularSkill.all.filter({ ["xlsx", "grill-me"].contains($0.name) }) {
+                let t1 = Date(), text = await c.preview(s.name, from: s.repo, path: s.path), (err, w) = await c.installSkill(s.name, from: s.repo, path: s.path)
+                print("skill \(s.name): preview \(text?.count ?? 0) characters, install \(err ?? "ok") with \(w.count) warnings in \(String(format: "%.1f", Date().timeIntervalSince(t1)))s")
+            }
             if let p = c.plugins.first(where: { $0.source["kind"] == "path" && $0.name == "agent-sdk-dev" }) {
                 let tmpName = p.name
                 let (err, w) = await c.install(p); print("install plugin \(tmpName): err=\(err ?? "none") warnings=\(w.count) skills now=\(Extensions.shared.skills.filter { $0.source == "plugin:\(tmpName)" }.map(\.name))")

@@ -9,6 +9,8 @@ final class ToolContext {
     var isSubtask: Bool
     /// The session these tools run for (to deliver background events back to it).
     weak var session: AgentSession?
+    /// Tools of connected services this session has looked up (see `MCPHub.offered`).
+    var connectorTools: Set<String> = []
     init(agent: AgentProfile, isSubtask: Bool) { self.agent = agent; self.isSubtask = isSubtask }
 }
 
@@ -22,7 +24,7 @@ enum Tools {
 
     /// Names an agent's `tools` allowlist can use for whole families.
     static func family(of name: String) -> String {
-        if name.hasPrefix("mcp__") { return "mcp" }
+        if name.hasPrefix("mcp__") || name == MCPHub.lookup { return "mcp" }
         if computerToolsetMembers.contains(name) || ["press_keys", "act", "point_at"].contains(name) { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
@@ -174,7 +176,7 @@ enum Tools {
         defs.append(BackgroundHands.rewindDefinition)
         defs.append(Personality.toolDefinition)
         if LocalModel.available { defs.append(LocalModel.toolDefinition) }
-        defs += MCPHub.shared.toolDefinitions()
+        defs += MCPHub.shared.offered(ctx.connectorTools)
 
         // Fine-grained streaming of tool inputs: large inputs (file contents, scripts) arrive as they're generated.
         defs = defs.map { d in
@@ -234,8 +236,9 @@ enum Tools {
             if let c = input["coordinate"] as? [Double], c.count == 2 { i["_label"] = Policy.labelAt(Screen.toScreenPoint(c)) }
             else { i["_label"] = Policy.labelAt(Input.cursor) }
         default:
-            if name.hasPrefix("mcp__"), let (_, t) = MCPHub.shared.resolve(name) {
-                i["_readOnly"] = t.readOnly; i["_destructive"] = t.destructive
+            if name.hasPrefix("mcp__"), let (c, t) = MCPHub.shared.resolve(name) {
+                i["_readOnly"] = t.readOnly; i["_destructive"] = t.destructive; i["_rule"] = c.config.rules[t.name]
+                i["_does"] = "\(Connector.of(c.config)?.name ?? c.config.name) › \(t.label)"
             }
         }
         return i
@@ -403,7 +406,7 @@ enum Tools {
             return Outcome(content: "No skill named '\(n)'. Available: \(Extensions.shared.skills.map(\.name).joined(separator: ", "))", isError: true, summary: "Skill not found")
 
         default:
-            if name == "extensions" { return await runCatalog(input) }
+            if name == "extensions" { return await runCatalog(input, ctx: ctx) }
             if name == "search_chats" {
                 let store = ConversationStore.shared
                 let aid = (input["agent"] as? String).flatMap { Crew.shared.agent(named: $0)?.id }
@@ -437,6 +440,7 @@ enum Tools {
             if let r = await GroupChats.shared.run(name, input, ctx: ctx) { return r }
             if let r = runAutomation(name, input, ctx: ctx) { return r }
             if let r = await runBrowser(name, input) { return r }
+            if name == MCPHub.lookup { return runFindConnectorTools(input, ctx: ctx) }
             if name.hasPrefix("mcp__") {
                 guard let (client, t) = MCPHub.shared.resolve(name) else {
                     return Outcome(content: "MCP tool \(name) is not available (server not connected).", isError: true, summary: "MCP unavailable")

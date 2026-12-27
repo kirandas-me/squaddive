@@ -179,9 +179,8 @@ final class AccessModel: ObservableObject {
 struct AccessMapView: View {
     @ObservedObject var model = AccessModel.shared
     @ObservedObject var settings = Settings.shared
-    @ObservedObject var google = GoogleAccount.shared
+    @ObservedObject var extensions = Extensions.shared
     @ObservedObject var crew = Crew.shared
-    @ObservedObject var mcp = MCPHub.shared
     @ObservedObject var vault = Vault.shared
     @ObservedObject var stats = HandsStats.shared
     @State private var own = PrivateApps.own
@@ -275,10 +274,9 @@ struct AccessMapView: View {
     private var accountsCard: some View {
         card("Accounts & keys", symbol: "person.crop.circle.badge.checkmark") {
             VStack(alignment: .leading, spacing: 10) {
-                accountRow("Google", detail: google.connected ? (google.email ?? "Connected") : "Not connected — mail, calendar, tasks, contacts",
-                           ok: google.connected, symbol: "envelope.fill")
-                accountRow("Connectors", detail: mcp.clients.isEmpty ? "None connected" : "\(mcp.clients.count) MCP server\(mcp.clients.count == 1 ? "" : "s")",
-                           ok: !mcp.clients.isEmpty, symbol: "point.3.connected.trianglepath.dotted")
+                let services = Connections.shared.services(extensions.servers)
+                accountRow("Connectors", detail: services.isEmpty ? "None connected" : services.map(\.name).joined(separator: ", "),
+                           ok: !services.isEmpty, symbol: "point.3.connected.trianglepath.dotted")
                 accountRow("Vault", detail: vault.entries.isEmpty ? "No stored secrets" : "\(vault.entries.count) secret\(vault.entries.count == 1 ? "" : "s"), given to agents by name only",
                            ok: true, symbol: "key.fill")
                 Text("Credential stores (Keychains, SSH keys) are blocked to agent shells unless the sandbox is off.")

@@ -3,8 +3,8 @@ import Foundation
 
 /// Discover and install extensions, like Claude Code's /plugin and Codex's MCP setup:
 /// - Plugins from Claude Code marketplaces (`.claude-plugin/marketplace.json` in a GitHub repo)
-/// - MCP servers from the official MCP registry (registry.modelcontextprotocol.io) or a featured list
-/// - Skills from GitHub repos that hold `SKILL.md` folders (e.g. anthropics/skills)
+/// - Connectors from our directory (`Connector.all`), or any server in the official MCP registry (registry.modelcontextprotocol.io)
+/// - Skills from skills.sh, or any GitHub repo that holds `SKILL.md` folders
 /// Everything installed is vetted first: risky patterns are reported, never silently run.
 @MainActor
 final class Catalog: ObservableObject {
@@ -114,32 +114,12 @@ final class Catalog: ObservableObject {
         let inputs: [Input]
         struct Input: Hashable { let key: String; let help: String; let secret: Bool; let header: Bool; let required: Bool; let defaultValue: String }
         let needsOAuth: Bool
+        /// A picture from the registry, or of the GitHub account that publishes it.
+        var icon: URL? = nil
     }
 
     @Published var mcpResults: [MCPEntry] = []
     @Published var searchingMCP = false
-
-    static let featuredMCP: [MCPEntry] = {
-        func local(_ name: String, _ title: String, _ desc: String, _ cmd: String, _ args: [String], _ inputs: [MCPEntry.Input] = []) -> MCPEntry {
-            var c = Extensions.ServerConfig(name: name); c.command = cmd; c.args = args
-            return MCPEntry(name: name, title: title, description: desc, version: "", website: "", config: c, inputs: inputs, needsOAuth: false)
-        }
-        func secret(_ k: String, _ h: String) -> MCPEntry.Input { .init(key: k, help: h, secret: true, header: false, required: true, defaultValue: "") }
-        return [
-            local("playwright", "Playwright", "Drive a real browser: navigate, click, fill forms, screenshot (Microsoft).", "npx", ["-y", "@playwright/mcp@latest"]),
-            local("context7", "Context7", "Up-to-date library and framework docs for coding.", "npx", ["-y", "@upstash/context7-mcp"]),
-            local("filesystem", "Filesystem", "Read and write files in chosen folders (reference server).", "npx", ["-y", "@modelcontextprotocol/server-filesystem", NSHomeDirectory()]),
-            local("memory", "Memory graph", "A persistent knowledge-graph memory (reference server).", "npx", ["-y", "@modelcontextprotocol/server-memory"]),
-            local("fetch", "Fetch", "Fetch web pages as Markdown (reference server).", "uvx", ["mcp-server-fetch"]),
-            local("sequential-thinking", "Sequential thinking", "Structured step-by-step problem solving (reference server).", "npx", ["-y", "@modelcontextprotocol/server-sequential-thinking"]),
-            local("github", "GitHub", "Repos, issues, pull requests, code search (official GitHub server).", "docker",
-                  ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"], [secret("GITHUB_PERSONAL_ACCESS_TOKEN", "GitHub personal access token")]),
-            local("notion", "Notion", "Search and edit Notion pages and databases.", "npx", ["-y", "@notionhq/notion-mcp-server"], [secret("NOTION_TOKEN", "Notion integration secret (ntn_…)")]),
-            local("brave-search", "Brave Search", "Web and local search through the Brave API.", "npx", ["-y", "@brave/brave-search-mcp-server"], [secret("BRAVE_API_KEY", "Brave Search API key")]),
-            local("slack", "Slack", "Read channels and post messages in a Slack workspace.", "npx", ["-y", "@modelcontextprotocol/server-slack"],
-                  [secret("SLACK_BOT_TOKEN", "Bot token (xoxb-…)"), .init(key: "SLACK_TEAM_ID", help: "Workspace id (T…)", secret: false, header: false, required: true, defaultValue: "")]),
-        ]
-    }()
 
     func searchMCP(_ q: String) async {
         let query = q.trimmingCharacters(in: .whitespaces)
@@ -149,13 +129,16 @@ final class Catalog: ObservableObject {
         var comps = URLComponents(string: "https://registry.modelcontextprotocol.io/v0/servers")!
         comps.queryItems = [.init(name: "search", value: query), .init(name: "limit", value: "60"), .init(name: "version", value: "latest")]
         guard let (data, _) = try? await URLSession.shared.data(from: comps.url!),
-              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { mcpResults = []; return }
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], !Task.isCancelled else { return }
         var byName: [String: MCPEntry] = [:]
         for item in json["servers"] as? [[String: Any]] ?? [] {
             guard let s = item["server"] as? [String: Any], let e = Self.entry(from: s) else { continue }
             byName[e.name] = e
         }
-        mcpResults = byName.values.sorted { $0.name < $1.name }
+        // Names that start with what was typed come first; services in the directory are already shown above.
+        let known = Set(Connector.all.compactMap(\.url))
+        mcpResults = byName.values.filter { e in !known.contains { $0 == e.config.url } }
+            .sorted { (!$0.title.lowercased().hasPrefix(query.lowercased()) ? 1 : 0, $0.title.lowercased()) < (!$1.title.lowercased().hasPrefix(query.lowercased()) ? 1 : 0, $1.title.lowercased()) }
     }
 
     /// Converts a registry server.json into a runnable config.
@@ -191,21 +174,35 @@ final class Catalog: ObservableObject {
             // A remote with no declared headers usually signs in with OAuth.
             oauth = headers.isEmpty
         } else { return nil }
-        return MCPEntry(name: short, title: s["title"] as? String ?? short, description: s["description"] as? String ?? "",
+        let repo = (s["repository"] as? [String: Any])?["url"] as? String ?? ""
+        let picture = ((s["icons"] as? [[String: Any]])?.first?["src"] as? String).flatMap(URL.init).flatMap { $0.scheme == "https" ? $0 : nil }
+        return MCPEntry(name: short, title: s["title"] as? String ?? short.replacingOccurrences(of: "-", with: " ").capitalized, description: s["description"] as? String ?? "",
                         version: s["version"] as? String ?? "", website: s["websiteUrl"] as? String ?? ((s["repository"] as? [String: Any])?["url"] as? String ?? ""),
-                        config: cfg, inputs: inputs.filter { !$0.key.isEmpty }, needsOAuth: oauth)
+                        config: cfg, inputs: inputs.filter { !$0.key.isEmpty }, needsOAuth: oauth, icon: picture ?? Self.owner(of: repo).flatMap(Self.picture))
     }
 
-    func install(_ e: MCPEntry, values: [String: String]) -> String? {
+    /// The GitHub account a repository belongs to.
+    static func owner(of repo: String) -> String? {
+        let parts = repo.replacingOccurrences(of: "https://github.com/", with: "").split(separator: "/")
+        return parts.count >= 2 && !repo.contains("://") || repo.hasPrefix("https://github.com/") ? parts.first.map(String.init) : nil
+    }
+    static func picture(_ owner: String) -> URL? { URL(string: "https://github.com/\(owner).png?size=96") }
+
+    /// The server with what the person filled in, or what's still missing.
+    static func filled(_ e: MCPEntry, _ values: [String: String]) -> (config: Extensions.ServerConfig, missing: String?) {
         var c = e.config
         for i in e.inputs {
             let v = (values[i.key] ?? i.defaultValue).trimmingCharacters(in: .whitespaces)
-            if v.isEmpty { if i.required { return "\(i.key) is required." } else { continue } }
+            if v.isEmpty { if i.required { return (c, "\(i.key) is required.") } else { continue } }
             if i.header { c.headers[i.key] = v } else { c.env[i.key] = v }
         }
-        var name = c.name
-        while Extensions.shared.servers.contains(where: { $0.name == name }) { name += "-2" }
-        c.name = name
+        return (c, nil)
+    }
+
+    func install(_ e: MCPEntry, values: [String: String]) -> String? {
+        var (c, missing) = Self.filled(e, values)
+        if let missing { return missing }
+        c.name = Extensions.shared.freeName(c.name)
         Extensions.shared.upsertServer(c)
         return nil
     }
@@ -241,10 +238,91 @@ final class Catalog: ObservableObject {
         remoteSkills = out.sorted { $0.name < $1.name }
     }
 
+    /// A skill on skills.sh.
+    struct FoundSkill: Identifiable, Hashable {
+        var id: String { repo + "/" + name }
+        let name, repo: String
+        let installs: Int
+    }
+
+    @Published var foundSkills: [FoundSkill] = []
+    @Published var searchingSkills = false
+
+    /// Searches skills.sh, most installed first.
+    func searchSkills(_ q: String) async {
+        let query = q.trimmingCharacters(in: .whitespaces)
+        guard query.count >= 2 else { foundSkills = []; return }
+        searchingSkills = true
+        defer { searchingSkills = false }
+        var comps = URLComponents(string: "https://skills.sh/api/search")!
+        comps.queryItems = [.init(name: "q", value: query), .init(name: "limit", value: "40")]
+        guard let (data, _) = try? await URLSession.shared.data(from: comps.url!),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], !Task.isCancelled else { return }
+        foundSkills = Self.found(json)
+    }
+
+    static func found(_ json: [String: Any]) -> [FoundSkill] {
+        (json["skills"] as? [[String: Any]] ?? []).compactMap { s in
+            guard let name = s["skillId"] as? String ?? s["name"] as? String, let repo = s["source"] as? String,
+                  repo.range(of: #"^[\w.-]+/[\w.-]+$"#, options: .regularExpression) != nil else { return nil }
+            return FoundSkill(name: name, repo: repo, installs: s["installs"] as? Int ?? 0)
+        }.sorted { $0.installs > $1.installs }
+    }
+
+    /// Where one skill sits in a repository's list of files: the folder with its name, the shortest path when there are several.
+    static func folder(of skill: String, in files: [String], hint: String = "") -> String? {
+        let dirs = files.filter { $0.hasSuffix("SKILL.md") }.map { ($0 as NSString).deletingLastPathComponent }
+        if dirs.contains(hint) { return hint }
+        return dirs.filter { ($0 as NSString).lastPathComponent == skill }.min { ($0.hasPrefix(".") ? 1 : 0, $0.count) < ($1.hasPrefix(".") ? 1 : 0, $1.count) }
+            ?? (dirs == [""] ? "" : nil)
+    }
+
+    /// Fetches one skill out of a repository, without downloading the rest of it, and hands its folder to `use`.
+    private func fetch<T>(_ name: String, from repo: String, path hint: String, _ use: (URL) -> T) async -> T? {
+        let dir = cacheDir.appendingPathComponent("skill-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let d = Tools.quote(dir.path)
+        let list = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 --filter=blob:none --no-checkout -q \(Tools.quote("https://github.com/\(repo).git")) \(d) && git -C \(d) ls-tree -r --name-only HEAD | grep 'SKILL.md$'", timeout: 120)
+        guard list.exitCode == 0 else { return nil }
+        let files = list.output.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        var path = Self.folder(of: name, in: files, hint: hint)
+        if path == nil {
+            // Its folder can have another name: then the skill's own header says which one it is.
+            for f in files.filter({ $0.hasSuffix("SKILL.md") && !$0.hasPrefix(".") }).prefix(40) {
+                let text = await Shell.run("git -C \(d) show \(Tools.quote("HEAD:" + f))", timeout: 30).output
+                if Extensions.frontMatter(text)["name"] == name { path = (f as NSString).deletingLastPathComponent; break }
+            }
+        }
+        guard let path else { return nil }
+        // Naming the folder first lets git fetch its files together; asking for the path alone gets them one at a time.
+        let pick = path.isEmpty ? "" : "git -C \(d) sparse-checkout set --no-cone \(Tools.quote("/" + path + "/")) && "
+        let out = await Shell.run("\(pick)git -C \(d) checkout -q", timeout: 180)
+        return out.exitCode == 0 ? use(path.isEmpty ? dir : dir.appendingPathComponent(path)) : nil
+    }
+
+    /// Installs one skill from a GitHub repository.
+    func installSkill(_ name: String, from repo: String, path: String = "") async -> (String?, [String]) {
+        await fetch(name, from: repo, path: path) { dir in
+            install(RemoteSkill(name: name, description: "", source: repo, path: path, dir: dir))
+        } ?? ("Couldn't get \(name) from \(repo). Check your connection and try again.", [])
+    }
+
+    /// A skill's instructions, to read before installing it.
+    func preview(_ name: String, from repo: String, path: String = "") async -> String? {
+        if !path.isEmpty, let u = URL(string: "https://raw.githubusercontent.com/\(repo)/HEAD/\(path)/SKILL.md"),
+           let (d, r) = try? await URLSession.shared.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200 { return String(decoding: d, as: UTF8.self) }
+        return await fetch(name, from: repo, path: path) { try? String(contentsOf: $0.appendingPathComponent("SKILL.md"), encoding: .utf8) } ?? nil
+    }
+
     func install(_ s: RemoteSkill) -> (String?, [String]) {
-        let dest = Extensions.shared.skillsDir.appendingPathComponent(s.name)
+        // The name comes from the skill itself, so it may not lead out of the skills folder.
+        let name = s.name.replacingOccurrences(of: "[^A-Za-z0-9 ._-]", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        guard !name.isEmpty else { return ("This skill has no usable name.", []) }
+        let dest = Extensions.shared.skillsDir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: dest.path) { return ("A skill named \(s.name) is already installed.", []) }
         do { try FileManager.default.copyItem(at: s.dir, to: dest) } catch { return (error.localizedDescription, []) }
+        try? FileManager.default.removeItem(at: dest.appendingPathComponent(".git"))
         let w = Self.vet(dest)
         if let blocked = quarantineIfDangerous(dest, w) { return (blocked, w) }
         Extensions.shared.reload()
@@ -316,9 +394,12 @@ final class Catalog: ObservableObject {
         var n = 0
         while let f = e?.nextObject() as? URL, n < 600 {
             n += 1
+            let rel = String(f.path.dropFirst(dir.path.count + 1))
+            if let to = try? FileManager.default.destinationOfSymbolicLink(atPath: f.path), to.hasPrefix("/") || to.hasPrefix("~") || to.contains("..") {
+                out.append("\(rel): ⛔ links to a file outside the extension"); continue
+            }
             guard let size = try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 1_500_000 else { continue }
             guard let data = try? Data(contentsOf: f) else { continue }
-            let rel = String(f.path.dropFirst(dir.path.count + 1))
             if data.starts(with: [0xCF, 0xFA, 0xED, 0xFE]) || data.starts(with: [0xCA, 0xFE, 0xBA, 0xBE]) { out.append("\(rel): ships a compiled binary"); continue }
             if f.lastPathComponent == ".SKILL.md.bak" { continue }
             guard let text = String(data: data, encoding: .utf8) else { continue }
@@ -335,7 +416,7 @@ final class Catalog: ObservableObject {
 extension Tools {
     static func catalogDefinitions() -> [[String: Any]] {
         [tool("extensions",
-              "Find and install capabilities for yourself and the crew. kind=mcp searches the official MCP registry (plus a featured list) and installs servers; kind=plugin browses Claude Code plugin marketplaces; kind=skill installs SKILL.md folders from GitHub (owner/repo[/path]) or a local folder. action: search (query), install (name from a search, or source), uninstall (name), list (installed). Required settings (API keys) go in `values`. Install results include a vetting report — review warnings before relying on the extension.",
+              "Find and install capabilities for yourself and the crew. kind=mcp searches the services the user can connect plus the official MCP registry, and connects them (a sign-in opens in the user's browser); kind=plugin browses Claude Code plugin marketplaces; kind=skill searches skills.sh by keyword and installs by name (with source=owner/repo), or a SKILL.md folder from GitHub (owner/repo[/path]) or this Mac. action: search (query), install (name from a search, or source), uninstall (name), list (installed). Required settings (API keys) go in `values`. Install results include a vetting report — review warnings before relying on the extension.",
               ["action": ["type": "string", "enum": ["search", "install", "uninstall", "list"]],
                "kind": ["type": "string", "enum": ["mcp", "plugin", "skill"]],
                "query": ["type": "string"], "name": ["type": "string"], "source": ["type": "string"],
@@ -344,7 +425,7 @@ extension Tools {
     }
 
     @MainActor
-    static func runCatalog(_ input: [String: Any]) async -> Outcome {
+    static func runCatalog(_ input: [String: Any], ctx: ToolContext) async -> Outcome {
         let cat = Catalog.shared, ext = Extensions.shared
         cat.agentInstalling = true
         defer { cat.agentInstalling = false }
@@ -360,10 +441,11 @@ extension Tools {
         switch (kind, action) {
         case ("mcp", "search"):
             await cat.searchMCP(q)
-            let featured = Catalog.featuredMCP.filter { q.isEmpty || $0.name.contains(q) || $0.description.lowercased().contains(q) }
-            let all = featured + cat.mcpResults.filter { r in !featured.contains { $0.name == r.name } }
-            return Outcome(content: all.prefix(25).map { e in "- \(e.name): \(e.description.prefix(140))\(e.inputs.isEmpty ? "" : " [needs: \(e.inputs.filter(\.required).map(\.key).joined(separator: ", "))]")\(e.needsOAuth ? " [OAuth sign-in]" : "")" }.joined(separator: "\n").ifEmpty("No servers found."),
-                           summary: "MCP search · \(all.count) results")
+            let known = Connector.matching(q)
+            let all = cat.mcpResults
+            return Outcome(content: (known.prefix(20).map { c in "- \(c.id): \(c.name). \(c.line)\(c.oneClick ? "" : " [the user sets it up: connect_account shows them how]")" }
+                                     + all.prefix(20).map { e in "- \(e.name): \(e.description.prefix(140))\(e.inputs.isEmpty ? "" : " [needs: \(e.inputs.filter(\.required).map(\.key).joined(separator: ", "))]")\(e.needsOAuth ? " [OAuth sign-in]" : "")" }).joined(separator: "\n").ifEmpty("No servers found."),
+                           summary: "Connector search · \(known.count + all.count) results")
         case ("mcp", "install"):
             if let src = input["source"] as? String, !src.isEmpty {
                 var c = Extensions.ServerConfig(name: name.isEmpty ? "server" : name)
@@ -372,8 +454,9 @@ extension Tools {
                 ext.upsertServer(c)
                 return Outcome(content: "Added MCP server \(c.name). It connects in the background; its tools appear next turn.", summary: "Added MCP · \(c.name)")
             }
+            if let c = Connector.named(name) { return await runConnect(["server": c.id], ctx: ctx) }
             if cat.mcpResults.isEmpty || !cat.mcpResults.contains(where: { $0.name == name }) { await cat.searchMCP(name) }
-            guard let e = (Catalog.featuredMCP + cat.mcpResults).first(where: { $0.name == name.lowercased() }) else {
+            guard let e = cat.mcpResults.first(where: { $0.name == name.lowercased() }) else {
                 return Outcome(content: "No server named \(name). Search first.", isError: true, summary: "MCP not found")
             }
             if let err = cat.install(e, values: input["values"] as? [String: String] ?? [:]) { return Outcome(content: err, isError: true, summary: "MCP install failed") }
@@ -397,19 +480,25 @@ extension Tools {
             let (err, w) = await cat.install(p)
             return report(err, w, "plugin \(p.name)")
         case ("skill", "search"):
-            if cat.remoteSkills.isEmpty { await cat.refreshSkills() }
-            let hits = cat.remoteSkills.filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.description.lowercased().contains(q) }
-            return Outcome(content: hits.prefix(30).map { "- \($0.name) (\($0.source)): \($0.description.prefix(140))" }.joined(separator: "\n").ifEmpty("No skills found."),
-                           summary: "Skill search · \(hits.count) results")
+            await cat.searchSkills(q)
+            let mine = PopularSkill.all.filter { s in q.isEmpty || "\(s.name) \(s.title) \(s.line)".lowercased().contains(q) }
+            let hits = mine.map { "- \($0.name) (source \($0.repo)): \($0.line)" }
+                + cat.foundSkills.filter { f in !mine.contains { $0.id == f.id } }.map { "- \($0.name) (source \($0.repo)), \(PopularSkill.count($0.installs)) installs" }
+            return Outcome(content: hits.prefix(30).joined(separator: "\n").ifEmpty("No skills found."), summary: "Skill search · \(hits.count) results")
         case ("skill", "install"):
             if let src = input["source"] as? String, !src.isEmpty {
+                if !name.isEmpty, src.split(separator: "/").count == 2, !src.contains(":"), !src.hasPrefix("/"), !src.hasPrefix("~") {
+                    let (err, w) = await cat.installSkill(name, from: src, path: PopularSkill.all.first { $0.name == name && $0.repo == src }?.path ?? "")
+                    return report(err, w, "skill \(name)")
+                }
                 let (err, w) = await cat.installSkill(from: src)
                 return report(err, w, "skill from \(src)")
             }
-            if cat.remoteSkills.isEmpty { await cat.refreshSkills() }
-            guard let s = cat.remoteSkills.first(where: { $0.name == name }) else { return Outcome(content: "No skill named \(name).", isError: true, summary: "Skill not found") }
-            let (err, w) = cat.install(s)
-            return report(err, w, "skill \(s.name)")
+            if cat.foundSkills.isEmpty || !cat.foundSkills.contains(where: { $0.name == name }) { await cat.searchSkills(name) }
+            let known = PopularSkill.all.first { $0.name == name }
+            guard let repo = known?.repo ?? cat.foundSkills.first(where: { $0.name == name })?.repo else { return Outcome(content: "No skill named \(name). Search first.", isError: true, summary: "Skill not found") }
+            let (err, w) = await cat.installSkill(name, from: repo, path: known?.path ?? "")
+            return report(err, w, "skill \(name) from \(repo)")
         case (_, "uninstall"):
             switch kind {
             case "mcp": ext.removeServer(name)

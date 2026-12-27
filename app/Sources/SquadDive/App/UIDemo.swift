@@ -257,6 +257,39 @@ enum UIDemo {
                 await winShot("\(mode)-chat-thinking.png")
                 mayaSession.steps = []; mayaSession.phase = .idle
             }
+            // Settings › Extensions: the lists, a service in each state, and a skill.
+            if want("extensions") {
+                let nav = ExtensionsNav.shared, c = Connections.shared
+                func at(_ place: ExtensionsPage.Place, _ name: String, tab: ExtensionsPage.Tab = .connectors, query: String = "", wait s: Double = 1.0, scroll: Double? = nil) async {
+                    nav.tab = tab; await wait(0.2); nav.place = place; nav.query = query
+                    await wait(s)
+                    if let scroll { scrollMain(to: scroll); await wait(0.5) }
+                    await winShot("\(mode)-ext-\(name).png")
+                }
+                MCPHub.shared.sync()
+                chat.go(.settings, settingsTab: .extensions); await wait(1.5)
+                await at(.list, "connectors", wait: 1.5)
+                await at(.list, "connectors-end", scroll: 1)
+                await at(.list, "search", query: "mail", wait: 3)
+                await at(.service("linear"), "two-accounts")
+                await at(.service("linear"), "two-accounts-end", scroll: 1)
+                await at(.service("sentry"), "trouble")
+                await at(.service("github"), "key")
+                await at(.service("slack"), "own-app")
+                await at(.service("google"), "google")
+                await at(.service("notion"), "new")
+                c.preview(.browser(URL(string: "https://example.com")!), for: "notion")
+                await at(.service("notion"), "browser")
+                c.preview(.failed("You didn't allow access, so nothing was connected."), for: "notion")
+                await at(.service("notion"), "failed")
+                c.preview(nil, for: "notion")
+                await at(.custom, "custom")
+                await at(.list, "skills", tab: .skills, wait: 2.5)
+                await at(.list, "skills-search", tab: .skills, query: "video", wait: 3.5)
+                await at(.skill(.init(PopularSkill.all[4])), "skill", tab: .skills, wait: 3)
+                await at(.list, "plugins", tab: .plugins, wait: 3.5)
+                nav.tab = .connectors; nav.place = .list
+            }
             // Pages an agent made: light only, drawn on a canvas, made for both modes, and dark only.
             if want("webpage") {
                 chat.show(agent: maya); chat.go(.chat)
