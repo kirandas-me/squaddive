@@ -122,6 +122,8 @@ Esc closes the voice pill without sending anything.
   own. Each has its own soul, memory, model (Claude or OpenAI), voice and permissions. Agents can edit their own `SOUL.md` and write skills, with backups and rollback.
 - **Agent dock:** a draggable rail with everyone on it. Click an agent to talk to them. Each one wears its initial in pixels, which
   fly apart into a moving orb while it works and settle back when it's done. If it needs your OK, you see the letter again.
+- **Liquid glass:** what you open flows out of the agent or button you opened it from: the talk box, voice and agent pills, the main
+  window. It flows back when you close it. With Reduce Motion on, things simply fade.
 - **Drop an agent on something:** drag one onto a file, folder, window or browser tab. What's under the pointer lights up,
   and a small box asks what to do there. You can also drop files on an agent in the dock.
 - **Drop a group:** hold ⇧ while you drag to gather agents in a tray, then drop the tray. They get a group chat for that

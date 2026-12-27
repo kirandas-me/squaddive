@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hud.onOpenGroup = { id in ChatWindowController.shared.showGroup(id) }
         hud.onOpenBar = { agent in
             let s = Crew.shared.sessions.first { $0.agent.id == agent.id && $0.hudVisible }
-            ChatWindowController.shared.show(agent: agent, conversation: s?.isSubtask == false ? nil : s?.conversationID)
+            ChatWindowController.shared.pour(from: agent.id) { $0.show(agent: agent, conversation: s?.isSubtask == false ? nil : s?.conversationID) }
         }
         bubble = DropBubbleController()
         bubble.onRun = { agent, target, prompt in
@@ -58,6 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GroupChats.shared.onShow = { g in ChatWindowController.shared.showGroup(g.id) }
         dock = DockController()
         bubble.beside = { [weak self] in self?.dock.frame }
+        Pour.shared.spout = { [weak self] in self?.dock.spout($0) }
+        Pour.shared.dockWindow = { [weak self] in self?.dock.panel.windowNumber }
+        hud.pressed = { [weak self] in self?.dock.pressed }
         AgentCursors.shared.homeOf = { [weak self] in self?.dock.orbCenter($0) }
         dock.onTalk = { [weak self] agent in self?.bar.show(target: agent.isChief ? nil : agent) }
         dock.onDrop = { [weak self] agent, target, point in self?.bubble.open(agent: agent, target: target, at: point) }
@@ -66,11 +69,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dock.onFilesDropped = { [weak self] agent, urls in
             let m = NSEvent.mouseLocation
             Ripple.play(at: m, tint: agent.nsTint)
-            self?.bubble.open(agent: agent, target: .dropped(urls), at: m)
+            self?.bubble.open(agent: agent, target: .dropped(urls), at: m, from: agent.id)
         }
-        dock.onNewAgent = { ChatWindowController.shared.go(.agents) }
-        dock.onBoard = { ChatWindowController.shared.go(.tasks) }
-        dock.onChat = { agent in ChatWindowController.shared.show(agent: agent) }
+        dock.onNewAgent = { ChatWindowController.shared.pour(from: "tool.new") { $0.go(.agents) } }
+        dock.onBoard = { ChatWindowController.shared.pour(from: "tool.tasks") { $0.go(.tasks) } }
+        dock.onChat = { [weak self] agent in
+            // Out of the chats button when that was clicked, or out of the agent whose menu it was.
+            let button = self?.dock.pressed.flatMap { $0.at.timeIntervalSinceNow > -0.5 ? $0.id : nil }
+            ChatWindowController.shared.pour(from: button ?? agent.id) { $0.show(agent: agent) }
+        }
         TaskBoard.shared.onOpenBoard = { ChatWindowController.shared.go(.tasks) }
         ScreenPrivacy.shared.dockSetter = { [weak self] on in on ? self?.dock.show() : self?.dock.hide() }
         if !UserDefaults.standard.bool(forKey: "dock.hidden") { dock.show() }
@@ -277,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌃⌥T: show the Tasks page, or hide the window if it is already in front.
     static func toggleBoard() {
         let c = ChatWindowController.shared
-        if c.isKey, c.route == .tasks { c.close() } else { c.go(.tasks) }
+        if c.isKey, c.route == .tasks { c.close() } else { c.pour(from: "tool.tasks") { $0.go(.tasks) } }
     }
     @objc private func openChat() { ChatWindowController.shared.show() }
     @objc private func undoLast() {

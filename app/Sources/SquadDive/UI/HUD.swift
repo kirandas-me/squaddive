@@ -28,6 +28,73 @@ final class HUDController: ObservableObject {
 
     var frame: NSRect { panel.frame }
 
+    // MARK: Pouring
+
+    /// Pills whose glass has arrived; the others are laid out but not shown yet.
+    @Published private(set) var landed: Set<String> = []
+    /// Each pill's place in the panel (origin top left).
+    var pillFrames: [String: CGRect] = [:]
+    /// The dock button clicked last.
+    var pressed: () -> (id: String, at: Date)? = { nil }
+    private var pills: [String] = []
+    private var changed = Date.distantPast, voiceLeft = Date.distantPast
+
+    /// A pill on screen. The panel hangs from the top of the screen, centered, whatever size it is about to be.
+    private func place(ofPill key: String) -> NSRect {
+        guard let f = pillFrames[key] else { return .zero }
+        let vf = (NSScreen.main ?? PanelFactory.activeScreen()).visibleFrame
+        return NSRect(x: vf.midX - f.width / 2, y: vf.maxY - 2 - f.maxY, width: f.width, height: f.height)
+    }
+
+    private func isVoice(_ key: String) -> Bool { key == "voice" || key == "wake" }
+
+    /// Who in the dock a pill belongs to.
+    private func home(_ key: String) -> (spout: String, tint: Color) {
+        let crew = Crew.shared
+        if let s = crew.sessions.first(where: { $0.id.uuidString == key }) { return (s.agent.id, s.agent.face) }
+        if key == "live" { return ("tool.live", DS.red) }
+        if let p = pressed(), p.id == "tool.talk", p.at.timeIntervalSinceNow > -0.6 { return (p.id, crew.chief.face) }
+        let who = WakeWord.shared.called.flatMap(crew.agent(named:)) ?? crew.chief
+        return (who.id, who.face)
+    }
+
+    private var homes: [String: (spout: String, tint: Color)] = [:]
+
+    func pillsChanged(to now: [String]) {
+        let added = now.filter { !pills.contains($0) }, removed = pills.filter { !now.contains($0) }
+        pills = now
+        guard !added.isEmpty || !removed.isEmpty else { return }
+        if !added.isEmpty { changed = Date() }
+        for key in removed {
+            let at = place(ofPill: key), home = homes[key] ?? home(key)
+            landed.remove(key); homes[key] = nil; pillFrames[key] = nil
+            let back = { _ = Pour.shared.back(key, from: at, to: Pour.shared.spout(home.spout), corner: 24, tint: home.tint) }
+            if isVoice(key) {
+                // What you said usually becomes an agent's pill in the same spot. Only when it doesn't, the glass goes back.
+                voiceLeft = Date()
+                let left = Date()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in if let self, self.changed < left { back() } }
+            } else if !Pour.shared.isPouring("window") { back() }
+        }
+        for key in added {
+            let home = home(key)
+            homes[key] = home
+            if isVoice(key) ? false : voiceLeft.timeIntervalSinceNow > -0.6 { landed.insert(key); continue }
+            // After this layout pass, when the pill has a size; and after glass on its way back to the same agent.
+            let wait = Pour.shared.spout(home.spout).map(Pour.shared.busy(at:)) ?? 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, self.pills.contains(key) else { return }
+                if !Pour.shared.out(key, from: Pour.shared.spout(home.spout), to: { [weak self] in self?.place(ofPill: key) ?? .zero }, corner: 24, tint: home.tint,
+                                    landed: { [weak self] in self?.land(key) }) { self.land(key) }
+            }
+        }
+    }
+
+    private func land(_ key: String) {
+        guard pills.contains(key) else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { _ = landed.insert(key) }
+    }
+
     var hasContent: Bool {
         LiveMode.shared.isOn || VoiceEngine.shared.isActive || WakeWord.shared.isHeard || ScreenRecorder.shared.recording || Speaker.shared.speaking || Self.voiceError != nil || !Self.shownSessions.isEmpty
     }
@@ -47,6 +114,8 @@ final class HUDController: ObservableObject {
     }
 
     func refresh() {
+        // Whatever happens to the glass, a pill is never left unseen: it may be asking for an OK.
+        if changed.timeIntervalSinceNow < -1.2 { for key in pills where !landed.contains(key) { land(key) } }
         let ids = Self.shownSessions.map(\.id)
         if ids != visibleIDs { visibleIDs = ids; DispatchQueue.main.async { [weak self] in self?.layout() } }
         if ProcessInfo.processInfo.environment["SQUADDIVE_HUD_TRACE"] == "1" {
@@ -97,27 +166,25 @@ struct HUDStackView: View {
 
     var body: some View {
         let shown = crew.sessions.filter { controller.visibleIDs.contains($0.id) }
+        let talking = voice.isActive || HUDController.voiceError != nil
+        let pills = (live.isOn ? ["live"] : []) + (wake.isHeard ? ["wake"] : []) + (talking ? ["voice"] : []) + shown.map(\.id.uuidString)
         VStack(spacing: 10) {
             if live.isOn {
-                LivePill(live: live, session: crew.session(for: crew.chief))
-                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
+                LivePill(live: live, session: crew.session(for: crew.chief)).modifier(Poured(controller: controller, key: "live"))
             }
             if recorder.recording {
                 RecordingPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
             if case .heard(let text) = wake.state {
-                WakePill(text: text)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
+                WakePill(text: text).modifier(Poured(controller: controller, key: "wake"))
             }
-            if voice.isActive || HUDController.voiceError != nil {
-                VoicePill(voice: voice)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
+            if talking {
+                VoicePill(voice: voice).modifier(Poured(controller: controller, key: "voice"))
             }
             if speaker.speaking, !live.isOn, !voice.isActive { SpeakingPill(speaker: speaker).transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top))) }
             ForEach(shown) { s in
                 SessionPill(session: s, onOpen: { if let g = s.groupID { controller.onOpenGroup?(g) } else { controller.onOpenBar?(s.agent) } })
-                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .top)),
-                                            removal: .opacity.combined(with: .scale(scale: 0.95, anchor: .top))))
+                    .modifier(Poured(controller: controller, key: s.id.uuidString))
             }
             if shown.count > 1 { AllPill(sessions: shown).transition(.opacity) }
         }
@@ -131,6 +198,22 @@ struct HUDStackView: View {
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: recorder.recording)
         .animation(.spring(response: 0.4, dampingFraction: 0.78), value: demo.recording)
         .reportSize { controller.resize(to: $0) }
+        .onChange(of: pills, initial: true) { _, now in controller.pillsChanged(to: now) }
+    }
+}
+
+/// A pill that shows once its glass has arrived from the dock.
+private struct Poured: ViewModifier {
+    @ObservedObject var controller: HUDController
+    let key: String
+
+    func body(content: Content) -> some View {
+        let shown = controller.landed.contains(key)
+        content
+            .opacity(shown ? 1 : 0).scaleEffect(shown ? 1 : 0.97, anchor: .top).allowsHitTesting(shown)
+            .background(GeometryReader { g in Color.clear.onAppear { controller.pillFrames[key] = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, f in controller.pillFrames[key] = f } })
+            .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.12))))
     }
 }
 

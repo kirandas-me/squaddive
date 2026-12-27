@@ -30,8 +30,15 @@ final class CommandBarController: ObservableObject {
 
     func toggle() { visible ? hide() : show() }
 
+    /// The bar itself, inside the margin its shadow needs.
+    private var body: NSRect { panel.frame.insetBy(dx: 20, dy: 20) }
+    /// The agent in the dock it came out of, and goes back to.
+    private var home = AgentProfile(id: "", name: "", color: "", icon: "", role: "")
+
     func show(target: AgentProfile? = nil) {
         self.target = target
+        home = target ?? Crew.shared.chief
+        if let fit = panel.contentView?.fittingSize { resize(to: fit) }
         let screen = PanelFactory.activeScreen()
         let size = panel.frame.size
         let origin = NSPoint(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - screen.frame.height * 0.24 - size.height)
@@ -40,12 +47,15 @@ final class CommandBarController: ObservableObject {
         panel.makeKeyAndOrderFront(nil)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { visible = true }
         clickAway.watch(panel) { [weak self] in self?.hide() }      // what was typed is still there next time
-        NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.16; panel.animator().alphaValue = 1 }
+        let reveal = { [panel] in NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.16; panel?.animator().alphaValue = 1 } }
+        // It takes the keyboard at once; the glass only decides when it shows.
+        if !Pour.shared.out("bar", from: Pour.shared.spout(home.id), to: { [weak self] in self?.body ?? .zero }, corner: 26, tint: home.face, landed: reveal) { reveal() }
     }
 
     func hide() {
         guard visible else { return }
         clickAway.stop()
+        Pour.shared.back("bar", from: body, to: Pour.shared.spout(home.id), corner: 26, tint: home.face)
         withAnimation(.easeIn(duration: 0.14)) { visible = false }
         NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.14; panel.animator().alphaValue = 0 },
                                              completionHandler: { [weak self] in

@@ -205,6 +205,20 @@ final class DockController: ObservableObject {
         return NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.maxY - r.midY)
     }
 
+    /// The button clicked last, so what it opens comes out of that button.
+    var pressed: (id: String, at: Date)?
+
+    /// Where glass pours from and back to: an agent, or a button as "tool.<name>". A dock tucked into the edge pours from the edge.
+    func spout(_ id: String) -> NSRect? {
+        guard panel.isVisible, let r = orbFrames[id], r.width > 0 else { return nil }
+        var c = NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.maxY - r.midY)
+        if autoHide, collapsed {
+            let s = screen.frame
+            c = NSPoint(x: min(max(c.x, s.minX), s.maxX), y: min(max(c.y, s.minY), s.maxY))
+        }
+        return NSRect(x: c.x - 16, y: c.y - 16, width: 32, height: 32)
+    }
+
     func showLabel(for agent: AgentProfile, orbInWindow r: CGRect) {
         guard draggingAgent == nil, r.width > 0 else { return }
         if labelPanel == nil {
@@ -491,8 +505,10 @@ struct DockView: View {
 
     private func tool(_ id: String, _ symbol: String, _ name: String, _ help: String, active: Bool = false, tint: Color = DS.accent, pulsing: Bool = false,
                       action: @escaping () -> Void) -> some View {
-        DockButton(symbol: symbol, active: active, tint: tint, pulsing: pulsing, hover: controller.pointed == id, action: action)
+        DockButton(symbol: symbol, active: active, tint: tint, pulsing: pulsing, hover: controller.pointed == id) { controller.pressed = ("tool." + id, Date()); action() }
             .background { if controller.pointed == id, !(active && pulsing) { GlassLens(shape: Circle()).matchedGeometryEffect(id: "lens", in: lens) } }
+            .background(GeometryReader { g in Color.clear.onAppear { controller.orbFrames["tool." + id] = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, f in controller.orbFrames["tool." + id] = f } })
             .onHover { point(id, $0) }
             .help(help).accessibilityLabel(name)
     }

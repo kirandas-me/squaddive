@@ -80,7 +80,8 @@ apps of its own, works in the background, and costs from a few cents to about a 
 
 To see how a lost connection is handled, set `SQUADDIVE_TEST_DROP=1`: the first answer that uses a tool is cut off once.
 
-`app/scripts/probe.sh --scratch --demo-faces` films the agents' faces turning into the orb and back, into `ui-shots/faces-light`.
+`app/scripts/probe.sh --scratch --demo-faces` films the agents' faces turning into the orb and back, into `ui-shots/faces-light`. `--demo-pour` films the glass flowing out of
+the dock and back, into `ui-shots/pour-light`. Neither runs a model.
 
 Each probe's comment at the top of its `App/Probes*.swift` file says what it does and what it needs.
 

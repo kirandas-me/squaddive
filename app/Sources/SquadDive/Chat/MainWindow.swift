@@ -433,6 +433,8 @@ final class MainMenu: NSObject, NSWindowDelegate {
         if NSApp.mainMenu?.item(withTitle: "View") == nil { NSApp.mainMenu = build() }
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !ChatWindowController.shared.pourAway() }
+
     func windowWillClose(_ notification: Notification) {
         if !inDock { NSApp.setActivationPolicy(.accessory) }
     }

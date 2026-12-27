@@ -39,6 +39,8 @@ final class WakeWord: ObservableObject {
     /// After a bare "Hey SquadDive": the agent waiting for the request, and until when.
     private var awaiting: (agent: String?, until: Date)?
 
+    /// The agent called by name, while it waits for the request.
+    var called: String? { awaiting?.agent }
     var isHeard: Bool { if case .heard = state { return true }; return false }
     var isListening: Bool { if case .listening = state { return true }; return isHeard }
 

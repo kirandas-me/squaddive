@@ -102,6 +102,7 @@ final class ChatWindowController: ObservableObject {
     /// (the crew dock), hotkeys and agents — cases where a plain `makeKeyAndOrderFront` leaves it behind.
     func bringToFront() {
         guard let w = window else { return }
+        closing = false
         MainMenu.shared.activate()
         w.collectionBehavior.insert(.moveToActiveSpace)
         if w.isMiniaturized { w.deminiaturize(nil) }
@@ -125,12 +126,44 @@ final class ChatWindowController: ObservableObject {
         }
     }
 
+    /// What in the dock the window came out of; closing it goes back there.
+    private var openedFrom = "tool.chats"
+    private var closing = false
+
+    /// Opens the window out of the dock, from an agent or a button. When it is open already it only comes forward.
+    func pour(from place: String, _ open: (ChatWindowController) -> Void) {
+        let hidden = !isVisible && window?.isMiniaturized != true
+        if hidden { window?.alphaValue = 0 }
+        open(self)
+        guard hidden, let w = window else { return }
+        openedFrom = place
+        w.alphaValue = 0
+        let reveal = { NSAnimationContext.runAnimationGroup { $0.duration = 0.16; w.animator().alphaValue = 1 } }
+        if !Pour.shared.out("window", from: Pour.shared.spout(place), to: { w.frame }, corner: 16, tint: glassTint, landed: reveal) { w.alphaValue = 1 }
+    }
+
+    private var glassTint: Color { Crew.shared.agents.first { $0.id == openedFrom }?.face ?? DS.accent }
+
+    /// Closes the window into the dock. False when there is no dock to go to, and then nothing has happened.
+    func pourAway() -> Bool {
+        guard !closing, let w = window, w.isVisible, w.isOnActiveSpace, !w.styleMask.contains(.fullScreen),
+              Pour.shared.back("window", from: w.frame, to: Pour.shared.spout(openedFrom), corner: 16, tint: glassTint) else { return false }
+        closing = true
+        // The glass is in place before the window goes, so the desktop doesn't flash through.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.closing else { return }
+            self.closing = false
+            w.close(); w.alphaValue = 1
+        }
+        return true
+    }
+
     static func activateApp() {
         if #available(macOS 14.0, *) { NSApp.activate() }
         NSRunningApplication.current.activate(options: [.activateAllWindows])
     }
 
-    func close() { window?.orderOut(nil) }
+    func close() { if !pourAway() { window?.orderOut(nil) } }
 
     func send(asGoal: Bool = false) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)

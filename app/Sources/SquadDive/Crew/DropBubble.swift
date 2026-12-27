@@ -34,6 +34,7 @@ final class DropBubbleController: ObservableObject {
     }
 
     var isOpen: Bool { visible }
+    private var body: NSRect { panel.frame.insetBy(dx: 20, dy: 20) }
     var frame: NSRect { panel.frame }
 
     func open(team members: [AgentProfile], target: DropTarget, at p: NSPoint) {
@@ -42,23 +43,29 @@ final class DropBubbleController: ObservableObject {
         team = members.count > 1 ? members : []
     }
 
-    func open(agent: AgentProfile, target: DropTarget, at p: NSPoint) {
+    /// `from` is the agent in the dock it comes out of when files were dropped there; otherwise it opens from where the agent landed.
+    func open(agent: AgentProfile, target: DropTarget, at p: NSPoint, from: String? = nil) {
         self.agent = agent; self.target = target; text = ""; team = []
-        let size = panel.frame.size
+        let size = panel.contentView?.fittingSize ?? panel.frame.size
         let screen = NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main!
         let vf = screen.visibleFrame
         let x = min(max(p.x - 60, vf.minX + 8), vf.maxX - size.width - 8)
         let y = min(max(p.y - size.height - 24, vf.minY + 8), vf.maxY - size.height - 8)
         let box = NSRect(origin: NSPoint(x: x, y: y), size: size)
         panel.setFrame(PanelFactory.clamp(beside().map { Self.clear(box, of: $0, in: vf) } ?? box), display: true)
+        panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         withAnimation(Motion.arrive) { visible = true }
+        let reveal = { [panel] in NSAnimationContext.runAnimationGroup { $0.duration = 0.14; panel?.animator().alphaValue = 1 } }
+        let source = from.flatMap(Pour.shared.spout) ?? NSRect(x: p.x - 13, y: p.y - 13, width: 26, height: 26)
+        if !Pour.shared.out("bubble", from: source, to: { [weak self] in self?.body ?? .zero }, corner: 20, tint: agent.face, landed: reveal) { reveal() }
         // A click elsewhere closes it, unless something is already typed.
         clickAway.watch(panel) { [weak self] in if self?.text.isEmpty == true { self?.close() } }
     }
 
     func close() {
         clickAway.stop()
+        if visible, let a = agent { Pour.shared.back("bubble", from: body, to: Pour.shared.spout(a.id), corner: 20, tint: a.face) }
         withAnimation(.easeIn(duration: 0.15)) { visible = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in if self?.visible == false { self?.panel.orderOut(nil) } }
     }
