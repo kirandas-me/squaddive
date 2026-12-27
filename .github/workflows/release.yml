@@ -2,11 +2,20 @@ name: Release
 
 # Builds the download, installs and checks it on Macs that didn't build it, and only then puts it on a draft release.
 # Nobody sees a draft until you publish it on GitHub. docs/RELEASING.md has the steps.
-# - A pushed tag (v0.1.0), or a manual run on main or on a tag, makes or updates the draft.
+# - Every merge to main that changes the app builds the DMG and makes or updates the draft of the current VERSION. Once that
+#   version is published, merges leave it alone until VERSION goes up.
+# - A pushed tag (v0.1.0), or a manual run on main or on a tag, does the same.
 # - A pull request that touches the build or release scripts builds and checks the download, and keeps it as a workflow artifact.
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths:   # GitHub ignores these for tags
+      - app/**
+      - docs/releases/**
+      - install.sh
+      - .github/workflows/release.yml
+      - .github/actions/**
   workflow_dispatch:
   pull_request:
     paths:
@@ -28,12 +37,32 @@ defaults:
     shell: bash
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is this version still to be released?
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BUILD="$(app/scripts/release-plan.sh)"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+
   ci:
+    needs: plan
     # A pull request already runs these by itself.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.plan.outputs.build == 'true'
     uses: ./.github/workflows/ci.yml
 
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: macos-26
     timeout-minutes: 120
     steps:

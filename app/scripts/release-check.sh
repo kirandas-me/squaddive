@@ -1,5 +1,5 @@
 #!/bin/sh
-# `make release-check`: everything that can be known before pushing a release tag. Changes nothing.
+# `make release-check`: everything that can be known before publishing a release. Changes nothing.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 BAD=0
@@ -47,4 +47,4 @@ check "unit tests" app/scripts/test.sh
 
 echo
 if [ "$BAD" -gt 0 ]; then echo "Not ready: $BAD to fix."; exit 1; fi
-echo "Ready. Read docs/releases/$TAG.md once more, then: git tag $TAG && git push origin $TAG"
+echo "Ready. GitHub drafts $TAG by itself after each merge to main. Read it on the Releases page and publish it."

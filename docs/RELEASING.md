@@ -1,6 +1,11 @@
 # Releasing
 
-GitHub builds, checks and drafts every release. You write the notes, push a tag and press Publish.
+GitHub builds, checks and drafts every release. You write the notes and press Publish.
+
+Every merge to `main` that changes the app builds a new `SquadDive.dmg` and puts it on the draft of the current `VERSION`, so the draft
+is always the newest code. Nobody sees it until you publish it. The download buttons in the README and on the website, and
+`install.sh`, all use `releases/latest/download/SquadDive.dmg`, which GitHub points at the newest published release. Publishing is all
+it takes to update them.
 
 ## Make a release
 
@@ -12,18 +17,15 @@ GitHub builds, checks and drafts every release. You write the notes, push a tag 
    make release-check
    ```
    It wants a clean copy of `origin/main`, a version that is new and has finished notes, no secrets or broken links, and passing tests.
-4. **Tag** with the command it prints:
-   ```bash
-   git tag v0.2.0 && git push origin v0.2.0
-   ```
-5. **Watch** the [Release workflow](../.github/workflows/release.yml): `gh run watch`. It takes roughly 10 to 15 minutes, and
+4. **Watch** the [Release workflow](../.github/workflows/release.yml): `gh run watch`. It takes roughly 10 to 15 minutes, and
    longer with notarization. It tests the commit, builds the DMG, then installs it with `install.sh` on two clean Macs that didn't build it,
    where a damaged download must be refused and the app must start, stay up and quit. Only then does it make the draft.
-6. **Publish.** Read the draft on the Releases page and press **Publish release**.
-7. **Wait for green.** [Verify release](../.github/workflows/verify-release.yml) starts by itself, downloads the release as a user
+5. **Publish.** Read the draft on the Releases page and press **Publish release**. That also makes the tag.
+6. **Wait for green.** [Verify release](../.github/workflows/verify-release.yml) starts by itself, downloads the release as a user
    would, checks it and installs it. If it fails, GitHub emails you: take the release back.
 
-To build a draft again, open Actions › Release › Run workflow and pick `main`, or the tag if you already pushed one. A published
+To build a draft again, open Actions › Release › Run workflow and pick `main`. Pushing a tag (`git tag v0.2.0 && git push origin
+v0.2.0`) works too. From then on merges leave that version alone, so its files stay the ones of the tagged commit. A published
 release is never changed.
 
 The files on a release:

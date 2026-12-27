@@ -15,9 +15,8 @@ enum Workers {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", "command -v \(name)"]
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        guard p.runToEnd() else { return nil }
-        let path = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        p.standardError = FileHandle.nullDevice
+        guard let path = p.output(limit: 10)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         return path.hasPrefix("/") ? Engine(name: name, path: path) : nil
     }
 
