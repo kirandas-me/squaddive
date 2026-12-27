@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dock.onGroupChat = { members in GroupChats.shared.start(members: members, target: nil, request: nil, show: true) }
         dock.onFilesDropped = { [weak self] agent, urls in
             let m = NSEvent.mouseLocation
-            Ripple.play(at: m, tint: agent.nsTint)
+            Ripple.play(at: m, tint: NSColor(DS.accent))
             self?.bubble.open(agent: agent, target: .dropped(urls), at: m, from: agent.id)
         }
         dock.onNewAgent = { ChatWindowController.shared.pour(from: "tool.new") { $0.go(.agents) } }

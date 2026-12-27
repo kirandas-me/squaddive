@@ -234,13 +234,13 @@ struct SquadDiveOrb: View {
     }
 }
 
-/// A small identity mark for an agent: colored dot + name.
+/// A small identity mark for an agent: its face + name.
 struct AgentMark: View {
     let agent: AgentProfile
     var size: CGFloat = 11
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(agent.tint).frame(width: 6, height: 6)
+            AgentAvatar(agent: agent, size: size + 3)
             Text(agent.name).font(.system(size: size, weight: .semibold, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9))
         }
     }

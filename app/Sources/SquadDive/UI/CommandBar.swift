@@ -49,13 +49,13 @@ final class CommandBarController: ObservableObject {
         clickAway.watch(panel) { [weak self] in self?.hide() }      // what was typed is still there next time
         let reveal = { [panel] in NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.2; panel?.animator().alphaValue = 1 } }
         // It takes the keyboard at once; the glass only decides when it shows.
-        if !Pour.shared.out("bar", from: Pour.shared.spout(home.id), to: { [weak self] in self?.body ?? .zero }, corner: 26, tint: home.face, landed: reveal) { reveal() }
+        if !Pour.shared.out("bar", from: Pour.shared.spout(home.id), to: { [weak self] in self?.body ?? .zero }, corner: 26, tint: home.glow, landed: reveal) { reveal() }
     }
 
     func hide() {
         guard visible else { return }
         clickAway.stop()
-        Pour.shared.back("bar", from: body, to: Pour.shared.spout(home.id), corner: 26, tint: home.face)
+        Pour.shared.back("bar", from: body, to: Pour.shared.spout(home.id), corner: 26, tint: home.glow)
         withAnimation(.easeIn(duration: 0.14)) { visible = false }
         NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.14; panel.animator().alphaValue = 0 },
                                              completionHandler: { [weak self] in
@@ -201,7 +201,7 @@ struct CommandBarView: View {
     var body: some View {
         let session = controller.session
         let routed = controller.target ?? (controller.text.isEmpty ? nil : crew.route(controller.text).0)
-        let tint = routed?.tint ?? DS.accent
+        let tint = routed?.glow ?? DS.accent
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 14) {

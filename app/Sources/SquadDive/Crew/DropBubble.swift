@@ -58,14 +58,14 @@ final class DropBubbleController: ObservableObject {
         withAnimation(Motion.arrive) { visible = true }
         let reveal = { [panel] in NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel?.animator().alphaValue = 1 } }
         let source = from.flatMap(Pour.shared.spout) ?? NSRect(x: p.x - 13, y: p.y - 13, width: 26, height: 26)
-        if !Pour.shared.out("bubble", from: source, to: { [weak self] in self?.body ?? .zero }, corner: 20, tint: agent.face, landed: reveal) { reveal() }
+        if !Pour.shared.out("bubble", from: source, to: { [weak self] in self?.body ?? .zero }, corner: 20, tint: agent.glow, landed: reveal) { reveal() }
         // A click elsewhere closes it, unless something is already typed.
         clickAway.watch(panel) { [weak self] in if self?.text.isEmpty == true { self?.close() } }
     }
 
     func close() {
         clickAway.stop()
-        if visible, let a = agent { Pour.shared.back("bubble", from: body, to: Pour.shared.spout(a.id), corner: 20, tint: a.face) }
+        if visible, let a = agent { Pour.shared.back("bubble", from: body, to: Pour.shared.spout(a.id), corner: 20, tint: a.glow) }
         withAnimation(.easeIn(duration: 0.15)) { visible = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in if self?.visible == false { self?.panel.orderOut(nil) } }
     }

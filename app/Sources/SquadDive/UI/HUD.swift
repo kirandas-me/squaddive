@@ -51,11 +51,11 @@ final class HUDController: ObservableObject {
     /// Who in the dock a pill belongs to.
     private func home(_ key: String) -> (spout: String, tint: Color) {
         let crew = Crew.shared
-        if let s = crew.sessions.first(where: { $0.id.uuidString == key }) { return (s.agent.id, s.agent.face) }
+        if let s = crew.sessions.first(where: { $0.id.uuidString == key }) { return (s.agent.id, s.agent.glow) }
         if key == "live" { return ("tool.live", DS.red) }
-        if let p = pressed(), p.id == "tool.talk", p.at.timeIntervalSinceNow > -0.6 { return (p.id, crew.chief.face) }
+        if let p = pressed(), p.id == "tool.talk", p.at.timeIntervalSinceNow > -0.6 { return (p.id, crew.chief.glow) }
         let who = WakeWord.shared.called.flatMap(crew.agent(named:)) ?? crew.chief
-        return (who.id, who.face)
+        return (who.id, who.glow)
     }
 
     private var homes: [String: (spout: String, tint: Color)] = [:]

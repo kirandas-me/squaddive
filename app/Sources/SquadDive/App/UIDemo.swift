@@ -186,6 +186,9 @@ enum UIDemo {
 
         // A sample chat with Maya, with an artifact in the canvas.
         let chat = ChatWindowController.shared
+        // Wherever the pointer happens to rest, nothing in the pictures is hovered.
+        chat.show()
+        if let n = chat.windowNumber, let w = NSApp.window(withWindowNumber: n) { w.ignoresMouseEvents = true }
         let mayaSession = crew.session(for: maya)
         mayaSession.startNewConversation()
         mayaSession.title = "Deal Room pricing review"
@@ -228,7 +231,7 @@ enum UIDemo {
                          input: "{\n  \"path\": \"~/Deal_Room/Order_Form.pdf\",\n  \"pages\": \"2\"\n}", output: "Payment terms: net-30 from invoice date."),
                     Step(icon: "envelope", title: "Mail · draft to Jake Moreno", state: .running, kind: .tool, tool: "mail_draft"),
                 ]
-                mayaSession.phase = .acting; await wait(1.6)
+                mayaSession.phase = .acting; crew.objectWillChange.send(); await wait(1.6)
                 await winShot("\(mode)-chat-live.png")
                 mayaSession.steps = [Step(icon: "sparkle", title: "Thinking", state: .running, kind: .thought,
                                           detail: "Comparing the two documents' payment clauses…")]
@@ -300,7 +303,7 @@ enum UIDemo {
                 let hp = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: hl), size: NSSize(width: 460, height: 280))
                 hp.setFrameOrigin(NSPoint(x: 300, y: 300))
                 for (name, team, place, group) in [("one", [maya], nil, false), ("over", [maya], target, false), ("add", [atlas], nil, true), ("team", [maya, atlas, iris], target, false)] as [(String, [AgentProfile], DropTarget?, Bool)] {
-                    hl.tint = team.count > 1 ? DS.accent : team[0].face
+                    hl.tint = DS.accent
                     if place != nil { hp.orderFrontRegardless() } else { hp.orderOut(nil) }
                     dock.lift(team); dock.ghostModel.target = place; dock.ghostModel.grouping = group; dock.carry(to: hp.frame.center); await wait(0.8)
                     await shot(hp.frame.insetBy(dx: -24, dy: -24), "\(mode)-panel-drag-\(name).png")
@@ -440,7 +443,7 @@ enum UIDemo {
         await shot(hud.frame, "08-hud-results-and-goal.png")
 
         // Target highlight around a fake window-sized region.
-        let hl = HighlightModel(); hl.tint = maya.face; hl.visible = true
+        let hl = HighlightModel(); hl.tint = DS.accent; hl.visible = true
         let hp = PanelFactory.make(HUDPanel.self, root: TargetHighlight(model: hl), size: NSSize(width: 420, height: 260))
         hp.setFrameOrigin(NSPoint(x: 200, y: 200)); hp.orderFrontRegardless()
         dock.lift([maya]); dock.ghostModel.target = target; dock.carry(to: hp.frame.center); await wait(1.0)

@@ -68,8 +68,12 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
 
     var tint: Color { Color(hex: color) ?? Palette.cyan }
     var nsTint: NSColor { NSColor(tint) }
-    /// The agent's colour deep enough to carry white: avatars, drag labels, drop outlines.
+    /// The agent's colour deep enough to carry white: its cursor and that cursor's name.
     var face: Color { Color(nsColor: nsTint.carryingWhite) }
+    /// The agent's colour bright enough for its black avatar.
+    var lit: Color { Color(nsColor: nsTint.glowingOnBlack) }
+    /// Its colour while it works or needs the user, silver at any other time.
+    @MainActor var glow: Color { Crew.shared.sessions.contains { $0.agent.id == id && $0.isBusy } ? face : Silver.glass }
 }
 
 extension Color {

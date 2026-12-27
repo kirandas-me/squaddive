@@ -195,7 +195,7 @@ struct GroupRow: View {
                     .textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium))
             } else {
                 HStack(spacing: 6) {
-                    HStack(spacing: -4) { ForEach(room.members) { a in AgentAvatar(agent: a, size: 14).overlay(Circle().strokeBorder(DS.rail, lineWidth: 1.5)) } }
+                    HStack(spacing: -1) { ForEach(room.members) { a in AgentAvatar(agent: a, size: 14) } }
                     Text(room.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(active ? DS.ink : DS.ink.opacity(0.85)).lineLimit(1)
                     Spacer(minLength: 0)
                     if room.busy { StatusDot(color: DS.accent, pulse: true, size: 6) }

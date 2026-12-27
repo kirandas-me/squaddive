@@ -315,7 +315,7 @@ final class DockController: ObservableObject {
         guard let g = ghost else { return }
         ghost = nil
         if let target {
-            Ripple.play(at: m, tint: agent.nsTint)
+            Ripple.play(at: m, tint: NSColor(DS.accent))
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.28
                 g.animator().alphaValue = 0
@@ -363,7 +363,7 @@ final class DockController: ObservableObject {
         }
         let r = t.frame.cocoaRect.insetBy(dx: -6, dy: -6)
         highlight?.setFrame(r, display: true)
-        highlightModel.tint = basket.count > 1 && draggingAgent == nil ? DS.accent : agent.face
+        highlightModel.tint = DS.accent
         highlightModel.radius = min(r.width, r.height) < 160 ? 12 : 16
         highlight?.orderFrontRegardless()
         ghost?.orderFrontRegardless()
@@ -668,7 +668,7 @@ struct Carried: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10).frame(height: 24)
-                .background(Capsule(style: .continuous).fill(team ? DS.accent : members[0].face))
+                .background(Capsule(style: .continuous).fill(DS.accent))
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
                 .frame(maxWidth: 260)
                 .fixedSize()

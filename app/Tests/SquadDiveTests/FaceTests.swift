@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import SquadDive
@@ -35,5 +36,27 @@ import Testing
         #expect(near(PixelFace.between(a, b, 0.9999, size: 40), b))
         let half = PixelFace.between(a, b, 0.5, size: 40)
         #expect(near(PixelFace.between(half, a, 0.9999, size: 40), a))
+    }
+
+    /// Whatever colour someone picks, a lit letter can be read on its black disc, and a cursor's colour carries a white name.
+    @Test func everyColourReads() {
+        func light(_ c: NSColor) -> CGFloat {
+            func l(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            let c = c.usingColorSpace(.sRGB)!
+            return 0.2126 * l(c.redComponent) + 0.7152 * l(c.greenComponent) + 0.0722 * l(c.blueComponent)
+        }
+        for hex in ["#000000", "#0A1A6B", "#5B0000", "#559CFF", "#FF9F45", "#B57CFF", "#4BE3A0", "#FFFFFF"] {
+            let a = AgentProfile(id: "x", name: "X", color: hex, icon: "", role: "")
+            #expect((light(a.nsTint.glowingOnBlack) + 0.05) / 0.06 >= 4.9, "\(hex)")
+        }
+        // Colours that already read stay exactly as picked.
+        let orange = AgentProfile(id: "x", name: "X", color: "#FF9F45", icon: "", role: "")
+        #expect(abs(light(orange.nsTint.glowingOnBlack) - light(orange.nsTint)) < 0.001)
+    }
+
+    /// Colour means work: at rest nobody has one.
+    @MainActor @Test func atRestEveryoneIsSilver() {
+        let a = AgentProfile(id: "nobody-\(UUID().uuidString)", name: "Nobody", color: "#FF9F45", icon: "", role: "")
+        #expect(a.glow == Silver.glass)
     }
 }

@@ -143,7 +143,7 @@ final class ChatWindowController: ObservableObject {
         if !Pour.shared.out("window", from: Pour.shared.spout(place), to: { w.frame }, corner: 16, tint: glassTint, landed: reveal) { w.alphaValue = 1 }
     }
 
-    private var glassTint: Color { Crew.shared.agents.first { $0.id == openedFrom }?.face ?? DS.accent }
+    private var glassTint: Color { Crew.shared.agents.first { $0.id == openedFrom }?.glow ?? Silver.glass }
 
     /// Closes the window into the dock. False when there is no dock to go to, and then nothing has happened.
     func pourAway() -> Bool {
@@ -351,7 +351,7 @@ struct ChatSidebar: View {
     }
 }
 
-/// One agent in the sidebar: avatar, name, a live dot while it works, and how many chats it has.
+/// One agent in the sidebar: avatar, lit while it works, name, and how many chats it has.
 struct CrewRow: View {
     let agent: AgentProfile
     @ObservedObject var controller: ChatWindowController
@@ -361,21 +361,17 @@ struct CrewRow: View {
 
     var body: some View {
         let a = agent
-        let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
+        let working = crew.sessions.filter { $0.agent.id == a.id && $0.isBusy }
+        let phase = (working.first { $0.phase == .awaitingApproval } ?? working.first)?.phase
         let on = controller.route == .chat && controller.agentID == a.id && controller.groupID == nil
         Button { controller.agentID = a.id; controller.groupID = nil; controller.go(.chat) } label: {
             HStack(spacing: 9) {
-                ZStack(alignment: .bottomTrailing) {
-                    AgentAvatar(agent: a, size: 20)
-                    if busy {
-                        StatusDot(color: DS.accent, pulse: true, size: 6)
-                            .padding(1.5).background(Circle().fill(DS.rail)).offset(x: 3, y: 3)
-                    }
-                }
+                AgentAvatar(agent: a, phase: phase ?? .idle, size: 20)
                 Text(a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink.opacity(on ? 1 : 0.78))
                 Spacer(minLength: 4)
                 let chats = store.list(a.id).count
-                if busy { ShimmerText(text: "working", font: .system(size: 10.5, weight: .medium), base: DS.ink2).fixedSize() }
+                if phase == .awaitingApproval { Text("needs you").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.amber).fixedSize() }
+                else if phase != nil { ShimmerText(text: "working", font: .system(size: 10.5, weight: .medium), base: DS.ink2).fixedSize() }
                 else if chats > 0 { Text("\(chats)").font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3).help("\(chats) chat\(chats == 1 ? "" : "s")") }
             }
             .padding(.horizontal, 9).frame(height: 30)
@@ -426,7 +422,7 @@ struct ConversationRow: View {
                 }).textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium))
             } else {
                 HStack(spacing: 5) {
-                    if showAgent, let a = Crew.shared.agents.first(where: { $0.id == meta.agentID }) { Circle().fill(a.tint).frame(width: 6, height: 6) }
+                    if showAgent, let a = Crew.shared.agents.first(where: { $0.id == meta.agentID }) { AgentAvatar(agent: a, size: 14) }
                     if !meta.origin.isEmpty { Image(systemName: meta.origin.hasPrefix("Task") ? "rectangle.3.group" : "arrow.triangle.branch").font(.system(size: 9)).foregroundStyle(DS.ink3) }
                     Text(meta.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(active ? DS.ink : DS.ink.opacity(0.85)).lineLimit(1)
                 }

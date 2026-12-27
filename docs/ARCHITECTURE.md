@@ -158,4 +158,5 @@ Other parts of `app/`:
 - **One place for names.** `Brand.swift` holds the app name, bundle id, Keychain service and data folder, so a fork can
   rename the app in one place.
 - **Restrained UI.** One accent color for interaction and live work, amber only for "needs you", red only for failure,
-  agent colors only as small marks (`UI/Theme.swift`).
+  and an agent's own color only on its cursor and while it works or needs you. At rest every agent is black and silver
+  (`UI/Theme.swift`, `UI/Avatar.swift`).

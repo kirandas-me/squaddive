@@ -45,10 +45,33 @@ extension NSColor {
         }
         return out
     }
+
+    /// This colour, lightened just enough to be easy to read on black (contrast 5:1).
+    var glowingOnBlack: NSColor {
+        guard let c = usingColorSpace(.sRGB) else { return self }
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        var mix: CGFloat = 0
+        while mix < 1 {
+            let r = c.redComponent + (1 - c.redComponent) * mix, g = c.greenComponent + (1 - c.greenComponent) * mix, b = c.blueComponent + (1 - c.blueComponent) * mix
+            if (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) + 0.05) / 0.06 >= 5 { return NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+            mix += 0.02
+        }
+        return .white
+    }
 }
 
-/// An agent's face: its initial in white pixels on a solid disc of its colour, the same colour as its cursor. While it works the
-/// pixels fly apart into the orb, and back when it is done. Waiting for an answer shows the letter, so you see who is asking.
+/// Black and silver, like the logo. Everyone wears it at rest, so colour always means that someone is working or needs you.
+enum Silver {
+    static let disc = LinearGradient(colors: [Color(white: 0.20), Color(white: 0.05)], startPoint: .top, endPoint: .bottom)
+    static let rim = LinearGradient(colors: [Color(white: 0.92), Color(white: 0.45), Color(white: 0.70)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let letter = LinearGradient(colors: [.white, Color(white: 0.74)], startPoint: .top, endPoint: .bottom)
+    /// Glass on its way from someone who is not working.
+    static let glass = Color(white: 0.72)
+}
+
+/// An agent's face: its initial in silver pixels on a black disc. While it works the pixels take its colour, the same as its
+/// cursor's, and fly apart into the orb; they come back when it is done. Waiting for an answer shows the letter, still lit, so you
+/// see who is asking.
 struct AgentMonogram: View {
     let agent: AgentProfile
     var phase: AgentSession.Phase = .idle
@@ -68,9 +91,13 @@ struct AgentMonogram: View {
         let busy = phase == .thinking || phase == .acting || phase == .awaitingApproval
         let live = phase == .awaitingApproval ? DS.amber : agent.face
         ZStack {
-            Circle().fill(agent.face)
-                .overlay(Circle().fill(LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: .bottom)))
-            PixelFaceView(form: form, size: size, lively: orbMotion)
+            Circle().fill(Silver.disc)
+                .overlay(Circle().strokeBorder(Silver.rim, lineWidth: size >= 32 ? 1 : 0.75))
+            ZStack {
+                Rectangle().fill(Silver.letter)
+                Rectangle().fill(agent.lit).opacity(busy ? 1 : 0)
+            }
+            .mask { PixelFaceView(form: form, size: size, lively: orbMotion) }
             WorkArc(active: busy, tint: live, width: size >= 32 ? 2 : 1.4, gap: size >= 32 ? 4 : 2.2)
         }
         .frame(width: size, height: size)
@@ -117,7 +144,7 @@ struct AvatarStack: View {
     var phase: (AgentProfile) -> AgentSession.Phase = { _ in .idle }
 
     var body: some View {
-        HStack(spacing: fanned ? 4 : -size * 0.28) {
+        HStack(spacing: fanned ? 4 : -size * 0.13) {
             ForEach(Array(members.enumerated()), id: \.element.id) { i, a in
                 AgentAvatar(agent: a, phase: phase(a), size: size)
                     .background(Circle().fill(surface).padding(-max(1.5, size / 16)))
@@ -208,7 +235,7 @@ extension Crew {
 extension Tools {
     static func avatarDefinitions() -> [[String: Any]] {
         [tool("set_avatar",
-              "Set an agent's avatar (shown in the dock, chat and HUD instead of the orb) from an image or animated GIF file. Use when the user asks to change how an agent looks — generate or find the image first. path empty = back to the orb.",
+              "Set an agent's avatar (shown in the dock, chat and HUD instead of its letter) from an image or animated GIF file. Use when the user asks to change how an agent looks — generate or find the image first. path empty = back to its letter.",
               ["agent": ["type": "string", "description": "agent name; defaults to you"], "path": ["type": "string"]], required: ["path"])]
     }
 

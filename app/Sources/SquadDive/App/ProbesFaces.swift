@@ -34,7 +34,7 @@ extension UIDemo {
         let dir = Brand.dataDir.appendingPathComponent("ui-shots/faces-\(dark ? "dark" : "light")", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let agents = [("SquadDive", "#559CFF"), ("Atlas", "#4BE3A0"), ("Iris", "#FF9F45"), ("Maya", "#B57CFF")].map {
+        let agents = [("Friday", "#559CFF"), ("Atlas", "#4BE3A0"), ("Iris", "#FF9F45"), ("Maya", "#B57CFF")].map {
             AgentProfile(id: $0.0, name: $0.0, color: $0.1, icon: "circle", role: "")
         }
         let model = FacesModel()
@@ -45,8 +45,8 @@ extension UIDemo {
         w.orderFrontRegardless()
         try? await Task.sleep(for: .seconds(0.5))
         let steps: [(Double, String, AgentSession.Phase)] = [
-            (0.4, "Maya", .thinking), (0.7, "Iris", .acting), (1.0, "Atlas", .thinking), (1.4, "SquadDive", .acting), (2.3, "Maya", .acting),
-            (3.2, "Iris", .awaitingApproval), (3.4, "Atlas", .done), (3.8, "SquadDive", .done), (4.1, "Maya", .done),
+            (0.4, "Maya", .thinking), (0.7, "Iris", .acting), (1.0, "Atlas", .thinking), (1.4, "Friday", .acting), (2.3, "Maya", .acting),
+            (3.2, "Iris", .awaitingApproval), (3.4, "Atlas", .done), (3.8, "Friday", .done), (4.1, "Maya", .done),
             (4.4, "Iris", .acting), (4.7, "Iris", .done),   // turns around in the air
         ]
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
@@ -66,7 +66,7 @@ extension UIDemo {
         }
         w.close()
         // The same faces as a Retina display shows them, at rest and at work.
-        for (name, phases) in [("rest", [:]), ("work", ["SquadDive": .acting, "Atlas": .thinking, "Iris": .awaitingApproval, "Maya": .thinking])] as [(String, [String: AgentSession.Phase])] {
+        for (name, phases) in [("rest", [:]), ("work", ["Friday": .acting, "Atlas": .thinking, "Iris": .awaitingApproval, "Maya": .thinking])] as [(String, [String: AgentSession.Phase])] {
             let still = FacesModel(); still.phases = phases
             let r = ImageRenderer(content: FacesStage(model: still, agents: agents).environment(\.displayScale, 2).environment(\.colorScheme, dark ? .dark : .light))
             r.scale = 2
