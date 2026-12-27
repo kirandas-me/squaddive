@@ -193,8 +193,9 @@ enum MCPAuth {
     private static func page(_ title: String, _ body: String) -> String {
         """
         <!doctype html><meta charset="utf-8"><title>\(title)</title>
-        <body style="font:15px -apple-system;background:#111;color:#eee;display:grid;place-items:center;height:90vh">
-        <div style="text-align:center">\(SquadDiveMark.svg)<h2>\(title)</h2><p style="color:#aaa">\(body)</p></div><script>setTimeout(()=>window.close(),1500)</script>
+        <style>:root{color-scheme:light dark}body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:light-dark(#fcfcfb,#121213);color:light-dark(#111113,#f4f4f2);display:grid;place-items:center;height:90vh;margin:0}
+        h2{font-size:20px;font-weight:500;letter-spacing:-.3px;margin:18px 0 4px}p{color:light-dark(#66666b,#9d9da3);margin:0}</style>
+        <body><div style="text-align:center">\(SquadDiveMark.svg)<h2>\(title)</h2><p>\(body)</p></div><script>setTimeout(()=>window.close(),1500)</script>
         """
     }
 

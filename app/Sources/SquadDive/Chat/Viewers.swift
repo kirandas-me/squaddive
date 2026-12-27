@@ -530,6 +530,8 @@ struct ImageFileViewer: View {
     @StateObject private var zoom = ZoomState()
     @State private var info = ""
     @State private var checker = false
+    /// A see-through picture gets paper behind it, or dark lines on it would be lost in dark mode.
+    @State private var paper = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -544,10 +546,11 @@ struct ImageFileViewer: View {
                 BarIcon(symbol: "plus.magnifyingglass", help: "Zoom in") { set(zoom.mag * 1.25) }
                 Text("\(Int(zoom.mag * 100))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink2).frame(width: 44)
             }
-            ImageScroll(url: url, zoom: zoom, checker: checker)
+            ImageScroll(url: url, zoom: zoom, checker: checker, paper: paper)
         }
         .onAppear {
             if let rep = NSImageRep(contentsOf: url) {
+                paper = rep.hasAlpha
                 let frames = (NSImage(contentsOf: url)?.representations.first as? NSBitmapImageRep)?.value(forProperty: .frameCount) as? Int ?? 1
                 info = "\(rep.pixelsWide) × \(rep.pixelsHigh) px · \(url.pathExtension.uppercased())\(frames > 1 ? " · \(frames) frames" : "") · \(FileInfo.size(url))"
             } else { info = FileInfo.size(url) }
@@ -565,6 +568,7 @@ struct ImageScroll: NSViewRepresentable {
     let url: URL
     @ObservedObject var zoom: ZoomState
     let checker: Bool
+    var paper = false
     func makeCoordinator() -> ObserverBag { ObserverBag() }
     static func dismantleNSView(_ v: NSScrollView, coordinator: ObserverBag) { coordinator.tokens.forEach(NotificationCenter.default.removeObserver); coordinator.tokens = [] }
     func makeNSView(context: Context) -> NSScrollView {
@@ -589,7 +593,7 @@ struct ImageScroll: NSViewRepresentable {
         return scroll
     }
     func updateNSView(_ v: NSScrollView, context: Context) {
-        v.documentView?.layer?.backgroundColor = checker ? NSColor(patternImage: Self.checkerImage).cgColor : NSColor.clear.cgColor
+        v.documentView?.layer?.backgroundColor = checker ? NSColor(patternImage: Self.checkerImage).cgColor : paper ? NSColor.white.cgColor : NSColor.clear.cgColor
     }
     static let checkerImage: NSImage = {
         let img = NSImage(size: NSSize(width: 16, height: 16))

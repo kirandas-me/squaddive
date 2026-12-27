@@ -314,7 +314,7 @@ struct ChatSidebar: View {
                         if results.isEmpty { Text("No chats match.").text(.caption, DS.ink3).padding(.horizontal, 10).padding(.vertical, 6) }
                         ForEach(results) { m in ConversationRow(meta: m, controller: controller, showAgent: true) }
                     } else {
-                        ForEach(MainRoute.allCases.filter { $0 != .settings }) { r in
+                        ForEach(MainRoute.inSidebar) { r in
                             SidebarNavItem(route: r, badge: r == .tasks ? board.openCount : 0, controller: controller)
                         }
 

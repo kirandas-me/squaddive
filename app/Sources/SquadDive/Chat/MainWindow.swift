@@ -5,6 +5,8 @@ import SwiftUI
 enum MainRoute: String, CaseIterable, Identifiable {
     case dashboard = "Dashboard", chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", activity = "Activity", settings = "Settings"
     var id: String { rawValue }
+    /// Memory is for looking things up, so it opens from the menus instead of taking a place among the daily pages.
+    static let inSidebar: [MainRoute] = [.dashboard, .chat, .tasks, .agents, .activity]
     var symbol: String {
         switch self {
         case .dashboard: return "square.grid.2x2"

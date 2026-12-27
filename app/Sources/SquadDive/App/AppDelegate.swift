@@ -220,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let liveItem = menu.addItem(withTitle: "Go Live — always listening  (⌃⌥L)", action: #selector(toggleLive), keyEquivalent: "")
         liveItem.target = self; liveItem.tag = 4248
         menu.addItem(withTitle: "Tasks  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Memory", action: #selector(openMemory), keyEquivalent: "").target = self
         let dockItem = menu.addItem(withTitle: "Show Agent Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "")
         dockItem.target = self
         dockItem.tag = 4243
@@ -260,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openBar() { bar.show() }
+    @objc private func openMemory() { ChatWindowController.shared.go(.memory) }
     @objc func toggleLive() { LiveMode.shared.toggle() }
     @objc private func talk() { VoiceEngine.shared.toggle() }
     @objc private func toggleDock() { dock.toggle() }

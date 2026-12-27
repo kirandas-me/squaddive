@@ -730,27 +730,6 @@ private struct ImageBody: View {
     }
 }
 
-struct HTMLWidget: NSViewRepresentable {
-    let html: String
-    func makeNSView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .nonPersistent()
-        let v = WKWebView(frame: .zero, configuration: cfg)
-        v.setValue(false, forKey: "drawsBackground")
-        v.loadHTMLString(wrap(html), baseURL: nil)
-        context.coordinator.last = html
-        return v
-    }
-    func updateNSView(_ v: WKWebView, context: Context) {
-        if context.coordinator.last != html { context.coordinator.last = html; v.loadHTMLString(wrap(html), baseURL: nil) }
-    }
-    func makeCoordinator() -> Coord { Coord() }
-    final class Coord { var last = "" }
-    private func wrap(_ h: String) -> String {
-        h.lowercased().contains("<html") ? h : "<html><head><meta charset='utf-8'><style>body{margin:0;font:13px -apple-system;color:#eee;background:transparent}</style></head><body>\(h)</body></html>"
-    }
-}
-
 private struct WeatherBody: View {
     let d: [String: Any]
     let accent: Color

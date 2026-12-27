@@ -126,6 +126,24 @@ enum UIDemo {
         print("theme shots in \(dir.path)")
     }
 
+    static let webPages: [(String, String)] = [
+        ("light-svg", """
+        <!doctype html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system,sans-serif;margin:40px;color:#222}h1{font-size:20px}</style></head>
+        <body><h1>Revenue by region</h1><svg width="420" height="240"><line x1="40" x2="400" y1="200" y2="200" stroke="#999"/><rect x="70" y="80" width="60" height="120" fill="#3b6fd8"/><rect x="180" y="50" width="60" height="150" fill="#e08a2c"/>
+        <text x="100" y="70" text-anchor="middle" font-size="12">1,200</text><text x="210" y="40" text-anchor="middle" font-size="12">1,430</text><text x="100" y="222" text-anchor="middle" font-size="13">North</text><text x="210" y="222" text-anchor="middle" font-size="13">South</text></svg></body></html>
+        """),
+        ("light-canvas", """
+        <!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:light dark}body{margin:40px}</style></head><body><canvas id="c" width="420" height="240"></canvas>
+        <script>const x=document.getElementById('c').getContext('2d');x.fillStyle='#3b6fd8';x.fillRect(70,80,60,120);x.fillStyle='#e08a2c';x.fillRect(180,50,60,150);x.fillStyle='#333';x.font='14px -apple-system';x.fillText('North 1,200',62,222);x.fillText('South 1,430',172,222);</script></body></html>
+        """),
+        ("both", """
+        <!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:light dark}body{font:15px -apple-system;margin:40px;background:light-dark(#fff,#17171a);color:light-dark(#222,#eee)}</style></head><body><h1>Made for both</h1><p>This page follows the mode.</p></body></html>
+        """),
+        ("dark-only", """
+        <!doctype html><html><head><meta charset="utf-8"><style>body{font:15px -apple-system;margin:40px;background:#101018;color:#eee}</style></head><body><h1>Dark by design</h1><p>It keeps its own background.</p></body></html>
+        """),
+    ]
+
     /// Every page except Chats, with each tab as its own shot.
     static var places: [(String, Destination)] {
         [("dashboard", .init(route: .dashboard)), ("tasks", .init(route: .tasks)), ("memory", .init(route: .memory, memory: .knowledge)),
@@ -238,6 +256,18 @@ enum UIDemo {
                 await wait(1.2)
                 await winShot("\(mode)-chat-thinking.png")
                 mayaSession.steps = []; mayaSession.phase = .idle
+            }
+            // Pages an agent made: light only, drawn on a canvas, made for both modes, and dark only.
+            if want("webpage") {
+                chat.show(agent: maya); chat.go(.chat)
+                let canvas = CanvasModel.shared, before = canvas.items
+                for (name, html) in Self.webPages {
+                    canvas.items = []
+                    _ = canvas.createArtifact(title: name, kind: "html", content: html)
+                    chat.canvasVisible = true; await wait(2.2)
+                    await winShot("\(mode)-webpage-\(name).png")
+                }
+                canvas.items = before; chat.canvasVisible = false; await wait(0.6)
             }
             if want("setup") {
                 for i in 0..<4 {

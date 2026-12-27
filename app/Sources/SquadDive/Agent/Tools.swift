@@ -88,7 +88,7 @@ enum Tools {
                  "Open a file (PDF, image, video, audio, Markdown, code, Office/iWork document) or a URL in the canvas beside the chat so the user can see it. Use it to present results: the CSV you made, a report, a chart, a page.",
                  ["target": ["type": "string", "description": "file path or URL"], "title": ["type": "string"]], required: ["target"]),
             tool("create_artifact",
-                 "Create and show a rich artifact in the canvas: a self-contained HTML page (dashboards, charts with inline JS/SVG, reports, mini apps), a Markdown document, or an SVG. Saved under \(Brand.dataPath)/artifacts.",
+                 "Create and show a rich artifact in the canvas: a self-contained HTML page (dashboards, charts with inline JS/SVG, reports, mini apps), a Markdown document, or an SVG. People open it in light and dark mode: set both text and background colors, for both schemes. Saved under \(Brand.dataPath)/artifacts.",
                  ["title": ["type": "string"], "kind": ["type": "string", "enum": ["html", "markdown", "svg"]], "content": ["type": "string"]],
                  required: ["title", "kind", "content"]),
             tool("files",

@@ -196,7 +196,7 @@ struct CanvasContent: View {
         case .table: TableFileViewer(url: item.url)
         case .doc: DocumentViewer(url: item.url)
         case .code: CodeFileViewer(url: item.url)
-        case .web: WebViewer(url: item.url, html: nil)
+        case .web: WebViewer(url: item.url)
         case .markdown: MarkdownDocView(url: item.url)
         case .text: TextViewer(url: item.url)
         case .document: QuickLookViewer(url: item.url)
@@ -217,22 +217,6 @@ struct MediaViewer: NSViewRepresentable {
     }
     func updateNSView(_ v: AVPlayerView, context: Context) {}
     static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) { v.player?.pause() }
-}
-
-struct WebViewer: NSViewRepresentable {
-    let url: URL
-    let html: String?
-    func makeNSView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        cfg.preferences.isElementFullscreenEnabled = true
-        let v = WKWebView(frame: .zero, configuration: cfg)
-        v.setValue(false, forKey: "drawsBackground")
-        if let html { v.loadHTMLString(html, baseURL: url.deletingLastPathComponent()) }
-        else if url.isFileURL { v.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) }
-        else { v.load(URLRequest(url: url)) }
-        return v
-    }
-    func updateNSView(_ v: WKWebView, context: Context) {}
 }
 
 struct TextViewer: NSViewRepresentable {
@@ -264,84 +248,4 @@ struct QuickLookViewer: NSViewRepresentable {
         return v
     }
     func updateNSView(_ v: QLPreviewView, context: Context) {}
-}
-
-// MARK: Markdown → HTML (enough for agent notes, reports and READMEs)
-
-enum Markdown {
-    static func html(_ md: String, title: String) -> String {
-        var out: [String] = []
-        var inCode = false, inList: String? = nil
-        var tableRows: [[String]] = []
-        func flushTable() {
-            guard !tableRows.isEmpty else { return }
-            var html = "<table>"
-            for (i, row) in tableRows.enumerated() {
-                let tag = i == 0 ? "th" : "td"
-                html += "<tr>" + row.map { "<\(tag)>\(inline($0))</\(tag)>" }.joined() + "</tr>"
-            }
-            out.append(html + "</table>"); tableRows = []
-        }
-        func closeList() { flushTable(); if let l = inList { out.append("</\(l)>"); inList = nil } }
-        for raw in md.components(separatedBy: "\n") {
-            let line = raw
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                closeList()
-                out.append(inCode ? "</code></pre>" : "<pre><code>"); inCode.toggle(); continue
-            }
-            if inCode { out.append(escape(line)); continue }
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty { closeList(); continue }
-            if let m = t.range(of: #"^#{1,6} "#, options: .regularExpression) {
-                closeList()
-                let level = t[m].filter { $0 == "#" }.count
-                out.append("<h\(level)>\(inline(String(t[m.upperBound...])))</h\(level)>"); continue
-            }
-            if t.hasPrefix("- ") || t.hasPrefix("* ") {
-                if inList != "ul" { closeList(); out.append("<ul>"); inList = "ul" }
-                out.append("<li>\(inline(String(t.dropFirst(2))))</li>"); continue
-            }
-            if let m = t.range(of: #"^\d+\. "#, options: .regularExpression) {
-                if inList != "ol" { closeList(); out.append("<ol>"); inList = "ol" }
-                out.append("<li>\(inline(String(t[m.upperBound...])))</li>"); continue
-            }
-            if t.hasPrefix(">") { closeList(); out.append("<blockquote>\(inline(String(t.dropFirst()).trimmingCharacters(in: .whitespaces)))</blockquote>"); continue }
-            if t.hasPrefix("|") && t.hasSuffix("|") {
-                if let l = inList { out.append("</\(l)>"); inList = nil }
-                if t.replacingOccurrences(of: "|", with: "").allSatisfy({ "-: ".contains($0) }) { continue }
-                tableRows.append(t.dropFirst().dropLast().components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) })
-                continue
-            }
-            flushTable()
-            if t == "---" || t == "***" { closeList(); out.append("<hr>"); continue }
-            closeList()
-            out.append("<p>\(inline(t))</p>")
-        }
-        closeList()
-        if inCode { out.append("</code></pre>") }
-        return """
-        <!doctype html><html><head><meta charset="utf-8"><title>\(escape(title))</title><style>
-        :root { color-scheme: light dark; }
-        body { font: 14px/1.6 -apple-system, system-ui, sans-serif; max-width: 760px; margin: 28px auto; padding: 0 22px; color: #e8e8ea; background: transparent; }
-        h1,h2,h3 { line-height: 1.25; margin: 1.4em 0 .5em; } h1 { font-size: 1.7em; } h2 { font-size: 1.3em; }
-        code { font: 12.5px ui-monospace, SFMono-Regular, monospace; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 4px; }
-        pre { background: rgba(255,255,255,.06); padding: 12px 14px; border-radius: 8px; overflow: auto; } pre code { background: none; padding: 0; }
-        a { color: #66c7fa; } blockquote { margin: 0; padding-left: 12px; border-left: 3px solid rgba(255,255,255,.2); color: #b9b9be; }
-        table { border-collapse: collapse; margin: 1em 0; } td, th { border: 1px solid rgba(255,255,255,.15); padding: 5px 12px; text-align: left; } th { background: rgba(255,255,255,.06); font-weight: 600; } hr { border: 0; border-top: 1px solid rgba(255,255,255,.15); }
-        </style></head><body>\(out.joined(separator: "\n"))</body></html>
-        """
-    }
-
-    private static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-    }
-
-    private static func inline(_ s: String) -> String {
-        var t = escape(s)
-        t = t.replacingOccurrences(of: #"`([^`]+)`"#, with: "<code>$1</code>", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "<strong>$1</strong>", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"(?<![*\w])\*([^*]+)\*(?!\w)"#, with: "<em>$1</em>", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"\[([^\]]+)\]\(([^)]+)\)"#, with: "<a href=\"$2\">$1</a>", options: .regularExpression)
-        return t
-    }
 }
