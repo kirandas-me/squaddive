@@ -260,6 +260,11 @@ MainActor.assumeIsolated {
         Task { @MainActor in await UIDemo.trust(); exit(0) }
         app.run()
     }
+    if args.contains("--demo-faces") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.faces(); exit(0) }
+        app.run()
+    }
     if args.contains("--demo-gallery") {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in await UIDemo.gallery(); exit(0) }

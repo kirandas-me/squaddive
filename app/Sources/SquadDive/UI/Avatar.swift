@@ -1,15 +1,14 @@
 import AppKit
 import SwiftUI
-import ThinkingOrbsKit
 
-/// An agent's face: its avatar image or animated GIF when set, otherwise the animated orb.
-/// An arc circles it while the agent works.
+/// An agent's face: its avatar image or animated GIF when set, otherwise its letter in pixels, which turns into the orb while
+/// it works. An arc circles it then too.
 struct AgentAvatar: View {
     let agent: AgentProfile
     var phase: AgentSession.Phase = .idle
     var size: CGFloat = 30
     var colored: Bool = true
-    /// While the agent works, play the orb animation around its face (the dock). Elsewhere a thin arc turns.
+    /// The dock's livelier face: see `AgentMonogram.orbMotion`.
     var orbMotion: Bool = false
 
     var body: some View {
@@ -48,18 +47,20 @@ extension NSColor {
     }
 }
 
-/// An agent's face: a white initial on a solid disc of its colour, the same colour as its cursor. An arc turns while it works.
+/// An agent's face: its initial in white pixels on a solid disc of its colour, the same colour as its cursor. While it works the
+/// pixels fly apart into the orb, and back when it is done. Waiting for an answer shows the letter, so you see who is asking.
 struct AgentMonogram: View {
     let agent: AgentProfile
     var phase: AgentSession.Phase = .idle
     var size: CGFloat = 20
+    /// Add a glow while working, and a small wave through the letter now and then (the dock).
     var orbMotion: Bool = false
 
-    private var orbState: OrbState {
+    private var form: FaceForm {
         switch phase {
-        case .thinking: return .solving
-        case .awaitingApproval: return .connecting
-        default: return .working
+        case .thinking: return .orb(.solving)
+        case .acting: return .orb(.working)
+        default: return .letter(agent.name.uppercased().first ?? "?")
         }
     }
 
@@ -69,20 +70,7 @@ struct AgentMonogram: View {
         ZStack {
             Circle().fill(agent.face)
                 .overlay(Circle().fill(LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: .bottom)))
-            if busy && orbMotion {
-                // The orb's particles move behind the letter, so the face stays readable.
-                ThinkingOrb(state: orbState, size: .px64, theme: .dark, displaySize: Double(size * 0.94))
-                    .opacity(0.7)
-                    .transition(.opacity)
-            }
-            if agent.isChief, agent.name == Brand.appName {
-                // SquadDive's own initial is the app's mark.
-                SquadDiveMarkView(size: size * 0.6, flat: .white)
-            } else {
-                Text(String(agent.name.prefix(1)).uppercased())
-                    .font(.system(size: size * 0.46, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            PixelFaceView(form: form, size: size, lively: orbMotion)
             WorkArc(active: busy, tint: live, width: size >= 32 ? 2 : 1.4, gap: size >= 32 ? 4 : 2.2)
         }
         .frame(width: size, height: size)
