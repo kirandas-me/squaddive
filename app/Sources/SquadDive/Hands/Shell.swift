@@ -30,17 +30,15 @@ enum Shell {
                     lock.lock(); if chunk.isEmpty { eof = true } else if data.count < 2_000_000 { data.append(chunk) }; lock.unlock()
                 }
                 var timedOut = false
+                let ended = p.ended()
                 do { try p.run() } catch {
                     cont.resume(returning: Result(exitCode: -1, output: "Failed to start: \(error)", ms: 0, timedOut: false))
                     return
                 }
-                let deadline = DispatchTime.now() + timeout
-                let group = DispatchGroup(); group.enter()
-                DispatchQueue.global().async { p.waitUntilExit(); group.leave() }
-                if group.wait(timeout: deadline) == .timedOut {
+                if ended.wait(timeout: .now() + timeout) == .timedOut {
                     timedOut = true
                     p.terminate()
-                    _ = group.wait(timeout: .now() + 2)
+                    _ = ended.wait(timeout: .now() + 2)
                 }
                 // Wait briefly for the last output. A background child (`cmd &`) can keep the pipe open forever,
                 // so don't read to end-of-file: take what has arrived and move on.

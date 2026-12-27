@@ -233,8 +233,7 @@ enum UpdateInstaller {
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
         p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return false }
-        p.waitUntilExit()
+        guard p.runToEnd() else { return false }
         return p.terminationStatus == 0
     }
 

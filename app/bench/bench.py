@@ -27,8 +27,12 @@ class Squad:
             {"enabled": [], "contacts": [], "pending": [], "webhooks": [], "port": PORT, "publicURL": ""}))
         self.log = root / "serve.log"
         self.log.touch()
-        self.process = subprocess.Popen(["open", "-n", "-W", "-g", "--env", f"SQUADDIVE_DATA_DIR={self.data}", "--stdout", self.log,
-                                         "--stderr", self.log, APP, "--args", "-model", model, "-effort", "low", "-trust", "autonomous",
+        # An agent may install a Python package to do a job. It goes in this folder, not in the Mac's own Python.
+        packages = root / "packages"
+        env = {"SQUADDIVE_DATA_DIR": self.data, "PIP_TARGET": packages, "PYTHONPATH": packages, "PIP_NO_CACHE_DIR": "1",
+               "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+        self.process = subprocess.Popen(["open", "-n", "-W", "-g", *[x for k, v in env.items() for x in ("--env", f"{k}={v}")],
+                                         "--stdout", self.log, "--stderr", self.log, APP, "--args", "-model", model, "-effort", "low", "-trust", "autonomous",
                                          "-budgetDaily", "0", "-budgetMonthly", "0", "--serve"])
         for _ in range(100):
             if "Listening" in self.log.read_text():

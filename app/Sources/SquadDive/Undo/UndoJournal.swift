@@ -241,8 +241,7 @@ final class UndoJournal: ObservableObject {
         p.executableURL = URL(fileURLWithPath: "/bin/cp")
         p.arguments = ["-c", "-R", "-p", src, dst]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return false }
-        p.waitUntilExit()
+        guard p.runToEnd() else { return false }
         if p.terminationStatus == 0 { return true }
         // Not APFS: fall back to an ordinary copy.
         try? FileManager.default.removeItem(atPath: dst)

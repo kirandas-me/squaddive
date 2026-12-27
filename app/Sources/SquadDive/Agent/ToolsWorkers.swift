@@ -16,8 +16,7 @@ enum Workers {
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", "command -v \(name)"]
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        p.waitUntilExit()
+        guard p.runToEnd() else { return nil }
         let path = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return path.hasPrefix("/") ? Engine(name: name, path: path) : nil
     }
@@ -62,6 +61,7 @@ enum Workers {
                         let d = h.availableData
                         errLock.withLock { if errData.count < 200_000 { errData.append(d) } }
                     }
+                    let ended = p.ended()
                     do { try p.run() } catch { cont.resume(returning: ("Couldn't start \(engine.name): \(error.localizedDescription)", false)); return }
                     var final = "", buffer = Data(), transcript: [String] = []
                     let handle = out.fileHandleForReading
@@ -81,7 +81,7 @@ enum Workers {
                             }
                         }
                     }
-                    p.waitUntilExit()
+                    ended.wait()
                     err.fileHandleForReading.readabilityHandler = nil
                     if engine.name == "codex", let s = try? String(contentsOfFile: lastMessage, encoding: .utf8), !s.isEmpty {
                         final = s; try? FileManager.default.removeItem(atPath: lastMessage)

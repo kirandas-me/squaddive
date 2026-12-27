@@ -47,7 +47,7 @@ extension Tools {
         task.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
         task.arguments = ["kMDItemContentType == 'com.apple.application-bundle' && kMDItemDisplayName == '\(name.replacingOccurrences(of: "'", with: ""))*'cd"]
         let pipe = Pipe(); task.standardOutput = pipe
-        try? task.run(); task.waitUntilExit()
+        guard task.runToEnd() else { return nil }
         let first = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").first
         return first.map { URL(fileURLWithPath: String($0)) }
     }

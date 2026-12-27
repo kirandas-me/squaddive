@@ -886,11 +886,12 @@ actor CodexPlanClient {
                 p.executableURL = URL(fileURLWithPath: codex); p.arguments = arguments; p.environment = env
                 p.currentDirectoryURL = emptyFolder
                 p.standardInput = FileHandle.nullDevice; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+                let ended = p.ended()
                 guard (try? p.run()) != nil else { return c.resume(returning: nil) }
                 let timer = DispatchWorkItem { p.terminate() }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timer)
                 let data = out.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit(); timer.cancel()
+                ended.wait(); timer.cancel()
                 c.resume(returning: p.terminationStatus == 0 ? data : nil)
             }
         }

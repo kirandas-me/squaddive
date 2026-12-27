@@ -88,9 +88,10 @@ enum XLSX {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
         p.arguments = ["-p", url.path, path]
         let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+        let ended = p.ended()
         do { try p.run() } catch { return nil }
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        ended.wait()
         return p.terminationStatus == 0 && !d.isEmpty ? d : nil
     }
 

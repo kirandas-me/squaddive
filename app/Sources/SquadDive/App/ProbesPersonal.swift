@@ -215,7 +215,7 @@ extension Probes {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         p.arguments = ["-o", file.path, "[[slnc 600]] Hey SquadDive, what's the weather like tomorrow? [[slnc 1200]]"]
-        try? p.run(); p.waitUntilExit()
+        p.runToEnd()
         guard let f = try? AVAudioFile(forReading: file),
               let pcm = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
               (try? f.read(into: pcm)) != nil else { check(false, "synthesised a test utterance"); return }
@@ -274,7 +274,7 @@ extension Probes {
             let f = dir.appendingPathComponent("\(voice)-\(abs(text.hashValue)).aiff")
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
             p.arguments = ["-v", voice, "-o", f.path, text]
-            try? p.run(); p.waitUntilExit()
+            p.runToEnd()
             guard let af = try? AVAudioFile(forReading: f),
                   let pcm = AVAudioPCMBuffer(pcmFormat: af.processingFormat, frameCapacity: AVAudioFrameCount(af.length)),
                   (try? af.read(into: pcm)) != nil, let ch = pcm.floatChannelData else { return nil }
@@ -484,7 +484,7 @@ extension Probes {
         guard !start.isError else { check(false, "recording starts"); return }
         let sound = dir.appendingPathComponent("s.aiff")
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say"); p.arguments = ["-o", sound.path, "Recording test, one two three."]
-        try? p.run(); p.waitUntilExit()
+        p.runToEnd()
         let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = [sound.path]; try? play.run()
         for _ in 0..<150 where rec.recording { try? await Task.sleep(nanoseconds: 100_000_000) }
         check(!rec.recording, "recording stops by itself after the requested seconds")

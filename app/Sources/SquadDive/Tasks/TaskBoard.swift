@@ -343,11 +343,12 @@ final class TaskBoard: ObservableObject {
                 p.arguments = ["-lc", script]
                 let pipe = Pipe()
                 p.standardOutput = pipe; p.standardError = pipe
+                let ended = p.ended()
                 do { try p.run() } catch { cont.resume(returning: ("check failed to start: \(error.localizedDescription)", true)); return }
                 let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: killer)
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit(); killer.cancel()
+                ended.wait(); killer.cancel()
                 let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 let last = out.split(separator: "\n").last.map(String.init)?.replacingOccurrences(of: " ", with: "") ?? ""
                 let wake = p.terminationStatus == 0 && !last.contains("\"wakeAgent\":false")
