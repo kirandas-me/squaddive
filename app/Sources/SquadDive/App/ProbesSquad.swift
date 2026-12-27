@@ -24,6 +24,8 @@ extension Probes {
         try? fm.createDirectory(at: root.appendingPathComponent("Invoices"), withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         try? "March 1200\nApril 900\n".write(to: root.appendingPathComponent("Invoices/Spring.txt"), atomically: true, encoding: .utf8)
+        try? "1 March\n".write(to: root.appendingPathComponent("Invoices.txt"), atomically: true, encoding: .utf8)
+        if ProcessInfo.processInfo.environment["SQUADDIVE_DEMO_MODES"] == "light" { NSApp.appearance = NSAppearance(named: .aqua) }
         let vf = NSScreen.main!.visibleFrame, top = NSScreen.main!.frame.maxY
         let win = CGRect(x: vf.midX - 300, y: top - vf.maxY + 120, width: 600, height: 320)
         let before = NSWorkspace.shared.frontmostApplication
@@ -66,7 +68,10 @@ extension Probes {
         }
         // The probe's hand, in the window's empty part; the real pointer never moves.
         line("Finder shows \(await NamedTarget.finder().folders.count) folder(s)")
-        let onFolder = CGPoint(x: win.maxX - 60, y: win.maxY - 60), away = CGPoint(x: 4, y: top - 4)
+        // A macOS prompt that waits on the screen may cover part of it, and nobody is dropped on one of those.
+        let spots = [CGPoint(x: win.maxX - 60, y: win.maxY - 60), CGPoint(x: win.maxX - 16, y: win.maxY - 60), CGPoint(x: win.maxX - 16, y: win.midY)]
+        guard let onFolder = spots.first(where: { if case .finder = TargetDetector.hit(at: $0) { true } else { false } }) else { check(false, "the sample window can be seen (something covers it)"); return }
+        let away = CGPoint(x: 4, y: top - 4)
         var hand = onFolder
         WorldState.shared.pointer = { hand }
         defer { WorldState.shared.pointer = { Input.cursor } }
@@ -116,7 +121,7 @@ extension Probes {
         }
         await live.feed(files[1]); leave.cancel()
         ok = await settled { dropped != nil }
-        check(ok && Set(dropped?.who ?? []) == [maya.id, atlas.id] && same(dropped?.target.path, root.path), "“\(lines[1])” drops both on the folder the hand was on (\(dropped?.target.path ?? "nothing"))")
+        check(ok && Set(dropped?.who ?? []) == [maya.id, atlas.id] && same(dropped?.target.path, root.path), "“\(lines[1])” drops both on the folder the hand was on (\(dropped?.target.path ?? "nothing · \(SquadHands.shared.last) · under the hand: \(TargetDetector.hit(at: onFolder))"))")
         line("  " + ms())
         check(bubble.isOpen, "and asks what they should do there")
         check(model.requests.isEmpty, "still no model")
@@ -155,6 +160,32 @@ extension Probes {
         dropped = nil
         CommandRouter.handle("drop Iris on the Invoices folder", explicitAgent: nil, viaVoice: false)
         check(await settled { same(dropped?.target.path, root.path + "/Invoices") } && dropped?.who == [iris.id], "typed: “drop Iris on the Invoices folder” (\(dropped?.target.path ?? SquadHands.shared.last))")
-        bubble.close()
+        bubble.close(); await wait(0.4)
+
+        // Two things with that name: one question, and the answer finishes the job.
+        dropped = nil
+        CommandRouter.handle("drop Iris on Invoices", explicitAgent: nil, viaVoice: false)
+        check(await settled { SquadHands.shared.last.hasPrefix("Which one") } && dropped == nil, "two of that name: “\(SquadHands.shared.last)”")
+        CommandRouter.handle("the folder", explicitAgent: nil, viaVoice: false)
+        check(await settled { same(dropped?.target.path, root.path + "/Invoices") }, "“the folder” settles it")
+        bubble.close(); await wait(0.4)
+
+        // A part that needs another's result waits for it and gets it.
+        model.forget(); crew.sessions.forEach { if !$0.isBusy { $0.startNewConversation() } }
+        CommandRouter.handle("Maya, list the files in the folder. Atlas, draw a chart from Maya's numbers.", explicitAgent: nil, viaVoice: false)
+        check(await settled(20) { model.requests.contains { $0.agent == "Atlas" } }, "“… Atlas, draw a chart from Maya's numbers” starts Atlas")
+        let first = model.requests.filter { $0.agent == "Maya" }.map(\.at).max(), second = model.requests.first { $0.agent == "Atlas" }
+        check(first != nil && second != nil && second!.at > first! && second!.user.contains("Finished: Maya"), "after Maya, with Maya's result")
+        await idle()
+
+        // The lead's tool goes the same way.
+        let ctx = crew.session(for: crew.chief).tools
+        let a = await SquadHands.shared.run(["action": "group", "agents": ["Maya", "Iris"]], ctx: ctx)
+        check(!a.isError && dock.basket.map(\.id) == [maya.id, iris.id], "the lead's tool fills the basket")
+        let b = await SquadHands.shared.run(["action": "send", "target": root.path + "/Invoices", "request": "Count the invoices"], ctx: ctx)
+        check(!b.isError && dock.basket.isEmpty && GroupChats.shared.rooms.contains { $0.memberIDs == [maya.id, iris.id] }, "and sends the basket to a folder (\(b.summary))")
+        let c = await SquadHands.shared.run(["action": "send", "agents": ["Maya"], "target": "Nothing of this name 7Q"], ctx: ctx)
+        check(c.isError, "but not to something that isn't there")
+        await idle()
     }
 }

@@ -26,7 +26,8 @@ struct ScreenMoment: Sendable {
             let this = words.contains(#/(?i)\b(this|these|here)\b/#)
             guard this || frozen == nil && ScreenMoment.points(words) else { return }
             firm = this
-            frozen = Task { await WorldState.shared.moment(for: words) }
+            let at = WorldState.shared.pointer()
+            frozen = Task { await WorldState.shared.moment(for: words, pointer: at) }
         }
 
         /// The moment `words` were said, and a clean slate for the next ones.
@@ -129,8 +130,8 @@ extension WorldState {
 
     /// The moment something is said: the screen, and what the pointer was on if the words point at something.
     /// The pointer and the app are noted before anything is waited for.
-    func moment(for text: String, pointing: Bool = true) async -> ScreenMoment {
-        let at = Date(), pointer = pointer(), app = lastUserApp
+    func moment(for text: String, pointing: Bool = true, pointer was: CGPoint? = nil) async -> ScreenMoment {
+        let at = Date(), pointer = was ?? pointer(), app = lastUserApp
         async let world = reading()
         let pointed = pointing && ScreenMoment.points(text) ? await NamedTarget.here(nil, pointer: pointer, front: app) : nil
         return ScreenMoment(at: at, world: await world, pointer: pointer, app: app?.processIdentifier, pointed: pointed)

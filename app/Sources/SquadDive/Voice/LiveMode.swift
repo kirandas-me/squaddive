@@ -274,7 +274,7 @@ final class LiveMode: ObservableObject {
         let moment = spokenAt.take(for: text)
         if let h = held {
             held = nil; h.give.cancel()
-            if text.count >= 2 { text = h.text.trimmingCharacters(in: CharacterSet(charactersIn: " .,")) + ", " + text } else { return pass(h.text, h.turn, moment: moment) }
+            if text.count >= 2 { text = SquadSpeech.joined(h.text, text) } else { return pass(h.text, h.turn, moment: moment) }
         }
         guard text.count >= 2 else { return }
         // SquadDive hearing its own voice through the speakers.

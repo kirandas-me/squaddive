@@ -163,6 +163,12 @@ import Testing
         for t in ["Maya", "Drop Maya on this", "Put Maya in the basket", "Open Safari", "Yes", "Stop", "Maya, find the totals", "Do the same for the other one, Maya", "Maya, ask Atlas", "Maya, work with Iris and Atlas"] { #expect(!s.unfinished(t), "\(t)") }
     }
 
+    @Test func joinsTheHalves() {
+        #expect(read(SquadSpeech.joined("Maya and Atlas.", "Both look for typos.")) == [.together(["maya", "atlas"], "look for typos")])
+        send(["maya"], .here(.folder), nil, SquadSpeech.joined("Drop Maya on.", "this folder."))
+        #expect(SquadSpeech.joined("Maya, find the figures. Atlas.", "Draw the chart.") == "Maya, find the figures. Atlas, Draw the chart.")
+    }
+
     /// Fast enough to try on every turn.
     @Test func readsInNoTime() {
         let s = squad(), t0 = Date()
@@ -201,6 +207,9 @@ import Testing
         #expect(SquadHands.answer("The one in Clients.", to: all) == all[0])
         #expect(SquadHands.answer("invoices", to: all) == nil, "that's both")
         #expect(SquadHands.answer("open Safari and find me a hotel", to: all) == nil)
+        let mixed = [NamedTarget.file(root + "/Clients/Invoices")!, NamedTarget.file(root + "/Clients/Invoices.txt")!]
+        #expect(SquadHands.answer("the folder", to: mixed) == mixed[0] && SquadHands.answer("the file, please", to: mixed) == mixed[1])
+        #expect(SquadHands.answer("the folder", to: all) == nil && SquadHands.answer("the one", to: mixed) == nil)
         #expect(NamedTarget.choose("Invoice", .folder, among: o) == .none, "only exact names")
         #expect(NamedTarget.choose("Contracts", .folder, among: o) == .none)
     }
@@ -225,7 +234,7 @@ import Testing
     }
 
     @Test func leavesOutWhatIsNotTheUsers() {
-        #expect(NamedTarget.isUsers("/home/a/Documents/Invoices", home: "/home/a"))
-        for p in ["/home/a/Library/Invoices", "/home/a/code/node_modules/Invoices", "/home/a/.cache/Invoices", "/home/a/Apps/X.app/Contents/Invoices"] { #expect(!NamedTarget.isUsers(p, home: "/home/a")) }
+        #expect(NamedTarget.isUsers("/Volumes/a/Documents/Invoices", home: "/Volumes/a"))
+        for p in ["/Volumes/a/Library/Invoices", "/Volumes/a/code/node_modules/Invoices", "/Volumes/a/.cache/Invoices", "/Volumes/a/Apps/X.app/Contents/Invoices"] { #expect(!NamedTarget.isUsers(p, home: "/Volumes/a")) }
     }
 }

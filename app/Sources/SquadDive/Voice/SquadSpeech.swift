@@ -211,6 +211,13 @@ struct SquadSpeech {
         return r.done
     }
 
+    /// A half sentence and the rest of it: "Maya and Atlas" + "check this", "Drop Maya on" + "this folder".
+    static func joined(_ first: String, _ rest: String) -> String {
+        let a = first.trimmingCharacters(in: CharacterSet(charactersIn: " .,"))
+        let last = a.split(separator: " ").last?.lowercased() ?? ""
+        return a + (["on", "onto", "to", "into", "in", "over", "the", "my", "and"].contains(last) ? " " : ", ") + rest
+    }
+
     /// Whom it's for, or what to do with them, but not the rest yet: the user stopped for breath.
     func unfinished(_ said: String) -> Bool {
         var r = Reader(said)

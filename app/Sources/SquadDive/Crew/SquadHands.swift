@@ -123,7 +123,7 @@ final class SquadHands {
             choice = Choice(errand: e, options: Array(all.prefix(4)), spoken: spoken, at: Date())
             done(Self.question(all), ask: true, spoken: spoken)
         case .refused:
-            done("You keep that app private, so nobody was sent there.", ask: true, spoken: spoken)
+            done("There's a private app or a macOS prompt there, so nobody was sent.", ask: true, spoken: spoken)
         case .none:
             // What was said to the agents reaches them anyway; anything else is for the lead to make out.
             let who = agents(e.who)
@@ -228,7 +228,7 @@ final class SquadHands {
                 put(members, on: t, request: input["request"] as? String, spoken: ctx.session?.viaVoice == true, moment: asked, pointer: m.pointer)
                 return ok("\(GroupChats.list(members.map(\.name))) → \(t.place)")
             case .several(let all): return fail("Several fit: \(all.prefix(6).map(\.place).joined(separator: "; ")). Ask the user which, unless the conversation says; then pass its path or full title.")
-            case .refused: return fail("The user keeps that app private.")
+            case .refused: return fail("A private app or a macOS prompt is there, so nobody was sent.")
             case .none: return fail("Nothing called \(name) is open, or found by that exact name.")
             }
         default: return fail("Unknown action.")
@@ -259,7 +259,13 @@ final class SquadHands {
            let i = order.firstIndex(where: { o in words.contains(where: o.contains) }) { return options.indices.contains(i) ? options[i] : nil }
         let filler: Set<String> = ["the", "one", "in", "on", "from", "inside", "at", "my", "folder", "file", "please", "that", "that's", "s", "is", "under", "window", "tab"]
         let want = words.filter { !filler.contains($0) }
-        guard !want.isEmpty else { return nil }
+        // "The folder", when only one of them is.
+        if want.isEmpty {
+            let kinds: [(String, SquadSpeech.Kind)] = [("folder", .folder), ("file", .file), ("window", .window), ("tab", .tab)]
+            guard let k = kinds.first(where: { words.contains($0.0) })?.1 else { return nil }
+            let fit = options.filter { NamedTarget.fits($0, k) }
+            return fit.count == 1 ? fit[0] : nil
+        }
         // Words that belong to every option don't choose between them.
         let texts = options.map { t in Set(InstantTarget.plain([t.path ?? "", t.title, t.appName, t.url ?? ""].joined(separator: " ")).split(separator: " ").map(String.init)) }
         let hits = options.indices.filter { i in want.allSatisfy(texts[i].contains) }
