@@ -24,6 +24,8 @@ struct ChatItem: Identifiable, Codable, Equatable {
     var failed = false
     /// Buttons offered under this reply (sign in, allow access, add widget, …).
     var offers: [Offer]? = nil
+    /// An answer that said nothing and did nothing.
+    var isEmpty: Bool { role == .assistant && text.isEmpty && steps.isEmpty && (offers ?? []).isEmpty && undoGroup == nil && !failed }
 }
 
 extension ChatItem: Kept {

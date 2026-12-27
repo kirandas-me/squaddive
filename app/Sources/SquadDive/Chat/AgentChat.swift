@@ -17,6 +17,8 @@ final class ChatThread: ObservableObject {
     @Published private(set) var more = false
     /// The end of what was said before has been read, if there is any.
     @Published private(set) var ready = false
+    /// Counts up each time a talk has been opened and its end read.
+    @Published private(set) var opened = 0
     private var agentID = "", current = "", read: Set<String> = [], loading = false
 
     /// Its own talks with the user. What it did for others, on a clock or in a group has its own place.
@@ -46,7 +48,8 @@ final class ChatThread: ObservableObject {
     /// Follows `session`. When it starts another conversation, the one before joins what is above it.
     func follow(_ session: AgentSession) async {
         guard session.agent.id != agentID || session.conversationID != current else { return }
-        defer { ready = true }
+        let other = session.agent.id != agentID
+        defer { ready = true; if other { opened += 1 } }
         if session.agent.id == agentID, read.contains(session.conversationID), let rest = Self.above(session.transcript, in: earlier), !waiting(but: session.conversationID).contains(where: { $0.id == current }) {
             // The talk went on where it ended, as after a restart: it is the session's own again, and all above it stays.
             earlier = rest; current = session.conversationID; read.remove(current)
@@ -79,7 +82,7 @@ final class ChatThread: ObservableObject {
     /// The messages with a day over each stretch of talk.
     static func rows(_ items: [ChatItem]) -> [Row] {
         var out: [Row] = [], last: Date?
-        for i in items {
+        for i in items where !i.isEmpty {
             if last.map({ !Calendar.current.isDate($0, inSameDayAs: i.at) || i.at.timeIntervalSince($0) > 4 * 3600 }) ?? true { out.append(Row(id: "day-" + i.id, day: i.at)) }
             out.append(Row(id: i.id, item: i)); last = i.at
         }
@@ -145,7 +148,7 @@ struct AgentChat: View {
                         if thread.more {
                             Color.clear.frame(height: 1).onAppear {
                                 let top = rows.first?.id
-                                Task { await thread.loadMore(); if let top { proxy.scrollTo(top, anchor: .top) } }
+                                Task { await thread.loadMore(); if atEnd { proxy.scrollTo("end", anchor: .bottom) } else if let top { proxy.scrollTo(top, anchor: .top) } }
                             }
                         }
                         ForEach(rows) { r in
@@ -177,6 +180,14 @@ struct AgentChat: View {
                 .onChange(of: session.liveText.count / 80) { _, _ in if atEnd { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: session.phase) { _, _ in if atEnd { withAnimation(Motion.row) { proxy.scrollTo("end", anchor: .bottom) } } }
                 .onChange(of: thread.earlier.isEmpty) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+                // Rows get their real heights only once they are drawn, so the end of a long talk moves a little while it opens.
+                .task(id: thread.opened) {
+                    for ms in [0, 40, 80, 160] {
+                        try? await Task.sleep(for: .milliseconds(ms))
+                        if Task.isCancelled { return }
+                        atEnd = true; proxy.scrollTo("end", anchor: .bottom)
+                    }
+                }
             }
         }
     }
@@ -352,6 +363,7 @@ struct MessageRow: View {
                 AgentAvatar(agent: agent, phase: phase, size: 30)
                 VStack(alignment: .leading, spacing: 11) {
                     if steps { TurnView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) }, text: "", live: true).transition(.blurFade) }
+                    if item.text.isEmpty, !steps, notes.isEmpty, !item.steps.isEmpty { Text(item.steps.count == 1 ? "1 step" : "\(item.steps.count) steps").font(.system(size: 13.5)).foregroundStyle(DS.ink2) }
                     if !item.text.isEmpty { MarkdownView(text: item.text, fontSize: 13.5, leading: Leading.spare(13.5)).padding(.vertical, Leading.spare(13.5) / 2).foregroundStyle(item.failed ? DS.red : DS.ink) }
                     let paths = PathFinder.paths(in: item.text)
                     if !paths.isEmpty { AttachmentChips(paths: paths, label: "Open") }

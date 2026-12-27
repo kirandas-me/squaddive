@@ -23,4 +23,11 @@ import Testing
         #expect(ChatThread.above([], in: said("a")) == nil)
         #expect(ChatThread.above(said("a"), in: []) == nil)
     }
+
+    @MainActor @Test func anAnswerThatSaidAndDidNothingIsNotDrawn() {
+        let worked = ChatItem(role: .assistant, text: "", steps: [.init(icon: "doc", title: "Read", ok: true, ms: nil)])
+        #expect(ChatThread.rows([ChatItem(role: .assistant, text: "")]).isEmpty)
+        #expect(ChatThread.rows([ChatItem(role: .assistant, text: ""), worked]).compactMap(\.item?.id) == [worked.id])
+        #expect(!ChatItem(role: .user, text: "").isEmpty)
+    }
 }

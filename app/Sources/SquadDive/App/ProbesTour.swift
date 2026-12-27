@@ -128,6 +128,28 @@ final class Tour {
         if let s = NSScreen.main { pointer.setFrameOrigin(NSPoint(x: s.frame.midX + 260, y: s.frame.midY - 220)) }
     }
 
+    /// `--tour existing`: opens everything somebody already has, and changes nothing. Counts and times only, never what was said.
+    private func lookAround() async {
+        let chat = ChatWindowController.shared, crew = Crew.shared
+        var slowest = 0.0, last = Date()
+        let beat = Timer(timeInterval: 0.01, repeats: true) { _ in MainActor.assumeIsolated { slowest = max(slowest, Date().timeIntervalSince(last)); last = Date() } }
+        RunLoop.main.add(beat, forMode: .common); defer { beat.invalidate() }
+        await wait(1.5)
+        check(!crew.agents.isEmpty && Welcome.shared.window == nil, "\(crew.agents.count) agents, and no first run in their way")
+        for a in crew.agents {
+            slowest = 0; last = Date()
+            let t = Date(); chat.look(at: a.id); let opened = Date().timeIntervalSince(t)
+            await wait(1.2)
+            check(chat.frame != nil && chat.agentID == a.id && !inView("What should I take care of?") && !inView("Newest message"), "\(a.name) opens at the newest message in \(Int(opened * 1000)) ms, longest wait \(Int(slowest * 1000)) ms")
+        }
+        for r in GroupChats.shared.rooms { chat.showGroup(r.id); await wait(1); say("   group of \(r.members.count): \(r.messages.count) messages") }
+        for r in MainRoute.allCases {
+            slowest = 0; last = Date(); chat.go(r); await wait(1)
+            check(chat.route == r, "\(r.rawValue) opens, longest wait \(Int(slowest * 1000)) ms")
+        }
+        say(bad == 0 ? "tour: everything worked" : "tour: \(bad) things didn't work")
+    }
+
     func run(_ folder: String) async {
         pointer.orderFrontRegardless()
         // What else is open on this Mac is nobody's business here.
@@ -143,6 +165,8 @@ final class Tour {
             _ = await until(6) { x.isBusy }
             return await until(s) { !x.isBusy }
         }
+
+        if folder == "existing" { await lookAround(); return }
 
         if !crew.agents.isEmpty, UserDefaults.standard.bool(forKey: "setupDone") {
             // The same user, the next day.
