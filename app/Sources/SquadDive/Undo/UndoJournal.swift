@@ -264,6 +264,9 @@ final class UndoJournal: ObservableObject {
         for op in ops.reversed() {
             guard let tool = op.ref, let json = op.input, let d = json.data(using: .utf8),
                   var input = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+            // It was allowed when it was recorded (see Policy). What has been turned off since stays off.
+            input = Tools.annotate(tool, input.filter { !AgentSession.ownKeys.contains($0.key) })
+            if case .deny(let why) = Policy.check(tool: tool, input: input, trust: .autonomous) { out.append("✗ \(op.label) — \(why)"); continue }
             input["_approved"] = true
             let r = await Tools.run(tool, input, ctx: ctx)
             out.append("\(r.isError ? "✗" : "✓") \(op.label)\(r.isError ? " — \((r.content as? String ?? "").prefix(120))" : "")")

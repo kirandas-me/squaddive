@@ -324,7 +324,7 @@ struct Health {
         let clients = a.servers.compactMap { hub.clients[$0.name] }
         let tools = clients.reduce(0) { $0 + $1.tools.count }
         if clients.contains(where: \.needsAuth) {
-            line = MCPAuth.token(for: a.id)?.isKey == true ? "The key stopped working" : "Needs you to sign in again"; color = DS.amber
+            line = Connections.usesKey(a.servers[0]) ? "The key stopped working" : "Needs you to sign in again"; color = DS.amber
         } else if let c = clients.first(where: { $0.status == "error" || $0.status == "stopped" }) {
             line = c.lastError.map { "Not working: \($0)" } ?? "Not working"; color = DS.red
         } else if clients.count < a.servers.count || clients.contains(where: { $0.status != "ready" }) {

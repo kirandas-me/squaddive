@@ -293,7 +293,7 @@ final class Dashboard: ObservableObject {
                 case "agent": out = try await runAgent(w, s)
                 case "script": out = try await runScript(s)
                 case "url": out = try await fetchURL(s)
-                case "mcp": out = try await callMCP(s)
+                case "mcp": out = try await callMCP(w, s)
                 default: return "This widget is updated by push (API, webhook or an agent's set_data)."
                 }
             } else {
@@ -354,7 +354,7 @@ final class Dashboard: ObservableObject {
         return String(decoding: d.prefix(100_000), as: UTF8.self)
     }
 
-    private func callMCP(_ s: DashSource) async throws -> Any {
+    private func callMCP(_ w: DashWidget, _ s: DashSource) async throws -> Any {
         guard let name = s.tool, let (client, t) = MCPHub.shared.resolve(name) else {
             let server = (s.tool ?? "").hasPrefix("mcp__") ? String((s.tool ?? "").dropFirst(5).components(separatedBy: "__").first ?? "") : ""
             if let c = MCPHub.shared.clients.first(where: { $0.key == server })?.value {
@@ -363,6 +363,15 @@ final class Dashboard: ObservableObject {
             throw SourceError(errorDescription: server.isEmpty ? "No MCP tool set for this widget." : "The \(server) connector isn't installed.")
         }
         let args = (s.args.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]) ?? [:]
+        // Nobody is there to ask while a card refreshes, so it only does what its agent may do without asking.
+        let app = Settings.shared.trust
+        let trust = app == .dryRun ? app : w.owner.flatMap { id in Crew.shared.agents.first { $0.id == id }?.trust }.flatMap(TrustMode.init(rawValue:)) ?? app
+        switch Policy.check(tool: name, input: Tools.annotate(name, args.filter { !AgentSession.ownKeys.contains($0.key) }), trust: trust) {
+        case .allow: break
+        case .deny(let why): throw SourceError(errorDescription: why)
+        case .ask: throw SourceError(errorDescription: "“\(t.label)” needs your OK each time, so a card can't run it by itself. Set it to Always allow in Settings › Extensions to use it here.")
+        case .dryRun: throw SourceError(errorDescription: "Not refreshed: this is a dry run.")
+        }
         let r = try await client.call(t.name, arguments: args)
         let text = r.blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
         if r.isError { throw SourceError(errorDescription: String(text.prefix(200))) }

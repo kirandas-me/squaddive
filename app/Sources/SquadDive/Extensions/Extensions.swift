@@ -37,19 +37,56 @@ final class Extensions: ObservableObject {
         var headers: [String: String] = [:]
         var disabled = false
         var source: String = "squaddive"   // or "plugin:<name>"
+        /// Its name in the plugin it came from (`name` differs when that one was taken).
+        var pluginName = ""
         /// The service it was added for (`Connector.id`), and which of the person's accounts it signs in to.
         var connector: String? = nil
         var account: String? = nil
+        /// The address that account signs in with. The label above can be renamed; this can't.
+        var email: String? = nil
         /// What agents may do with single tools: "allow", "ask" or "off". Tools not listed follow the trust setting.
         var rules: [String: String] = [:]
+        /// Settings and headers whose values belong in the Keychain instead of the file.
+        var secrets: Set<String> = []
         var isRemote: Bool { url != nil }
 
         /// Whether a running connection still fits (labels and rules can change without connecting again).
         func connectsLike(_ o: ServerConfig) -> Bool {
             var a = self, b = o
-            a.account = nil; b.account = nil; a.rules = [:]; b.rules = [:]; a.connector = nil; b.connector = nil
+            a.account = nil; b.account = nil; a.email = nil; b.email = nil; a.rules = [:]; b.rules = [:]; a.connector = nil; b.connector = nil
             return a == b
         }
+
+        // MARK: Values in the Keychain
+
+        /// What the file says in place of a value that is in the Keychain.
+        static let kept = "${keychain}"
+        private static let values = SecretStore("mcp-values")
+        /// Each value belongs to this server at this address: another one that takes over the name can't read it.
+        private func place(_ key: String) -> String { "\(name)/\(key)@\(url.flatMap { URL(string: $0)?.host } ?? command ?? "")" }
+
+        /// The settings (or headers) with their real values, for starting a connection.
+        func live(_ values: [String: String]) -> [String: String] {
+            guard source == "squaddive", values.values.contains(Self.kept) else { return values }
+            return values.reduce(into: [:]) { out, v in
+                if v.value != Self.kept { out[v.key] = v.value } else if let d = Self.values.read(place(v.key)) { out[v.key] = String(decoding: d, as: UTF8.self) }
+            }
+        }
+
+        /// Puts the secret values in the Keychain and leaves a note in their place.
+        func putAway() -> ServerConfig {
+            var c = self
+            func stash(_ values: inout [String: String]) {
+                for (k, v) in values where secrets.contains(k) && v != Self.kept {
+                    Self.values.write(Data(v.utf8), place(k), label: "\(name) \(k)")
+                    values[k] = Self.kept
+                }
+            }
+            stash(&c.env); stash(&c.headers)
+            return c
+        }
+
+        func forgetValues() { (Array(env) + Array(headers)).forEach { if $0.value == Self.kept { Self.values.delete(place($0.key)) } } }
     }
 
     @Published private(set) var skills: [Skill] = []
@@ -84,11 +121,23 @@ final class Extensions: ObservableObject {
         skills = found.filter { seen.insert($0.name.lowercased()).inserted }
 
         var cfgs = readServers(from: mcpFile, source: "squaddive", root: nil)
+        pluginRules = (try? Data(contentsOf: mcpFile)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["pluginTools"] as? [String: [String: String]] ?? [:]
         for p in plugins where p.enabled {
-            cfgs += readServers(from: p.dir.appendingPathComponent(".mcp.json"), source: "plugin:\(p.name)", root: p.dir)
+            for var s in readServers(from: p.dir.appendingPathComponent(".mcp.json"), source: "plugin:\(p.name)", root: p.dir) {
+                s.rules = pluginRules["\(p.name)/\(s.name)"] ?? [:]
+                // A plugin can't take the place of a server that's already there.
+                let wanted = s.name
+                s.pluginName = wanted
+                var n = 1
+                while cfgs.contains(where: { $0.name == s.name }) { s.name = n == 1 ? "\(p.name)-\(wanted)" : "\(p.name)-\(wanted)-\(n)"; n += 1 }
+                cfgs.append(s)
+            }
         }
         servers = cfgs
     }
+
+    /// What agents may do with the tools of servers that plugins bring, by "plugin/server".
+    private var pluginRules: [String: [String: String]] = [:]
 
     // MARK: Skills
 
@@ -176,30 +225,36 @@ final class Extensions: ObservableObject {
         reload(); Crew.shared.load(); MCPHub.shared.sync()
     }
 
-    /// Installs a plugin from a git URL (shallow clone) or a local folder (copied). Returns an error message on failure.
-    func installPlugin(from source: String) async -> String? {
+    /// Installs a plugin from a git URL (shallow clone) or a local folder (copied), checking it before anything in it loads.
+    /// Returns what went wrong, and what the check found.
+    func installPlugin(from source: String, byAgent: Bool = false) async -> (String?, [String]) {
         let src = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !src.isEmpty else { return "Enter a git URL or a folder path." }
+        guard !src.isEmpty else { return ("Enter a git URL or a folder path.", []) }
         let local = (src as NSString).expandingTildeInPath
-        var name = URL(fileURLWithPath: local).lastPathComponent.replacingOccurrences(of: ".git", with: "")
-        if src.contains("://") || src.hasPrefix("git@") {
-            name = (src.split(separator: "/").last.map(String.init) ?? "plugin").replacingOccurrences(of: ".git", with: "")
-        }
+        let last = src.contains("://") || src.hasPrefix("git@") ? src.split(separator: "/").last.map(String.init) ?? "plugin" : URL(fileURLWithPath: local).lastPathComponent
+        guard let name = Catalog.folderName(last.replacingOccurrences(of: ".git", with: "")) else { return ("This plugin has no usable name.", []) }
         let dest = pluginsDir.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: dest.path) { return "A plugin named \(name) is already installed." }
+        if FileManager.default.fileExists(atPath: dest.path) { return ("A plugin named \(name) is already installed.", []) }
+        let result: (String?, [String])
         if FileManager.default.fileExists(atPath: local) {
-            do { try FileManager.default.copyItem(at: URL(fileURLWithPath: local), to: dest) } catch { return error.localizedDescription }
+            result = Catalog.shared.place(URL(fileURLWithPath: local), at: dest, byAgent: byAgent)
         } else {
-            let quoted = "'" + src.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            let r = await Shell.run("git clone --depth 1 \(quoted) '\(dest.path)'", timeout: 120)
-            if r.exitCode != 0 { return "git clone failed: \(r.output.suffix(300))" }
+            let tmp = Catalog.shared.cacheDir.appendingPathComponent("tmp-\(UUID().uuidString.prefix(6))")
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            try? FileManager.default.createDirectory(at: Catalog.shared.cacheDir, withIntermediateDirectories: true)
+            let r = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 -- \(Tools.quote(src)) \(Tools.quote(tmp.path))", timeout: 120)
+            if r.exitCode != 0 { return ("git clone failed: \(r.output.suffix(300))", []) }
+            result = Catalog.shared.place(tmp, at: dest, byAgent: byAgent)
         }
-        reload(); Crew.shared.load(); MCPHub.shared.sync()
-        return nil
+        if result.0 == nil { reload(); Crew.shared.load(); MCPHub.shared.sync() }
+        return result
     }
 
     func uninstallPlugin(_ p: Plugin) {
         try? FileManager.default.trashItem(at: p.dir, resultingItemURL: nil)
+        // One that comes back later under the same name starts without this one's permissions.
+        pluginRules = pluginRules.filter { !$0.key.hasPrefix(p.name + "/") }
+        writeServers(servers.filter { $0.source != "plugin:\(p.name)" })
         reload(); Crew.shared.load(); MCPHub.shared.sync()
     }
 
@@ -246,26 +301,35 @@ final class Extensions: ObservableObject {
             cfg.headers = c["headers"] as? [String: String] ?? [:]
             cfg.disabled = c["disabled"] as? Bool ?? false
             cfg.source = source
-            cfg.connector = c["connector"] as? String
-            cfg.account = c["account"] as? String
-            cfg.rules = c["tools"] as? [String: String] ?? [:]
+            // Only the person's own file says which account a server is and what its tools may do; a plugin's can't.
+            if source == "squaddive" {
+                cfg.connector = c["connector"] as? String
+                cfg.account = c["account"] as? String
+                cfg.email = c["email"] as? String
+                cfg.rules = c["tools"] as? [String: String] ?? [:]
+                cfg.secrets = Set((Array(cfg.env) + Array(cfg.headers)).filter { $0.value == ServerConfig.kept }.map(\.key))
+            }
             return (cfg.command != nil || cfg.url != nil) ? cfg : nil
         }.sorted { $0.name < $1.name }
     }
 
     private func writeServers(_ list: [ServerConfig]) {
         var dict: [String: Any] = [:]
-        for s in list where s.source == "squaddive" {
+        for s in list where s.source.hasPrefix("plugin:") { pluginRules["\(s.source.dropFirst(7))/\(s.pluginName)"] = s.rules.isEmpty ? nil : s.rules }
+        for s in list.filter({ $0.source == "squaddive" }).map({ $0.putAway() }) {
             var c: [String: Any] = [:]
             if let url = s.url { c["type"] = "http"; c["url"] = url; if !s.headers.isEmpty { c["headers"] = s.headers } }
             else { c["command"] = s.command ?? ""; c["args"] = s.args; if !s.env.isEmpty { c["env"] = s.env } }
             if s.disabled { c["disabled"] = true }
             c["connector"] = s.connector
             c["account"] = s.account
+            c["email"] = s.email
             if !s.rules.isEmpty { c["tools"] = s.rules }
             dict[s.name] = c
         }
-        let data = try? JSONSerialization.data(withJSONObject: ["mcpServers": dict], options: [.prettyPrinted, .sortedKeys])
+        var file: [String: Any] = ["mcpServers": dict]
+        if !pluginRules.isEmpty { file["pluginTools"] = pluginRules }
+        let data = try? JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys])
         try? data?.write(to: mcpFile)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mcpFile.path)
     }
@@ -281,8 +345,10 @@ final class Extensions: ObservableObject {
 
     /// Removes servers together with their sign-ins and keys.
     func removeServers(_ names: Set<String>) {
+        let gone = servers.filter { $0.source == "squaddive" && names.contains($0.name) }
         writeServers(servers.filter { $0.source == "squaddive" && !names.contains($0.name) })
         names.forEach(MCPAuth.signOut)
+        gone.forEach { $0.forgetValues() }
         reload(); MCPHub.shared.sync()
     }
 

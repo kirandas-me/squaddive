@@ -32,6 +32,11 @@ struct ServicePage: View {
                     }
                 }
             }
+            if c == nil, let own = s.accounts.first(where: { $0.servers[0].isRemote }) {
+                let stand = Connector.standIn(for: own.servers[0])
+                if let step { ConnectingCard(connector: stand, step: step, retry: { Task { await connections.connect(stand, again: own) } }) }
+                if form, !connections.busy(id) { setup(stand, s) }
+            }
             if let c {
                 if let step { ConnectingCard(connector: c, step: step, retry: { start(c, s) }) }
                 if s.accounts.isEmpty, !connections.busy(id), let before = c.before {
@@ -48,14 +53,7 @@ struct ServicePage: View {
                             .text(.body, DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }.board(padding: 14, radius: 14)
                 }
-                if showsForm(c, s), !connections.busy(id) {
-                    SetupForm(connector: c, again: again, cancel: s.accounts.isEmpty ? nil : { withAnimation(Motion.soft) { form = false; again = nil } }) { key, own in
-                        let target = again
-                        withAnimation(Motion.soft) { form = false; again = nil }
-                        Task { if await connections.connect(c, key: key, own: own, again: target) != nil { withAnimation(Motion.soft) { form = true; again = target } } }
-                    }
-                    .transition(.rise)
-                }
+                if showsForm(c, s), !connections.busy(id) { setup(c, s) }
             }
             if !s.accounts.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
@@ -63,9 +61,9 @@ struct ServicePage: View {
                     VStack(spacing: 6) {
                         ForEach(s.accounts) { a in
                             AccountRow(account: a, service: s, hub: hub) {
-                                guard let c else { return }
-                                if MCPAuth.token(for: a.id)?.isKey == true { withAnimation(Motion.soft) { again = a; form = true } }
-                                else { Task { await connections.connect(c, again: a) } }
+                                connections.clear(id)
+                                if Connections.usesKey(a.servers[0]) { withAnimation(Motion.soft) { again = a; form = true } }
+                                else { Task { await connections.connect(c ?? .standIn(for: a.servers[0]), again: a) } }
                             }
                             .transition(.rise)
                         }
@@ -76,6 +74,15 @@ struct ServicePage: View {
             about(s)
         }
         .animation(Motion.soft, value: s.accounts.map(\.id))
+    }
+
+    private func setup(_ c: Connector, _ s: Connections.Service) -> some View {
+        SetupForm(connector: c, again: again, cancel: s.accounts.isEmpty ? nil : { withAnimation(Motion.soft) { form = false; again = nil } }) { key, own in
+            let target = again
+            withAnimation(Motion.soft) { form = false; again = nil }
+            Task { if await connections.connect(c, key: key, own: own, again: target) != nil { withAnimation(Motion.soft) { form = true; again = target } } }
+        }
+        .transition(.rise)
     }
 
     private func showsForm(_ c: Connector, _ s: Connections.Service) -> Bool {
@@ -369,8 +376,8 @@ struct AccountRow: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let health = Health(account, hub), key = MCPAuth.token(for: account.id)?.isKey == true
-        let signs = service.connector.map { $0.auth != .open } ?? (MCPAuth.token(for: account.id) != nil)
+        let health = Health(account, hub), key = Connections.usesKey(account.servers[0])
+        let signs = service.connector.map { $0.auth != .open } ?? (account.servers[0].isRemote && (key || health.color == DS.amber || MCPAuth.token(for: account.id) != nil))
         HStack(spacing: 12) {
             StatusDot(color: health.color, pulse: health.working)
             VStack(alignment: .leading, spacing: 2) {
@@ -390,7 +397,7 @@ struct AccountRow: View {
                 Toggle("On", isOn: Binding(get: { account.on }, set: { Connections.shared.set(account, on: $0) }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.mini).help(account.on ? "Agents can use it" : "Agents can't use it")
                 Menu {
-                    if signs, service.connector != nil { Button(key ? "Replace key…" : "Sign in again", action: signIn) }
+                    if signs { Button(key ? "Replace key…" : "Sign in again", action: signIn) }
                     Button("Rename…") { name = account.label ?? ""; renaming = true; focused = true }
                     if let c = service.connector, c.auth == .google { Button("Manage at Google") { NSWorkspace.shared.open(URL(string: "https://myaccount.google.com/connections")!) } }
                     Divider()
@@ -427,8 +434,6 @@ struct ToolRules: View {
         var tools: [MCPClient.Tool]
     }
 
-    private var rules: [String: String] { service.accounts.first?.servers.reduce(into: [:]) { $0.merge($1.rules) { a, _ in a } } ?? [:] }
-
     private var groups: [Group] {
         let first = service.accounts.first { a in a.servers.contains { hub.clients[$0.name]?.tools.isEmpty == false } }
         guard let first else { return [] }
@@ -447,10 +452,10 @@ struct ToolRules: View {
     private func order(_ name: String) -> Int { GoogleAccount.services.firstIndex { name.hasPrefix($0.name) } ?? 9 }
 
     var body: some View {
-        let groups = groups, rules = rules, fixed = service.accounts.allSatisfy { $0.plugin != nil }
+        let groups = groups
         if !groups.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionHeader("What agents may do", detail: fixed ? nil : "Automatic follows your trust setting.")
+                SectionHeader("What agents may do", detail: "Automatic follows your trust setting.")
                 VStack(spacing: 6) {
                     ForEach(groups) { g in
                         VStack(spacing: 0) {
@@ -459,7 +464,7 @@ struct ToolRules: View {
                                 Text(g.title).text(.bodyMedium)
                                 Text("\(g.tools.count)").text(.caption, DS.ink3)
                                 Spacer()
-                                if !fixed { RuleMenu(rule: common(g.tools, rules)) { set(g.tools, $0) } }
+                                RuleMenu(rule: common(g.tools)) { set(g.tools, $0) }
                                 Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(DS.ink3)
                                     .rotationEffect(.degrees(opened.contains(g.id) ? 90 : 0)).frame(width: 16)
                             }
@@ -479,7 +484,7 @@ struct ToolRules: View {
                                                 }
                                             }
                                             Spacer(minLength: 12)
-                                            if !fixed { RuleMenu(rule: .some(rules[t.name])) { set([t], $0) } }
+                                            RuleMenu(rule: common([t])) { set([t], $0) }
                                         }
                                         .padding(.leading, 16).padding(.trailing, 38).padding(.vertical, 9)
                                         .help(t.description)
@@ -496,9 +501,10 @@ struct ToolRules: View {
         }
     }
 
-    /// The rule all of them share; nil when they differ.
-    private func common(_ tools: [MCPClient.Tool], _ rules: [String: String]) -> String?? {
-        let all = Set(tools.map { rules[$0.name] })
+    /// The rule all of them share, in every account; nil when they differ.
+    private func common(_ tools: [MCPClient.Tool]) -> String?? {
+        let servers = service.accounts.flatMap(\.servers)
+        let all = Set(tools.flatMap { t in servers.map { $0.rules[t.name] } })
         return all.count == 1 ? .some(all.first!) : nil
     }
 
@@ -520,7 +526,7 @@ private struct RuleMenu: View {
             }
         } label: { Label(now?.1 ?? "Mixed", systemImage: now?.2 ?? "slider.horizontal.3") }
             .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.pill(now?.0 == nil && now != nil ? .quiet : .secondary, small: true)).fixedSize()
-            .accessibilityLabel("Agents may: \(now?.1 ?? "different for each tool")")
+            .accessibilityLabel("Agents may: \(now?.1 ?? "different things")")
     }
 }
 
@@ -614,7 +620,7 @@ struct CustomConnectorPage: View {
                 field("Name") { TextField("My service", text: $name) }
                 field("Address or command") { TextField("https://example.com/mcp", text: $address).font(.system(size: 12.5, design: .monospaced)) }
                 if local {
-                    field("Settings it needs", "One per line, like NAME=value. Kept in a file only you can read.") {
+                    field("Settings it needs", "One per line, like NAME=value. Kept in your Mac's Keychain.") {
                         TextField("API_KEY=…", text: $variables, axis: .vertical).lineLimit(2...6).font(.system(size: 12.5, design: .monospaced))
                     }.transition(.rise)
                 } else {
@@ -665,7 +671,7 @@ struct CustomConnectorPage: View {
         c.command = words.first; c.args = Array(words.dropFirst())
         for l in variables.components(separatedBy: .newlines) {
             let p = l.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            if p.count == 2 { c.env[p[0]] = p[1] }
+            if p.count == 2 { c.env[p[0]] = p[1]; c.secrets.insert(p[0]) }
         }
         return c
     }

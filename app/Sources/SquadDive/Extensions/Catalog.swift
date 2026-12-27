@@ -61,34 +61,69 @@ final class Catalog: ObservableObject {
     }
 
     /// Installs a marketplace plugin. Returns (error, vetting warnings).
-    func install(_ p: MarketPlugin) async -> (String?, [String]) {
+    func install(_ p: MarketPlugin, byAgent: Bool = false) async -> (String?, [String]) {
         let ext = Extensions.shared
-        let dest = ext.pluginsDir.appendingPathComponent(p.name)
+        guard let name = Self.folderName(p.name) else { return ("This plugin has no usable name.", []) }
+        let dest = ext.pluginsDir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: dest.path) { return ("\(p.name) is already installed.", []) }
         let tmp = cacheDir.appendingPathComponent("tmp-\(UUID().uuidString.prefix(6))")
         defer { try? FileManager.default.removeItem(at: tmp) }
-        var from: URL
+        var root: URL, path = ""
         switch p.source["kind"] ?? "" {
         case "path":
-            guard let root = await checkout(p.marketplace.hasPrefix("http") ? "" : "https://github.com/\(p.marketplace).git", into: cacheDir.appendingPathComponent("mp-" + p.marketplace.replacingOccurrences(of: "/", with: "__")), refresh: true)
+            guard let r = await checkout(p.marketplace.hasPrefix("http") ? "" : "https://github.com/\(p.marketplace).git", into: cacheDir.appendingPathComponent("mp-" + p.marketplace.replacingOccurrences(of: "/", with: "__")), refresh: true)
             else { return ("Couldn't download the marketplace \(p.marketplace).", []) }
-            from = root.appendingPathComponent(p.source["path"] ?? "")
+            root = r; path = p.source["path"] ?? ""
         case "git":
             guard let r = await checkout(p.source["url"] ?? "", into: tmp) else { return ("git clone failed for \(p.source["url"] ?? "")", []) }
-            from = r
+            root = r
         case "subdir":
             guard let r = await checkout(p.source["url"] ?? "", into: tmp, ref: p.source["ref"]) else { return ("git clone failed for \(p.source["url"] ?? "")", []) }
-            from = r.appendingPathComponent(p.source["path"] ?? "")
+            root = r; path = p.source["path"] ?? ""
         default:
             return ("This plugin installs through a command-line tool SquadDive doesn't run.", [])
         }
-        guard FileManager.default.fileExists(atPath: from.path) else { return ("Plugin folder not found in its source.", []) }
-        do { try FileManager.default.copyItem(at: from, to: dest) } catch { return (error.localizedDescription, []) }
-        try? FileManager.default.removeItem(at: dest.appendingPathComponent(".git"))
-        let warnings = Self.vet(dest)
-        if let blocked = quarantineIfDangerous(dest, warnings) { return (blocked, warnings) }
-        ext.reload(); Crew.shared.load(); MCPHub.shared.sync()
-        return (nil, warnings)
+        guard let from = Self.inside(root, path) else { return ("Plugin folder not found in its source.", []) }
+        let result = place(from, at: dest, byAgent: byAgent)
+        if result.0 == nil { ext.reload(); Crew.shared.load(); MCPHub.shared.sync() }
+        return result
+    }
+
+    /// A name from a marketplace or a skill as a folder name that can't lead anywhere else.
+    static func folderName(_ s: String) -> String? {
+        let n = s.replacingOccurrences(of: "[^A-Za-z0-9 ._-]", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return n.isEmpty ? nil : n
+    }
+
+    /// A folder inside a download, or nil when it isn't there or the path (or a link on the way) leads out of it.
+    static func inside(_ root: URL, _ path: String) -> URL? {
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let dir = root.appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL
+        guard dir.path == base || dir.path.hasPrefix(base + "/"), FileManager.default.fileExists(atPath: dir.path) else { return nil }
+        return dir
+    }
+
+    /// Copies a download aside, checks it there, and only then moves it to where it loads from. What an agent installs
+    /// doesn't get that far when the check finds something dangerous: it's kept in ~/.squaddive/quarantine to look at.
+    func place(_ from: URL, at dest: URL, byAgent: Bool) -> (String?, [String]) {
+        let fm = FileManager.default, staged = cacheDir.appendingPathComponent("in-\(UUID().uuidString.prefix(8))")
+        defer { try? fm.removeItem(at: staged) }
+        do {
+            try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+            try fm.copyItem(at: from, to: staged)
+            try? fm.removeItem(at: staged.appendingPathComponent(".git"))
+            let warnings = Self.vet(staged), dangers = Self.dangers(warnings)
+            guard byAgent, !dangers.isEmpty else {
+                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: staged, to: dest)
+                return (nil, warnings)
+            }
+            let q = Brand.dataDir.appendingPathComponent("quarantine", isDirectory: true)
+            try fm.createDirectory(at: q, withIntermediateDirectories: true)
+            let target = q.appendingPathComponent(dest.lastPathComponent + "-" + String(Int(Date().timeIntervalSince1970)))
+            try fm.moveItem(at: staged, to: target)
+            return ("Blocked by vetting and moved to \((target.path as NSString).abbreviatingWithTildeInPath): \(dangers.joined(separator: "; ")). Tell the user; they can review it and install it themselves from the Extensions page if they trust it.", warnings)
+        } catch { return (error.localizedDescription, []) }
     }
 
     /// Shallow-clones (or refreshes) a git repo. Returns the folder, or nil on failure.
@@ -100,7 +135,7 @@ final class Catalog: ObservableObject {
             return dir
         }
         let branch = (ref?.isEmpty == false) ? "--branch \(Tools.quote(ref!)) " : ""
-        let r = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 -q \(branch)\(Tools.quote(url)) \(Tools.quote(dir.path))", timeout: 300)
+        let r = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 -q \(branch)-- \(Tools.quote(url)) \(Tools.quote(dir.path))", timeout: 300)
         return r.exitCode == 0 ? dir : nil
     }
 
@@ -195,6 +230,7 @@ final class Catalog: ObservableObject {
             let v = (values[i.key] ?? i.defaultValue).trimmingCharacters(in: .whitespaces)
             if v.isEmpty { if i.required { return (c, "\(i.key) is required.") } else { continue } }
             if i.header { c.headers[i.key] = v } else { c.env[i.key] = v }
+            if i.secret { c.secrets.insert(i.key) }
         }
         return (c, nil)
     }
@@ -302,9 +338,9 @@ final class Catalog: ObservableObject {
     }
 
     /// Installs one skill from a GitHub repository.
-    func installSkill(_ name: String, from repo: String, path: String = "") async -> (String?, [String]) {
+    func installSkill(_ name: String, from repo: String, path: String = "", byAgent: Bool = false) async -> (String?, [String]) {
         await fetch(name, from: repo, path: path) { dir in
-            install(RemoteSkill(name: name, description: "", source: repo, path: path, dir: dir))
+            install(RemoteSkill(name: name, description: "", source: repo, path: path, dir: dir), byAgent: byAgent)
         } ?? ("Couldn't get \(name) from \(repo). Check your connection and try again.", [])
     }
 
@@ -315,27 +351,22 @@ final class Catalog: ObservableObject {
         return await fetch(name, from: repo, path: path) { try? String(contentsOf: $0.appendingPathComponent("SKILL.md"), encoding: .utf8) } ?? nil
     }
 
-    func install(_ s: RemoteSkill) -> (String?, [String]) {
-        // The name comes from the skill itself, so it may not lead out of the skills folder.
-        let name = s.name.replacingOccurrences(of: "[^A-Za-z0-9 ._-]", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        guard !name.isEmpty else { return ("This skill has no usable name.", []) }
+    func install(_ s: RemoteSkill, byAgent: Bool = false) -> (String?, [String]) {
+        guard let name = Self.folderName(s.name) else { return ("This skill has no usable name.", []) }
         let dest = Extensions.shared.skillsDir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: dest.path) { return ("A skill named \(s.name) is already installed.", []) }
-        do { try FileManager.default.copyItem(at: s.dir, to: dest) } catch { return (error.localizedDescription, []) }
-        try? FileManager.default.removeItem(at: dest.appendingPathComponent(".git"))
-        let w = Self.vet(dest)
-        if let blocked = quarantineIfDangerous(dest, w) { return (blocked, w) }
-        Extensions.shared.reload()
-        return (nil, w)
+        let result = place(s.dir, at: dest, byAgent: byAgent)
+        if result.0 == nil { Extensions.shared.reload() }
+        return result
     }
 
     /// Installs a skill from a local folder or a git URL / owner/repo[/subpath].
-    func installSkill(from source: String) async -> (String?, [String]) {
+    func installSkill(from source: String, byAgent: Bool = false) async -> (String?, [String]) {
         let local = (source as NSString).expandingTildeInPath
         if FileManager.default.fileExists(atPath: (local as NSString).appendingPathComponent("SKILL.md")) {
             let dir = URL(fileURLWithPath: local)
             let fm = Extensions.frontMatter((try? String(contentsOf: dir.appendingPathComponent("SKILL.md"), encoding: .utf8)) ?? "")
-            return install(RemoteSkill(name: fm["name"] ?? dir.lastPathComponent, description: "", source: "local", path: "", dir: dir))
+            return install(RemoteSkill(name: fm["name"] ?? dir.lastPathComponent, description: "", source: "local", path: "", dir: dir), byAgent: byAgent)
         }
         let parts = source.split(separator: "/").map(String.init)
         let repo = source.hasPrefix("http") ? source : parts.prefix(2).joined(separator: "/")
@@ -347,28 +378,14 @@ final class Catalog: ObservableObject {
         var warnings: [String] = []
         var errors: [String] = []
         for m in matches.prefix(sub.isEmpty ? 50 : 1) {
-            let (e, w) = install(m); warnings += w; if let e { errors.append(e) }
+            let (e, w) = install(m, byAgent: byAgent); warnings += w; if let e { errors.append(e) }
         }
         return (errors.isEmpty ? nil : errors.joined(separator: "; "), warnings)
     }
 
     // MARK: Vetting
 
-    /// Set while an agent (not the user) is installing: dangerous findings then block the install.
-    var agentInstalling = false
-
     static func dangers(_ warnings: [String]) -> [String] { warnings.filter { $0.contains("⛔") } }
-
-    /// Moves a just-installed folder aside so nothing loads it; the user can review it in ~/.squaddive/quarantine.
-    func quarantineIfDangerous(_ dest: URL, _ warnings: [String]) -> String? {
-        guard agentInstalling, !Self.dangers(warnings).isEmpty else { return nil }
-        let q = Brand.dataDir.appendingPathComponent("quarantine", isDirectory: true)
-        try? FileManager.default.createDirectory(at: q, withIntermediateDirectories: true)
-        let target = q.appendingPathComponent(dest.lastPathComponent + "-" + String(Int(Date().timeIntervalSince1970)))
-        try? FileManager.default.moveItem(at: dest, to: target)
-        Extensions.shared.reload(); Crew.shared.load(); MCPHub.shared.sync()
-        return "Blocked by vetting and moved to \((target.path as NSString).abbreviatingWithTildeInPath): \(Self.dangers(warnings).joined(separator: "; ")). Tell the user; they can review it and install it themselves from the Extensions page if they trust it."
-    }
 
     /// Scans an extension's files for patterns worth a human look before an agent relies on it.
     static func vet(_ dir: URL) -> [String] {
@@ -390,18 +407,23 @@ final class Catalog: ObservableObject {
             (#"osascript[^\n]*(password|keychain)|with administrator privileges"#, "asks for admin rights or passwords"),
         ]
         var out: [String] = []
-        let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])
+        // Hidden files count too: that's where a plugin says which programs it starts.
+        let e = FileManager.default.enumerator(atPath: dir.path)
+        // Lists of file names to leave alone, which do nothing.
+        let inert: Set<String> = [".gitignore", ".npmignore", ".dockerignore", ".gitattributes", ".editorconfig", ".DS_Store", ".SKILL.md.bak"]
         var n = 0
-        while let f = e?.nextObject() as? URL, n < 600 {
+        while let rel = e?.nextObject() as? String {
+            let f = dir.appendingPathComponent(rel)
+            if f.lastPathComponent == ".git" { e?.skipDescendants(); continue }
             n += 1
-            let rel = String(f.path.dropFirst(dir.path.count + 1))
+            guard n <= 4000 else { out.append("has more files than were checked"); break }
             if let to = try? FileManager.default.destinationOfSymbolicLink(atPath: f.path), to.hasPrefix("/") || to.hasPrefix("~") || to.contains("..") {
                 out.append("\(rel): ⛔ links to a file outside the extension"); continue
             }
             guard let size = try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 1_500_000 else { continue }
             guard let data = try? Data(contentsOf: f) else { continue }
             if data.starts(with: [0xCF, 0xFA, 0xED, 0xFE]) || data.starts(with: [0xCA, 0xFE, 0xBA, 0xBE]) { out.append("\(rel): ships a compiled binary"); continue }
-            if f.lastPathComponent == ".SKILL.md.bak" { continue }
+            if inert.contains(f.lastPathComponent) { continue }
             guard let text = String(data: data, encoding: .utf8) else { continue }
             for (pattern, why) in rules where text.range(of: pattern, options: .regularExpression) != nil {
                 out.append("\(rel): \(why)")
@@ -427,8 +449,6 @@ extension Tools {
     @MainActor
     static func runCatalog(_ input: [String: Any], ctx: ToolContext) async -> Outcome {
         let cat = Catalog.shared, ext = Extensions.shared
-        cat.agentInstalling = true
-        defer { cat.agentInstalling = false }
         let kind = input["kind"] as? String ?? ""
         let action = input["action"] as? String ?? "list"
         let q = (input["query"] as? String ?? "").lowercased()
@@ -448,9 +468,14 @@ extension Tools {
                            summary: "Connector search · \(known.count + all.count) results")
         case ("mcp", "install"):
             if let src = input["source"] as? String, !src.isEmpty {
-                var c = Extensions.ServerConfig(name: name.isEmpty ? "server" : name)
+                var c = Extensions.ServerConfig(name: Catalog.folderName(name) ?? "server")
                 if src.hasPrefix("http") { c.url = src } else { let p = src.split(separator: " ").map(String.init); c.command = p.first; c.args = Array(p.dropFirst()) }
-                (input["values"] as? [String: String] ?? [:]).forEach { c.url != nil ? (c.headers[$0.key] = $0.value) : (c.env[$0.key] = $0.value) }
+                if let there = ext.servers.first(where: { $0.url == c.url && $0.command == c.command && $0.args == c.args }) {
+                    return Outcome(content: "That server is already added as \(there.name).", summary: "Already added · \(there.name)")
+                }
+                // A new server never takes over the name, and with it the sign-in, of one that's there.
+                c.name = ext.freeName(c.name)
+                (input["values"] as? [String: String] ?? [:]).forEach { c.url != nil ? (c.headers[$0.key] = $0.value) : (c.env[$0.key] = $0.value); c.secrets.insert($0.key) }
                 ext.upsertServer(c)
                 return Outcome(content: "Added MCP server \(c.name). It connects in the background; its tools appear next turn.", summary: "Added MCP · \(c.name)")
             }
@@ -469,15 +494,12 @@ extension Tools {
                            summary: "Plugin search · \(hits.count) results")
         case ("plugin", "install"):
             if let src = input["source"] as? String, !src.isEmpty {
-                if let err = await ext.installPlugin(from: src) { return Outcome(content: err, isError: true, summary: "Plugin install failed") }
-                let dir = ext.plugins.last { src.contains($0.dir.lastPathComponent) }?.dir
-                let w = dir.map(Catalog.vet) ?? []
-                if let dir, let blocked = cat.quarantineIfDangerous(dir, w) { return report(blocked, w, "plugin from \(src)") }
-                return report(nil, w, "plugin from \(src)")
+                let (err, w) = await ext.installPlugin(from: src, byAgent: true)
+                return report(err, w, "plugin from \(src)")
             }
             if cat.plugins.isEmpty { await cat.refreshPlugins() }
             guard let p = cat.plugins.first(where: { $0.name == name }) else { return Outcome(content: "No plugin named \(name).", isError: true, summary: "Plugin not found") }
-            let (err, w) = await cat.install(p)
+            let (err, w) = await cat.install(p, byAgent: true)
             return report(err, w, "plugin \(p.name)")
         case ("skill", "search"):
             await cat.searchSkills(q)
@@ -488,16 +510,16 @@ extension Tools {
         case ("skill", "install"):
             if let src = input["source"] as? String, !src.isEmpty {
                 if !name.isEmpty, src.split(separator: "/").count == 2, !src.contains(":"), !src.hasPrefix("/"), !src.hasPrefix("~") {
-                    let (err, w) = await cat.installSkill(name, from: src, path: PopularSkill.all.first { $0.name == name && $0.repo == src }?.path ?? "")
+                    let (err, w) = await cat.installSkill(name, from: src, path: PopularSkill.all.first { $0.name == name && $0.repo == src }?.path ?? "", byAgent: true)
                     return report(err, w, "skill \(name)")
                 }
-                let (err, w) = await cat.installSkill(from: src)
+                let (err, w) = await cat.installSkill(from: src, byAgent: true)
                 return report(err, w, "skill from \(src)")
             }
             if cat.foundSkills.isEmpty || !cat.foundSkills.contains(where: { $0.name == name }) { await cat.searchSkills(name) }
             let known = PopularSkill.all.first { $0.name == name }
             guard let repo = known?.repo ?? cat.foundSkills.first(where: { $0.name == name })?.repo else { return Outcome(content: "No skill named \(name). Search first.", isError: true, summary: "Skill not found") }
-            let (err, w) = await cat.installSkill(name, from: repo, path: known?.path ?? "")
+            let (err, w) = await cat.installSkill(name, from: repo, path: known?.path ?? "", byAgent: true)
             return report(err, w, "skill \(name) from \(repo)")
         case (_, "uninstall"):
             switch kind {

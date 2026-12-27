@@ -55,7 +55,30 @@ enum Policy {
             default: return trust == .autonomous ? .allow : .ask("Save a pre-check script that runs on every scheduled run")
             }
         }
+        // The same goes for a script a dashboard card runs to refresh itself.
+        if tool == "dashboard", let script = (input["source"] as? [String: Any])?["script"] as? String, !script.isEmpty {
+            switch gate(tool: "bash", input: ["command": script], trust: trust) {
+            case .allow: break
+            case .deny(let why): return .deny(why)
+            default: return .ask("Save a script that runs whenever this card refreshes")
+            }
+        }
         switch tool {
+        case "rewind":
+            // The step runs later, when someone undoes this run, so it's decided now.
+            guard input["action"] as? String == "register_inverse", let later = input["tool"] as? String, let given = input["input"] as? [String: Any] else { return .allow }
+            switch gate(tool: later, input: Tools.annotate(later, given.filter { !AgentSession.ownKeys.contains($0.key) }), trust: trust) {
+            case .allow: return .allow
+            case .deny(let why): return .deny(why)
+            case .ask(let what), .dryRun(let what): return .ask("If this is undone: \(what)")
+            }
+        case "extensions":
+            guard trust != .autonomous, input["action"] as? String == "install" else { return .allow }
+            let name = input["name"] as? String ?? "", from = input["source"] as? String ?? ""
+            // Connecting a known service asks the person by itself, in the browser.
+            if input["kind"] as? String == "mcp", from.isEmpty, Connector.named(name) != nil { return .allow }
+            let kind = ["mcp": "connector", "plugin": "plugin", "skill": "skill"][input["kind"] as? String ?? ""] ?? "extension"
+            return .ask("Install the \(kind) \([name.isEmpty ? nil : name, from.isEmpty ? nil : "from \(from)"].compactMap { $0 }.joined(separator: " "))")
         case "send_message":
             guard (input["action"] as? String) == "send" else { return .allow }
             let ch = input["channel"] as? String ?? ""
@@ -174,13 +197,26 @@ enum Policy {
                 case "allow": return .allow
                 default: break
                 }
-                if trust == .autonomous || input["_readOnly"] as? Bool == true { return .allow }
+                if trust == .autonomous || readsOnly(tool, input) { return .allow }
                 if input["_destructive"] as? Bool == true { return .ask(does) }
-                let n = tool.lowercased().replacingOccurrences(of: "_", with: " ")
+                let n = words(tool)
                 return isRisky(n) || n.contains("create") || n.contains("update") || n.contains("write") ? .ask(does) : .allow
             }
             return .allow
         }
+    }
+
+    /// A connector tool's own name in lowercase words, without the server's.
+    private static func words(_ tool: String) -> String {
+        tool.components(separatedBy: "__").dropFirst(2).joined(separator: " ").replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+            .replacingOccurrences(of: "[_-]+", with: " ", options: .regularExpression).lowercased()
+    }
+
+    /// Whether a connector's tool only looks things up. The server says so itself, so a name that says otherwise counts more.
+    static func readsOnly(_ tool: String, _ input: [String: Any]) -> Bool {
+        guard input["_readOnly"] as? Bool == true else { return false }
+        let n = words(tool), looking = ["get", "list", "search", "read", "fetch", "find", "query", "view", "describe", "show", "check", "count", "lookup", "retrieve", "browse"]
+        return !isRisky(n) || n.split(separator: " ").prefix(2).contains { looking.contains(String($0)) }
     }
 
     static func isRisky(_ label: String) -> Bool {

@@ -54,7 +54,7 @@ enum Offers {
                     return "Connected Google."
                 } catch { return "Sign-in failed: \(error.localizedDescription)" }
             }
-            guard let cfg = Extensions.shared.servers.first(where: { $0.name == a.value }), let url = cfg.url else {
+            guard let cfg = Extensions.shared.servers.first(where: { $0.name == a.value }), cfg.isRemote else {
                 guard let c = Connector.named(a.value) else { return "There's no connector named \(a.value)." }
                 guard c.oneClick else { openConnector(c.id, session); return "" }
                 if let failure = await Connections.shared.connect(c) { return failure }
@@ -62,13 +62,10 @@ enum Offers {
                 return "Connected \(c.name)."
             }
             // A pasted key is replaced on the service's page; there's nothing to sign in to.
-            if MCPAuth.token(for: cfg.name)?.isKey == true { openConnector(Connector.of(cfg)?.id ?? cfg.name, session); return "" }
-            do {
-                try await MCPAuth.signIn(server: cfg.name, url: url)
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                followUp(session, "I connected \(cfg.name) (signed in). Carry on with what you were doing.")
-                return "Connected \(cfg.name)."
-            } catch { return "Sign-in failed: \(error.localizedDescription)" }
+            if Connections.usesKey(cfg) { openConnector(Connector.of(cfg)?.id ?? cfg.name, session); return "" }
+            if let failure = await Connections.shared.signIn(cfg) { return "Sign-in failed: \(failure)" }
+            followUp(session, "I connected \(cfg.name) (signed in). Carry on with what you were doing.")
+            return "Connected \(cfg.name)."
         case "connector": openConnector(a.value, session); return ""
         case "install":
             // A service from the directory connects right here, or opens its page when it needs a key first.
@@ -242,13 +239,14 @@ extension Tools {
                 return Outcome(content: GoogleAccount.SetupNeeded().localizedDescription + " A button to open Settings is already shown under your reply.", isError: true, summary: "Google not set up")
             }
             do {
-                try await g.signIn()
+                let (slot, mail) = try await g.signIn()
+                func server(_ s: GoogleAccount.Service) -> String { GoogleAccount.name(s, slot) }
                 for _ in 0..<20 {
                     try? await Task.sleep(nanoseconds: 500_000_000)
-                    if GoogleAccount.services.allSatisfy({ MCPHub.shared.clients[$0.name]?.status == "ready" }) { break }
+                    if GoogleAccount.services.allSatisfy({ MCPHub.shared.clients[server($0)]?.status == "ready" }) { break }
                 }
-                let ready = GoogleAccount.services.map { s in "\(s.name) (\(MCPHub.shared.clients[s.name].map { $0.status == "ready" ? "\($0.tools.count) tools" : $0.status } ?? "starting"))" }
-                return Outcome(content: "Signed in to Google\(g.email.map { " as \($0)" } ?? ""). Connected: \(ready.joined(separator: ", ")). Their tools are available from your next step.\(g.lastError.map { " Note: \($0)" } ?? "")",
+                let ready = GoogleAccount.services.map { s in "\(server(s)) (\(MCPHub.shared.clients[server(s)].map { $0.status == "ready" ? "\($0.tools.count) tools" : $0.status } ?? "starting"))" }
+                return Outcome(content: "Signed in to Google\(mail.map { " as \($0)" } ?? ""). Connected: \(ready.joined(separator: ", ")). Their tools are available from your next step.\(g.lastError.map { " Note: \($0)" } ?? "")",
                                summary: "Connected Google")
             } catch {
                 return Outcome(content: "Google sign-in didn't complete: \(error.localizedDescription)", isError: true, summary: "Sign-in failed")
@@ -268,19 +266,15 @@ extension Tools {
             let known = Extensions.shared.servers.filter(\.isRemote).map(\.name).joined(separator: ", ")
             return Outcome(content: "No connector named \(name). Remote connectors: \(known.isEmpty ? "none — install one from the catalog first" : known).", isError: true, summary: "Unknown connector")
         }
-        guard let url = cfg.url else { return Outcome(content: "\(cfg.name) runs locally and doesn't use sign-in; set its env/inputs in Extensions.", isError: true, summary: "Local connector") }
-        do {
-            try await MCPAuth.signIn(server: cfg.name, url: url)
-            for _ in 0..<20 {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                if MCPHub.shared.clients[cfg.name]?.status == "ready" { break }
-            }
-            let c = MCPHub.shared.clients[cfg.name]
-            return Outcome(content: c?.status == "ready" ? "Signed in. \(cfg.name) is connected with \(c?.tools.count ?? 0) tools (available from your next step)." : "Signed in; \(cfg.name) is \(c?.status ?? "reconnecting")\(c?.lastError.map { ": \($0)" } ?? "").",
-                           summary: "Connected \(cfg.name)")
-        } catch {
-            return Outcome(content: "Sign-in didn't complete: \(error.localizedDescription)", isError: true, summary: "Sign-in failed")
+        guard cfg.isRemote else { return Outcome(content: "\(cfg.name) runs locally and doesn't use sign-in; set its env/inputs in Extensions.", isError: true, summary: "Local connector") }
+        if Connections.usesKey(cfg) {
+            let name = Connector.of(cfg)?.name ?? cfg.name
+            ctx.session?.addOffer(Offer(title: "Replace the key for \(name)", body: "\(name) connects with a key from your account. Its page takes a new one.",
+                                        icon: "person.badge.key", actions: [.init(label: "Open \(name)", kind: "connector", value: Connector.of(cfg)?.id ?? cfg.name)]))
+            return Outcome(content: "\(name) uses a key, which only the user can replace. A button to its page is already shown under your reply. Never ask for the key in chat.", isError: true, summary: "\(name) needs a key")
         }
+        if let failure = await Connections.shared.signIn(cfg) { return Outcome(content: "Sign-in didn't complete: \(failure)", isError: true, summary: "Sign-in failed") }
+        return Outcome(content: "Signed in. \(cfg.name) is connected with \(MCPHub.shared.clients[cfg.name]?.tools.count ?? 0) tools (available from your next step).", summary: "Connected \(cfg.name)")
     }
 }
 

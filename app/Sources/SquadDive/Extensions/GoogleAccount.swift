@@ -46,10 +46,12 @@ final class GoogleAccount: ObservableObject {
 
     /// The slot for one more account.
     var freeSlot: String {
-        if !connected { return "" }
-        var n = 2
-        while MCPAuth.token(for: Self.name(Self.services[0], "\(n)")) != nil { n += 1 }
-        return "\(n)"
+        func taken(_ slot: String) -> Bool {
+            let name = Self.name(Self.services[0], slot)
+            return MCPAuth.token(for: name) != nil || Extensions.shared.servers.contains { $0.name == name }
+        }
+        if !taken("") { return "" }
+        return String((2...).first { !taken("\($0)") } ?? 2)
     }
 
     static var redirectURI: String { "http://127.0.0.1:\(Gateway.shared.port)/oauth/callback" }
@@ -93,7 +95,9 @@ final class GoogleAccount: ObservableObject {
 
     /// One consent for every Google service, then the servers are installed (or reconnected) with the new token.
     /// `clientID`/`secret` default to the ones saved in Settings (overrides are for self-tests).
-    func signIn(slot: String = "", clientID overrideID: String? = nil, secret overrideSecret: String? = nil) async throws {
+    /// Returns where the account was put, and its address.
+    @discardableResult
+    func signIn(slot wanted: String = "", clientID overrideID: String? = nil, secret overrideSecret: String? = nil) async throws -> (slot: String, email: String?) {
         let id = (overrideID ?? clientID).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, let secret = overrideSecret ?? Self.secret() else { throw SetupNeeded() }
         busy = true; lastError = nil
@@ -112,7 +116,7 @@ final class GoogleAccount: ObservableObject {
             .init(name: "prompt", value: "select_account consent"), .init(name: "include_granted_scopes", value: "true"),
         ]
         do {
-            let params = try await MCPAuth.authorizeInBrowser(comps.url!, state: state, server: Self.name(Self.services[0], slot))
+            let params = try await MCPAuth.authorizeInBrowser(comps.url!, state: state, server: Self.name(Self.services[0], wanted))
             if let e = params["error"] { throw MCPAuth.AuthError("Google sign-in was not completed: \(params["error_description"] ?? e)") }
             guard let code = params["code"] else { throw MCPAuth.AuthError("Google returned no authorization code") }
             let json = try await MCPAuth.post(URL(string: Self.tokenURL)!, form: [
@@ -122,8 +126,9 @@ final class GoogleAccount: ObservableObject {
             let granted = Set((json["scope"] as? String ?? "").components(separatedBy: " "))
             let missing = Self.services.filter { s in !s.scopes.contains { granted.contains("https://www.googleapis.com/auth/" + $0) } }.map(\.title)
             let mail = (json["id_token"] as? String).flatMap { Self.claim("email", in: $0) }
-            // Signing in to an account that's already here refreshes it instead of adding it twice.
-            let slot = mail.flatMap { m in Extensions.shared.servers.first { Self.handles($0.url ?? "") && $0.account == m }.map { Self.slot(of: $0.name) } } ?? slot
+            let slot = place(for: mail, wanted: wanted)
+            // Disconnected or cancelled while Google was answering.
+            try Task.checkCancellation()
             if slot.isEmpty, let mail { email = mail; UserDefaults.standard.set(mail, forKey: "google.email") }
             for s in Self.services {
                 var t = try MCPAuth.parseToken(json, clientID: id, clientSecret: secret, tokenEndpoint: Self.tokenURL, resource: s.url, previousRefresh: nil)
@@ -134,10 +139,24 @@ final class GoogleAccount: ObservableObject {
             for s in Self.services { MCPHub.shared.reconnect(Self.name(s, slot)) }
             if !missing.isEmpty { lastError = "Signed in, but access to \(missing.joined(separator: ", ")) wasn't granted — sign in again and tick every box." }
             objectWillChange.send()
+            return (slot, mail)
         } catch {
             lastError = error.localizedDescription
             throw error
         }
+    }
+
+    /// The address an account signs in with. The first one's was kept elsewhere before there could be several.
+    private func address(_ s: Extensions.ServerConfig) -> String? { s.email ?? (Self.slot(of: s.name).isEmpty ? email : nil) }
+
+    /// Where a sign-in belongs: with the account it is, when that's already here; else where it was wanted, unless another
+    /// account is there, which it mustn't replace.
+    func place(for mail: String?, wanted: String) -> String {
+        guard let mail else { return wanted }
+        let mine = Extensions.shared.servers.filter { Self.handles($0.url ?? "") }
+        if let there = mine.first(where: { address($0) == mail }) { return Self.slot(of: there.name) }
+        let taken = mine.first { Self.slot(of: $0.name) == wanted }.flatMap(address)
+        return taken == nil ? wanted : freeSlot
     }
 
     func signOut(slot: String = "") async {
@@ -153,29 +172,42 @@ final class GoogleAccount: ObservableObject {
     private func promote() {
         guard let next = Extensions.shared.servers.first(where: { Self.handles($0.url ?? "") }) else { return }
         let from = Self.slot(of: next.name)
+        // It keeps its label, its rules, and whether it's on.
+        let moved = Self.services.compactMap { s in
+            Extensions.shared.servers.first { $0.name == Self.name(s, from) }.map { c in var c = c; c.name = s.name; return c }
+        }
         for s in Self.services { MCPAuth.move(Self.name(s, from), to: s.name) }
         Extensions.shared.removeServers(Set(Self.services.map { Self.name($0, from) }))
-        email = next.account
-        UserDefaults.standard.set(next.account, forKey: "google.email")
-        installServers(account: next.account)
+        moved.forEach(Extensions.shared.upsertServer)
+        email = next.email
+        UserDefaults.standard.set(next.email, forKey: "google.email")
+        installServers(account: next.email, enable: false)
     }
 
     /// Adds the Google servers to mcp.json (only once signed in, so unconnected accounts don't add tools to every request).
-    func installServers(slot: String = "", account: String? = nil) {
+    /// `enable` turns an account that's off back on, as signing in to it does.
+    func installServers(slot: String = "", account: String? = nil, enable: Bool = true) {
+        let all = Extensions.shared.servers.filter { Self.handles($0.url ?? "") && $0.source == "squaddive" }
+        let off = all.contains { Self.slot(of: $0.name) == slot && $0.disabled }
         for s in Self.services {
-            let name = Self.name(s, slot), existing = Extensions.shared.servers.first { $0.name == name }
-            if let existing, existing.url == s.url, account == nil || existing.account == account, !existing.disabled { continue }
+            let name = Self.name(s, slot), existing = all.first { $0.name == name }
             var c = existing ?? Extensions.ServerConfig(name: name)
-            c.url = s.url; c.disabled = false; c.connector = "google"
-            if let account { c.account = account }
-            Extensions.shared.upsertServer(c)
+            c.url = s.url; c.disabled = enable ? false : existing?.disabled ?? off; c.connector = "google"
+            // What agents may do holds for every account, so a new one starts with the others' rules.
+            if existing == nil { c.rules = all.first { $0.url == s.url }?.rules ?? [:] }
+            if let account {
+                // A label the person gave the account stays.
+                if c.account == nil || c.account == c.email { c.account = account }
+                c.email = account
+            }
+            if c != existing { Extensions.shared.upsertServer(c) }
         }
     }
 
     /// Re-adds the servers if a token exists but mcp.json lost them (e.g. edited by hand).
     func restoreIfNeeded() {
         // An account switched off stays off.
-        if connected, !Self.services.allSatisfy({ s in Extensions.shared.servers.contains { $0.name == s.name } }) { installServers(account: email) }
+        if connected, !Self.services.allSatisfy({ s in Extensions.shared.servers.contains { $0.name == s.name } }) { installServers(account: email, enable: false) }
     }
 
     // MARK: Direct calls (watchers)
@@ -185,7 +217,11 @@ final class GoogleAccount: ObservableObject {
     /// Calls a tool on one of the Google servers directly and decodes its JSON text result.
     func call(_ server: String, _ tool: String, _ args: [String: Any]) async -> CallResult {
         guard connected else { return .notConnected("Google account not connected (Settings › Extensions › Google)") }
-        guard let c = MCPHub.shared.clients[server] else { installServers(); return .failed("\(server) is starting") }
+        guard let c = MCPHub.shared.clients[server] else {
+            if Extensions.shared.servers.contains(where: { $0.name == server && $0.disabled }) { return .notConnected("Google is turned off (Settings › Extensions › Google)") }
+            installServers(enable: false)
+            return .failed("\(server) is starting")
+        }
         if c.status != "ready" { return c.needsAuth ? .notConnected("Google sign-in expired — sign in again in Settings › Extensions › Google") : .failed("\(server): \(c.status)\(c.lastError.map { " — \($0)" } ?? "")") }
         do {
             let r = try await c.call(tool, arguments: args, onInput: nil)

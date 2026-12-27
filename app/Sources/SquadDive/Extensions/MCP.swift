@@ -65,7 +65,7 @@ final class MCPClient: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", line]
         var env = ProcessInfo.processInfo.environment
-        for (k, v) in config.env { env[k] = v }
+        for (k, v) in config.live(config.env) { env[k] = v }
         // A key the person pasted stays in the Keychain and is only handed to the server when it starts.
         if let variable = Connector.of(config)?.keyVariable, let key = MCPAuth.token(for: config.name)?.access { env[variable] = key }
         p.environment = env
@@ -74,7 +74,7 @@ final class MCPClient: @unchecked Sendable {
         p.standardOutput = outPipe
         let logs = Brand.dataDir.appendingPathComponent("logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-        let logURL = logs.appendingPathComponent("mcp-\(config.name).log")
+        let logURL = logs.appendingPathComponent("mcp-\(MCPHub.sanitize(config.name)).log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         p.standardError = (try? FileHandle(forWritingTo: logURL)) ?? FileHandle.nullDevice
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in self?.consume(h.availableData) }
@@ -234,7 +234,7 @@ final class MCPClient: @unchecked Sendable {
             let t = blocks.compactMap { $0["text"] as? String }.joined(separator: " ").lowercased()
             if t.contains("missing required authentication credential") || t.contains("invalid authentication credentials")
                 || t.contains("request had invalid authentication") || t.contains("unauthenticated") {
-                if let token = await MCPAuth.validToken(for: config.name), token.refresh != nil, !retriedAuth {
+                if let token = await MCPAuth.validToken(for: config.name, at: config.url ?? ""), token.refresh != nil, !retriedAuth {
                     // A stale token that still looked valid: refresh once and retry.
                     if (try? await MCPAuth.refresh(config.name, token)) != nil {
                         retriedAuth = true; defer { retriedAuth = false }
@@ -284,7 +284,7 @@ final class MCPClient: @unchecked Sendable {
     private func postHTTP(_ body: [String: Any], retried: Bool = false) async throws -> ([[String: Any]], HTTPURLResponse?) {
         guard let s = config.url, let url = URL(string: s) else { throw MCPError("bad url") }
         let hasAuthHeader = config.headers.keys.contains { $0.lowercased() == "authorization" }
-        let token = hasAuthHeader ? nil : await MCPAuth.validToken(for: config.name)
+        let token = hasAuthHeader ? nil : await MCPAuth.validToken(for: config.name, at: s)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 180
@@ -292,7 +292,7 @@ final class MCPClient: @unchecked Sendable {
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("2025-06-18", forHTTPHeaderField: "MCP-Protocol-Version")
         if let sid = sessionID { req.setValue(sid, forHTTPHeaderField: "Mcp-Session-Id") }
-        for (k, v) in config.headers { req.setValue(v, forHTTPHeaderField: k) }
+        for (k, v) in config.live(config.headers) { req.setValue(v, forHTTPHeaderField: k) }
         if let token { req.setValue("Bearer \(token.access)", forHTTPHeaderField: "Authorization") }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await http.data(for: req)
@@ -357,7 +357,7 @@ final class MCPHub: ObservableObject {
         sync()
     }
 
-    private static func sanitize(_ s: String) -> String {
+    nonisolated static func sanitize(_ s: String) -> String {
         String(s.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" ? $0 : "_" })
     }
 

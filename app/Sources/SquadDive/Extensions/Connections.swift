@@ -34,6 +34,8 @@ final class Connections: ObservableObject {
     var then: [String: () -> Void] = [:]
     private var tasks: [String: Task<String?, Never>] = [:]
     private var byServer: [String: String] = [:]
+    /// The account each running attempt is for, so disconnecting it ends the attempt too.
+    private var working: [String: String] = [:]
 
     // MARK: What's connected
 
@@ -65,6 +67,9 @@ final class Connections: ObservableObject {
         await run(c.id) { try await self.connecting(c, key: key, own: own, again: again) }
     }
 
+    /// Signs in again to a server that's already there, also when it isn't in the directory.
+    func signIn(_ s: Extensions.ServerConfig) async -> String? { await connect(Connector.of(s) ?? .standIn(for: s), again: Account(servers: [s])) }
+
     /// Adds a server by address or command. When the address wants a sign-in, the browser opens for it.
     @discardableResult
     func add(_ config: Extensions.ServerConfig, key: String? = nil) async -> String? {
@@ -81,6 +86,7 @@ final class Connections: ObservableObject {
     private func run(_ id: String, _ work: @escaping @MainActor () async throws -> Void) async -> String? {
         if let old = tasks[id] { old.cancel(); _ = await old.value }
         withAnimation(Motion.soft) { steps[id] = .starting }
+        working[id] = nil
         let task = Task { @MainActor () -> String? in
             do { try await work(); return nil } catch {
                 if Task.isCancelled || (error as? MCPAuth.AuthError)?.m == "Cancelled." { return "Cancelled." }
@@ -91,7 +97,7 @@ final class Connections: ObservableObject {
         let failure = await task.value
         // A newer attempt may have taken over while this one was ending.
         guard tasks[id] == task else { return failure }
-        tasks[id] = nil
+        tasks[id] = nil; working[id] = nil
         if failure == nil { then.removeValue(forKey: id)?() }
         withAnimation(Motion.soft) { steps[id] = failure == nil || failure == "Cancelled." ? nil : .failed(failure!) }
         return failure
@@ -112,19 +118,28 @@ final class Connections: ObservableObject {
         if c.auth == .google {
             let slot = again.map { GoogleAccount.slot(of: $0.id) } ?? GoogleAccount.shared.freeSlot
             let first = GoogleAccount.name(GoogleAccount.services[0], slot)
+            working[c.id] = first
             byServer[first] = c.id
             defer { byServer[first] = nil }
             try await GoogleAccount.shared.signIn(slot: slot)
             return
         }
         let name = again?.id ?? Extensions.shared.freeName(c.id)
-        var config = again?.servers[0] ?? c.config(named: name)
+        working[c.id] = name
+        let before = again.flatMap { a in Extensions.shared.servers.first { $0.name == a.id } }
+        var config = before ?? c.config(named: name)
         config.disabled = false
+        // What agents may do holds for every account, so a new one starts with the others' rules.
+        if again == nil { config.rules = service(c.id)?.accounts.first?.servers[0].rules ?? [:] }
+        // A key from before keys were kept in the Keychain would get in the new one's way.
+        config.headers = config.headers.filter { $0.key.lowercased() != "authorization" }
         if let key = key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
-            let before = MCPAuth.token(for: name)
-            MCPAuth.store(.key(key, for: c.url ?? ""), for: name)
+            let token = MCPAuth.token(for: name)
+            MCPAuth.store(.key(key, for: config.url ?? c.url ?? ""), for: name)
             do { try await settle(config, id: c.id, new: again == nil) } catch {
-                if let before { MCPAuth.store(before, for: name); MCPHub.shared.reconnect(name) } else { MCPAuth.signOut(name) }
+                // Back to how it was, unless it was disconnected meanwhile.
+                if let token, exists(name) { MCPAuth.store(token, for: name) } else { MCPAuth.signOut(name) }
+                if let before, exists(name) { Extensions.shared.update([name]) { $0.headers = before.headers; $0.secrets = before.secrets }; MCPHub.shared.reconnect(name) }
                 throw error
             }
             return
@@ -167,9 +182,19 @@ final class Connections: ObservableObject {
         do { try await settle(c, id: id, new: new) } catch { if new { MCPAuth.signOut(c.name) }; throw error }
     }
 
+    private func exists(_ name: String) -> Bool { Extensions.shared.servers.contains { $0.name == name } }
+
     /// Saves the connection and waits for it to answer; a new one that doesn't is taken out again.
-    private func settle(_ config: Extensions.ServerConfig, id: String, new: Bool) async throws {
+    private func settle(_ wanted: Extensions.ServerConfig, id: String, new: Bool) async throws {
         checking(id)
+        if Task.isCancelled { throw MCPAuth.AuthError("Cancelled.", cancelled: true) }
+        var config = wanted
+        if !new {
+            // The sign-in can take minutes: what was changed meanwhile (rules, a new name for the account) stays.
+            guard let now = Extensions.shared.servers.first(where: { $0.name == wanted.name }) else { throw MCPAuth.AuthError("Cancelled.", cancelled: true) }
+            config.rules = now.rules
+            config.account = now.account ?? wanted.account
+        }
         Extensions.shared.upsertServer(config)
         MCPHub.shared.reconnect(config.name)
         // A command may have to download its package first.
@@ -192,12 +217,19 @@ final class Connections: ObservableObject {
     // MARK: Managing accounts
 
     func set(_ a: Account, on: Bool) { withAnimation(Motion.snap) { Extensions.shared.update(a.names) { $0.disabled = !on } } }
+    /// Whether an account gets in with a key instead of a sign-in.
+    static func usesKey(_ s: Extensions.ServerConfig) -> Bool {
+        if case .key = Connector.of(s)?.auth { return true }
+        return MCPAuth.token(for: s.name)?.isKey == true || s.headers.keys.contains { $0.lowercased() == "authorization" }
+    }
+
     func rename(_ a: Account, to label: String) {
         let l = label.trimmingCharacters(in: .whitespacesAndNewlines)
         Extensions.shared.update(a.names) { $0.account = l.isEmpty ? nil : l }
     }
 
     func disconnect(_ a: Account) {
+        for (id, name) in working where a.names.contains(name) { cancel(id) }
         if GoogleAccount.handles(a.servers[0].url ?? "") { Task { await GoogleAccount.shared.signOut(slot: GoogleAccount.slot(of: a.id)) }; return }
         withAnimation(Motion.soft) { Extensions.shared.removeServers(a.names) }
     }

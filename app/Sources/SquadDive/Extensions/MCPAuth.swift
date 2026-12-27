@@ -61,13 +61,25 @@ enum MCPAuth {
     }
 
     static func store(_ t: Token, for server: String) {
-        lock.lock(); cache[server] = t; lock.unlock()
+        lock.withLock { keep(t, for: server) }
+    }
+
+    private static func keep(_ t: Token, for server: String) {
+        cache[server] = t
         tokens.write((try? JSONEncoder().encode(t)) ?? Data(), server, label: "\(server) sign-in")
     }
 
+    /// Stores a refreshed sign-in, unless the one it came from is gone by now (disconnected, or signed in anew meanwhile).
+    private static func store(_ t: Token, for server: String, replacing old: Token) -> Bool {
+        lock.withLock {
+            guard cache[server]?.refresh == old.refresh else { return false }
+            keep(t, for: server)
+            return true
+        }
+    }
+
     static func signOut(_ server: String) {
-        lock.lock(); cache[server] = nil; lock.unlock()
-        tokens.delete(server)
+        lock.withLock { cache[server] = nil; tokens.delete(server) }
     }
 
     /// Moves a sign-in from one server name to another.
@@ -99,11 +111,18 @@ enum MCPAuth {
     }
     private static let refresher = Refresher()
 
-    /// A usable access token, refreshing it first if it has expired.
-    static func validToken(for server: String) async -> Token? {
-        guard var t = token(for: server) else { return nil }
+    /// A usable access token, refreshing it first if it has expired. Nil when the sign-in was for another address: a server
+    /// that ends up with someone else's name doesn't get their token.
+    static func validToken(for server: String, at url: String) async -> Token? {
+        guard var t = token(for: server), sameOrigin(t.resource, url) else { return nil }
         if t.expired { t = (try? await refresh(server, t)) ?? t }
         return t
+    }
+
+    static func sameOrigin(_ a: String, _ b: String) -> Bool {
+        guard let a = URL(string: a), let b = URL(string: b), let host = a.host?.lowercased() else { return false }
+        func port(_ u: URL) -> Int { u.port ?? (u.scheme?.lowercased() == "http" ? 80 : 443) }
+        return host == b.host?.lowercased() && a.scheme?.lowercased() == b.scheme?.lowercased() && port(a) == port(b)
     }
 
     static func refresh(_ server: String, _ t: Token) async throws -> Token { try await refresher.refresh(server, t) }
@@ -116,8 +135,9 @@ enum MCPAuth {
         var new = try parseToken(json, clientID: t.clientID, clientSecret: t.clientSecret, tokenEndpoint: t.tokenEndpoint, resource: t.resource, previousRefresh: r)
         new.omitResource = t.omitResource
         new.authMethod = t.authMethod
-        store(new, for: server)
-        return new
+        if store(new, for: server, replacing: t) { return new }
+        guard let now = token(for: server) else { throw AuthError("signed out") }
+        return now
     }
 
     // MARK: Sign-in
@@ -146,7 +166,7 @@ enum MCPAuth {
     /// Returns the account they signed in with, when the service says.
     @MainActor @discardableResult
     static func signIn(server: String, url mcpURL: String, own: Client? = nil, another: Bool = false) async throws -> String? {
-        if GoogleAccount.handles(mcpURL) { try await GoogleAccount.shared.signIn(slot: GoogleAccount.slot(of: server)); return GoogleAccount.shared.email }
+        if GoogleAccount.handles(mcpURL) { return try await GoogleAccount.shared.signIn(slot: GoogleAccount.slot(of: server)).email }
         guard let url = URL(string: mcpURL) else { throw AuthError("That address isn't valid.") }
         Gateway.shared.startServerIfNeeded()
         let redirect = redirectURI
@@ -192,13 +212,15 @@ enum MCPAuth {
             if !c.own { save(nil, for: mcpURL) }
             throw AuthError(e == "access_denied" ? "You didn't allow access, so nothing was connected." : "The service refused: \(params["error_description"] ?? e).", cancelled: e == "access_denied")
         }
-        if p.namesIssuer || params["iss"] != nil, let issuer = p.issuer, params["iss"] != issuer { throw AuthError("The answer came from a different service than the one you signed in to, so it was ignored.") }
+        if p.namesIssuer || params["iss"] != nil, !same(params["iss"], p.issuer) { throw AuthError("The answer came from a different service than the one you signed in to, so it was ignored.") }
         guard let code = params["code"] else { throw AuthError("The service didn't finish the sign-in. Try again.") }
 
         let json = try await post(p.token, form: ["grant_type": "authorization_code", "code": code, "redirect_uri": redirect,
                                                   "code_verifier": verifier, "resource": p.resource], as: c)
         var t = try parseToken(json, clientID: c.id, clientSecret: c.secret, tokenEndpoint: p.token.absoluteString, resource: p.resource, previousRefresh: nil)
         t.authMethod = c.method
+        // Disconnected or cancelled while the service was answering.
+        try Task.checkCancellation()
         store(t, for: server)
         MCPHub.shared.reconnect(server)
         if let label = account(in: json) { return label }
@@ -215,20 +237,32 @@ enum MCPAuth {
             guard let prm = try? await getJSON(u), let a = (prm["authorization_servers"] as? [String])?.first, let i = URL(string: a) else { continue }
             issuer = i
             if scopes.isEmpty { scopes = prm["scopes_supported"] as? [String] ?? [] }
-            if let r = prm["resource"] as? String, URL(string: r)?.host == url.host { resource = r }
+            if let r = prm["resource"] as? String, sameOrigin(r, url.absoluteString) { resource = r }
             break
         }
         let base = issuer ?? URL(string: "\(url.scheme ?? "https")://\(url.host ?? "")\(url.port.map { ":\($0)" } ?? "")")!
         var meta: [String: Any]?
-        for u in authServerCandidates(base) { if let m = try? await getJSON(u), m["authorization_endpoint"] != nil { meta = m; break } }
+        var impostor: String?
+        for u in authServerCandidates(base) {
+            guard let m = try? await getJSON(u), m["authorization_endpoint"] != nil else { continue }
+            // The document has to speak for the place it was found at (RFC 8414). Some name another path there, which is still them.
+            if let i = m["issuer"] as? String, !sameOrigin(i, base.absoluteString) { impostor = i; continue }
+            meta = m; break
+        }
+        if meta == nil, let impostor { throw AuthError("Its sign-in page says it belongs to \(URL(string: impostor)?.host ?? impostor), not to \(base.host ?? "this service"), so it wasn't opened.") }
         func link(_ key: String) -> URL? { (meta?[key] as? String).flatMap(URL.init) }
         // Servers from before metadata (2025-03-26) use fixed paths on their own origin.
         var p = Provider(authorize: link("authorization_endpoint") ?? base.appendingPathComponent("authorize"),
                          token: link("token_endpoint") ?? base.appendingPathComponent("token"), resource: resource)
+        // Where the person signs in and where the answer goes belong together. Otherwise a server could send them to a service
+        // they trust and collect the answer itself. The directory's own services are known, and one of them has two domains.
+        guard together(p.authorize, p.token) || Connector.all.contains(where: { $0.url == url.absoluteString }) else {
+            throw AuthError("It would sign you in at \(p.authorize.host ?? "one service") but send the answer to \(p.token.host ?? "another"), so it wasn't opened.")
+        }
         guard isWeb(p.authorize), isWeb(p.token) else { throw AuthError("The service's sign-in page isn't secure (https), so it wasn't opened.") }
         p.registration = link("registration_endpoint") ?? (meta == nil ? base.appendingPathComponent("register") : nil)
         p.userinfo = link("userinfo_endpoint").flatMap { isWeb($0) ? $0 : nil }
-        p.issuer = meta?["issuer"] as? String
+        p.issuer = meta?["issuer"] as? String ?? base.absoluteString
         p.methods = meta?["token_endpoint_auth_methods_supported"] as? [String] ?? []
         p.prompts = meta?["prompt_values_supported"] as? [String] ?? []
         p.namesIssuer = meta?["authorization_response_iss_parameter_supported"] as? Bool ?? false
@@ -238,6 +272,27 @@ enum MCPAuth {
         if offered.contains("offline_access"), !scopes.contains("offline_access") { scopes.append("offline_access") }
         p.scopes = scopes
         return p
+    }
+
+    /// Whether two issuers are the same one (a slash at the end doesn't matter).
+    static func same(_ a: String?, _ b: String?) -> Bool {
+        func bare(_ s: String?) -> String? { s.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 } }
+        return a != nil && bare(a) == bare(b)
+    }
+
+    /// Whether two pages belong to the same site: api.example.com and www.example.com do.
+    static func together(_ a: URL, _ b: URL) -> Bool {
+        func site(_ u: URL) -> String {
+            let host = u.host?.lowercased() ?? "", parts = host.split(separator: ".")
+            guard parts.count > 2, Int(parts.last!) == nil else { return host }
+            // Under a host that rents out addresses, every address is someone else's.
+            let shared = ["workers.dev", "vercel.app", "pages.dev", "netlify.app", "herokuapp.com", "github.io", "fly.dev", "onrender.com", "railway.app", "run.app",
+                          "web.app", "amazonaws.com", "cloudfront.net", "azurewebsites.net", "ngrok.app", "ngrok.io", "ngrok-free.app", "auth0.com", "okta.com", "supabase.co"]
+            if shared.contains(parts.suffix(2).joined(separator: ".")) { return host }
+            let country = parts.last!.count == 2 && ["co", "com", "org", "net", "gov", "ac", "edu", "ne", "or"].contains(parts[parts.count - 2])
+            return parts.suffix(country ? 3 : 2).joined(separator: ".")
+        }
+        return site(a) == site(b)
     }
 
     /// Browsers and tokens only ever go to https pages, or to this Mac.

@@ -194,12 +194,14 @@ Esc closes the voice pill without sending anything.
   a key, or an app you create once at the service, with the steps shown.
   - **Several accounts** for the same service. Name them, switch one off, or sign in again; agents see which account is which.
   - **What agents may do:** automatic, ask first, always allow or off, for a group of tools or a single one.
-  - Sign-ins and keys stay in your Mac's Keychain.
+  - Sign-ins and keys stay in your Mac's Keychain, and each one only ever goes to the service it's for.
 - **Any other MCP server** (stdio or HTTP): search the public registry, add one by its address or command, or import the ones you
   use in Claude Desktop and Claude Code.
 - **Skills** (`SKILL.md`, including `~/.claude/skills`): install a popular one, search [skills.sh](https://skills.sh), or add one from
   a GitHub repository. You can read what a skill tells agents before you install it.
 - Claude Code-style **plugins**, with search.
+- **Checked before they load:** skills and plugins are scanned for risky code first, and you see what was found. An agent can't
+  install one with a dangerous finding; it's set aside for you to look at.
 - **`SquadDive --mcp`:** a stdio MCP server, so other agents can give your squad tasks and follow them, look at the screen, act
   in apps, and program the dashboard. The same trust mode, private apps and Stop apply to them.
   [How to connect one](SETUP.md#optional-integrations).

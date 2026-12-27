@@ -352,8 +352,8 @@ struct PluginList: View {
             return
         }
         let local = FileManager.default.fileExists(atPath: (s as NSString).expandingTildeInPath)
-        let failure = await ext.installPlugin(from: local || s.contains("://") ? s : "https://github.com/\(repo).git")
-        tell(failure, [], (s as NSString).lastPathComponent)
+        let (failure, warnings) = await ext.installPlugin(from: local || s.contains("://") ? s : "https://github.com/\(repo).git")
+        tell(failure, warnings, (s as NSString).lastPathComponent)
     }
 
     private func tell(_ failure: String?, _ warnings: [String], _ name: String) {

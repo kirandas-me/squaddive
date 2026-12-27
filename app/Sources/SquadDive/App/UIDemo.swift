@@ -277,6 +277,7 @@ enum UIDemo {
                 await at(.service("linear"), "two-accounts")
                 await at(.service("linear"), "two-accounts-end", scroll: 1)
                 await at(.service("sentry"), "trouble")
+                if Extensions.shared.servers.contains(where: { $0.name == "team-wiki" }) { await at(.service("team-wiki"), "outside") }
                 await at(.service("github"), "key")
                 await at(.service("slack"), "own-app")
                 await at(.service("google"), "google")

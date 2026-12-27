@@ -43,7 +43,7 @@ enum DryRun {
         case "coding_agent": return input["mode"] as? String == "read_only"
         // With no steps it only returns a picture, as long as the app is there to look at.
         case "act": return (input["steps"] as? [Any] ?? []).isEmpty && (Act.appName(input["app"]) == nil || Act.makeRun(appName: input["app"] as? String) != nil)
-        default: return tool.hasPrefix("mcp__") && input["_readOnly"] as? Bool == true
+        default: return tool.hasPrefix("mcp__") && Policy.readsOnly(tool, input)
         }
     }
 

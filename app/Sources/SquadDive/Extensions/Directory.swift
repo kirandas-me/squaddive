@@ -66,6 +66,11 @@ struct Connector: Identifiable, Hashable {
         return all.first { !$0.command.isEmpty && $0.command == [cmd] + s.args }
     }
 
+    /// For a server that isn't in the directory, so its page and its sign-in work the same way.
+    static func standIn(for s: Extensions.ServerConfig) -> Connector {
+        Connector(id: s.name, name: s.name, line: "", category: .work, url: s.url, site: s.url.flatMap { URL(string: $0)?.host }.map { "https://" + $0 } ?? "")
+    }
+
     private static func same(_ a: String, _ b: String) -> Bool {
         func bare(_ s: String) -> String { var s = s.lowercased(); while s.hasSuffix("/") { s.removeLast() }; return s }
         return bare(a) == bare(b)
