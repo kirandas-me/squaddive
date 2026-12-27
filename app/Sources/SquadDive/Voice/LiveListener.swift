@@ -3,8 +3,9 @@ import FluidAudio
 import os
 
 /// The always-open microphone behind Live mode. Audio streams through Parakeet's realtime model on-device, which
-/// gives partial words every ~160 ms and an end-of-turn signal. When a turn ends, the turn's audio is read again by
-/// the larger Parakeet model (the one push-to-talk uses) so the text acted on is accurate. Nothing leaves the Mac.
+/// gives partial words every ~160 ms and an end-of-turn signal. The text acted on comes from a second reading of the turn's
+/// audio by the engine picked in Settings (the one push-to-talk uses). That reading starts at the first pause, so it is
+/// usually done by the time the turn is known to be over; talking on throws it away.
 final class LiveListener: @unchecked Sendable {
     static let log = Logger(subsystem: "com.agentos.shell", category: "live")
 
@@ -51,6 +52,11 @@ final class LiveListener: @unchecked Sendable {
     private var sound: [Float] = []
     private var loud: TimeInterval = 0
     static let soundEnd: TimeInterval = 0.8
+    /// The reading started at the last pause, and the pause it belongs to.
+    private var pause = Pause()
+    private var ahead: (pause: Int, text: Task<String?, Never>)?
+    /// Off only to measure what it saves.
+    var readsAhead = true
     private var watch = MicrophoneWatch()
     private(set) var deviceName = "the microphone"
     private var withoutMicrophone = false
@@ -85,15 +91,56 @@ final class LiveListener: @unchecked Sendable {
         watch.heard(rms: rms)
         if !sound.isEmpty { sound += s }
         if sound.count > Int(rate * 45) { sound.removeFirst(Int(rate * 15)) }
+        if pause.heard(rms, floor: noiseFloor, seconds: Double(s.count) / rate), readsAhead, !lastPartial.isEmpty || loud > 0.35 {
+            let turn = turnAudio, whole = sound, r = rate, n = pause.count, wordless = lastPartial.isEmpty
+            ahead?.text.cancel()
+            ahead = (n, Task { [weak self] in
+                // Google is asked once a turn: every request costs money.
+                guard await SpeechEngines.shared.chosen.staysHere, let audio = await self?.audio(of: turn, whole: whole, wordless: wordless),
+                      audio.count > Int(r * 0.3), !Task.isCancelled else { return nil }
+                return try? await VoiceEngine.shared.transcribe(audio, rate: r, language: SpeechLanguage.picked)
+            })
+        }
         var ended: [Float]?
+        let read = ahead?.pause == pause.count ? ahead?.text : nil
         if !sound.isEmpty, lastPartial.isEmpty, Date().timeIntervalSince(lastLoud) > Self.soundEnd {
             if loud > 0.35 { ended = sound }
             sound = []; loud = 0
         }
         let r = rate, end = lastLoud
         lock.unlock()
-        if let ended { wordless(ended, rate: r, speechEnd: end) }
+        if let ended { wordless(ended, rate: r, speechEnd: end, read: read) }
         return rms
+    }
+
+    /// In another language, the first word the realtime model recognises can come long after the first one said.
+    private func audio(of turn: [Float], whole: [Float], wordless: Bool = false) async -> [Float] {
+        if wordless { return whole }
+        return await SpeechLanguage.expected != "en" && whole.count > turn.count ? whole : turn
+    }
+
+    /// Finds the pauses in speech: a fifth of a second that is quiet next to both the room and the voice before it. Softer than
+    /// the level that counts as speech, so the end of a word that trails off isn't taken for a pause.
+    struct Pause: Equatable {
+        /// Goes up with every sound, so it says whether anything was heard since a given pause.
+        private(set) var count = 0
+        private var quiet: TimeInterval = 0
+        private var voice: Float = 0
+        static let length: TimeInterval = 0.2
+
+        /// True once for each pause, when it is long enough.
+        mutating func heard(_ rms: Float, floor: Float, seconds: TimeInterval) -> Bool {
+            if rms > max(0.004, floor * 1.8, voice * 0.08) {
+                if quiet > 0 || count == 0 { count += 1 }
+                quiet = 0; voice = max(rms, voice * 0.995)
+                return false
+            }
+            guard voice > max(0.008, floor * 3) else { return false }
+            let before = quiet
+            quiet += seconds
+            if quiet > 3 { voice = 0 }   // that voice is over; the next one may be softer
+            return before < Self.length && quiet >= Self.length
+        }
     }
 
     // MARK: Models
@@ -202,10 +249,12 @@ final class LiveListener: @unchecked Sendable {
     }
 
     /// Sound without English words in it: a turn when it was speech in another language, nothing when it was noise.
-    private func wordless(_ audio: [Float], rate r: Double, speechEnd: Date) {
+    private func wordless(_ audio: [Float], rate r: Double, speechEnd: Date, read: Task<String?, Never>?) {
         let detected = Date()
         Task { [weak self] in
-            guard let text = try? await VoiceEngine.shared.transcribe(audio, rate: r, language: SpeechLanguage.picked),
+            var text = await read?.value
+            if text == nil { text = try? await VoiceEngine.shared.transcribe(audio, rate: r, language: SpeechLanguage.picked) }
+            guard let text,
                   let l = await SpeechLanguage.ofReply(text), l != "en", let self, self.isRunning else { return }
             let turn = Turn(text: text, draft: "", speechEnd: speechEnd, endDetected: detected, ready: Date(), audioSeconds: Double(audio.count) / r)
             if let cb = self.onTurn { await MainActor.run { cb(turn) } }
@@ -219,6 +268,8 @@ final class LiveListener: @unchecked Sendable {
         let detected = Date()
         lock.lock()
         let audio = turnAudio, whole = sound, r = rate, speechEnd = lastPartialAt
+        let read = ahead?.pause == pause.count ? ahead?.text : nil
+        ahead = nil
         let heard = lastPartial.isEmpty ? draft : lastPartial
         let draftText = heard.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = draftText.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -231,12 +282,13 @@ final class LiveListener: @unchecked Sendable {
         lock.unlock()
         Task { [weak self] in
             guard let self else { return }
-            // In another language, the first word it recognised can come long after the first one said.
-            let audio = await SpeechLanguage.expected != "en" && whole.count > audio.count ? whole : audio
+            let audio = await self.audio(of: audio, whole: whole)
             try? await self.asr?.rearm(keepTranscript: false)
             guard !draftText.isEmpty else { return }
             var text = draftText
-            if audio.count > Int(r * 0.3),
+            if let early = await read?.value, !early.isEmpty {
+                text = early
+            } else if audio.count > Int(r * 0.3),
                let precise = try? await VoiceEngine.shared.transcribe(audio, rate: r, language: SpeechLanguage.picked),
                !precise.trimmingCharacters(in: .whitespaces).isEmpty {
                 text = precise
@@ -279,6 +331,7 @@ final class LiveListener: @unchecked Sendable {
             let rate = fmt.sampleRate
             let samples = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
             let l = LiveListener()
+            l.readsAhead = !CommandLine.arguments.contains("--no-read-ahead")
             let tLoad = Date()
             try await l.loadModels()
             _ = try await VoiceEngine.shared.transcribe(Array(repeating: 0, count: Int(rate)), rate: rate, language: nil)  // warm the accurate model
@@ -294,6 +347,12 @@ final class LiveListener: @unchecked Sendable {
             var audioEnd = Date()
             // The file, then 2.5 s of silence, fed at the speed a microphone would deliver it.
             let total = samples + Array(repeating: 0, count: Int(rate * 2.5))
+            // Live mode's own rule for when a turn is over (see `LiveMode.startStallWatch`).
+            let stall = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
+                let p = l.partial, still = Date().timeIntervalSince(p.changed)
+                if !p.text.isEmpty, still > 1.4 || (still > LiveMode.wordsSettled && l.quietFor > LiveMode.quietEnd) { l.forceEnd() }
+            }
+            defer { stall.invalidate() }
             var i = 0
             while i < total.count {
                 let chunk = Array(total[i..<min(i + block, total.count)])

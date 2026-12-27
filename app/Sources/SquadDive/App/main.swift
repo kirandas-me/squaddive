@@ -205,14 +205,13 @@ MainActor.assumeIsolated {
         app.run()
     }
     if let i = args.firstIndex(of: "--say"), i + 1 < args.count {
-        // --say "<text>" [--voice en_us_Zoey] [--out file.wav]: render with the voice a reply would get and report timing.
+        // --say "<text>" [--voice en_us_Zoey | kokoro:af_heart | system:] [--out file.wav]: render with the voice a reply would get and report timing.
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
-            if let v = args.firstIndex(of: "--voice"), v + 1 < args.count { Settings.shared.ttsVoice = args[v + 1] }
+            let voice = args.firstIndex(of: "--voice").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             let out = args.firstIndex(of: "--out").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
                 ?? Brand.dataDir.appendingPathComponent("say.wav")
-            Speaker.shared.preload()
-            print(await Speaker.shared.renderToFile(args[i + 1], url: out))
+            print(await Speaker.shared.renderToFile(args[i + 1], url: out, voice: voice))
             print("wrote \(out.path)")
             fflush(stdout); exit(0)
         }
@@ -235,18 +234,41 @@ MainActor.assumeIsolated {
         app.run()
     }
     if let i = args.firstIndex(of: "--transcribe"), i + 1 < args.count {
-        // --transcribe <file> [--language fr]
+        // --transcribe <file> [--language fr] [--engine parakeet|apple|qwen|gemini]
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
             do {
                 let t0 = Date()
-                VoiceEngine.shared.preload()
-                let r = try await VoiceEngine.shared.transcribeFile(URL(fileURLWithPath: args[i + 1]), language: args.firstIndex(of: "--language").flatMap { $0 + 1 < args.count ? .init(rawValue: args[$0 + 1]) : nil })
+                func option(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+                Crew.shared.load()
+                let r = try await VoiceEngine.shared.transcribeFile(URL(fileURLWithPath: args[i + 1]), language: option("--language"), by: option("--engine").flatMap(HearingEngine.init) ?? .parakeet)
                 print(String(format: "load+transcribe %.1fs, transcribe %d ms → %@", Date().timeIntervalSince(t0), r.ms, r.text))
-                let (agent, rest) = Crew.shared.agents.isEmpty ? ({ Crew.shared.load(); return Crew.shared.route(r.text) }()) : Crew.shared.route(r.text)
+                let (agent, rest) = Crew.shared.route(r.text)
                 print("routed → \(agent.name): \(rest)")
                 if agent.isChief, let c = LiveInstant.command(for: rest, spoken: true) { print("instant → \(c.steps)") }
             } catch { print("transcribe failed: \(error)") }
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
+    if let i = args.firstIndex(of: "--voices-probe"), i + 1 < args.count {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in await SpeechProbe.voices(URL(fileURLWithPath: args[i + 1], isDirectory: true)); fflush(stdout); exit(0) }
+        app.run()
+    }
+    if let i = args.firstIndex(of: "--gemma-get"), i + 1 < args.count {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            await SpeechProbe.gemma(args[i + 1], cancelAt: args.firstIndex(of: "--cancel-at").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil })
+            fflush(stdout); exit(0)
+        }
+        app.run()
+    }
+    for flag in ["--speech-get", "--speech-remove"] {
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { continue }
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            await SpeechProbe.run(args[i + 1], remove: flag == "--speech-remove", cancelAt: args.firstIndex(of: "--cancel-at").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil })
             fflush(stdout); exit(0)
         }
         app.run()

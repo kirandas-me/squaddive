@@ -27,13 +27,13 @@ Check it with `swift --version`; it should report Swift 6.0 or later.
 
 ## 2. Choose a model
 
-The simplest way is an [Anthropic](https://console.anthropic.com/settings/keys) **or** an
-[OpenAI](https://platform.openai.com/api-keys) API key. One is enough; with both, every agent and chat can pick either
-provider's models. Usage is billed to that key, so set a spending limit with the provider if you want a hard cap. SquadDive also
+The simplest way is an API key from [Anthropic](https://console.anthropic.com/settings/keys),
+[OpenAI](https://platform.openai.com/api-keys) **or** [Google (Gemini)](https://aistudio.google.com/apikey). One is enough; with several, every agent and chat can pick any of
+those providers' models. Google's free tier covers some Gemini models, and Google may use what is sent on it to improve its products. Usage is billed to that key, so set a spending limit with the provider if you want a hard cap. SquadDive also
 has its own budgets in Settings › Usage.
 
 The easiest way is to skip this step: SquadDive asks for the key when it first opens, checks it, and saves it in your Keychain. To
-keep it in a file instead, copy the example and fill in one or both keys:
+keep it in a file instead, copy the example and fill in the keys you have:
 
 ```bash
 cp .env.example .env
@@ -42,7 +42,7 @@ open -e .env
 
 `.env` is git-ignored. SquadDive reads keys in this order, and the first one found wins:
 
-1. The environment variables `ANTHROPIC_API_KEY` (or `SQUADDIVE_ANTHROPIC_KEY`) and `OPENAI_API_KEY`
+1. The environment variables `ANTHROPIC_API_KEY` (or `SQUADDIVE_ANTHROPIC_KEY`), `OPENAI_API_KEY` and `GEMINI_API_KEY`
 2. `.env` in the project root, then `app/.env` (the build records where the project is)
 3. `~/.squaddive/.env`
 4. The macOS Keychain (the setup window, or Settings › General › Brain › paste a key › Save)
@@ -53,7 +53,6 @@ All of these are in Settings › General › Brain, and in setup:
 
 | | What you need |
 |---|---|
-| **Gemini** | A key from [Google AI Studio](https://aistudio.google.com/apikey) (`GEMINI_API_KEY` in `.env` works too) |
 | **OpenRouter** | A key from [openrouter.ai](https://openrouter.ai/settings/keys) (or `OPENROUTER_API_KEY`) |
 | **ChatGPT plan** | The [Codex CLI](https://developers.openai.com/codex/cli). Run `codex login` in Terminal and choose ChatGPT. SquadDive starts Codex in the background with Codex's own tools switched off, and never reads its sign-in files |
 | **Ollama** | [Ollama](https://ollama.com) running, with a model that can use tools |
@@ -135,7 +134,12 @@ All of these are off until you set them up, and each one is configured inside th
   Desktop and Claude Code. Skills in `~/.claude/skills` are picked up too; switch that off in the same place.
 - **Claude Code and Codex as workers:** install the official `claude` and/or `codex` CLIs and sign in to them as usual.
   SquadDive runs them headless for big coding tasks and never reads their credentials.
-- **Voice:** speech recognition (Parakeet) and the neural voice (Phonon) are downloaded on first use and run on-device.
+- **Voice:** speech recognition (Parakeet) and the neural voice (Phonon) are downloaded on first use and run on-device. Settings ›
+  General has others: Apple's recognizer (macOS 26, names), Qwen3 (about 1 GB, for Chinese, Japanese, Korean, Arabic, Hindi and
+  more; Apple silicon), Kokoro voices (about 200 MB, macOS 15) and Google's cloud speech, which sends sound to Google. They are
+  downloaded only when you press Download, and can be deleted there.
+- **Gemma on your Mac:** install [Ollama](https://ollama.com/download), then Settings › General › Brain › Other models › Ollama offers the
+  size that suits your Mac's memory and downloads it.
 - **Your squad in other agents:** `SquadDive --mcp` is an MCP server that hands work to the SquadDive you have open. To add it to
   Claude Code:
   ```bash

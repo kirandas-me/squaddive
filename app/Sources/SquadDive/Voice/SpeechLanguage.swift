@@ -5,16 +5,24 @@ import NaturalLanguage
 /// The languages SquadDive hears and answers in.
 @MainActor
 enum SpeechLanguage {
-    /// What Parakeet v3 was trained on. Other languages (Chinese, Japanese, Arabic, Hindi, …) come out as nonsense.
+    /// What Parakeet v3 was trained on. Other languages (Chinese, Japanese, Arabic, Hindi, …) come out as nonsense; other engines know those.
     nonisolated static let supported: [Language] = [.bulgarian, .croatian, .czech, .danish, .dutch, .english, .estonian, .finnish, .french, .german, .greek, .hungarian,
                                                     .italian, .latvian, .lithuanian, .maltese, .polish, .portuguese, .romanian, .russian, .slovak, .slovenian,
                                                     .spanish, .swedish, .ukrainian]
     nonisolated static let automatic = "auto"
 
-    nonisolated static func name(_ l: Language) -> String { Locale(identifier: "en").localizedString(forLanguageCode: l.rawValue) ?? l.rawValue }
+    nonisolated static func name(_ code: String) -> String { Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code }
+
+    /// Every language some engine understands, by name.
+    static var all: [String] {
+        Set(HearingEngine.allCases.flatMap { $0.languages ?? [] }).sorted { name($0) < name($1) }
+    }
 
     /// The language picked in Settings, or nil for automatic.
-    static var picked: Language? { Language(rawValue: Settings.shared.speechLanguage) }
+    static var picked: String? { Settings.shared.speechLanguage == automatic ? nil : Settings.shared.speechLanguage }
+
+    /// Parakeet's own name for a language it knows.
+    nonisolated static func parakeet(_ code: String?) -> Language? { code.flatMap { Language(rawValue: $0) }.flatMap { supported.contains($0) ? $0 : nil } }
 
     /// What the user last spoke: a short reply is most likely in the same language.
     private(set) static var heard: String?
@@ -24,7 +32,7 @@ enum SpeechLanguage {
     static func ofReply(_ text: String) -> String? { detect(text, expecting: expected) }
 
     /// The language the user most likely speaks next.
-    static var expected: String { picked?.rawValue ?? heard ?? "en" }
+    static var expected: String { picked ?? heard ?? "en" }
 
     /// A language code ("fr"), or nil when unsure. Leans to English, which short texts full of names and commands are
     /// easily mistaken for something else in.
@@ -45,7 +53,21 @@ enum SpeechLanguage {
     }
 
     /// The best installed voice for a language, in the user's own region when there is one. Nil when none is installed.
-    static func voice(for code: String) -> AVSpeechSynthesisVoice? {
+    static func voice(for code: String) -> AVSpeechSynthesisVoice? { ranked(code).first }
+
+    /// The installed voices that can stand next to each other in a language, best first: each speaker once, and the robotic ones
+    /// only when there is nothing else.
+    static func voices(for code: String) -> [AVSpeechSynthesisVoice] {
+        let all = ranked(code)
+        guard let best = all.first else { return [] }
+        let proper = all.filter { !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.identifier.contains("eloquence") && !$0.identifier.contains("speech.synthesis") }
+        // Hong Kong's voice speaks Cantonese, which is not what the others read.
+        let same = (proper.isEmpty ? [best] : proper).filter { code != "zh" || ($0.language == "zh-HK") == (best.language == "zh-HK") }
+        var seen: Set<String> = []
+        return same.filter { seen.insert($0.language + ($0.name.components(separatedBy: " (").first ?? $0.name)).inserted }
+    }
+
+    private static func ranked(_ code: String) -> [AVSpeechSynthesisVoice] {
         let regions = Locale.preferredLanguages.filter { $0.hasPrefix(code) }
         let standard = AVSpeechSynthesisVoice(language: regions.first ?? code)
         func rank(_ v: AVSpeechSynthesisVoice) -> Int {
@@ -58,6 +80,26 @@ enum SpeechLanguage {
             if v.identifier.contains("eloquence") { r -= 100 }                         // the robotic ones
             return r
         }
-        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.split(separator: "-").first.map(String.init) == code }.max { rank($0) < rank($1) }
+        return Installed.voices.filter { $0.language.split(separator: "-").first.map(String.init) == code }
+            .map { (voice: $0, rank: rank($0)) }
+            .sorted { ($1.rank, $0.voice.identifier) < ($0.rank, $1.voice.identifier) }.map(\.voice)
+    }
+
+    /// macOS takes some 45 ms to list its voices, so the list is kept until it changes.
+    enum Installed {
+        private static let lock = NSLock()
+        private static var kept: [AVSpeechSynthesisVoice]?
+        private static let watch: NSObjectProtocol = NotificationCenter.default.addObserver(forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: nil) { _ in
+            lock.withLock { kept = nil }
+        }
+        static var voices: [AVSpeechSynthesisVoice] {
+            _ = watch
+            return lock.withLock {
+                if let kept { return kept }
+                let now = AVSpeechSynthesisVoice.speechVoices()
+                kept = now
+                return now
+            }
+        }
     }
 }

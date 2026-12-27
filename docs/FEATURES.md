@@ -79,14 +79,18 @@ Esc closes the voice pill without sending anything.
 ### Ask and talk
 
 - **Command bar** (⌥Space): type a request, a slash command, or an agent's name to address that agent.
-- **Voice:** push-to-talk, an optional wake word, and spoken replies in each agent's own voice. Transcription and voices run
-  on-device.
+- **Voice:** push-to-talk, an optional wake word, and spoken replies. Transcription and voices run on-device.
+- **A voice for each agent:** every agent sounds different from the start, and you can pick and compare their voices in one
+  list, or use one voice for everyone. Agents that answer at the same moment take turns.
+- **A choice of speech engines:** listen with Parakeet, Apple's recognizer or Qwen3; speak with Phonon, Kokoro or any macOS
+  voice. Google's cloud speech is there too, for those who want it.
 - **Live mode** (⌃⌥L): SquadDive keeps listening and acts on each thing you say, without a key press.
 - **Instant commands:** scrolling, keys and shortcuts, switching tabs, clicking where the pointer is, typing a few words, and
   opening an app, folder or website run in milliseconds without a model, from voice, Live mode or the command bar. Anything
   else goes to the agent. Change your mind halfway ("open Safari, actually open Notes") and only the last part happens.
 - **A microphone that isn't working** is named, and switching headphones while you talk doesn't lose what you said.
-- **Spoken replies in the reply's own language**, and speech recognition in 25 European languages.
+- **Spoken replies in the reply's own language**, and speech recognition in 25 European languages, or
+  30 with Qwen3, including Chinese, Japanese, Korean, Arabic and Hindi.
 - **Chats and canvas** (⌃⌥F): every agent's conversations with full history and search, file attachments, and a canvas with
   viewers for spreadsheets (CSV, XLSX), Word documents, PDFs, images, video, code, web pages and artifacts.
 - **Channels:** reach your agents from Telegram or iMessage/SMS, with pairing codes for anyone new. Agents can message you when
@@ -120,7 +124,7 @@ Esc closes the voice pill without sending anything.
 
 - **Agents:** you start with Friday, who leads the squad. You name everyone else. Setup offers three ready-made roles (web, files and
   research, engineer): give one a name and it joins. The Agents page adds more, from a role or your own description, and renames
-  them. Each has its own soul, memory, model (Claude or OpenAI), voice and permissions. Agents can edit their own `SOUL.md` and write
+  them. Each has its own soul, memory, model (Claude, OpenAI, Gemini or a local one), voice and permissions. Agents can edit their own `SOUL.md` and write
   skills, with backups and rollback.
 - **Agent dock:** a draggable rail with everyone on it. Click an agent to talk to them. Each one wears its initial in silver
   pixels on black. When an agent works, its face lights up in its own color and the pixels fly apart into a moving orb; when it's

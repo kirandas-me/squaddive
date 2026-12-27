@@ -76,7 +76,7 @@ final class Alarms: ObservableObject {
     }
 
     private func fire(_ a: Alarm) {
-        Tools.notify(title: a.kind == "alarm" ? "⏰ \(a.title)" : a.title, body: a.note, speak: a.kind == "alarm")
+        Tools.notify(title: a.kind == "alarm" ? "⏰ \(a.title)" : a.title, body: a.note, speak: a.kind == "alarm", from: a.agent.flatMap { Crew.shared.agent(named: $0) })
         if a.kind == "alarm" { ring(a) }
         if let p = a.prompt, !p.isEmpty {
             let crew = Crew.shared

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- squaddive-speech loads sherpa-onnx, which its makers sign, not us. It checks nothing itself: the app verifies the file's
+     SHA-256 after downloading it, and the helper gives up the network and writing files before it loads anything. -->
+<plist version="1.0"><dict>
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict></plist>

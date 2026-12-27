@@ -77,10 +77,7 @@ final class CompatibleClient: @unchecked Sendable {
         // Effort
         if let effort = config["effort"] as? String, !q.noEffort {
             switch p {
-            case .gemini:
-                // Only some models go past high.
-                let deep = ["neon", "helium", "hydrogen"].contains(where: model.contains)
-                out["reasoning_effort"] = ["xhigh", "max"].contains(effort) ? (deep ? "xhigh" : "high") : effort
+            case .gemini: out["reasoning_effort"] = geminiEffort(effort, model)
             case .openrouter:
                 guard info?.thinks != false else { break }
                 let known = info?.efforts
@@ -129,6 +126,15 @@ final class CompatibleClient: @unchecked Sendable {
         out["messages"] = messages
         if p == .ollama { out = ollama(out, context: contextSize(size + min(room, 4000), limit: context)) }
         return Built(body: out, notices: notices, estimate: max(1, Int(Double(size) / q.ratio)))
+    }
+
+    /// The nearest thinking level a Gemini model has: only some go past high, and only some below low.
+    static func geminiEffort(_ effort: String, _ model: String) -> String {
+        switch effort {
+        case "xhigh", "max": return ["neon", "helium", "hydrogen"].contains(where: model.contains) ? "xhigh" : "high"
+        case "minimal", "none": return ["helium", "lite", "3.6-flash"].contains(where: model.contains) ? "minimal" : "low"
+        default: return effort
+        }
     }
 
     private static func short(_ n: Int) -> String { n >= 1000 ? "\(Int((Double(n) / 1000).rounded()))k" : "\(n)" }

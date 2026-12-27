@@ -66,7 +66,7 @@ final class SquadHands {
         acted?(); acted = nil
         if LiveMode.shared.isOn { LiveMode.shared.show(text) }
         if !LiveMode.shared.isOn || ask { Crew.shared.session(for: Crew.shared.chief).showNotice(text) }
-        if ask, spoken, Settings.shared.speakReplies { Speaker.shared.say(text) }
+        if ask, spoken, Settings.shared.speakReplies { Speaker.shared.say(text, as: Crew.shared.chief) }
     }
 
     // MARK: The basket

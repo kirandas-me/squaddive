@@ -412,7 +412,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let summary = text.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") } ?? text
         if let fwd = forwardWhenAway, await fwd("\(kind.capitalized) briefing", String(text.prefix(3500))) { return text }
         Activity.shared.post(title: "\(kind.capitalized) briefing", body: String(summary.prefix(300)))
-        if speakBriefings, !Presence.isAway(idleAfter: 120) { Speaker.shared.say(Speaker.speakable(summary)) }
+        if speakBriefings, !Presence.isAway(idleAfter: 120) { Speaker.shared.tell(Speaker.speakable(summary), as: chief) }
         CanvasModel.shared.open(file.path, reveal: BackgroundMode.mayInterrupt(nil))
         return text
     }

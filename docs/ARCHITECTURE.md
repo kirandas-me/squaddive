@@ -1,7 +1,7 @@
 # Architecture
 
 SquadDive is one native macOS app written in Swift (SwiftUI and AppKit), built as a single SwiftPM package in `app/`. There is
-no server and no helper daemon: agents, tools, voice and the UI all run in the app process, and everything it stores lives in
+no server and no helper daemon: agents, tools, voice and the UI all run in the app process (one optional speech engine has a small process of its own), and everything it stores lives in
 `~/.squaddive`.
 
 The original design notes, with measurements and the history of decisions, are in [design/](design/), mainly
@@ -122,14 +122,42 @@ every webhook needs its own token.
 
 ## Voice
 
-All speech runs on-device through FluidAudio on the Neural Engine.
+Speech runs on-device unless somebody picks Google's engines. What listens and what speaks is chosen in Settings › General
+(`UI/VoiceSettings.swift`); `Voice/SpeechEngines.swift` lists the engines, knows which are ready and runs their downloads.
 
-- `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe with Parakeet when you let go.
+| Listens | Runs | Good for |
+|---|---|---|
+| Parakeet (default) | Neural Engine, through FluidAudio | 25 European languages |
+| Apple | macOS 26's recognizer (`Voice/AppleHearing.swift`), a fresh one for each phrase because a used one loses words | Names: it is told the agents' and open apps' names |
+| Qwen3 | CPU, in `squaddive-speech` (`Voice/QwenHearing.swift`) | Chinese, Japanese, Korean, Arabic, Hindi and more |
+| Google | Google's servers (`Voice/GeminiVoice.swift`) | Only when picked; sound leaves the Mac |
+
+The chosen engine reads what is meant for an agent: push-to-talk, a request after the wake phrase, and each finished turn in
+Live mode. Parakeet always spots the wake phrase, and its streaming model shows the words in Live mode, so an engine in the cloud
+never gets the rest of what the microphone hears. If the chosen engine fails, Parakeet reads the phrase, unless it is in a language Parakeet can't write.
+
+`squaddive-speech` (`app/Sources/SpeechHelper/main.c`) loads sherpa-onnx, which is downloaded with the model and signed by nobody we
+control. In a process of its own, only that process needs to accept foreign libraries. It talks through pipes, puts itself in a
+sandbox without network or access to your files, and ends after five quiet minutes. `Voice/PinnedDownload.swift` fetches the
+files: fixed URLs, sizes and SHA-256, resumable, and no file gets its name before its hash is right.
+
+A voice is saved by name: `en_gb_Maeve` is Phonon's, `kokoro:af_heart`, `system:<identifier>` and `gemini:Kore` say whose they are, and
+`system:` is the best macOS voice there is. Replies in another language than English use a macOS voice, except with Google's.
+
+- `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe when you let go.
 - `Voice/WakeWord.swift`: listens for "Hey Friday", "Hey SquadDive" or "Hey" and an agent's name. Friday is also a day, so it only counts after a clear "hey" or "hi".
 - `Voice/LiveMode.swift` and `Voice/LiveListener.swift`: an always-open microphone with a streaming model; every pause in
   your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs, open an app)
-  without a model call, from every way of talking and from the command bar.
-- `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence.
+  without a model call, from every way of talking and from the command bar. The final reading of a turn starts at the first
+  0.2 s of quiet, before the turn is known to be over, and is thrown away if you talk on.
+- `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence. Callers say who is speaking: `say(_:as:)` for a whole
+  reply, `enqueue(_:as:)` and `finished(_:)` for one that is still being written, `tell(_:as:)` for anything besides a reply.
+- `Voice/SpeechQueue.swift`: whose turn it is. One agent's reply is said whole before the next one starts, an agent's newer reply
+  replaces its older one, and Stop empties the queue and drops the rest of a reply that was still being written.
+- `Voice/AgentVoices.swift`: the voice of an agent nobody picked one for. It comes from the default voice's engine, is one no
+  other agent has while there are enough, and is kept in `agents/voices.json`, so it stays the same when the squad changes. The
+  lead agent has the default voice. In another language the installed macOS voices for it are spread the same way. With
+  "One voice for everyone" (`Settings.oneVoice`) none of this applies, and the picks in `agent.json` stay.
 
 ## Memory
 

@@ -19,7 +19,8 @@ REPO = "https://github.com/kiran-firedrill/squaddive"
 # SwiftPM doesn't record licenses. A new package says NOASSERTION until it is added here and in THIRD_PARTY_NOTICES.md.
 LICENSES = {"fluidaudio": "Apache-2.0", "NemoTextProcessing": "Apache-2.0"}
 # Vendored folders don't say where they came from, so that is written down here.
-VENDORED = {"ThinkingOrbsKit": "https://github.com/Jakubantalik/Libraries.dev"}
+VENDORED = {"ThinkingOrbsKit": "https://github.com/Jakubantalik/Libraries.dev",
+            "SherpaOnnx": "https://github.com/k2-fsa/sherpa-onnx"}
 
 
 def package(name, version, download, license_id="NOASSERTION", **extra):
@@ -73,8 +74,9 @@ def main():
                     checksums=[{"algorithm": "SHA256", "checksumValue": source["checksum"]}]), swift[item["packageRef"]["identity"]])
 
     for folder in sorted(p for p in (APP / "Vendor").iterdir() if p.is_dir()):
-        mit = (folder / "LICENSE").read_text().lstrip().startswith("MIT License")
-        add(package(folder.name, None, VENDORED.get(folder.name, "NOASSERTION"), "MIT" if mit else "NOASSERTION",
+        text = (folder / "LICENSE").read_text().lstrip()
+        license_id = "MIT" if text.startswith("MIT License") else "Apache-2.0" if text.startswith("Apache License") else "NOASSERTION"
+        add(package(folder.name, None, VENDORED.get(folder.name, "NOASSERTION"), license_id,
                     comment=f"Source copied into app/Vendor/{folder.name}"))
 
     # Resources/MemoryGraph/graph.js. Build tools and type definitions are in the lock file too, but not in the bundle.

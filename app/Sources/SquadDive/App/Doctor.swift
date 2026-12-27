@@ -86,7 +86,9 @@ enum Doctor {
         let place = place(of: app)
         let checks = [locationCheck(place), signatureCheck(await signature.kind)]
             + access.permissions.map { permissionCheck($0, unusualPlace: place != .applications) }
-            + [keyCheck(anthropic: Settings.shared.hasAPIKey, openAI: Settings.shared.hasOpenAIKey, onDevice: LocalModel.available), microphone(), speechModel(), dataFolder(), await api]
+            + [keyCheck(anthropic: Settings.shared.hasAPIKey, openAI: Settings.shared.hasOpenAIKey, gemini: Settings.shared.hasKey(for: .gemini),
+                        others: Settings.Provider.others.filter { $0 != .gemini && Settings.shared.hasKey(for: $0) }.map(\.label), onDevice: LocalModel.available),
+               microphone(), speechModel(), speechEngines(await AppleHearing.status(SpeechLanguage.picked)?.installed ?? false), dataFolder(), await api]
         return Report(version: Brand.version, macOS: "\(v.majorVersion).\(v.minorVersion)" + (v.patchVersion > 0 ? ".\(v.patchVersion)" : ""), chip: chip, checks: checks)
     }
 
@@ -139,11 +141,12 @@ enum Doctor {
         }
     }
 
-    static func keyCheck(anthropic: Bool, openAI: Bool, onDevice: Bool) -> Check {
-        let have = [anthropic ? "Anthropic" : nil, openAI ? "OpenAI" : nil].compactMap { $0 }
-        guard have.isEmpty else { return Check(id: "key", title: "Model", state: .ok, detail: "\(have.joined(separator: " and ")) key saved") }
+    static func keyCheck(anthropic: Bool, openAI: Bool, gemini: Bool = false, others: [String] = [], onDevice: Bool) -> Check {
+        let have = [anthropic ? "Anthropic" : nil, openAI ? "OpenAI" : nil, gemini ? "Gemini" : nil].compactMap { $0 }
+        guard have.isEmpty else { return Check(id: "key", title: "Model", state: .ok, detail: "\(have.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))) key saved") }
+        guard others.isEmpty else { return Check(id: "key", title: "Model", state: .ok, detail: "\(others.joined(separator: ", ")) set up") }
         return Check(id: "key", title: "Model", state: .missing, detail: onDevice ? "No API key, only simple questions work" : "No API key",
-                     next: "Add an Anthropic or OpenAI key in \(Brand.appName) › Settings › General.")
+                     next: "Add an Anthropic, OpenAI or Gemini key in \(Brand.appName) › Settings › General.")
     }
 
     private static func microphone() -> Check {
@@ -156,6 +159,16 @@ enum Doctor {
         AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3)
             ? Check(id: "speech", title: "Speech model", state: .ok, detail: "Downloaded")
             : Check(id: "speech", title: "Speech model", state: .note, detail: "Not downloaded yet", next: "Open \(Brand.appName) and stay online for a few minutes. It is about 0.5 GB, once.")
+    }
+
+    /// What listens and speaks, by the choice in Settings, and whether each is here.
+    private static func speechEngines(_ appleReady: Bool) -> Check {
+        let hear = Settings.shared.hearingEngine, voice = Voice(Settings.shared.ttsVoice), google = Settings.shared.hasKey(for: .gemini)
+        let hearReady = switch hear { case .parakeet: true; case .apple: appleReady; case .qwen: QwenHearing.supported && QwenHearing.installed() && QwenHearing.helper != nil; case .gemini: google }
+        let sayReady = switch voice.engine { case .phonon, .system: true; case .kokoro: Speaker.shared.state(of: .kokoro) == .ready; case .gemini: google }
+        let missing = [hearReady ? nil : hear.name, sayReady ? nil : voice.engine.name].compactMap { $0 }
+        return Check(id: "speech-engines", title: "Listening, speaking", state: missing.isEmpty ? .ok : .note, detail: "\(hear.name), \(voice.label)",
+                     next: missing.isEmpty ? nil : "\(missing.joined(separator: " and ")) can't be used yet, so another one steps in. Look under \(Brand.appName) › Settings › General.")
     }
 
     /// Looks at the folder, or at the closest one above it that exists, since the app makes it when it first runs.

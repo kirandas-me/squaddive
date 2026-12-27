@@ -151,17 +151,17 @@ final class Crew: ObservableObject {
     }
 
     @discardableResult
-    func create(name: String, role: String, color: String, icon: String, model: String? = nil, soul: String? = nil) -> AgentProfile {
+    func create(name: String, role: String, color: String, icon: String, model: String? = nil, soul: String? = nil, voice: String? = nil) -> AgentProfile {
         var a = AgentProfile(id: freeID(for: name), name: name, color: color, icon: icon, role: role,
                              soul: soul ?? "# \(name)\n\nRole: \(role)\n\nWork style: fast, precise, zero fluff. Prefer native hands (scripts, accessibility) over screenshots.\n")
-        a.model = model
+        a.model = model; a.voice = voice
         save(a); load()
         return a
     }
 
     func hire(_ role: Role, name: String) { save(role.profile(named: name, id: freeID(for: name))); load() }
 
-    private func freeID(for name: String) -> String {
+    func freeID(for name: String) -> String {
         var id = name.lowercased().filter { $0.isLetter || $0.isNumber }
         if id.isEmpty { id = "agent" }
         while agents.contains(where: { $0.id == id }) || FileManager.default.fileExists(atPath: dir.appendingPathComponent(id).path) { id += "2" }

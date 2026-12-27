@@ -393,7 +393,7 @@ enum Tools {
             case "people": return await runPeople(input, ctx: ctx)
             case "self_improve": return runSelfImprove(input, ctx: ctx)
             default:
-                notify(title: input["title"] as? String ?? Brand.appName, body: input["body"] as? String ?? "", speak: input["speak"] as? Bool ?? false)
+                notify(title: input["title"] as? String ?? Brand.appName, body: input["body"] as? String ?? "", speak: input["speak"] as? Bool ?? false, from: ctx.agent)
                 return Outcome(content: "Notified the user.", summary: "Notified · \(input["title"] as? String ?? "")")
             }
 

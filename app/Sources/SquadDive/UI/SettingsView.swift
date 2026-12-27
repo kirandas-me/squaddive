@@ -35,18 +35,13 @@ struct Hint: View {
 struct GeneralTab: View {
     @AppStorage("learningLoop") private var learningLoop = true
     @ObservedObject var settings = Settings.shared
-    @ObservedObject var voice = VoiceEngine.shared
-    @ObservedObject var wake = WakeWord.shared
     @ObservedObject var privacy = ScreenPrivacy.shared
-    @ObservedObject var convo = VoiceConversation.shared
-    @ObservedObject var voiceID = VoiceID.shared
     @AppStorage("screenAwareness") private var screenAware = true
     @AppStorage("localModel.fast") private var localFast = true
     @ObservedObject var beat = Heartbeat.shared
     @ObservedObject var pro = Proactive.shared
     @ObservedObject var away = AwayMode.shared
     @AppStorage("autoExtract") private var autoExtract = true
-    @ObservedObject var speaker = Speaker.shared
     @State private var keyDraft = ""
     @State private var keySaved = Settings.shared.hasAPIKey
     @State private var openAIDraft = ""
@@ -68,7 +63,7 @@ struct GeneralTab: View {
                         .textFieldStyle(.tile)
                     Button("Save") { keySaved = settings.saveAPIKey(keyDraft); keyDraft = "" }.disabled(keyDraft.isEmpty)
                 }
-                Text(settings.keySource.isEmpty ? "One key is enough, from either provider. You can also put ANTHROPIC_API_KEY=… in \(Brand.dataPath)/.env."
+                Text(settings.keySource.isEmpty ? "One key is enough, from any of the three providers. You can also put ANTHROPIC_API_KEY=… in \(Brand.dataPath)/.env."
                      : "Using the Anthropic key from \(settings.keySource == "Keychain" ? "the Keychain" : (settings.keySource as NSString).abbreviatingWithTildeInPath).")
                     .font(.system(size: 11)).foregroundStyle(DS.ink2)
                 HStack {
@@ -76,16 +71,21 @@ struct GeneralTab: View {
                         .textFieldStyle(.tile)
                     Button("Save") { openAISaved = settings.saveOpenAIKey(openAIDraft); openAIDraft = "" }.disabled(openAIDraft.isEmpty)
                 }
-                Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in \(Brand.dataPath)/.env. With both keys, every agent and chat can use either provider's models."
+                Text(settings.openAIKeySource.isEmpty ? "Or put OPENAI_API_KEY=… in \(Brand.dataPath)/.env. With several keys, every agent and chat can use any of those providers' models."
                      : "Using the OpenAI key from \(settings.openAIKeySource == "Keychain" ? "the Keychain" : (settings.openAIKeySource as NSString).abbreviatingWithTildeInPath).")
                     .font(.system(size: 11)).foregroundStyle(DS.ink2)
+                GeminiKey()
+                Hairline()
                 OtherModels()
+                Hairline()
                 Button("Run setup again") { SetupWindow.shared.show() }
                 Picker("Default model", selection: $settings.model) { ModelOptions() }.pill("Default model")
                 HStack {
                     Text("Effort")
                     PillTabs(selection: $settings.effort, options: [("low", "Low — fastest"), ("medium", "Medium"), ("high", "High — most careful")])
                 }
+                Toggle("Fast on-device replies: Apple's on-device model answers simple messages instantly and hands everything else to the default model", isOn: $localFast)
+                Hint(LocalModel.status)
                 Hint("Each agent can override the model on the Agents page, and each chat in its model menu. Goal mode uses at least Medium effort. A model whose provider isn't set up runs on the same tier from the one you use.")
             }
         }
@@ -105,7 +105,7 @@ struct GeneralTab: View {
                 Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
                 Toggle("Web search and web fetch (hosted by the model's provider)", isOn: $settings.webSearch)
                 Toggle("Resume interrupted work after a restart", isOn: $settings.resumeInterrupted)
-                Toggle("When a model is overloaded or rate-limited, continue on the next one down (Opus → Sonnet → Haiku, Astra → Sol → Terra → Luna)", isOn: $settings.autoFallback)
+                Toggle("When a model is overloaded or rate-limited, continue on the next one down (Opus → Sonnet → Haiku, Astra → Sol → Terra → Luna, Carbon → Neon → Flash-Lite)", isOn: $settings.autoFallback)
                 Toggle("Learn from corrections (turns \"no, always…\" into lasting rules and skill notes)", isOn: $learningLoop)
                 Picker("Keep long chats' prompt cache warm while you're away", selection: $settings.keepWarmMinutes) {
                     Text("Off").tag(0); Text("15 min").tag(15); Text("30 min").tag(30); Text("1 hour").tag(60)
@@ -122,7 +122,7 @@ struct GeneralTab: View {
                     }
                     .pill("Every")
                     Picker("Model", selection: $beat.model) {
-                        Text("Cheap (Haiku / Luna)").tag("cheap"); Text("Balanced (Sonnet / Sol)").tag("balanced"); Text("Chief's model").tag("")
+                        Text("Cheap (Haiku / Luna / Flash-Lite)").tag("cheap"); Text("Balanced (Sonnet / Sol / Neon)").tag("balanced"); Text("Chief's model").tag("")
                         if !["cheap", "balanced", ""].contains(beat.model) { Text(SidebarFooter.modelName(beat.model)).tag(beat.model) }
                     }
                     .pill("Model")
@@ -153,59 +153,15 @@ struct GeneralTab: View {
         SettingsSection(title: "Personal index") {
             PersonalIndexSettings()
         }
-        SettingsSection(title: "Voice") {
+        VoiceSettings()
+        SettingsSection(title: "On screen") {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: voice.modelsReady ? "checkmark.circle.fill" : "arrow.down.circle")
-                        .foregroundStyle(voice.modelsReady ? DS.green : DS.amber)
-                    Text(voice.modelsReady ? "On-device speech model ready (Parakeet v3)" : "Preparing on-device speech model (first launch downloads it)…")
-                }
-                .font(.system(size: 12.5))
                 Toggle("Show the agent dock — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
                 MacDockToggle()
                 AgentCursorToggle()
                 Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))
                 Toggle("Background mode: agents keep working but nothing pops up (no HUD, no canvas or window jumping forward) — ⌃⌥B", isOn: Binding(get: { BackgroundMode.shared.isOn }, set: { BackgroundMode.shared.set($0) }))
-                LiveModeSettings()
-                Toggle("Wake word: say “Hey \(Crew.chiefName)” (or “Hey” + any agent's name), then your request", isOn: Binding(get: { wake.enabled }, set: { wake.setEnabled($0) }))
-                if case .unavailable(let why) = wake.state { Hint(why) }
-                else if let p = wake.problem { Hint(p) }
-                else if wake.enabled {
-                    Hint("Always listening, fully on-device (Parakeet on the Neural Engine) — works even with Siri/Dictation off. Say “Hey \(Crew.chiefName), …” or “Hey \(Crew.chiefName)” then your request. \(wake.detail)")
-                    if !wake.lastHeard.isEmpty { Hint("Last heard: “\(wake.lastHeard)”") }
-                }
-                Toggle("Conversation mode: after a spoken reply, keep listening ~8 s for a follow-up — no “Hey \(Crew.chiefName)” needed. Talk over \(Brand.appName) to interrupt; say “stop” to silence it or “cancel” to stop the task", isOn: Binding(get: { convo.enabled }, set: { convo.setEnabled($0) }))
-                HStack(spacing: 10) {
-                    Text("Voice ID: \(voiceID.status)").font(.system(size: 12.5))
-                    Spacer()
-                    if voiceID.enrolling > 0 { ProgressView().controlSize(.small) }
-                    Button(voiceID.isEnrolled ? "Re-train my voice" : "Train my voice") { voiceID.startEnrolment() }.controlSize(.small)
-                    if voiceID.isEnrolled { Button("Forget") { voiceID.reset() }.controlSize(.small) }
-                }
-                Toggle("Only respond to my voice (ignore other people and the TV)", isOn: Binding(get: { voiceID.onlyOwner }, set: { voiceID.setOnlyOwner($0) }))
-                    .disabled(!voiceID.isEnrolled)
-                if let s = voiceID.lastScore { Hint(String(format: "Last match: %.2f (needs %.2f)", s, VoiceID.threshold)) }
                 Toggle("Screen awareness: agents see your selected text and the document in front (secure fields are never read)", isOn: $screenAware)
-                Toggle("Fast on-device replies: Apple's on-device model answers simple messages instantly and hands everything else to Claude", isOn: $localFast)
-                Hint(LocalModel.status)
-                SpeechLanguagePicker()
-                Toggle("Speak replies to voice commands", isOn: $settings.speakReplies)
-                Toggle("Neural voice for English (Phonon, on-device)", isOn: $settings.neuralVoice)
-                    .onChange(of: settings.neuralVoice) { _, on in if on { speaker.preload() } }
-                if settings.neuralVoice {
-                    HStack {
-                        Picker("Voice", selection: $settings.ttsVoice) {
-                            ForEach(speaker.voices.isEmpty ? [settings.ttsVoice] : speaker.voices, id: \.self) { v in
-                                Text(v.replacingOccurrences(of: "en_us_", with: "US · ").replacingOccurrences(of: "en_gb_", with: "UK · ")).tag(v)
-                            }
-                        }
-                        .pill("Voice")
-                        Button("Preview") { speaker.say("Hi, I'm \(Crew.chiefName). Sorted 14 receipts and flagged a duplicate charge of $212.40.") }
-                            .disabled(!speaker.neuralReady)
-                    }
-                    Text(speaker.neuralStatus).font(.system(size: 11)).foregroundStyle(DS.ink2)
-                }
-                Hint("Hold Right ⌥ anywhere, speak, release. Start with an agent's name to address them. Audio never leaves your Mac.")
             }
         }
         SettingsSection(title: "Shortcuts") {
@@ -227,6 +183,8 @@ struct CrewTab: View {
     @State private var color = Color(hex: "#FF6B9A")!
     @State private var icon = "sparkles"
     @State private var hireModel = ""
+    @State private var voice: String?
+    @ObservedObject private var settings = Settings.shared
     private let icons = ["sparkles", "globe", "doc.text.magnifyingglass", "terminal.fill", "envelope.fill", "calendar", "chart.bar.fill",
                          "paintbrush.fill", "music.note", "cart.fill", "dollarsign.circle.fill", "brain.head.profile", "hammer.fill", "camera.fill"]
 
@@ -257,6 +215,12 @@ struct CrewTab: View {
                     ModelOptions()
                 }
                 .pill("Model")
+                if !settings.oneVoice {
+                    HStack(spacing: 8) {
+                        AgentVoicePicker(pill: "Voice", voice: $voice)
+                        TryVoice(id: "new", name: name.isEmpty ? "your new agent" : name) { voice.map { Voice($0) } ?? Speaker.shared.automatic(forNew: crew.freeID(for: name)) }
+                    }
+                }
                 HStack {
                     Button("Create", action: create).buttonStyle(.pill(.primary, small: true)).disabled(!canCreate)
                     Hint(problem ?? "You call them by this name, out loud or typed. Their folder holds SOUL.md, for personality and rules.")
@@ -272,14 +236,14 @@ struct CrewTab: View {
         let called = name.trimmingCharacters(in: .whitespaces), model = hireModel.isEmpty ? nil : hireModel
         withAnimation(Motion.soft) {
             if let ready {
-                crew.create(name: called, role: ready.does, color: ready.color, icon: ready.icon, model: model, soul: ready.profile(named: called, id: "").soul)
+                crew.create(name: called, role: ready.does, color: ready.color, icon: ready.icon, model: model, soul: ready.profile(named: called, id: "").soul, voice: voice)
             } else {
                 let ns = NSColor(color).usingColorSpace(.sRGB)
                 let hex = ns.map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#FF6B9A"
-                crew.create(name: called, role: role, color: hex, icon: icon, model: model)
+                crew.create(name: called, role: role, color: hex, icon: icon, model: model, voice: voice)
             }
         }
-        name = ""; role = ""; hireModel = ""
+        name = ""; role = ""; hireModel = ""; voice = nil
     }
 }
 
@@ -390,8 +354,8 @@ struct AvatarMenu: View {
 /// Per-agent personality and limits: speaking voice, tone, autonomy and shell sandbox.
 struct AgentOptions: View {
     @State var agent: AgentProfile
+    @ObservedObject private var settings = Settings.shared
     @State private var name = ""
-    @ObservedObject var speaker = Speaker.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -401,14 +365,12 @@ struct AgentOptions: View {
                     TextField("Name", text: $name).onSubmit(rename)
                     if let why = name.isEmpty ? nil : Crew.shared.problem(withName: name, for: agent.id) { Hint(why) }
                 }
-                Picker("Voice", selection: Binding(get: { agent.voice ?? "" }, set: { agent.voice = $0.isEmpty ? nil : $0; save() })) {
-                    Text("Default (\(Settings.shared.ttsVoice))").tag("")
-                    ForEach(speaker.voices, id: \.self) { Text($0).tag($0) }
+                HStack(spacing: 8) {
+                    AgentVoicePicker(agent: agent, voice: Binding(get: { agent.voice }, set: { agent.voice = $0; save() }))
+                        .disabled(settings.oneVoice)
+                    if !settings.oneVoice { TryVoice(id: "editor-" + agent.id, name: agent.name) { Speaker.shared.voice(of: agent) } }
                 }
-                HStack {
-                    Spacer()
-                    Button("Preview") { Speaker.shared.say("Hi, I'm \(agent.name). Here's how I sound.", voice: agent.voice) }.controlSize(.small)
-                }
+                if settings.oneVoice { Hint("Everyone speaks in one voice now. To change that: Settings › General › Speaking.") }
                 TextField("Tone", text: Binding(get: { agent.tone ?? "" }, set: { agent.tone = $0.isEmpty ? nil : $0 }),
                           prompt: Text("e.g. dry British wit, brief, no exclamation marks"), axis: .vertical)
                     .lineLimit(2...4)
@@ -461,35 +423,10 @@ struct ModelOptions: View {
     }
 }
 
-/// Which language you speak. Automatic is right for nearly everyone; a choice settles the alphabet and short replies.
-struct SpeechLanguagePicker: View {
-    @ObservedObject private var settings = Settings.shared
-
-    var body: some View {
-        Picker("Speech language", selection: $settings.speechLanguage) {
-            Text("Automatic").tag(SpeechLanguage.automatic)
-            Divider()
-            ForEach(SpeechLanguage.supported.sorted { SpeechLanguage.name($0) < SpeechLanguage.name($1) }, id: \.self) { l in
-                Text(SpeechLanguage.name(l)).tag(l.rawValue)
-            }
-        }
-        .pill("Speech language")
-        Hint(hint)
-    }
-
-    private var hint: String {
-        guard let l = SpeechLanguage.picked, l != .english else {
-            return "Understands 25 European languages, on this Mac. Replies in another language than English use the macOS voice for it."
-        }
-        let name = SpeechLanguage.name(l)
-        return SpeechLanguage.voice(for: l.rawValue).map { "Replies in \(name) are spoken by \($0.name)." }
-            ?? "macOS has no \(name) voice installed. Add one under System Settings › Accessibility, or replies use the English voice."
-    }
-}
-
 /// Live mode on/off and its speed.
 struct LiveModeSettings: View {
     @ObservedObject var live = LiveMode.shared
+    @ObservedObject private var settings = Settings.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Live mode: always listening, acts as you talk, until you turn it off — ⌃⌥L (Esc Esc stops it)",
@@ -498,7 +435,7 @@ struct LiveModeSettings: View {
                 ForEach(LiveMode.Speed.allCases) { s in Text("\(s.label) — \(s.detail)").tag(s) }
             }
             .pill("Live speed")
-            Hint("Speech is transcribed on this Mac as you talk. Each pause hands your words to \(Crew.chiefName) right away; keep talking to steer it. Moving your mouse or typing pauses its clicks until you stop.")
+            Hint("Speech is transcribed \(settings.hearingEngine.staysHere ? "on this Mac as you talk" : "as you talk, and each finished turn is sent to Google"). Each pause hands your words to \(Crew.chiefName) right away; keep talking to steer it. Moving your mouse or typing pauses its clicks until you stop.")
             if let t = live.lastTiming {
                 Hint(String(format: "Last turn: end of speech detected in %d ms, text ready %d ms later%@", t.endMs, t.textMs,
                             t.actMs.map { String(format: ", acting %.1f s after you stopped talking", Double($0) / 1000) } ?? ""))
