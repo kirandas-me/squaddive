@@ -67,7 +67,16 @@ extension Probes {
         defer { dock.hide() }
 
         let dockTop = top - dock.frame.maxY
-        let win = CGRect(x: vf.maxX - 840, y: dockTop + 30, width: 600, height: 300)      // top-left origin
+        var win = CGRect(x: vf.maxX - 840, y: dockTop + 30, width: 600, height: 300)      // top-left origin
+        // An open macOS prompt can't be dropped on, so the sample window goes beside it.
+        let prompts = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+            .filter { ["UserNotificationCenter", "SecurityAgent"].contains($0[kCGWindowOwnerName as String] as? String ?? "") }
+            .compactMap { ($0[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } }
+            .filter { $0.intersects(win) }
+        if let edge = prompts.map(\.maxX).max(), vf.maxX - 130 - edge > 480 {
+            win = CGRect(x: edge + 12, y: win.minY, width: vf.maxX - 130 - edge - 12, height: win.height)
+            print("(a macOS prompt is open: the sample window is beside it)")
+        }
         let made = ScriptRunner.run("""
         tell application "Finder"
           set w to make new Finder window to (POSIX file "\(root.path)" as alias)
