@@ -20,7 +20,8 @@ The original design notes, with measurements and the history of decisions, are i
              Model clients                        Tools (hands)              Policy gate
        Anthropic Messages API (SSE)     shell · AX tree · AppleScript ·   deterministic allow /
        OpenAI Responses API             act (mouse+keys) · browser ·      ask / deny, then the
-       on-device Apple model            files · MCP · memory · tasks …    Seatbelt sandbox
+       chat completions (any other)     files · MCP · memory · tasks …    Seatbelt sandbox
+       Codex app-server (ChatGPT plan)
                     │                                   │
                     └──────────────► UndoJournal · Audit · Spend · RunLedger ◄────────┘
 ```
@@ -78,8 +79,15 @@ The guard rails are code, not prompts, and the model never decides whether its o
     or shell writes outside safe places. Shell commands are parsed: command substitutions, pipes into `xargs`, wrappers
     like `env` and `command`, and redirects are all checked, so a write can't hide inside a read-only-looking command.
   - Everything else runs.
+  - *Dry run* (`Agent/DryRun.swift`): only what is known to read runs. Every other call answers with what it would have done.
 - **`Hands/OffLimits.swift`: left to the user.** Clicks and keys never go to the windows macOS shows for permission and
   password prompts, and text typed by an agent never goes into a password field. Only the vault fills those.
+- **`Hands/PrivateApps.swift` and `Hands/Sight.swift`: private apps.** Every picture and recording goes through `Sight`, which
+  names the apps that may appear, so a private app opened a moment ago is left out too. Tools, scripts and the sandbox refuse the
+  same apps.
+- **`Agent/SendOnce.swift`, `Hands/KeyboardGuard.swift` and `Agent/StillGuard.swift`: steps that go wrong.** Something that already
+  went out isn't sent again after an interruption, typing stops when another window takes the keyboard, and an agent whose
+  actions change nothing is told so and then stopped.
 - **`Agent/Trust.swift`: approvals you can judge.** An approval card shows what an action will really do: the files a
   command would delete or overwrite, the diff of an edit, and where on screen a click lands.
 - **`Hands/Sandbox.swift`: Seatbelt.** Agent shell commands run under `sandbox-exec`. The *guarded* level blocks reading
@@ -102,8 +110,8 @@ All speech runs on-device through FluidAudio on the Neural Engine.
 - `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe with Parakeet when you let go.
 - `Voice/WakeWord.swift`: listens for "Hey SquadDive" or an agent's name.
 - `Voice/LiveMode.swift` and `Voice/LiveListener.swift`: an always-open microphone with a streaming model; every pause in
-  your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs) without a
-  model call.
+  your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs, open an app)
+  without a model call, from every way of talking and from the command bar.
 - `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence.
 
 ## Memory
@@ -119,11 +127,11 @@ All paths are under `app/Sources/SquadDive/`. Each file starts with a comment th
 
 | Folder | What's in it |
 |---|---|
-| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `squaddive://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), and the on-device probes and screenshot demo |
+| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `squaddive://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), `--doctor`, updates (`Updater.swift`, `UpdateInstaller.swift`), and the on-device probes and screenshot demo |
 | `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`), proactive check-ins, away mode, alarms, spend and the run ledger |
 | `Hands/` | Ways to act on the Mac: shell and sandbox, AX tree, AppleScript, `act`, input events, screen capture, browser control, background hands, takeover, watch-and-learn and routines |
 | `Chat/` | The main window: chats, the canvas and its viewers, Markdown, and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs |
-| `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop bubble and the group basket |
+| `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop box and the group tray |
 | `UI/` | Agents' named cursors (`AgentCursors.swift`), the command bar, HUD, floating panels, settings, the theme (`Theme.swift`), access map and shared views |
 | `Voice/` | Push-to-talk, wake word, Live mode, speech output and voice visuals |
 | `Memory/` | Knowledge graph, learning, personal index and graph view |

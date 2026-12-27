@@ -48,7 +48,7 @@ a new run: "Re-run jobs" on an old run still counts as private. Verify release f
 2. Say what is wrong at the top of the broken release's text, so nobody downloads it by hand.
 3. Fix it and release a **new** version. Don't move a tag or replace files: people check them against their checksums.
 
-People who already installed it get the fix when they install again.
+SquadDive offers the fix to people who already installed it within a day, or when they choose **Check for Updates…**.
 
 ## Signing
 

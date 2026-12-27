@@ -50,7 +50,9 @@ calls.
 | `make cursors-probe` | Three agents work in Calculator, Dictionary and Font Book at once: each has its own cursor in the right window, your pointer and front app don't change, and the dashboard shows all three live |
 | `make windows-probe` | Two agents share Chrome in windows that cover each other while the probe plays a user who moves, resizes, closes and browses away in them: clicks and keys land in the right window or not at all. Opens scratch pages in your Chrome and closes them again |
 | `make drops-probe` | Drags agents from the dock onto a real Finder folder, file and window, gathers a group in the basket and drops it, then checks what an agent is told about the screen ("this"). Opens and closes its own sample windows |
+| `app/scripts/probe.sh --scratch --steps-probe` | Drives small test windows of its own: dry run leaves no trace, sends happen once, and presses that change nothing are stopped. `SQUADDIVE_PROBE_FOREGROUND=1` adds stolen focus and the pointing marks, once you've been idle for a few seconds |
 | `app/scripts/probe.sh --key-probe` | The key check in setup: both providers refuse a made-up key and accept the stored one. Free, but uses the network |
+| `SquadDive --doctor` | Permissions, models, voice, connections and storage, with a next step for each problem. `--json` for scripts |
 
 With `SQUADDIVE_DROP_LIVE=1` and a scratch data folder, `--drops-probe` also lets the agents answer: three short requests on
 Sonnet, about 60 cents.
@@ -71,6 +73,14 @@ work in real apps. They **call the model and cost money**, so run only the one y
 app/scripts/probe.sh --scratch --team-probe       # group chats with real agents
 app/scripts/probe.sh --scratch --routine-probe    # watch-and-learn against Calculator
 ```
+
+`make bench` gives a model nine real jobs and three agents a shared one, and checks the results with code. It opens small test
+apps of its own, works in the background, and costs from a few cents to about a dollar a model. See [BENCHMARKS](../BENCHMARKS.md).
+`--bench-instant` times the commands that need no model.
+
+To see how a lost connection is handled, set `SQUADDIVE_TEST_DROP=1`: the first answer that uses a tool is cut off once.
+
+`app/scripts/probe.sh --scratch --demo-faces` films the agents' faces turning into the orb and back, into `ui-shots/faces-light`.
 
 Each probe's comment at the top of its `App/Probes*.swift` file says what it does and what it needs.
 

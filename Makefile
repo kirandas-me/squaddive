@@ -1,7 +1,7 @@
 # SquadDive: common tasks. Run `make help` for the list.
 APP := app/build/SquadDive.app
 
-.PHONY: help app debug run test selftest prompt-check hands-probe cursors-probe windows-probe drops-probe screenshots lint dmg smoke release-check release-draft clean
+.PHONY: help app debug run test selftest prompt-check hands-probe cursors-probe windows-probe drops-probe bench screenshots lint dmg smoke release-check release-draft clean
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -35,6 +35,9 @@ windows-probe: ## Two agents in overlapping Chrome windows keep to their own, wh
 
 drops-probe: ## Drag agents onto a folder, a file and a window, alone and as a group (no model calls)
 	app/scripts/probe.sh --scratch --drops-probe
+
+bench: ## Time real jobs on real models and check the results (model calls; make bench MODELS="claude-haiku-5-5")
+	app/bench/bench.py $(or $(MODELS),claude-haiku-5-5)
 
 screenshots: ## Retake docs/ui-shots with sample data in a scratch folder (no model calls)
 	app/scripts/probe.sh --scratch --demo-ui | tee /dev/stderr | awk '/^dir /{print $$2}' | xargs -I{} sh -c 'cp {}/*.png docs/ui-shots/'
