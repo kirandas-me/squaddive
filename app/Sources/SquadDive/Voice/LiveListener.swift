@@ -55,6 +55,8 @@ final class LiveListener: @unchecked Sendable {
     /// The reading started at the last pause, and the pause it belongs to.
     private var pause = Pause()
     private var ahead: (pause: Int, text: Task<String?, Never>)?
+    /// Where the last pause is in `turnAudio`.
+    private var gap: Int?
     /// Off only to measure what it saves.
     var readsAhead = true
     private var watch = MicrophoneWatch()
@@ -91,7 +93,9 @@ final class LiveListener: @unchecked Sendable {
         watch.heard(rms: rms)
         if !sound.isEmpty { sound += s }
         if sound.count > Int(rate * 45) { sound.removeFirst(Int(rate * 15)) }
-        if pause.heard(rms, floor: noiseFloor, seconds: Double(s.count) / rate), readsAhead, !lastPartial.isEmpty || loud > 0.35 {
+        let paused = pause.heard(rms, floor: noiseFloor, seconds: Double(s.count) / rate)
+        if paused { gap = turnAudio.count }
+        if paused, readsAhead, !lastPartial.isEmpty || loud > 0.35 {
             let turn = turnAudio, whole = sound, r = rate, n = pause.count, wordless = lastPartial.isEmpty
             ahead?.text.cancel()
             ahead = (n, Task { [weak self] in
@@ -169,7 +173,7 @@ final class LiveListener: @unchecked Sendable {
             throw NSError(domain: "SquadDive", code: 20, userInfo: [NSLocalizedDescriptionKey: "No microphone found — connect or select one in System Settings › Sound › Input."])
         }
         let r = fmt?.sampleRate ?? 48_000
-        lock.lock(); rate = r; turnAudio = []; inSpeech = false; lastPartial = ""; sound = []; loud = 0; running = true; watch.restart(); lock.unlock()
+        lock.lock(); rate = r; turnAudio = []; gap = nil; inSpeech = false; lastPartial = ""; sound = []; loud = 0; running = true; watch.restart(); lock.unlock()
         deviceName = VoiceEngine.defaultInputName() ?? deviceName
 
         let (stream, cont) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(600))
@@ -233,7 +237,11 @@ final class LiveListener: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         turnAudio.append(contentsOf: s)
         let keep = Int(rate * (inSpeech ? 45 : 2))
-        if turnAudio.count > keep { turnAudio.removeFirst(turnAudio.count - keep) }
+        if turnAudio.count > keep {
+            let old = turnAudio.count - keep
+            turnAudio.removeFirst(old)
+            gap = gap.flatMap { $0 > old ? $0 - old : nil }
+        }
     }
 
     // MARK: Streaming results
@@ -261,15 +269,24 @@ final class LiveListener: @unchecked Sendable {
         }
     }
 
+    /// The end of a turn is noticed a little late. When the user is already talking again by then, the next turn starts at the
+    /// pause between the two, or its first word would be torn in half. Nil: nothing has been said since.
+    static func nextStart(of count: Int, gap: Int?, quiet: TimeInterval, rate: Double) -> Int? {
+        guard let gap, quiet < 0.15, gap < count, Double(gap) > rate * 0.3, Double(count - gap) < rate * 1.2 else { return nil }
+        return gap
+    }
+
     /// Ends the current turn now (used when the end-of-turn signal never comes, e.g. in a noisy room).
     func forceEnd() { endOfTurn(draft: partial.text) }
 
     private func endOfTurn(draft: String) {
         let detected = Date()
         lock.lock()
-        let audio = turnAudio, whole = sound, r = rate, speechEnd = lastPartialAt
-        let read = ahead?.pause == pause.count ? ahead?.text : nil
-        ahead = nil
+        let whole = sound, r = rate, speechEnd = lastPartialAt
+        let next = Self.nextStart(of: turnAudio.count, gap: gap, quiet: detected.timeIntervalSince(lastLoud), rate: r)
+        let audio = next.map { Array(turnAudio[..<$0]) } ?? turnAudio
+        let read = next != nil || ahead?.pause == pause.count ? ahead?.text : nil
+        ahead = nil; gap = nil
         let heard = lastPartial.isEmpty ? draft : lastPartial
         let draftText = heard.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = draftText.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -277,7 +294,7 @@ final class LiveListener: @unchecked Sendable {
             lock.unlock(); return
         }
         lastEnded = (key, detected)
-        turnAudio = []; inSpeech = false; lastPartial = ""
+        turnAudio = next.map { Array(turnAudio[$0...]) } ?? []; inSpeech = false; lastPartial = ""
         if !draftText.isEmpty { sound = []; loud = 0 }
         lock.unlock()
         Task { [weak self] in

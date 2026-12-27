@@ -110,6 +110,19 @@ struct UnspacedLanguageTests {
 
 @Suite("Pauses in speech")
 struct PauseTests {
+    @Test("A new sentence that has already begun isn't cut in half")
+    func nextTurn() {
+        let r = 16_000.0
+        // Two seconds of speech, a pause, and 0.3 s of the next word.
+        #expect(LiveListener.nextStart(of: 36_800, gap: 32_000, quiet: 0.02, rate: r) == 32_000)
+        // Nothing said since the pause, no pause at all, or far too much for a late signal: the turn is all there is.
+        #expect(LiveListener.nextStart(of: 36_800, gap: 32_000, quiet: 0.4, rate: r) == nil)
+        #expect(LiveListener.nextStart(of: 36_800, gap: nil, quiet: 0.02, rate: r) == nil)
+        #expect(LiveListener.nextStart(of: 64_000, gap: 32_000, quiet: 0.02, rate: r) == nil)
+        // A pause before anything was said isn't one between two turns.
+        #expect(LiveListener.nextStart(of: 6_000, gap: 3_000, quiet: 0.02, rate: r) == nil)
+    }
+
     /// Feeds loudness values, 50 ms each, and returns the positions where a pause was found.
     func pauses(_ levels: [Float], floor: Float = 0.002) -> (at: [Int], count: Int) {
         var p = LiveListener.Pause(), at: [Int] = []

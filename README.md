@@ -234,7 +234,11 @@ mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/AR
 - **You can watch it think.** Every turn shows its reasoning, tool calls with their inputs and outputs, and how long each
   took. Finished turns fold into one line; open it to see the whole chain.
 - **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey Friday", or turn on Live mode and keep talking. Speech
-  recognition (Parakeet) and the agents' voices (Phonon) run on your Mac, so your audio never leaves it and costs nothing.
+  recognition (Parakeet) and the agents' voices (Phonon) run on your Mac, so your audio stays there and costs nothing. You can
+  switch to other engines, and only Google's sends sound away.
+- **A voice for each agent.** They sound different from the start. Pick and compare voices in one list, or use one for everyone.
+- **Direct the squad out loud.** "Put Maya and Atlas in the basket", "drop them on this folder", or a part for each of them in one
+  sentence. They start together, and each knows what you told the others.
 - **Repeatable routines.** Let SquadDive watch a repetitive task once and save it as a routine that replays in seconds, with no
   model calls.
 - **Tasks and schedules.** One list of what needs you, what's running, what's scheduled ("every weekday at 9") and what's done.
@@ -290,7 +294,7 @@ couldn't find it there.
 | Several agents at once | Yes, each with its own cursor and window | Not stated | Yes, each on its own cloud computer | [One acts at a time](https://github.com/walidboulanouar/freefall/blob/main/docs/release-notes/v0.3.0.md) |
 | Agent group chat | Give a group one task and follow their conversation | Not stated | Not stated | Not stated |
 | Drop agents and groups on a file, folder or window | Yes | Not stated | Not stated | Not stated |
-| Speech recognition | On your Mac | Not stated | Not stated | Cloud by default, on-device optional |
+| Speech recognition | On your Mac, cloud optional | Not stated | Not stated | Cloud by default, on-device optional |
 | Undo file changes | Yes, a whole run at a time | Not stated | Not stated | Not stated |
 | Runs on | macOS 14+, Apple silicon | macOS 26+, Windows | macOS, iOS, Slack, Teams | macOS 14+, Apple silicon; Windows and Linux in preview |
 
@@ -332,7 +336,7 @@ SquadDive stores agents, memory, chats, tasks and logs locally. Fresh installs u
 
 | Goes to the model provider you chose | Stays on your Mac |
 |---|---|
-| What you ask, the conversation and tool results | Your voice: speech recognition and the agents' voices run here |
+| What you ask, the conversation and tool results | Your voice, unless you pick Google's speech engine: recognition and the agents' voices run here |
 | With each request: the app and window in front, the open page or document, its selected and visible text, and the start of your clipboard | The audit log and the index of your files |
 | Pictures of a window, only when an agent looks at it | Vault values (agents never see them) |
 | What an agent looks up in its memory or the people you've added | Everything else in `~/.squaddive` |
@@ -341,12 +345,13 @@ Selections and clipboard contents that look like passwords or keys are left out,
 password shown in plain text can still appear in a picture. With a local model, requests stay on the computer it runs on.
 
 SquadDive has no server, no account and no telemetry. Besides your model provider, it contacts GitHub once a day to look for a new
-version (you can turn that off) and Hugging Face once for the voice models, plus whatever you connect or ask for, such as web pages, Google,
+version (you can turn that off) and Hugging Face once for the voice models (other speech engines are
+downloaded only when you ask for them), plus whatever you connect or ask for, such as web pages, Google,
 Telegram or MCP servers.
 
 ## FAQ
 
-**Do I create the agents?** Yes. You start with one agent, SquadDive, and setup offers three more. Create as many as you like
+**Do I create the agents?** Yes. You start with one agent, Friday, and setup offers three more. Create as many as you like
 and choose their names, personalities, models, voices and permissions. Each agent has its own memory.
 
 **Do I need an API key?** Not always. One key from Anthropic, OpenAI, Google (Gemini) or OpenRouter is enough. You can also use your

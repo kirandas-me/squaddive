@@ -62,7 +62,7 @@ final class DockController: ObservableObject {
     var frame: NSRect { panel.frame }
 
     func show() {
-        UserDefaults.standard.set(false, forKey: "dock.hidden")
+        Self.save(["dock.hidden": false])
         ScreenPrivacy.shared.dockDidChange(visible: true)
         place(animated: false)
         panel.alphaValue = 0
@@ -71,7 +71,7 @@ final class DockController: ObservableObject {
     }
 
     func hide() {
-        UserDefaults.standard.set(true, forKey: "dock.hidden")
+        Self.save(["dock.hidden": true])
         ScreenPrivacy.shared.dockDidChange(visible: false)
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
             Task { @MainActor in self?.panel.orderOut(nil) }
@@ -170,9 +170,13 @@ final class DockController: ObservableObject {
     }
 
     private func persist() {
-        let d = UserDefaults.standard
-        d.set(edge.rawValue, forKey: "dock.edge"); d.set(vertical, forKey: "dock.vertical")
-        d.set(Double(anchor.x), forKey: "dock.anchorX"); d.set(Double(anchor.y), forKey: "dock.anchorY")
+        Self.save(["dock.edge": edge.rawValue, "dock.vertical": vertical, "dock.anchorX": Double(anchor.x), "dock.anchorY": Double(anchor.y)])
+    }
+
+    /// A copy running on a data folder of its own (a check, a gallery) shares these with the user's app, so it leaves them alone.
+    private static func save(_ values: [String: Any]) {
+        guard Brand.dataDir == Brand.workspace(in: FileManager.default.homeDirectoryForCurrentUser) else { return }
+        for (k, v) in values { UserDefaults.standard.set(v, forKey: k) }
     }
 
     // MARK: Auto-hide
