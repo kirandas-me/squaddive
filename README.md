@@ -30,11 +30,12 @@ Open-source AI agents for macOS.</p>
 </p>
 
 <p align="center">
-  <img src="docs/media/five-agents-five-windows.webp" alt="Five windows side by side, one for each agent. Maya finds the drive on a map in Chrome, Luna the forecast in another Chrome window, Atlas fills in a budget in Numbers, Iris writes the agenda in Pages and Fred a note to the customer in TextEdit, with labeled cursors working at the same time." width="960"><br>
-  <sub><b>One spoken request, five agents, five windows, at the same time.</b> They prepare a customer visit: Maya finds the drive and Luna
-  the weather in Chrome, Atlas does the budget in Numbers, Iris the agenda in Pages and Fred the note to the customer. They pass on
-  what they find: Maya's 263 km become fuel in the budget, Luna's snow an earlier start. A real run in Live mode at 2× speed. The voice is a macOS
-  <code>say</code> clip, the empty documents and pages were open and lined up, and the agents were set to click and type.</sub>
+  <img src="docs/media/four-agents-four-windows.webp" alt="Four windows side by side, one for each agent, with the spoken request above them. Fred writes an email in TextEdit, Atlas fills in a revenue forecast in Numbers, Iris makes a pitch deck in Keynote and Maya searches for flights in Chrome, with labeled cursors working at the same time." width="960"><br>
+  <sub><b>One spoken request, four agents, four windows, at the same time.</b> They get ready for a meeting in San Francisco: Maya finds
+  the flights in Chrome, Atlas fills in the revenue forecast in Numbers, Iris makes the pitch deck in Keynote and Fred writes the email in
+  TextEdit. A real run in Live mode at 2× speed. The voice is a macOS <code>say</code> clip, the figures are made up, the empty documents
+  and the page were open and lined up, and the agents were set to click and type. Status bubbles are hidden, and about eight seconds are
+  cut, in which Google Flights showed an error until Maya reloaded it.</sub>
 </p>
 
 Tell your Mac what you need. Create a team of AI agents that work in parallel across your apps, each with its own labeled
@@ -248,7 +249,7 @@ Everything runs in one native app: no server, no daemon. A request goes like thi
 5. **It's written down.** Changed files go to the undo journal, actions to the audit log and costs to the spend ledger. A run that is
    cut off by a crash or a restart can be picked up again.
 
-### Five agents, one Mac
+### Four agents, one Mac
 
 Your Mac has one pointer and one keyboard. SquadDive gives agents their own by sending clicks and keys to a window instead of to
 the screen.
@@ -256,11 +257,10 @@ the screen.
 ```mermaid
 flowchart LR
     Y[You] -->|your pointer and keyboard| W0[The window you're in]
-    A1[Maya] -->|own cursor and keys| W1[Chrome, a map]
-    A2[Luna] -->|own cursor and keys| W2[Chrome, the forecast]
-    A3[Atlas] -->|own cursor and keys| W3[Numbers]
-    A4[Iris] -->|own cursor and keys| W4[Pages]
-    A5[Fred] -->|own cursor and keys| W5[TextEdit]
+    A1[Maya] -->|own cursor and keys| W1[Chrome]
+    A2[Atlas] -->|own cursor and keys| W2[Numbers]
+    A3[Iris] -->|own cursor and keys| W3[Keynote]
+    A4[Fred] -->|own cursor and keys| W4[TextEdit]
 ```
 
 - **One window per agent.** Each agent holds on to its window and browser tab, by the ID the system gives it. Cover it, move it or
