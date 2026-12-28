@@ -19,8 +19,10 @@ Open-source AI agents for macOS.</p>
 <p align="center">
   <a href="https://squaddive.com/">squaddive.com</a> ·
   <a href="#install">Install</a> ·
-  <a href="#one-voice-several-cursors">How it works</a> ·
-  <a href="#things-to-try">Things to try</a> ·
+  <a href="#see-the-squad-work">See it work</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#use-any-model">Models</a> ·
   <a href="#why-dive-solo">Compared</a> ·
   <a href="#safety">Safety</a> ·
   <a href="#faq">FAQ</a> ·
@@ -28,17 +30,11 @@ Open-source AI agents for macOS.</p>
 </p>
 
 <p align="center">
-  <img src="docs/media/five-agents-five-windows.gif" alt="Five windows side by side, one for each agent. Maya finds the drive on a map in Chrome, Luna the forecast in another Chrome window, Atlas fills in a budget in Numbers, Iris writes the agenda in Pages and Fred a note to the customer in TextEdit, with labeled cursors working at the same time." width="960"><br>
+  <img src="docs/media/five-agents-five-windows.webp" alt="Five windows side by side, one for each agent. Maya finds the drive on a map in Chrome, Luna the forecast in another Chrome window, Atlas fills in a budget in Numbers, Iris writes the agenda in Pages and Fred a note to the customer in TextEdit, with labeled cursors working at the same time." width="960"><br>
   <sub><b>One spoken request, five agents, five windows, at the same time.</b> They prepare a customer visit: Maya finds the drive and Luna
   the weather in Chrome, Atlas does the budget in Numbers, Iris the agenda in Pages and Fred the note to the customer. They pass on
   what they find: Maya's 263 km become fuel in the budget, Luna's snow an earlier start. A real run in Live mode at 2× speed. The voice is a macOS
   <code>say</code> clip, the empty documents and pages were open and lined up, and the agents were set to click and type.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/media/two-agents-chess.gif" alt="A chess board in Chrome. Two cursors labeled Atlas and Maya take turns clicking a piece and its square, playing the opening of a Queen's Gambit." width="460"><br>
-  <sub><b>Two agents in the same window.</b> Atlas and Maya play each other at chess in Chrome, each with their own cursor. A real run;
-  only the thinking pauses are shortened.</sub>
 </p>
 
 Tell your Mac what you need. Create a team of AI agents that work in parallel across your apps, each with its own labeled
@@ -50,7 +46,21 @@ your own key, your ChatGPT plan, or a local model in Ollama or LM Studio. One is
 > [!WARNING]
 > **SquadDive is early, experimental software with real autonomy.** It can click, type, run shell commands and send messages
 > for you. Read [Safety](#safety) first and keep backups. With an API key, **using it costs money** at your model provider.
-> Spend and budgets are in Settings › Usage.
+> Spend and budgets are in Settings › Advanced › Usage.
+
+## Quickstart
+
+1. **Install it.** [Download the DMG](#install) or run the one-line installer.
+2. **Meet your first agent.** You choose the name. Then pick a model, and turn on the two Mac permissions SquadDive asks for.
+3. **Ask for something.** Press **⌥Space** and type, or hold **Right ⌥** and say it. Press **+** whenever you want another agent.
+
+Good first requests:
+
+- *"Sort my Downloads folder by type, and tell me what you moved."* Then press **⌃⌥Z** and watch it all go back.
+- *"Every weekday at 9, tell me what's on my calendar and which emails need a reply."*
+- *"Find every deadline in these PDFs and flag the ones that conflict."* Select the files and drop them on an agent.
+- *"Maya, find three hotels near the venue. Atlas, put the prices in a spreadsheet."* Two agents, one sentence.
+- *"Watch me do this once."* Do the task yourself, and it becomes a routine SquadDive replays without model calls.
 
 ## Install
 
@@ -97,10 +107,29 @@ gh attestation verify SquadDive.dmg --repo kiran-firedrill/squaddive
 
 </details>
 
-**Setup takes a minute.** SquadDive asks which model to use: paste an [Anthropic](https://console.anthropic.com/settings/keys) or
-[OpenAI](https://platform.openai.com/api-keys) key (saved in your Keychain), or connect another provider or a local model. It shows the two Mac permissions it needs
-(Accessibility, which macOS 27.3 calls System & App Protection Override, and Screen Recording), offers three agents to join your squad, and asks how much it may do without checking with you. The first
-time you use your voice it downloads its speech model, about 0.5 GB, once.
+**Setup takes a minute or two.** You say what to call you, name your first agent and choose how you'll call them. Then you pick a
+model: paste an [Anthropic](https://console.anthropic.com/settings/keys) or [OpenAI](https://platform.openai.com/api-keys) key
+(saved in your Keychain), or connect another provider or a local model. Last come the two Mac permissions: Accessibility, which
+macOS 27.3 calls System & App Protection Override, and Screen Recording. The first time you use your voice, SquadDive downloads its
+speech model, about 0.5 GB, once.
+
+<details>
+<summary><b>Install it with an AI agent</b></summary>
+
+A coding agent can install SquadDive for you, but only you can grant the Mac permissions, and they go to **SquadDive**, not to the
+agent's terminal. The agent runs:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kiran-firedrill/squaddive/main/install.sh | sh
+```
+
+You go through setup in the window that opens. After that the agent can check what's missing, with a next step for each problem:
+
+```bash
+/Applications/SquadDive.app/Contents/MacOS/SquadDive --doctor --json
+```
+
+</details>
 
 <details>
 <summary><b>Build it from source</b></summary>
@@ -118,58 +147,71 @@ troubleshooting are in **[docs/SETUP.md](docs/SETUP.md)**.
 
 </details>
 
-## One voice. Several cursors.
+## See the squad work
 
-Give your agents separate jobs or put them on the same task. You can keep using your Mac while they work.
+Every film here is a real run with real answers. The captions say what was sped up and what was prepared.
 
-1. **Create your squad.** Name each agent, choose its model, and decide which tools it can use and what it may do without asking.
-2. **Start talking.** Hold Right Option to talk. Turn on Live mode to let SquadDive listen and act as you speak.
-3. **Work in parallel.** Each agent has a labeled cursor. Follow their progress across your apps from one dashboard.
-4. **Stay in control.** Review sensitive actions before they happen. Press Esc twice to stop all agents at once.
+### You keep working while they do
+
+Each agent has a pointer and a keyboard of its own for the window it works in. Yours stay yours.
 
 <p align="center">
-  <img src="docs/media/work-alongside.gif" alt="Three windows side by side. A trip report is being typed in TextEdit while Atlas enters six receipts in Numbers with a cursor of their own, and Maya finds the euro rate on the European Central Bank's page in Chrome." width="960"><br>
-  <sub><b>You keep working while they do.</b> You type your trip report. Maya looks up the euro rate at the European Central Bank, and
-  Atlas enters your receipts in Numbers and converts them with it. Your pointer and your keyboard stay yours. A real run at 1.75× speed;
-  a script types the report, the receipts are samples, and the voice is a <code>say</code> clip.</sub>
+  <img src="docs/media/work-alongside.webp" alt="Three windows side by side. A trip report is being typed in TextEdit while Atlas enters six receipts in Numbers with a cursor of their own, and Maya finds the euro rate on the European Central Bank's page in Chrome." width="960"><br>
+  <sub>You type your trip report. Maya looks up the euro rate at the European Central Bank, and Atlas enters your receipts in Numbers and
+  converts them with it. 1.75× speed; a script types the report, the receipts are samples, and the voice is a <code>say</code> clip.</sub>
 </p>
 
-SquadDive lives in the Mac's Dock, the menu bar and the agent dock at the edge of your screen:
-
-| | |
-|---|---|
-| **⌥Space** | Command bar: ask anything from any app |
-| **Hold Right ⌥** | Talk |
-| **⌃⌥F** | Main window: dashboard, chats, tasks, memory, agents, activity |
-| **⌃⌥L** | Live mode: keeps listening and acts while you talk |
-| **⌃⌥Z** | Undo the last agent run |
-
-## Drag one agent or a group
-
-Drop agents onto a file, folder or window to show them where to work.
-
-### Drop an agent on it
+### Drop an agent on a file
 
 Grab an agent from the dock and let go over a file, a folder, a window or a browser tab. That's its job now: no path to type,
 nothing to upload, no explaining which one you mean.
 
 <p align="center">
-  <img src="docs/media/drop-on-a-file.gif" alt="An agent is dragged from the dock onto a contract in Finder and asked about payment terms." width="760"><br>
-  <sub>Drop an agent onto a contract and ask, “What are the payment terms here?”</sub>
+  <img src="docs/media/drop-on-a-file.webp" alt="Maya is dragged from the dock onto a contract in Finder and asked about the payment terms. The answer names the clause and points out that the order form in the same folder says something else." width="880"><br>
+  <sub>“What are the payment terms here?” Maya answers with the clause, and adds that the order form next to it doesn't agree. 1.25× speed, sample files.</sub>
 </p>
 
-### Or drop a group
+### Drop a group on a folder
 
-Hold **⇧** while you drag and agents gather in a small tray. Drop the tray on a folder and they split the work, check each other,
-and come back with one answer.
+Hold **⇧** while you drag and agents gather in a small tray. Drop the tray on a folder, say what you need, and each one takes a
+part. They check each other and come back with one answer.
 
 <p align="center">
-  <img src="docs/media/group-on-a-folder.gif" alt="Three agents are grouped and dropped onto a Finder folder to compare the files." width="760">
+  <img src="docs/media/group-on-a-folder.webp" alt="Three agents are gathered in a tray and dropped onto a Finder folder. Each takes one part of the request: comparing the contract with the order form, checking the prices, and drafting a note. A new file appears in the folder, and the group chat opens with a table of three conflicts and the drafted note." width="880"><br>
+  <sub>Maya compares the contract with the order form, Atlas checks that the prices add up, and Iris drafts a note about the three
+  conflicts they find. The note is saved in the folder, not sent. 2× speed, sample files.</sub>
 </p>
 
+You can do the same out loud: *"Put Maya and Atlas in the basket"*, then *"drop them on this folder and find the totals"*.
+
+### A dashboard that's alive
+
+The Board shows what you care about. The plane moves along its route, it rains where it's raining, and the sun stands where it is
+right now. Widgets keep themselves fresh, and while agents work you see each one's window here, live.
+
 <p align="center">
-  <img src="docs/media/group-result.png" alt="The group chat after the drop: the agents agree on two conflicts between the contract and the order form, shown in a table: net 60 against net 30, and 60 days' notice against 30." width="820"><br>
-  <sub>What the group answered: two conflicts, cross-checked in 14 seconds. A real run on Claude Sonnet 5.5, with sample files.</sub>
+  <img src="docs/media/dashboard.webp" alt="The Board with ten widgets: weather in Sydney with the sun on its path, rain in Singapore, a to-do list, a ring counting glasses of water, Hacker News stories, a plane on its way from Lisbon to Berlin, three clock faces, a rocket launch countdown, night in Lisbon and a euro to dollar chart. Glasses of water are added, then the Board turns dark." width="880"><br>
+  <sub>Weather, stories, exchange rate and launch time are live data. The flight is an example. Real speed.</sub>
+</p>
+
+### Ask for a widget, and an agent makes it
+
+Say what you want to keep an eye on. An agent finds the source, wires it up and picks the right form, or writes a widget of its own
+when none fits. If it needs an account or a key, the button for that is on the widget.
+
+<p align="center">
+  <img src="docs/media/ask-for-widgets.webp" alt="Requests are typed into the Board one after another: a euro chart, a countdown to the next rocket launch, a flight, clock faces for three cities, Hacker News, a water counter, a to-do list and the weather in two cities. Tiles with a moving orb appear at once and turn into finished widgets." width="880"><br>
+  <sub>Eight requests in a row, nine widgets, one agent. It took just under a minute and cost 41 cents. The three clock faces are a widget it wrote itself. 2.75× speed.</sub>
+</p>
+
+### Add an agent
+
+Press **+**, give them a name, and tell them what to look after. That's all it takes. Personality, model, voice and permissions are
+there when you want them.
+
+<p align="center">
+  <img src="docs/media/new-agent.webp" alt="A new agent is named Theo. The letter T forms from pixels, and Theo appears in the rail and asks what to take care of. Asked about supplier spending in November, Theo answers with a total and a table, and remembers the job for next time. Then Theo's details open: heartbeat, voice, model and permissions." width="880"><br>
+  <sub>Theo joins, reads a folder of invoices, answers, and remembers what to look after. 1.5× speed, sample files.</sub>
 </p>
 
 ### Or just say "this"
@@ -181,110 +223,215 @@ So you can talk the way you would to someone sitting next to you.
 - With a page open: *"save the table on this page as a spreadsheet."*
 - After a drop, *"rename that to match the others"* means the file you dropped it on.
 
-They keep track of their own windows too. Bring another window to the front, cover theirs, or switch tabs, and they stay on the
-right one. If it changed since they last saw it, they look again before they click.
-
-### And watch them work
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/dashboard-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/dashboard-light.png">
-    <img src="docs/ui-shots/readme/dashboard-light.png" alt="The SquadDive dashboard: one agent working, one waiting for an OK with a Review button, two more ready, and widgets for meetings and weather below." width="900">
-  </picture><br>
-  <sub>Who is working, on what, and who needs you. When an agent works in an app, its card shows that window live. Pictures of the app
-  itself on this page use sample data.</sub>
-</p>
-
-## Things to try
-
-Press **⌥Space** and type one, or hold **Right ⌥** and say it:
-
-- *"Sort my Downloads folder by type, and tell me what you moved."* Then press **⌃⌥Z** and watch it all go back.
-- *"Every weekday at 9, tell me what's on my calendar and which emails need a reply."*
-- *"Find every deadline in these PDFs and flag the ones that conflict."* Select the files and drop them on an agent in the dock.
-- *"Watch me do this once."* Do the task yourself, and it becomes a routine SquadDive replays without model calls.
-- *"Play a game of chess against each other in the browser window I have open."* Two agents, two cursors, one board.
-
-## Under the hood
+## How it works
 
 ```mermaid
 flowchart LR
-    I[You<br/>command bar · voice · chat<br/>dock drop · Telegram · webhook] --> R
-    R[Router<br/>picks the agent] --> A
+    I[You<br/>voice · command bar · chat<br/>drag and drop · phone · webhook] --> R
+    R[Router<br/>one agent, several,<br/>or a group] --> A
     A[Agent loop<br/>streams the model,<br/>starts each tool as soon<br/>as its input is complete] --> G
     G{Policy gate<br/>allow · ask · deny} --> H
     H[Hands<br/>shell · AppleScript · AX tree<br/>browser · files · MCP<br/>mouse and keys last] --> M[Your Mac]
     M -->|results| A
     H --> L[Undo journal · audit log<br/>spend · run ledger]
-    U[You move the mouse<br/>or type] -.->|pauses| H
+    U[You move the mouse<br/>or type] -.->|pauses an agent<br/>that uses your screen| H
 ```
 
-Everything runs in the one app process: no server, no daemon. Agents pick the cheapest hand that can do the job: shell and
-files first (milliseconds), then AppleScript, the accessibility tree, menus and browser APIs, and only then screenshots with
-mouse and keyboard (seconds). The full tour is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Everything runs in one native app: no server, no daemon. A request goes like this:
+
+1. **You ask.** By voice, in the command bar, in a chat, by dropping an agent somewhere, or from your phone. Your words travel with
+   what's on your screen at that moment, so "this" means something.
+2. **It finds its agent.** "Maya, …" goes to Maya. "Maya, … . Atlas, …" starts both. A group splits the work first. This part is
+   code, not a model, so it takes no time.
+3. **The agent works.** Each tool starts the moment the model has finished writing its input, so work begins before the reply ends.
+4. **Every step passes the gate.** Rules in code decide whether a step runs, needs your OK or is refused. The model has no say in it.
+5. **It's written down.** Changed files go to the undo journal, actions to the audit log and costs to the spend ledger. A run that is
+   cut off by a crash or a restart can be picked up again.
+
+### Five agents, one Mac
+
+Your Mac has one pointer and one keyboard. SquadDive gives agents their own by sending clicks and keys to a window instead of to
+the screen.
+
+```mermaid
+flowchart LR
+    Y[You] -->|your pointer and keyboard| W0[The window you're in]
+    A1[Maya] -->|own cursor and keys| W1[Chrome, a map]
+    A2[Luna] -->|own cursor and keys| W2[Chrome, the forecast]
+    A3[Atlas] -->|own cursor and keys| W3[Numbers]
+    A4[Iris] -->|own cursor and keys| W4[Pages]
+    A5[Fred] -->|own cursor and keys| W5[TextEdit]
+```
+
+- **One window per agent.** Each agent holds on to its window and browser tab, by the ID the system gives it. Cover it, move it or
+  bring another one to the front, and the agent stays on the right one. If the window changed since the agent last saw it, it looks again
+  before it clicks.
+- **Two agents in one app** work in different windows of it. Where the app has only one keyboard, they take turns, and it goes back to
+  the window you were in.
+- **They talk.** Agents that work at the same time see what the others are doing and pass on what they find.
+- **You see who is where.** Every agent has a labeled cursor in its own color. It fades when a window covers it, and never shows
+  what's being typed.
+
+### The cheapest hand first
+
+Clicking on a picture of the screen is slow and easy to get wrong, so agents do it last:
+
+| Order | Hand | Takes |
+|---|---|---|
+| 1 | Shell and files | milliseconds |
+| 2 | AppleScript, without starting another program | milliseconds |
+| 3 | The accessibility tree: read an app's window as text, act on an element by its number | tens of ms |
+| 4 | Menus and keyboard shortcuts | tens of ms |
+| 5 | Browser: tabs, pages and forms through the browser's own interfaces | tens of ms |
+| 6 | A picture of the window, with mouse and keyboard | seconds |
+
+The safety model, the voice pipeline and a map of the code are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Features
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/ui-shots/readme/chat-live-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/ui-shots/readme/chat-live-light.png">
-    <img src="docs/ui-shots/readme/chat-live-light.png" alt="An agent at work in chat: a finished turn folded into one line, then a live chain of steps (a thought, a file read, a mail draft running) joined by a thin rail." width="900">
-  </picture>
-</p>
+### The squad
 
-- **A squad, not a chatbot.** Each agent has its own soul, memory, model and permissions. They work in parallel, see what the
-  others are doing, hand work to each other, and can talk it out in a group chat.
-- **Hands that don't take your screen.** Agents act inside apps in the background, read native UI as text, and drive your
-  browser through its own APIs. Move the mouse or type and a driving agent pauses.
-- **You can watch it think.** Every turn shows its reasoning, tool calls with their inputs and outputs, and how long each
-  took. Finished turns fold into one line; open it to see the whole chain.
-- **Voice that stays on your Mac.** Hold Right ⌥ and talk, say "Hey" and an agent's name, or turn on Live mode and keep talking. Speech
-  recognition (Parakeet) and the agents' voices (Phonon) run on your Mac, so your audio stays there and costs nothing. You can
-  switch to other engines, and only Google's sends sound away.
-- **A voice for each agent.** They sound different from the start. Pick and compare voices in one list, or use one for everyone.
-- **Direct the squad out loud.** "Put Maya and Atlas in the basket", "drop them on this folder", or a part for each of them in one
-  sentence. They start together, and each knows what you told the others.
-- **Repeatable routines.** Let SquadDive watch a repetitive task once and save it as a routine that replays in seconds, with no
-  model calls.
-- **Tasks and schedules.** One list of what needs you, what's running, what's scheduled ("every weekday at 9") and what's done.
-- **Memory.** Per-agent memory, a shared knowledge graph you can browse, nightly consolidation, and lasting rules learned
-  from your corrections. People you tell it about stay on your Mac.
-- **Undo.** One click or ⌃⌥Z puts back the files an agent run changed. SquadDive copies them before it touches them.
-- **Reach it from anywhere.** Telegram, iMessage and SMS, or a webhook.
-- **Any model.** Claude, OpenAI, Gemini, OpenRouter, your ChatGPT plan, Ollama, LM Studio, or any OpenAI-compatible server. Give
-  each agent its own, and switch in the middle of a chat.
-- **Instant commands.** "Scroll down", "next tab", "open Calculator" and "type hello" run without a model, by voice or typed.
-- **Dry run.** Agents look, plan and show what they would click, and change nothing.
-- **Show me how.** Ask an agent to point instead of doing: its cursor circles or highlights the right place and waits for your click.
-- **Private apps.** Keep any app out of every picture and out of agents' reach. Password managers always are.
-- **Easy to stop.** Everything that floats has a close or a stop button, and Esc cancels what you're saying.
-- **Connects to what you use.** 77 services with their own page: sign in, add a second account, and choose what agents may do
-  with each one. Or any MCP server by its address.
-- **Extensible.** Popular skills to install in one click, Claude Code-style plugins, and the Claude Code and Codex CLIs as
-  workers. Other agents can use your squad too, over MCP.
+- **As many agents as you like.** You name each one. Each has its own instructions, memory, model, voice and permissions.
+- **Group chats.** Give a group one task and follow their conversation. They split it, check each other, and one gives you the answer.
+- **Parts for each, in one sentence.** "Maya, add up the invoices. Atlas, draw a chart from Maya's numbers." Atlas waits for Maya.
+- **They know what you told the others.** "Iris, do the same for the other one" works.
+- **Helpers.** An agent can start temporary helpers for parts of a job and put the results together.
 
-Every feature with its shortcut: [docs/FEATURES.md](docs/FEATURES.md).
+### Work on your Mac
+
+- **In your own apps,** in the background, without moving your pointer or taking the front window.
+- **In your browser,** or in a separate Chrome of their own for research and long jobs.
+- **Files and documents.** Agents read and write spreadsheets, Word documents and PDFs. A canvas next to the chat shows the result.
+- **Code.** A shell, scripts they write themselves, and the Claude Code and Codex CLIs as workers for big jobs.
+- **Routines.** SquadDive watches a repetitive task once and saves it as a routine that replays in seconds, with no model calls.
+- **Show me how.** Ask an agent to point instead of doing: its cursor circles the right place and waits for your click.
+
+### On their own
+
+- **Heartbeat.** Ask an agent to keep an eye on something. Every 30 minutes a cheap model looks over the list. When something needs
+  doing, the agent does it and tells you. When nothing does, you hear nothing. There's a daily limit, $1 unless you change it.
+- **Schedules.** "Every weekday at 9", or a loop that ends by itself once something is true.
+- **Goals.** `/goal` keeps an agent working until an independent check agrees it's done.
+- **Briefings and reminders.** A morning and an evening briefing, meeting prep, and reminders that can start an agent.
+- **On your phone.** Telegram, iMessage and SMS. Agents can reach you there when you're away from your Mac.
+
+SquadDive opens when you log in, so this works all day. It needs your Mac to be on. Both are switches in Settings.
+
+### The Board
+
+- **Ready-made widgets:** weather, meetings, email that needs a reply, flights, fares, to-dos, reminders, notes, water, feeds and more.
+- **Your own:** charts, numbers, lists, countdowns, progress, counters, pictures, or a page an agent writes for you.
+- **Fresh by themselves.** Widgets fed by a script, a web address or a connected service update without a model call.
+- **Open to other tools,** through the local API and [MCP](#use-it-from-other-agents).
+
+### Memory
+
+- **Every agent remembers,** in plain files you can read and edit. The squad shares a map of people, places, projects and preferences.
+- **Corrections stick.** "Always…" and "never…" become lasting rules.
+- **Dreaming.** Once a night the squad sorts what it learned.
+
+### Connections
+
+- **77 services** with their own page: sign in, add a second account, and choose what agents may do with each one.
+- **Any MCP server,** by its address or from the public registry. You can import the ones you use in Claude Desktop and Claude Code.
+- **Skills and plugins.** Install a popular skill in one click, or add one from GitHub. They're checked for risky code first.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/ui-shots/readme/tasks-light.png" alt="The Tasks page: one list grouped into needs you, working, to do, scheduled and done, with the agent on each row."></td>
-    <td width="50%"><img src="docs/ui-shots/readme/memory-dark.png" alt="The Memory page in dark mode: a map of people, places and projects and how they connect."></td>
+    <td width="50%"><img src="docs/media/tasks.png" alt="The Tasks page: invoices due every weekday at 9, a supplier summary every Friday at 4, and two reminders."></td>
+    <td width="50%"><img src="docs/media/memory.png" alt="The Memory page in dark mode: a map that connects people, companies, a visit and preferences."></td>
   </tr>
   <tr>
-    <td align="center">Tasks</td>
-    <td align="center">Memory</td>
+    <td align="center">Tasks, set up with one sentence</td>
+    <td align="center">Memory, after one message</td>
   </tr>
   <tr>
-    <td><img src="docs/ui-shots/readme/hud-approval-light.png" alt="A floating card asking to approve sending an email, with Approve and Deny buttons."></td>
-    <td><img src="docs/ui-shots/readme/dock-light.png" alt="The agent dock: four agent monograms and buttons for talk, live mode, watch and learn, chats, tasks and background mode."></td>
+    <td><img src="docs/media/connectors.png" alt="The Connectors page: Google, Notion, Slack, Linear, GitHub, Figma, Jira, Canva, HubSpot, Stripe, Granola and Airtable, with a search over 77 services."></td>
+    <td><img src="docs/media/group-chat.png" alt="A group chat: Iris and Maya report three conflicts between a contract and an order form, with the drafted note beside the chat."></td>
   </tr>
   <tr>
-    <td align="center">Approvals float over any app</td>
-    <td align="center">The agent dock</td>
+    <td align="center">Connectors</td>
+    <td align="center">A group chat, with the file they made</td>
   </tr>
 </table>
+
+Every feature: [docs/FEATURES.md](docs/FEATURES.md).
+
+## Voice that stays on your Mac
+
+Hold **Right ⌥** and talk, say "Hey" and an agent's name, or turn on **Live mode** (⌃⌥L) and keep talking: each thing you say starts
+while you go on with the next.
+
+- **On your Mac.** Speech recognition (Parakeet) and the agents' voices (Phonon) run on the device. Your audio stays there and costs nothing.
+- **A voice for each agent.** They sound different from the start. Agents that answer at the same moment take turns.
+- **Instant commands.** "Scroll down", "next tab", "open Calculator" and "type hello" run without a model.
+- **Change your mind.** "Open Safari, actually open Notes" opens only Notes.
+- **Your language.** 25 European languages, or 30 with Qwen3, including Chinese, Japanese, Korean, Arabic and Hindi.
+- **Other engines.** Apple's recognizer, Qwen3, Kokoro and macOS voices also run on your Mac. Google's cloud speech is there if you
+  want it, and it's the only one that sends sound away.
+
+## Use any model
+
+| You have | What it runs on |
+|---|---|
+| An API key | Claude, OpenAI, Gemini, or anything on OpenRouter |
+| A ChatGPT plan | Your plan, through the Codex CLI. No API key; usage counts toward your plan's Codex limit |
+| Neither | A local model in Ollama or LM Studio, or any OpenAI-compatible server |
+
+Give each agent its own model, and switch in the middle of a chat. Agents need a model that can use tools and has a context of 32k or
+more.
+
+### How fast, and what it costs
+
+Nine jobs on a real Mac, each done twice: files, Word documents, code, and forms in an app. Code checks the results, not a model.
+
+| Model | Right | Median time | Average cost |
+|---|---|---|---|
+| Claude Haiku 5.5 | 18 of 18 | 5.0 s | $0.0032 |
+| Claude Sonnet 5.6 | 18 of 18 | 7.3 s | $0.0340 |
+| GPT-6 Luna | 18 of 18 | 6.6 s | $0.0018 |
+
+Three agents entering two orders each took 15.0 s at the same time and 32.6 s one after another, on Claude Haiku 5.5. The method, every
+job and its limits are in [BENCHMARKS.md](BENCHMARKS.md). Run it yourself with `make bench`.
+
+## The app
+
+SquadDive lives in the Mac's Dock, the menu bar and the agent dock at the edge of your screen.
+
+| | |
+|---|---|
+| **⌥Space** | Command bar: ask anything from any app |
+| **Hold Right ⌥** | Talk |
+| **⌃⌥L** | Live mode |
+| **⌃⌥F** | The window: Board, chats, connectors, tasks |
+| **⌘N** | New agent |
+| **⌃⌥W** | Watch and learn |
+| **⌃⌥Z** | Undo the last agent run |
+| **⌥↩** · **⌥Esc** | Approve · deny |
+| **Esc Esc** | Stop everything |
+
+At rest, agents are black and silver. One that works lights up in its own color, and its letter breaks up into a moving orb. If you
+see color, somebody is working or needs you.
+
+## Use it from other agents
+
+`SquadDive --mcp` is an MCP server for the SquadDive you have open. With it, Claude Code, Codex or any other MCP client can hand your
+squad tasks and follow them, look at a window, act in apps, and fill the Board. To add it to Claude Code:
+
+```bash
+claude mcp add squaddive -- /Applications/SquadDive.app/Contents/MacOS/SquadDive --mcp
+```
+
+| Tools | What they do |
+|---|---|
+| `agents_list` | Who is in the squad, and what they're working on |
+| `task_start` · `task_status` · `tasks_list` · `task_stop` | Hand over work, follow it and stop it |
+| `look` · `act` | See a window, even a covered one, and click and type in it |
+| `dashboard_add` · `dashboard_update` · `dashboard_set_data` and four more | Make widgets and keep them fresh |
+| `reminder_add` · `reminders_list` · `notify` | Reminders and notifications |
+
+The same trust mode, private apps and stop button apply to them. There's also a local API (`POST /api/ask`), `squaddive://` links and
+webhooks, each webhook with a token of its own. See [docs/SETUP.md](docs/SETUP.md#optional-integrations).
 
 ## Why dive solo?
 
@@ -325,7 +472,7 @@ SquadDive is built for autonomy, with a few guard rails that hold in every mode:
 - **A vault for secrets.** Passwords and keys live in the Keychain. Agents can fill them into fields or pass them to commands
   as `$VAULT_NAME`, but never see the values. Typing anything else into a password field is refused.
 - **Private apps.** Password managers, Keychain Access and macOS password and permission windows are left out of every picture and
-  recording, and agents can't read them or work in them. Add any other app in Settings › Access.
+  recording, and agents can't read them or work in them. Add any other app in Settings › Mac permissions.
 - **Nothing sent twice, nothing typed in the wrong place.** If a run is cut off after something went out, the agent is held back from
   sending it again. If another window comes to the front, typing on your screen stops.
 - **An audit log** of every action, approval and result, with undo and replay.
@@ -375,7 +522,7 @@ small ones handle simple requests but lose their way in long tasks.
 clicks and keys go to the app's window, not your pointer. When an agent does need the screen, it pauses while you move the
 mouse or type. Some actions in the same app take turns. Press Esc twice to stop every agent.
 
-**What does it cost?** SquadDive is free and open source under the MIT license. You pay your model provider for what the agents use, and Settings › Usage shows the
+**What does it cost?** SquadDive is free and open source under the MIT license. You pay your model provider for what the agents use, and Settings › Advanced › Usage shows the
 spend and lets you set a budget. For a sense of it, a small job costs about a third of a cent on Claude Haiku 5.5 and 3 cents on
 Claude Sonnet 5.6 in our [benchmarks](BENCHMARKS.md), and three agents comparing a folder on Sonnet 5.5 cost 34 cents. Bigger models cost more.
 
@@ -388,9 +535,25 @@ mode exists.
 **How do I update?** SquadDive tells you when there is a new version and installs it when you say so. It checks the download first and
 waits until your agents are done. The one-line installer works too. Your agents, memory and settings stay.
 
-**Something isn't working.** Settings › Access › Copy diagnostics gives you a report without keys or personal content to paste into an issue.
+**Something isn't working.** Settings › Mac permissions › Copy diagnostics gives you a report without keys or personal content to paste into an issue.
 
 **Windows, Linux or Intel Macs?** Not supported. SquadDive is built on macOS accessibility, AppleScript and on-device speech.
+
+## How we test
+
+- **Unit tests** need no permissions, network or keys: the policy gate, undo, windows, cursors, speech, connectors, widgets and more.
+- **On-device checks** run the real app: agents in covered windows, several cursors at once, drags onto Finder, and whether the sandbox
+  blocks what it should. They make no model calls.
+- **End-to-end probes** give real models real work and check what they made.
+
+```bash
+make test          # unit tests
+make app           # build the app
+make selftest      # on-device checks of the hands and the sandbox
+make bench         # the benchmark, with your own key
+```
+
+More in [docs/TESTING.md](docs/TESTING.md).
 
 ## Documentation
 
@@ -398,21 +561,15 @@ waits until your agents are done. The one-line installer works too. Your agents,
 |---|---|
 | [SETUP](docs/SETUP.md) | Install, keys, permissions, signing, integrations, troubleshooting, uninstall |
 | [FEATURES](docs/FEATURES.md) | What SquadDive does, with shortcuts and slash commands |
-| [BENCHMARKS](BENCHMARKS.md) | Real jobs on three models: how many came out right, how long they took, what they cost |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | How it works, the safety model, a map of the code |
+| [BENCHMARKS](BENCHMARKS.md) | Real jobs on three models: how many came out right, how long they took, what they cost |
 | [TESTING](docs/TESTING.md) | Unit tests, on-device probes and screenshot runs |
-| [CONTRIBUTING](CONTRIBUTING.md) | Building, testing and sending changes |
+| [SECURITY](SECURITY.md) | How to report a vulnerability |
 
-## Development
+## Contributing
 
-```bash
-make test          # unit tests: no permissions, network or API calls
-make app           # build the app bundle
-make selftest      # on-device checks of the hands and the sandbox (no API calls)
-make screenshots   # retake docs/ui-shots with sample data (no model calls)
-```
-
-One SwiftPM package in `app/`; no Xcode project. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the conventions and how to send a
+change. It's one SwiftPM package in `app/`, with no Xcode project, and every source file starts with a comment that says what it is for.
 
 ## License
 

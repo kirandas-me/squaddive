@@ -28,7 +28,7 @@ The original design notes, with measurements and the history of decisions, are i
 
 1. **Input.** Every surface (command bar, push-to-talk, wake word, Live mode, the chat window, a dock drop, a channel
    message, a webhook, an MCP call) turns into a request for an agent. `CommandRouter` handles slash commands; `Crew.route`
-   sends "Maya, …" to an agent the user named Maya, and everything else to Friday, who leads the squad.
+   sends "Maya, …" to an agent the user named Maya, and everything else to the agent who leads the squad.
 2. **The agent loop.** `AgentSession` streams the model's reply and starts each tool the moment its input is complete, so
    work begins before the model finishes writing. Results go back to the model until it stops. In goal mode an independent
    checker decides whether the goal is really done.
@@ -73,7 +73,7 @@ What the user says to several agents, or about where they should go, is settled 
 - `Voice/SquadSpeech.swift` is the grammar. It turns a sentence into commands (gather, take out, empty, open the chat, send, a
   shared request, parts for several agents) or into nothing, and then the message goes where it always went.
 - `Crew/SquadHands.swift` carries the commands out through the dock, the basket and the drop box that the mouse uses. Live mode,
-  push-to-talk, the wake word and the command bar all ask it before anything else. Friday's `squad` tool uses the same code for
+  push-to-talk, the wake word and the command bar all ask it before anything else. The lead agent's `squad` tool uses the same code for
   looser wording.
 - `Crew/NamedTarget.swift` finds what "this" or "the Invoices folder" is: under the pointer, selected or in front; or by exact
   name in Finder, open windows and tabs, the standard folders, then Spotlight with a time limit. It never picks between two.
@@ -145,7 +145,7 @@ A voice is saved by name: `en_gb_Maeve` is Phonon's, `kokoro:af_heart`, `system:
 `system:` is the best macOS voice there is. Replies in another language than English use a macOS voice, except with Google's.
 
 - `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe when you let go.
-- `Voice/WakeWord.swift`: listens for "Hey Friday", "Hey SquadDive" or "Hey" and an agent's name. Friday is also a day, so it only counts after a clear "hey" or "hi".
+- `Voice/WakeWord.swift`: listens for "Hey SquadDive" or "Hey" and an agent's name. A name that is also a day only counts after a clear "hey" or "hi".
 - `Voice/LiveMode.swift` and `Voice/LiveListener.swift`: an always-open microphone with a streaming model; every pause in
   your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs, open an app)
   without a model call, from every way of talking and from the command bar. The final reading of a turn starts at the first
