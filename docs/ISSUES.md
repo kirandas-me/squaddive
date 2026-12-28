@@ -204,6 +204,7 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 | 195 | Server mode | With `--serve`, scheduled tasks, reminders and the heartbeat never run | Seen | fixed |
 | 196 | Window | When a briefing or a finished file comes in while you type on another page, the page changes and the rest of the sentence goes to another agent | Seen | fixed |
 | 197 | Briefings | Somebody who sets SquadDive up in the evening gets an evening briefing in their first minute | Seen | fixed |
+| 198 | Stability | A full disk while a log or memory is written, or another app closing its `--mcp` connection, crashes the app | Seen | fixed |
 
 ## Wanted: widgets that can be anything
 

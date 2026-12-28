@@ -129,7 +129,7 @@ enum MCPServer {
 
     private static func write(_ o: [String: Any]) {
         guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
-        writing.withLock { FileHandle.standardOutput.write(d + Data("\n".utf8)) }
+        writing.withLock { try? FileHandle.standardOutput.write(contentsOf: d + Data("\n".utf8)) }
     }
 
     private static let widgetProps: [String: Any] = [

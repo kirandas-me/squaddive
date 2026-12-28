@@ -219,7 +219,7 @@ final class Heartbeat: ObservableObject {
     }
 
     private func appendLog(_ text: String) {
-        if let h = try? FileHandle(forWritingTo: log) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: log) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(text.utf8)); try? h.close() }
         else { try? text.write(to: log, atomically: true, encoding: .utf8) }
     }
 

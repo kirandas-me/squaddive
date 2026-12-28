@@ -152,7 +152,7 @@ final class MemoryStore: ObservableObject {
     }
 
     private func append(_ text: String, to file: URL) {
-        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: file) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(text.utf8)); try? h.close() }
         else { try? text.write(to: file, atomically: true, encoding: .utf8) }
     }
 

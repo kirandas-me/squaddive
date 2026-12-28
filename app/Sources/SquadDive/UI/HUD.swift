@@ -182,7 +182,7 @@ final class HUDController: ObservableObject {
         if ids != visibleIDs { visibleIDs = ids; DispatchQueue.main.async { [weak self] in self?.layout() } }
         if ProcessInfo.processInfo.environment["SQUADDIVE_HUD_TRACE"] == "1" {
             let line = "\(Date().timeIntervalSince1970) content=\(hasContent) visible=\(panel.isVisible) frame=\(panel.frame) onScreen=\(panel.isOnActiveSpace) sessions=\(Crew.shared.sessions.map { "\($0.agent.name):\($0.phase):\($0.hudVisible)" })\n"
-            if let h = FileHandle(forWritingAtPath: "/tmp/squaddive-hud.log") { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            if let h = FileHandle(forWritingAtPath: "/tmp/squaddive-hud.log") { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close() }
             else { try? line.write(toFile: "/tmp/squaddive-hud.log", atomically: true, encoding: .utf8) }
         }
         if hasContent {

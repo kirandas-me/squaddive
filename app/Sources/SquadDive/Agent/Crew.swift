@@ -338,7 +338,7 @@ final class Crew: ObservableObject {
     func appendMemory(_ id: String, _ note: String) {
         let url = dir.appendingPathComponent(id).appendingPathComponent("MEMORY.md")
         let line = "- " + note.replacingOccurrences(of: "\n", with: " ") + "\n"
-        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: url) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close() }
         else { try? line.write(to: url, atomically: true, encoding: .utf8) }
         load()
     }
