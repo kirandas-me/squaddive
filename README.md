@@ -28,11 +28,11 @@ Open-source AI agents for macOS.</p>
 </p>
 
 <p align="center">
-  <img src="docs/media/three-agents-three-apps.gif" alt="Numbers, Keynote and Pages side by side. Three labeled cursors work at the same time: Maya fills in a revenue table with a total, Atlas writes a title slide and adds a second one, and Fred types a memo." width="960"><br>
-  <sub><b>One spoken request, three agents, three apps, at the same time.</b> Maya builds the revenue sheet in Numbers, Atlas the deck in
-  Keynote and Fred the memo in Pages, by clicking and typing in the apps. A real run in Live mode, sped up 1.25× and starting once
-  the three documents are open. The voice is a macOS <code>say</code> clip; for the recording, the windows were lined up and the
-  rest of the screen hidden.</sub>
+  <img src="docs/media/five-agents-five-windows.gif" alt="Five windows side by side, one for each agent. Maya finds the drive on a map in Chrome, Luna the forecast in another Chrome window, Atlas fills in a budget in Numbers, Iris writes the agenda in Pages and Fred a note to the customer in TextEdit, with labeled cursors working at the same time." width="960"><br>
+  <sub><b>One spoken request, five agents, five windows, at the same time.</b> They prepare a customer visit: Maya finds the drive and Luna
+  the weather in Chrome, Atlas does the budget in Numbers, Iris the agenda in Pages and Fred the note to the customer. They pass on
+  what they find: Maya's 263 km become fuel in the budget, Luna's snow an earlier start. A real run in Live mode at 2× speed. The voice is a macOS
+  <code>say</code> clip, the empty documents and pages were open and lined up, and the agents were set to click and type.</sub>
 </p>
 
 <p align="center">
@@ -126,6 +126,13 @@ Give your agents separate jobs or put them on the same task. You can keep using 
 2. **Start talking.** Hold Right Option to talk. Turn on Live mode to let SquadDive listen and act as you speak.
 3. **Work in parallel.** Each agent has a labeled cursor. Follow their progress across your apps from one dashboard.
 4. **Stay in control.** Review sensitive actions before they happen. Press Esc twice to stop all agents at once.
+
+<p align="center">
+  <img src="docs/media/work-alongside.gif" alt="Three windows side by side. A trip report is being typed in TextEdit while Atlas enters six receipts in Numbers with a cursor of their own, and Maya finds the euro rate on the European Central Bank's page in Chrome." width="960"><br>
+  <sub><b>You keep working while they do.</b> You type your trip report. Maya looks up the euro rate at the European Central Bank, and
+  Atlas enters your receipts in Numbers and converts them with it. Your pointer and your keyboard stay yours. A real run at 1.75× speed;
+  a script types the report, the receipts are samples, and the voice is a <code>say</code> clip.</sub>
+</p>
 
 SquadDive lives in the Mac's Dock, the menu bar and the agent dock at the edge of your screen:
 
