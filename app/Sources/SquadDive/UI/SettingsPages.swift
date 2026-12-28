@@ -106,7 +106,7 @@ private struct SettingsHome: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login.refresh() }
         SetCard {
             SetRow(title: "Appearance") { PillTabs(selection: $settings.appearance, options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], flat: true) }
-            SetRow(title: "Keep the rail on the desktop") { Toggle("Keep the rail on the desktop", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) })).toggleStyle(SquadSwitch(alone: true)) }
+            SetRow(title: "Keep the dock on the desktop") { Toggle("Keep the dock on the desktop", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) })).toggleStyle(SquadSwitch(alone: true)) }
         }
         SetCard { GoRow(title: "Advanced", value: "Speech engines, sandbox, shortcuts, usage") { model.tab = .advanced } }
             .onAppear { access.start() }.onDisappear { access.stop() }
@@ -303,7 +303,7 @@ private struct ScreenSettings: View {
     @AppStorage("screenAwareness") private var screenAware = true
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Keep the rail on the desktop — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
+            Toggle("Keep the dock on the desktop — ⌃⌥D", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) }))
             MacDockToggle()
             AgentCursorToggle()
             Toggle("Hide \(Brand.appName) from screen sharing — every window, dock and pop-up is invisible to screen shares, recordings and screenshots, but still visible to you — ⌃⌥H", isOn: Binding(get: { privacy.hideFromCapture }, set: { privacy.setHideFromCapture($0) }))

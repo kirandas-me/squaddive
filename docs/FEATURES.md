@@ -17,9 +17,18 @@ Maya and Atlas, are examples.
 | Watch and learn / done watching | ⌃⌥W |
 | Undo the last agent action | ⌃⌥Z |
 | Tasks | ⌃⌥T |
-| Show or hide the rail on the desktop | ⌃⌥D |
+| Show or hide the dock on the desktop | ⌃⌥D |
 | Hide SquadDive from screen sharing | ⌃⌥H |
 | Background mode (no pop-ups) | ⌃⌥B |
+
+### In the menus
+
+SquadDive's icon by the clock holds what you want while another app is in front: open the window, ask, go Live, hide or show the dock,
+Settings and Quit. While agents work, record your screen or watch you, it also has the line that stops them.
+
+Everything else is in the menu bar at the top of the screen while SquadDive is in front. **Agents** has Talk, Watch and Learn, Record Screen,
+Background Mode and Hide from Screen Sharing. **View** goes to every page and shows or hides the canvas and the dock. **Edit** undoes the
+last thing an agent did.
 
 ### While agents work
 

@@ -59,7 +59,7 @@ struct WindowRail: View {
                 .buttonStyle(.plain).help("New agent").accessibilityLabel("New agent")
             Spacer(minLength: 0)
             VStack(spacing: 4) {
-                tool("connectors", .connectors, "Connectors", on: controller.route == .connectors) { controller.go(.connectors) }
+                tool("connectors", .connectors, "Connectors", on: controller.route == .connectors) { controller.goConnectors() }
                     .overlay(alignment: .topTrailing) { if !gateway.pending.isEmpty { Circle().fill(DS.accent).frame(width: 7, height: 7).padding(5) } }
                 tool("tasks", .tasks, "In the background", on: controller.over == .background) { controller.toggle(.background) }
                 tool("settings", .settings, "Settings", on: controller.route == .settings) { controller.go(.settings) }

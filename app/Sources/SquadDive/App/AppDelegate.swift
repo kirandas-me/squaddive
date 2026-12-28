@@ -5,17 +5,15 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    static var summonLabel = "⌥Space or ⌃⌥Space"
-
     private var bar: CommandBarController!
     private var started = false, links: [URL] = []
     private var hud: HUDController!
-    private var dock: DockController!
+    private(set) var dock: DockController!
     private var bubble: DropBubbleController!
     /// What was under the pointer when push-to-talk began.
     private let spoken = ScreenMoment.Taking()
     private let ptt = PushToTalk()
-    private var statusItem: NSStatusItem!
+    private(set) var statusItem: NSStatusItem!
     private var approvalKey: UInt32?
     private var cancelKey: UInt32?
     private var voiceKey: UInt32?
@@ -187,10 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Right-click on the Dock icon.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let m = NSMenu()
-        m.addItem(withTitle: "Ask \(Brand.appName)…", action: #selector(openBar), keyEquivalent: "").target = self
-        m.addItem(withTitle: LiveMode.shared.isOn ? "Stop Live Mode" : "Go Live", action: #selector(toggleLive), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Tasks", action: #selector(openBoard), keyEquivalent: "").target = self
-        m.addItem(withTitle: dock.isVisible ? "Hide Agent Dock" : "Show Agent Dock", action: #selector(toggleDock), keyEquivalent: "").target = self
+        for (title, action) in [("Ask…", #selector(openBar)), ("Go Live", #selector(toggleLive)), ("Hide Dock", #selector(toggleDock))] {
+            let i = m.addItem(withTitle: title, action: action, keyEquivalent: "")
+            i.target = self; _ = validateMenuItem(i)
+        }
         return m
     }
 
@@ -243,41 +241,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Menu bar
 
+    /// Only what is wanted while another app is in front. Everything else is in the menu bar (`MainMenu`).
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateStatusIcon()
         let menu = NSMenu()
-        menu.addItem(withTitle: "Ask \(Brand.appName)…  (\(Self.summonLabel))", action: #selector(openBar), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Open \(Brand.appName)  (⌃⌥F)", action: #selector(openChat), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Talk  (hold Right ⌥)", action: #selector(talk), keyEquivalent: "").target = self
-        let liveItem = menu.addItem(withTitle: "Go Live — always listening  (⌃⌥L)", action: #selector(toggleLive), keyEquivalent: "")
-        liveItem.target = self; liveItem.tag = 4248
-        menu.addItem(withTitle: "Tasks  (⌃⌥T)", action: #selector(openBoard), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Memory", action: #selector(openMemory), keyEquivalent: "").target = self
-        let dockItem = menu.addItem(withTitle: "Show Agent Dock  (⌃⌥D)", action: #selector(toggleDock), keyEquivalent: "")
-        dockItem.target = self
-        dockItem.tag = 4243
-        let capItem = menu.addItem(withTitle: "Hide from Screen Sharing  (⌃⌥H)", action: #selector(toggleCapture), keyEquivalent: "")
-        capItem.target = self
-        capItem.tag = 4244
-        let bgItem = menu.addItem(withTitle: "Background Mode — no pop-ups  (⌃⌥B)", action: #selector(toggleBackground), keyEquivalent: "")
-        bgItem.target = self
-        bgItem.tag = 4242
-        let recItem = menu.addItem(withTitle: "Record Screen", action: #selector(toggleRecording), keyEquivalent: "")
-        recItem.target = self
-        recItem.tag = 4246
-        let teachItem = menu.addItem(withTitle: "Watch and Learn  (⌃⌥W)", action: #selector(toggleTeach), keyEquivalent: "")
-        teachItem.target = self
-        teachItem.tag = 4247
+        func add(_ title: String, _ action: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = [.control, .option]) {
+            let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods; i.target = self
+        }
+        add("Open \(Brand.appName)", #selector(openChat), "f")
+        add("Ask…", #selector(openBar), " ", .option)
+        add("Go Live", #selector(toggleLive), "l")
+        menu.addItem(.separator())
+        add("Hide Dock", #selector(toggleDock), "d")
+        // These three are there only while there is something to stop.
+        add("Stop Everything", #selector(stopEverything))
+        add("Stop Screen Recording", #selector(toggleRecording))
+        add("Done Watching", #selector(watchAndLearn), "w")
+        menu.addItem(.separator())
+        add("Settings…", #selector(openSettings), ",", .command)
+        add("Quit \(Brand.appName)", #selector(quit), "q", .command)
         menu.delegate = self
-        menu.addItem(withTitle: "Undo Last Agent Action  (⌃⌥Z)", action: #selector(undoLast), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Conversation", action: #selector(newConversation), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "SquadDive Website", action: #selector(openWebsite), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit \(Brand.appName)", action: #selector(quit), keyEquivalent: "q").target = self
         statusItem.menu = menu
     }
 
@@ -293,19 +278,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func openBar() { bar.show() }
-    @objc private func openMemory() { ChatWindowController.shared.go(.memory) }
+    @objc func openBar() { bar.show() }
     @objc func toggleLive() { LiveMode.shared.toggle() }
-    @objc private func talk() { VoiceEngine.shared.toggle() }
-    @objc private func toggleDock() { dock.toggle() }
-    @objc private func toggleCapture() { ScreenPrivacy.shared.toggleHideFromCapture() }
-    @objc private func toggleTeach() { Self.toggleTeach() }
+    @objc func talk() { VoiceEngine.shared.toggle() }
+    @objc func toggleDock() { dock.toggle() }
+    @objc func stopEverything() { LiveMode.shared.stopEverything() }
+    @objc func toggleCapture() { ScreenPrivacy.shared.toggleHideFromCapture() }
+    @objc func watchAndLearn() { Self.toggleTeach() }
     /// ⌃⌥W: start watching, or finish and name what was shown.
     static func toggleTeach() {
         if Demonstration.shared.recording { Task { _ = await Teach.shared.done(name: nil, goal: nil) } }
         else { Teach.shared.start() }
     }
-    @objc private func toggleRecording() {
+    @objc func toggleRecording() {
         let r = ScreenRecorder.shared
         Task { @MainActor in
             let msg = r.recording ? await r.stop() : await r.start(kind: "screen", app: nil, window: nil, display: nil, audio: true, mic: false, seconds: nil, path: nil)
@@ -313,8 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if msg.hasPrefix("Error") { Tools.notify(title: "Screen recording", body: msg, speak: false) }
         }
     }
-    @objc private func toggleBackground() { BackgroundMode.shared.toggle() }
-    @objc private func openBoard() { ChatWindowController.shared.go(.tasks) }
+    @objc func toggleBackground() { BackgroundMode.shared.toggle() }
 
     /// ⌃⌥T: show the Tasks page, or hide the window if it is already in front.
     static func toggleBoard() {
@@ -322,26 +306,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if c.isKey, c.route == .tasks { c.close() } else { c.pour(from: "tool.tasks") { $0.go(.tasks) } }
     }
     @objc private func openChat() { ChatWindowController.shared.show() }
-    @objc private func undoLast() {
+    @objc func undoLast() {
         // Prefer the session whose result is on screen, so its pill updates in place.
         if let s = Crew.shared.sessions.last(where: { $0.canUndo && $0.hudVisible }) { s.undo(); return }
         let r = UndoJournal.shared.undoLast()
         Crew.shared.session(for: Crew.shared.chief).showNotice(r)
     }
-    @objc private func newConversation() { Crew.shared.session(for: Crew.shared.chief).reset(); bar.show() }
-    @objc private func openWebsite() { NSWorkspace.shared.open(Brand.website) }
-    @objc private func checkForUpdates() { Updater.shared.check() }
     @objc private func openSettings() { ChatWindowController.shared.go(.settings) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
-extension AppDelegate: NSMenuDelegate {
+extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.item(withTag: 4242)?.state = BackgroundMode.shared.isOn ? .on : .off
-        menu.item(withTag: 4248)?.title = LiveMode.shared.isOn ? "Stop Live Mode  (⌃⌥L · Esc Esc)" : "Go Live — always listening  (⌃⌥L)"
-        menu.item(withTag: 4243)?.state = dock.isVisible ? .on : .off
-        menu.item(withTag: 4244)?.state = ScreenPrivacy.shared.hideFromCapture ? .on : .off
-        menu.item(withTag: 4247)?.title = Demonstration.shared.recording ? "Done Watching  (⌃⌥W)" : "Watch and Learn  (⌃⌥W)"
-        menu.item(withTag: 4246)?.title = ScreenRecorder.shared.recording ? "Stop Screen Recording" : "Record Screen"
+        for i in menu.items { if let shown = Self.isWanted(i.action) { i.isHidden = !shown }; _ = validateMenuItem(i) }
+    }
+
+    /// Whether an item that isn't always in the icon's menu has something to stop now. Nil for the others.
+    private static func isWanted(_ action: Selector?) -> Bool? {
+        switch action {
+        case #selector(stopEverything): Crew.shared.anythingToStop
+        case #selector(toggleRecording): ScreenRecorder.shared.recording
+        case #selector(watchAndLearn): Demonstration.shared.recording
+        default: nil
+        }
+    }
+
+    /// The same items say the same thing in the icon's menu, the menu bar and the Dock.
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        switch i.action {
+        case #selector(toggleLive): i.title = LiveMode.shared.isOn ? "Stop Live" : "Go Live"
+        case #selector(talk): i.title = VoiceEngine.shared.isActive ? "Stop Talking" : "Talk"; return !LiveMode.shared.isOn
+        case #selector(toggleDock): i.title = dock.isVisible ? "Hide Dock" : "Show Dock"
+        case #selector(toggleRecording): i.title = ScreenRecorder.shared.recording ? "Stop Screen Recording" : "Record Screen"
+        case #selector(watchAndLearn): i.title = Demonstration.shared.recording ? "Done Watching" : "Watch and Learn"
+        case #selector(toggleBackground): i.state = BackgroundMode.shared.isOn ? .on : .off
+        case #selector(toggleCapture): i.state = ScreenPrivacy.shared.hideFromCapture ? .on : .off
+        case #selector(stopEverything): return Crew.shared.anythingToStop || LiveMode.shared.isOn
+        case #selector(undoLast): return UndoJournal.shared.anythingToUndo
+        default: break
+        }
+        return true
     }
 }

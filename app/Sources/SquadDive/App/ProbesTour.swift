@@ -190,7 +190,10 @@ final class Tour {
             await wait(1); say(bad == 0 ? "tour: everything worked" : "tour: \(bad) things didn't work")
             return
         }
+        let first = ProcessInfo.processInfo.environment["SQUADDIVE_TOUR_AGENT"] ?? "Nova"
         guard check(await until(8) { Welcome.shared.window != nil }, "a new user is met by the first run") else { return }
+        await Probes.comeForward(); check(NSApp.isActive, "it is the app in front")
+        check(!chat.isVisible, "a click on the Dock icon comes back to the first questions")
         await wait(1.6)
         await type("Alex", pace: 0.11); await wait(0.5)
         guard await press("Continue") else { return }
@@ -198,22 +201,32 @@ final class Tour {
         check(Personality.shared.callMe == "Alex", "it knows the user's name")
         await press("Woman"); await wait(0.5)
         await press("Continue"); await wait(1.2)
-        await type("Nova", pace: 0.13); await wait(1.4)
+        await type(first, pace: 0.13); await wait(1.4)
         await press("Continue"); await wait(1.3)
-        await press("I’ll only type"); await wait(1.3)
-        await press("Meet Nova")
+        if VoiceTeacher.feed == nil { await press("I’ll only type") } else {
+            await press("Teach \(first) my voice")
+            check(await until(40) { Welcome.shared.teacher.isDone }, "it hears the three lines (\(Welcome.shared.teacher.problem ?? "no problem"))")
+            await wait(2)
+        }
+        await wait(1.3)
+        await press("Meet \(first)")
         check(await until(4) { chat.frame != nil && Welcome.shared.window == nil }, "the window opens with the new agent")
-        check(agent("Nova") != nil && crew.agents.count == 1, "Nova is the only agent there is")
+        check(agent(first) != nil && crew.agents.count == 1, "\(first) is the only agent there is")
         await wait(1.6)
 
         // A folder, and a question about it.
         chat.attach([URL(fileURLWithPath: folder)]); await wait(0.9)
         await type("What did we spend in November, and who went up the most?"); await wait(0.4)
         enter()
-        check(await calm("Nova", 60), "Nova answers")
-        let nova = agent("Nova").map { crew.session(for: $0) }
+        check(await calm(first, 60), "\(first) answers")
+        let nova = agent(first).map { crew.session(for: $0) }
         say("   Nova: \(nova?.transcript.last?.text.prefix(300) ?? "")")
-        check(nova?.transcript.last?.text.contains("7,940") == true, "with the right total")
+        if Settings.shared.hasAnyKey { check(nova?.transcript.last?.text.contains("7,940") == true, "with the right total") } else {
+            check(nova?.finalText.contains("I need an AI model") == true, "without a model it says so, and makes nothing up")
+            await press("Choose one"); await wait(1)
+            check(chat.route == .settings && chat.settingsModel.tab == .model, "its button opens the model settings")
+            if let a = agent(first) { chat.look(at: a.id) }
+        }
         await wait(2.5)
 
         // The next agent comes the same way as the first.

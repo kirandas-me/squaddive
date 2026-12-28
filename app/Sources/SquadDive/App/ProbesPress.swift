@@ -14,7 +14,7 @@ enum PressProbe {
 
     struct Thing { var label: String; var role: String; var value: String; var frame: NSRect; var element: NSObject; var enabled: Bool; var chosen = false }
 
-    static let leftOut = #"(?i)^(quit|restart|talk|live|watch and learn|dictat|hear|play|listen|preview|allow|turn on|grant|request|download|get |install|record|teach|try it|start listening|reveal|show me|update now|unlock|minimi|zoom|full ?screen|split view|use my location|wake word|answer only|index my|re-index|start tunnel|live mode|(tue|wed|thu|fri|sat|sun) ·)|microphone|voice sample|contacts|^apple$|^parakeet$|^qwen3$|lm studio|your server|codex|chatgpt|gemma|ollama"#
+    static let leftOut = #"(?i)^(quit|restart|talk|live|watch and learn|dictat|hear|play|listen|preview|allow|turn on|grant|request|download|get |install|record|teach|try it|start listening|reveal|show me|update now|unlock|minimi|zoom|full ?screen|split view|use my location|wake word|answer only|index my|re-index|start tunnel|live mode|(tue|wed|thu|fri|sat|sun) ·|ask$)|microphone|voice sample|contacts|^apple$|^parakeet$|^qwen3$|lm studio|your server|codex|chatgpt|gemma|ollama"#
 
     static func places() -> [(String, () -> Void)] {
         let c = ChatWindowController.shared
@@ -41,7 +41,11 @@ enum PressProbe {
         let beat = Timer(timeInterval: 0.01, repeats: true) { _ in MainActor.assumeIsolated { slowest = max(slowest, Date().timeIntervalSince(last)); last = Date() } }
         RunLoop.main.add(beat, forMode: .common)
         NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { n in MainActor.assumeIsolated { menu = n.object as? NSMenu } }
+        // As when somebody opens it: macOS doesn't let an app started from a shell come to the front by itself.
+        // The checks of the desktop begin before the window was ever open, and coming forward opens it.
         if which == "desk" { await desk(); return }
+        await Probes.comeForward()
+        if which == "menus" { await menus(); return }
         let c = ChatWindowController.shared, wanted = which.split(separator: ",").map(String.init)
         c.go(.dashboard); await wait(1.2)
         // Tall enough that nothing waits below the fold.
@@ -51,6 +55,7 @@ enum PressProbe {
             w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - 2000, width: w.frame.width, height: 2000), display: true); await wait(0.5)
         }
         if which == "slash" { await slash(); return }
+        if which == "sweep" { await sweep(); return }
         if let folder = ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_PICTURES"], let w = window {
             for (tag, size) in ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_MIN"] != nil ? [("min", NSSize(width: 760, height: 480))] : [("min", w.contentRect(forFrameRect: NSRect(origin: .zero, size: w.minSize)).size), ("mid", NSSize(width: 1080, height: 720)), ("wide", NSSize(width: 1800, height: 1000))] {
                 w.setContentSize(size); await wait(0.3)
@@ -87,7 +92,7 @@ enum PressProbe {
                 pressed += 1
                 if r.ms > 250 { slow += 1 }
                 if r.what.isEmpty { dead += 1 }
-                say("   \(r.what.isEmpty ? "✗ NOTHING" : "✓") \(title) [\(now.role)\(window?.isKeyWindow == true ? "" : ", window not in front")]\(t.label.isEmpty ? " at \(Int(now.frame.midX - (window?.frame.minX ?? 0))),\(Int((window?.frame.maxY ?? 0) - now.frame.midY))" : ""): \(r.what)\(r.ms > 250 ? " — HELD UP \(r.ms) ms" : "")")
+                say("   \(r.what.isEmpty ? "✗ NOTHING" : "✓") \(title) [\(now.role)\(window?.isKeyWindow == true ? "" : ", window not in front")]\(t.label.isEmpty || r.what.isEmpty ? " at \(Int(now.frame.midX - (window?.frame.minX ?? 0))),\(Int((window?.frame.maxY ?? 0) - now.frame.midY))" : ""): \(r.what)\(r.ms > 250 ? " — HELD UP \(r.ms) ms" : "")")
                 // Every line of a menu too.
                 for i in r.items.indices where r.items[i].on {
                     let line = r.items[i].title
@@ -106,6 +111,25 @@ enum PressProbe {
     // MARK: Commands with a slash
 
     /// `--press-probe slash`: types into the message box of a chat and of a group with real key events, and uses the list of commands.
+    /// Asks every page what is under the pointer, all over it, while the pages change. Run it with MallocScribble=1 and
+    /// whatever was let go too early crashes here.
+    private static func sweep() async {
+        guard let w = window, let top = w.contentView?.superview else { return }
+        let end = Date().addingTimeInterval(Double(ProcessInfo.processInfo.environment["SQUADDIVE_SWEEP"] ?? "") ?? 60)
+        var asked = 0, rounds = 0
+        while Date() < end {
+            for (_, go) in places().shuffled() {
+                go()
+                for _ in 0..<6 {
+                    for x in stride(from: 6, to: top.bounds.width, by: 37) { for y in stride(from: 6, to: top.bounds.height, by: 41) { _ = top.hitTest(NSPoint(x: x, y: y)); asked += 1 } }
+                    await wait(0.03)
+                }
+            }
+            rounds += 1
+        }
+        say("   ✓ \(asked) places asked in \(rounds) rounds of \(places().count) pages, still running")
+    }
+
     private static func slash() async {
         let c = ChatWindowController.shared, codes: [String: (UInt16, Int)] = ["up": (126, 0xF700), "down": (125, 0xF701), "return": (36, 13), "esc": (53, 27)]
         func key(_ k: String) async {
@@ -187,6 +211,140 @@ enum PressProbe {
         dock.setAside(true); dock.toggle(); await wait(0.4); expect(dock.hint.visible && !dock.isVisible, "turned off behind the window, it says so (“\(dock.hint.text)”)")
         await wait(2); expect(!dock.hint.visible, "for a moment")
     }
+
+    // MARK: The menus
+
+    /// `--press-probe menus`: uses every item of the menu bar, of the icon next to the clock and of the Dock icon, and looks at what it did.
+    private static func menus() async {
+        guard let app = NSApp.delegate as? AppDelegate, let icon = app.statusItem?.menu, let bar = NSApp.mainMenu else { say("   ✗ FAILED no menus"); return }
+        var tried = Set<String>(), failed = 0
+        func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1 }; say("   \(ok ? "✓" : "✗ FAILED") \(what)") }
+        func shown(_ m: NSMenu) -> [NSMenuItem] { m.delegate?.menuNeedsUpdate?(m); m.update(); return m.items.filter { !$0.isSeparatorItem && !$0.isHidden } }
+        /// Chooses the item that is called `title` now, and says whether `done` came true.
+        func use(_ m: NSMenu?, _ name: String, _ title: String, _ what: String, _ done: () -> Bool) async {
+            tried.insert(name + title); outside = []; slowest = 0; last = Date()
+            guard let m, let i = shown(m).first(where: { $0.title == title || ["Undo", "Redo"].contains(title) && $0.title.hasPrefix(title) }) else { expect(false, "\(name) › \(title) is there"); return }
+            guard i.isEnabled else { expect(false, "\(name) › \(title) can be chosen"); return }
+            m.performActionForItem(at: m.index(of: i))
+            for _ in 0..<40 where !done() { await wait(0.05) }
+            expect(done(), "\(name) › \(title): \(what)\(ms > 250 ? " — HELD UP \(ms) ms" : "")"); await wait(0.2)
+        }
+        /// What would leave the app, or make it hear or record: it has somebody to do it, and can be chosen or not.
+        func ready(_ m: NSMenu?, _ name: String, _ title: String, on: Bool = true) {
+            tried.insert(name + title)
+            guard let m, let i = shown(m).first(where: { $0.title == title }), let a = i.action else { expect(false, "\(name) › \(title) is there"); return }
+            let who = NSApp.target(forAction: a, to: i.target, from: i) as? NSObject
+            expect(i.isEnabled == on && (!on || who?.responds(to: a) == true), "\(name) › \(title): \(on ? "ready" : "off, there is nothing to do")")
+        }
+        func menu(_ t: String) -> NSMenu? { bar.item(withTitle: t)?.submenu }
+        let c = ChatWindowController.shared, me = Brand.appName
+
+        say("== the icon: " + shown(icon).map(\.title).joined(separator: " · "))
+        expect(shown(icon).map(\.title) == ["Open \(me)", "Ask…", "Go Live", dockTitle, "Settings…", "Quit \(me)"], "nothing else is in it at rest")
+        c.close(); await wait(1)
+        await use(icon, "Icon", "Open \(me)", "the window opens") { c.isVisible }
+        await use(icon, "Icon", "Settings…", "they open") { c.route == .settings }
+        await use(icon, "Icon", "Ask…", "the bar opens") { NSApp.windows.contains { $0 is KeyPanel && $0.isVisible } }
+        key(53, "\u{1b}"); await wait(0.5)
+        for _ in 0..<2 { let was = dockTitle; await use(icon, "Icon", was, "the dock follows") { dockTitle != was } }
+        ready(icon, "Icon", "Go Live"); ready(icon, "Icon", "Quit \(me)")
+        if let a = Crew.shared.agents.first {
+            let s = Crew.shared.session(for: a); s.phase = .acting
+            expect(shown(icon).contains { $0.title == "Stop Everything" }, "Stop Everything comes while somebody works")
+            await use(icon, "Icon", "Stop Everything", "they stop") { !s.isBusy }
+            s.phase = .idle; expect(!shown(icon).contains { $0.title == "Stop Everything" }, "and goes after")
+        }
+
+        let dockIcon = app.applicationDockMenu(NSApp)
+        say("== the Dock icon: " + (dockIcon?.items.map(\.title).joined(separator: " · ") ?? "none"))
+        await use(app.applicationDockMenu(NSApp), "Dock", "Ask…", "the bar opens") { NSApp.windows.contains { $0 is KeyPanel && $0.isVisible } }
+        key(53, "\u{1b}"); await wait(0.5)
+        for _ in 0..<2 { let was = dockTitle; await use(app.applicationDockMenu(NSApp), "Dock", was, "the dock follows") { dockTitle != was } }
+        ready(app.applicationDockMenu(NSApp), "Dock", "Go Live")
+
+        say("== the menu bar: " + bar.items.map(\.title).joined(separator: " · "))
+        c.show(); await wait(0.6)
+        let own = menu(me), file = menu("File"), edit = menu("Edit"), view = menu("View"), agents = menu("Agents"), win = menu("Window"), help = menu("Help")
+        await use(own, me, "About \(me)", "the panel opens") { NSApp.windows.contains { $0.isVisible && $0 !== window && $0.className.contains("About") || $0.isVisible && $0.title.contains("About") || $0.isVisible && $0.className == "NSPanel" } }
+        for w in NSApp.windows where w.isVisible && w !== window && w.className == "NSPanel" { w.close() }
+        await use(own, me, "Check for Updates…", "it looks") { Updater.shared.phase != .idle }
+        await use(own, me, "Settings…", "they open") { c.route == .settings }
+        for t in ["Hide \(me)", "Hide Others", "Show All", "Quit \(me)"] { ready(own, me, t) }
+
+        let pages: [(String, MainRoute)] = [("Board", .dashboard), ("Chat", .chat), ("Connectors", .connectors), ("Tasks", .tasks), ("Memory", .memory), ("Activity", .activity)]
+        for (t, r) in pages { await use(view, "View", t, "the page opens") { c.route == r } }
+        await use(view, "View", "In the Background", "the list opens") { c.over == .background }; c.over = nil
+        await use(view, "View", "About This Agent", "the details open") { c.over == .details }; c.over = nil
+        c.canvasVisible = false; await use(view, "View", "Show Canvas", "it opens") { c.canvasVisible }
+        c.go(.tasks); await wait(0.3); await use(view, "View", "Show Canvas", "it comes back from another page") { c.canvasVisible && c.route == .chat }
+        await use(view, "View", "Hide Canvas", "it closes") { !c.canvasVisible }
+        for _ in 0..<2 { let was = dockTitle; await use(view, "View", was, "the dock follows") { dockTitle != was } }
+
+        await use(file, "File", "New Agent…", "the first questions come") { Welcome.shared.window != nil }; Welcome.shared.cancel(); await wait(0.6)
+        await use(file, "File", "New Task", "a task can be written") { c.route == .tasks && things().contains { $0.role == "AXTextField" || $0.role == "AXTextArea" } }
+        c.go(.chat); await wait(0.4)
+        let talk = Crew.shared.mainSession(of: c.agentID)?.conversationID
+        await use(file, "File", "Start Fresh with This Agent", "a new talk begins") { Crew.shared.mainSession(of: c.agentID)?.conversationID != talk || Crew.shared.mainSession(of: c.agentID)?.transcript.isEmpty == true }
+
+        // In the message box, as anyone would: these go to the window in front.
+        await Probes.comeForward()
+        expect(window?.isKeyWindow == true, "the window is in front")
+        c.go(.chat); c.draft = "one two"; c.wantsFocus.toggle(); await wait(0.6)
+        let box = NSPasteboard.general
+        await use(edit, "Edit", "Select All", "all of it") { (window?.firstResponder as? NSTextView)?.selectedRange().length == 7 }
+        await use(edit, "Edit", "Copy", "it is on the clipboard") { box.string(forType: .string) == "one two" }
+        await use(edit, "Edit", "Cut", "the box is empty") { c.draft.isEmpty }
+        await use(edit, "Edit", "Undo", "it is back") { c.draft == "one two" }
+        await use(edit, "Edit", "Redo", "and gone again") { c.draft.isEmpty }
+        await use(edit, "Edit", "Paste", "it comes from the clipboard") { c.draft == "one two" }
+        c.draft = ""
+        let could = UndoJournal.shared.anythingToUndo
+        if !could { ready(edit, "Edit", "Undo Last Agent Action", on: false) } else { ready(edit, "Edit", "Undo Last Agent Action") }
+
+        await use(agents, "Agents", "Ask…", "the bar opens") { NSApp.windows.contains { $0 is KeyPanel && $0.isVisible } }
+        key(53, "\u{1b}"); await wait(0.5)
+        for t in ["Talk", "Go Live", "Watch and Learn", "Record Screen"] { ready(agents, "Agents", t) }
+        ready(agents, "Agents", "Stop Everything", on: false)
+        for want in [!BackgroundMode.shared.isOn, BackgroundMode.shared.isOn] {
+            await use(agents, "Agents", "Background Mode", want ? "on" : "off") { BackgroundMode.shared.isOn == want }
+            expect((agents.map(shown)?.first { $0.title == "Background Mode" }?.state == .on) == want, "and its tick says so")
+        }
+        for want in [!ScreenPrivacy.shared.hideFromCapture, ScreenPrivacy.shared.hideFromCapture] {
+            await use(agents, "Agents", "Hide from Screen Sharing", want ? "on" : "off") { ScreenPrivacy.shared.hideFromCapture == want }
+            expect((agents.map(shown)?.first { $0.title == "Hide from Screen Sharing" }?.state == .on) == want, "and its tick says so")
+        }
+
+        await use(help, "Help", "\(me) Website", "the browser gets it") { outside.contains { $0.contains("squaddive.com") } }
+        await Probes.comeForward()
+        for t in ["Zoom", "Bring All to Front"] { ready(win, "Window", t) }
+        if let to = ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_AFTER"] {
+            await photograph(icon, to + "/menu-icon.png")
+            for i in bar.items { if let m = i.submenu { await photograph(m, to + "/menu-\(i.title.lowercased()).png") } }
+        }
+        await use(win, "Window", "Zoom", "the size changes") { true }
+        await use(win, "Window", "Minimize", "it goes to the Dock") { window?.isMiniaturized == true }
+        window?.deminiaturize(nil); await wait(1)
+        await use(file, "File", "Close Window", "it closes") { !c.isVisible }
+
+        // Whatever was added to a menu and not to this list.
+        for (name, m) in bar.items.compactMap({ i in i.submenu.map { (i.title, $0) } }) + [("Icon", icon)] {
+            for i in m.items where !i.isSeparatorItem && !i.isHidden && i.submenu == nil && (i.target === app || i.target === MainMenu.shared) && !tried.contains(name + i.title) && !["Hide Dock", "Show Dock", "Show Canvas", "Hide Canvas"].contains(i.title) { expect(false, "\(name) › \(i.title) was never tried") }
+        }
+        say("menus: \(tried.count) items tried, \(failed) failed")
+    }
+    /// Opens a menu over the window for a moment and keeps a picture of it alone.
+    private static func photograph(_ m: NSMenu, _ path: String) async {
+        guard let v = window?.contentView else { return }
+        m.delegate?.menuNeedsUpdate?(m)
+        // From the run loop, not from here: an open menu would keep everything that waits for the main actor waiting.
+        RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { _ = m.popUp(positioning: nil, at: NSPoint(x: 300, y: 400), in: v) } }
+        await wait(0.7)
+        let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let open = all.first { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() && ($0[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+        if let n = open?[kCGWindowNumber as String] as? Int { try? await UIDemo.captureWindow(n, to: URL(fileURLWithPath: path)) } else { say("   no picture of \(path)") }
+        m.cancelTracking(); await wait(0.4)
+    }
+    private static var dockTitle: String { (NSApp.delegate as? AppDelegate)?.dock.isVisible == true ? "Hide Dock" : "Show Dock" }
 
     // MARK: Pressing
 
@@ -326,5 +484,15 @@ enum PressProbe {
         let alert: @convention(block) (NSAlert) -> Int = { a in note("asks “\(a.messageText.prefix(50))” (\(a.buttons.map(\.title).joined(separator: " / ")))"); return 1001 }
         swap(NSAlert.self, "runModal", alert)
         MCPAuth.openURL = { note("opens \($0.host ?? "") to sign in") }
+    }
+}
+
+extension Probes {
+    /// Puts this copy in front the way a double-click in Finder does.
+    static func comeForward() async {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = [Bundle.main.bundlePath]
+        try? p.run()
+        for _ in 0..<30 where !NSApp.isActive { try? await Task.sleep(for: .milliseconds(100)) }
+        try? await Task.sleep(for: .milliseconds(500))
     }
 }

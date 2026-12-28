@@ -205,7 +205,7 @@ final class AgentBrowser {
         return (pid, near.0, CGPoint(x: v[0] + (v[2] - v[4]) / 2, y: v[1] + v[3] - v[5]))
     }
 
-    /// The agent's cursor goes to a place on its page: on the window itself when that is in sight, else in the live view.
+    /// The agent's cursor goes to a place on its page: on the window itself when that is in sight.
     private func lead(_ action: HandAction, to p: CGPoint, viewport: CGSize, label: String) async -> CGPoint? {
         guard let w = await window() else { AgentCursors.shared.ownBrowser(Hand.current, action, at: p, viewport: viewport, label: label); return nil }
         let at = CGPoint(x: w.page.x + p.x, y: w.page.y + p.y)

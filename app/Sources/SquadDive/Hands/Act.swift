@@ -53,7 +53,7 @@ enum Act {
     /// Runs whose steps began while streaming, waiting for their tool run (by tool_use id).
     static var streamed: [String: Run] = [:]
     /// The last picture of each window (0 = the screen) in small, to tell whether anything changed.
-    private static var lastLook: [CGWindowID: StillGuard.Look] = [:]
+    private static var lastLook: [CGWindowID: (look: StillGuard.Look, active: Bool)] = [:]
 
     // MARK: One call
 
@@ -1027,7 +1027,7 @@ enum Act {
             let page = AppWindows.page(wid, pid: pid), all = AppWindows.open(pid: pid)
             let title = all.first { $0.id == wid }?.title ?? w.title ?? ""
             HeldWindows.set(pid, .init(id: wid, title: title, page: page, picture: (shot.area.origin, shot.scale, w.frame), back: HeldWindows.get(pid)?.back))
-            let changed = noteChange(wid, StillGuard.look(cg))
+            let changed = noteChange(wid, StillGuard.look(cg), active: WindowKeys.isAwake(pid, wid) || run.app?.isActive == true)
             guard let jpeg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
                 throw NSError(domain: "SquadDive", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encode failed"])
             }
@@ -1045,10 +1045,11 @@ enum Act {
 
     private static let unchanged = "; nothing visible changed since the previous picture"
 
-    /// Whether a window looks different from the last picture of it, or nil when this is the first.
-    static func noteChange(_ window: CGWindowID, _ now: StillGuard.Look) -> Bool? {
-        defer { lastLook[window] = now }
-        return lastLook[window].map { StillGuard.differs($0, now) }
+    /// Whether a window looks different from the last picture of it, or nil when that can't be said: this is the first, or the
+    /// window became the active one or stopped being it since, which changes its title and the ring around its field by itself.
+    static func noteChange(_ window: CGWindowID, _ now: StillGuard.Look, active: Bool = true) -> Bool? {
+        defer { lastLook[window] = (now, active) }
+        return lastLook[window].flatMap { $0.active == active ? StillGuard.differs($0.look, now) : nil }
     }
 
     /// Waits until the screen (or the app's window) stops changing: animations, page loads, redraws. Up to ~1.2 s.

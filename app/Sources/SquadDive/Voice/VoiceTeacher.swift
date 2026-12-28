@@ -72,6 +72,7 @@ final class VoiceTeacher: ObservableObject {
     func start(call: String) {
         self.call = call
         line = 0; said = 0; problem = nil; recordings = []; heard = []
+        if let f = Self.feed { play(f); return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { ok in Task { @MainActor in ok ? self.open() : self.fail(Self.off) } }
@@ -80,6 +81,21 @@ final class VoiceTeacher: ObservableObject {
         }
     }
     static let off = "The microphone is off for \(Brand.appName) in System Settings."
+
+    /// Test hook: SQUADDIVE_LESSON_FEED is a folder with 0.aiff, 1.aiff and 2.aiff to hear instead of the microphone, which stays closed.
+    static let feed = ProcessInfo.processInfo.environment["SQUADDIVE_LESSON_FEED"].map { URL(fileURLWithPath: $0) }
+    private func play(_ folder: URL) {
+        Task {
+            for n in 0..<3 {
+                guard let f = try? AVAudioFile(forReading: folder.appendingPathComponent("\(n).aiff")), let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+                      (try? f.read(into: b)) != nil, let c = b.floatChannelData?[0] else { fail("No recording \(n)"); return }
+                for i in 0...words.count { said = i; level = 0.6; try? await Task.sleep(for: .milliseconds(220)) }
+                level = 0; heard(Array(UnsafeBufferPointer(start: c, count: Int(b.frameLength))), rate: f.processingFormat.sampleRate)
+                for _ in 0..<100 where line == n { try? await Task.sleep(for: .milliseconds(100)) }
+                guard line == n + 1 else { return }
+            }
+        }
+    }
 
     private func fail(_ why: String) { problem = why; stop() }
 

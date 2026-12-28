@@ -248,6 +248,8 @@ final class UndoJournal: ObservableObject {
                 failed.isEmpty ? "" : "Couldn't restore \(list(failed)): gone, or something else is in its place."].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    var anythingToUndo: Bool { groups.contains { !$0.undone && !$0.ops.isEmpty } }
+
     /// The last run that can be undone, of anyone or of one agent. One that was undone as far as it went comes after all the others.
     func undoLast(excluding id: String? = nil, by name: String? = nil) -> String {
         let open = groups.filter { !$0.undone && !$0.ops.isEmpty && $0.id != id && (name == nil || $0.agentName == name) }

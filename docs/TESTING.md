@@ -86,6 +86,12 @@ app/scripts/probe.sh --scratch --routine-probe    # watch-and-learn against Calc
 `--drops-probe` with `SQUADDIVE_FILM=<file.mp4>` and `SQUADDIVE_DROP_FOLDER=<folder>` films one agent and a group on a copy of that folder.
 The films in `docs/media` are animated WebP at the size they were recorded: full color, and sharp where a GIF isn't.
 
+`--press-probe <pages>` presses every button on those pages, one by one, and says what each did. `--press-probe menus` uses every item of
+the menu bar, of the icon by the clock and of the Dock icon. Run them in a copy with its own data (`SQUADDIVE_DATA_DIR`) and no key.
+`--tour` can teach an agent your voice without a microphone: `SQUADDIVE_LESSON_FEED` names a folder with the three spoken lines (`0.aiff` to
+`2.aiff`), and `SQUADDIVE_TOUR_AGENT` the agent's name.
+`--press-probe sweep` with `MallocScribble=1` asks every page what is under the pointer while the pages change, to find what was let go too early.
+
 `make bench` gives a model nine real jobs and three agents a shared one, and checks the results with code. It opens small test
 apps of its own, works in the background, and costs from a few cents to about a dollar a model. See [BENCHMARKS](../BENCHMARKS.md).
 `--bench-instant` times the commands that need no model.

@@ -94,7 +94,7 @@ enum AgentCursor {
 final class AgentCursors: NSObject, ObservableObject {
     static let shared = AgentCursors()
 
-    /// Where one agent's hands are, also used by the dashboard's live view.
+    /// Where one agent's hands are.
     struct Place: Equatable {
         var hand: Hand
         var pid: pid_t?
@@ -220,7 +220,7 @@ final class AgentCursors: NSObject, ObservableObject {
     /// Whether somebody can see the agent's cursor.
     func isOut(_ hand: Hand?) -> Bool { hand.flatMap { cursors[$0.key] }.map { !$0.model.hidden } ?? false }
 
-    /// Work in the agents' own browser has no window to point at; it shows in the dashboard's live view.
+    /// Work in the agents' own browser has no window to point at, so only its place is kept.
     func ownBrowser(_ who: Hand?, _ action: HandAction, at p: CGPoint?, viewport: CGSize, label: String) {
         guard let hand = who else { return }
         var place = places[hand.key] ?? Place(hand: hand)

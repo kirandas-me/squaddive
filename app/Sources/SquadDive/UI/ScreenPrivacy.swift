@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Visibility controls for SquadDive's own windows.
 /// - Hide from screen sharing: every SquadDive window (main window, crew dock, HUD pills, canvas, overlays) is excluded
-///   from screen sharing, recordings and screenshots, while staying visible to you. Toggle: menu bar, Settings, ⌃⌥H.
-/// - Crew dock visibility: show or hide the floating dock. Toggle: menu bar, Settings, dock's ⋯ menu, ⌃⌥D.
+///   from screen sharing, recordings and screenshots, while staying visible to you. Toggle: the Agents menu, Settings, ⌃⌥H.
+/// - Crew dock visibility: show or hide the floating dock. Toggle: SquadDive's icon by the clock, the View menu, Settings, the dock's ⋯ menu, ⌃⌥D.
 @MainActor
 final class ScreenPrivacy: ObservableObject {
     static let shared = ScreenPrivacy()

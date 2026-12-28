@@ -136,7 +136,7 @@ extension Probes {
         var refused = 0
         for i in 1...10 where refused == 0 {
             t = await stream(stuck, [["click": "Idle button"]])
-            if t.hasPrefix("Not run") { refused = i }
+            if t.hasPrefix("Not run") { refused = i } else if !t.contains("nothing visible changed") { print("   press \(i) looked like a change") }
         }
         check([StillGuard.limit + 1, StillGuard.limit + 2].contains(refused), "presses that change nothing are stopped (at call \(refused)): \(t)")
 

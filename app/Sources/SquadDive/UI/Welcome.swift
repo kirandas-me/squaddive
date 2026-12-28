@@ -83,6 +83,14 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
         guest = someoneElse
     }
 
+    /// The first questions come before anything else. Coming back to them from System Settings or a browser, by the Dock icon say, must
+    /// not open the window over them with nobody in it.
+    func comesFirst() -> Bool {
+        guard kind == .first, !going, let window else { return false }
+        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
     func show(_ kind: Kind = .first, for one: AgentProfile? = nil) {
         guard window == nil else { window?.makeKeyAndOrderFront(nil); return }
         self.kind = kind
@@ -206,6 +214,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
 
     private func finish() {
         guard !going, let a = made ?? Crew.shared.agents.first(where: \.isChief) else { cancel(); return }
+        going = true
         Self.d.set(true, forKey: "setupDone")
         StartAtLogin.shared.settle()
         dockAside?(false)
@@ -213,7 +222,6 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
         window?.level = .floating
         open?(a)
         window?.orderFrontRegardless()
-        going = true
         Task {
             // A window that has just been made knows where the face belongs once it has been laid out.
             for _ in 0..<20 where home?(a.id) == nil { try? await Task.sleep(for: .milliseconds(16)) }

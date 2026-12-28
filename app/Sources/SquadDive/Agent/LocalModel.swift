@@ -56,9 +56,10 @@ enum LocalModel {
     static let needsClaude = try! NSRegularExpression(pattern: #"\b(my|mine|me|our|us|we|i'm|i am|i've|today|tonight|tomorrow|yesterday|now|current|currently|latest|recent|news|weather|price|stock|time|date|when|who|where|how many|how much|which|open|send|email|mail|message|text|call|remind|schedule|book|buy|play|find|search|check|show|turn|set|install|delete|move|file|folder|app|calendar|meeting|screen|this|that|it|these|those|here|there|last|next)\b"#, options: [.caseInsensitive])
 
     /// The fast path: an answer, or nil to hand the message to Claude. Three gates — no numbers, no words about the
-    /// user's world or the present, and the on-device classifier says plain text is the whole answer.
-    static func fastReply(_ command: String, name: String, style: String = "") async -> String? {
-        guard available, fastPathEnabled else { return nil }
+    /// user's world or the present, and the on-device classifier says plain text is the whole answer. `always` is for when
+    /// there is no other model to ask, whatever the setting says.
+    static func fastReply(_ command: String, name: String, style: String = "", always: Bool = false) async -> String? {
+        guard available, always || fastPathEnabled else { return nil }
         let c = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard c.count >= 2, c.count <= 400 else { return nil }
         if c.range(of: #"\d"#, options: .regularExpression) != nil { return nil }
