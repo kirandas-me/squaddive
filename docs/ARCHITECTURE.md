@@ -1,7 +1,7 @@
 # Architecture
 
 SquadDive is one native macOS app written in Swift (SwiftUI and AppKit), built as a single SwiftPM package in `app/`. There is
-no server and no helper daemon: agents, tools, voice and the UI all run in the app process, and everything it stores lives in
+no server and no helper daemon: agents, tools, voice and the UI all run in the app process (one optional speech engine has a small process of its own), and everything it stores lives in
 `~/.squaddive`.
 
 The original design notes, with measurements and the history of decisions, are in [design/](design/), mainly
@@ -20,14 +20,15 @@ The original design notes, with measurements and the history of decisions, are i
              Model clients                        Tools (hands)              Policy gate
        Anthropic Messages API (SSE)     shell · AX tree · AppleScript ·   deterministic allow /
        OpenAI Responses API             act (mouse+keys) · browser ·      ask / deny, then the
-       on-device Apple model            files · MCP · memory · tasks …    Seatbelt sandbox
+       chat completions (any other)     files · MCP · memory · tasks …    Seatbelt sandbox
+       Codex app-server (ChatGPT plan)
                     │                                   │
                     └──────────────► UndoJournal · Audit · Spend · RunLedger ◄────────┘
 ```
 
 1. **Input.** Every surface (command bar, push-to-talk, wake word, Live mode, the chat window, a dock drop, a channel
    message, a webhook, an MCP call) turns into a request for an agent. `CommandRouter` handles slash commands; `Crew.route`
-   sends "Maya, …" to Maya, and everything else to the chief (SquadDive).
+   sends "Maya, …" to an agent the user named Maya, and everything else to Friday, who leads the squad.
 2. **The agent loop.** `AgentSession` streams the model's reply and starts each tool the moment its input is complete, so
    work begins before the model finishes writing. Results go back to the model until it stops. In goal mode an independent
    checker decides whether the goal is really done.
@@ -67,6 +68,23 @@ size-limited), dated logs, settings (model, voice, trust mode, capabilities) and
 one `AgentSession` per conversation, and routes requests. `CrewLink` is a live board where agents working at the same time
 see each other and message each other. `Background` runs temporary helpers in parallel.
 
+What the user says to several agents, or about where they should go, is settled in code when the words are certain:
+
+- `Voice/SquadSpeech.swift` is the grammar. It turns a sentence into commands (gather, take out, empty, open the chat, send, a
+  shared request, parts for several agents) or into nothing, and then the message goes where it always went.
+- `Crew/SquadHands.swift` carries the commands out through the dock, the basket and the drop box that the mouse uses. Live mode,
+  push-to-talk, the wake word and the command bar all ask it before anything else. Friday's `squad` tool uses the same code for
+  looser wording.
+- `Crew/NamedTarget.swift` finds what "this" or "the Invoices folder" is: under the pointer, selected or in front; or by exact
+  name in Finder, open windows and tabs, the standard folders, then Spotlight with a time limit. It never picks between two.
+- `Hands/ScreenMoment.swift` is the screen as it was when the user spoke. The first "this" or "here" fixes the pointer and the
+  target, even while they go on talking. The screen is read once, off the main thread, and shared by every agent that starts then.
+- `Agent/SharedTalk.swift` remembers the last few things said to any agent (in memory, 8 at most, half an hour). Each run gets the
+  ones its agent hasn't seen, in the part of the prompt that changes anyway, so the cached part stays the same.
+
+Agents run on the main actor, so nothing slow may happen there: the screen is read, scripts run and chats are written to disk
+elsewhere, and all agents of a provider share one connection.
+
 ## Safety
 
 The guard rails are code, not prompts, and the model never decides whether its own action is allowed.
@@ -78,6 +96,15 @@ The guard rails are code, not prompts, and the model never decides whether its o
     or shell writes outside safe places. Shell commands are parsed: command substitutions, pipes into `xargs`, wrappers
     like `env` and `command`, and redirects are all checked, so a write can't hide inside a read-only-looking command.
   - Everything else runs.
+  - *Dry run* (`Agent/DryRun.swift`): only what is known to read runs. Every other call answers with what it would have done.
+- **`Hands/OffLimits.swift`: left to the user.** Clicks and keys never go to the windows macOS shows for permission and
+  password prompts, and text typed by an agent never goes into a password field. Only the vault fills those.
+- **`Hands/PrivateApps.swift` and `Hands/Sight.swift`: private apps.** Every picture and recording goes through `Sight`, which
+  names the apps that may appear, so a private app opened a moment ago is left out too. Tools, scripts and the sandbox refuse the
+  same apps.
+- **`Agent/SendOnce.swift`, `Hands/KeyboardGuard.swift` and `Agent/StillGuard.swift`: steps that go wrong.** Something that already
+  went out isn't sent again after an interruption, typing stops when another window takes the keyboard, and an agent whose
+  actions change nothing is told so and then stopped.
 - **`Agent/Trust.swift`: approvals you can judge.** An approval card shows what an action will really do: the files a
   command would delete or overwrite, the diff of an edit, and where on screen a click lands.
 - **`Hands/Sandbox.swift`: Seatbelt.** Agent shell commands run under `sandbox-exec`. The *guarded* level blocks reading
@@ -95,14 +122,42 @@ every webhook needs its own token.
 
 ## Voice
 
-All speech runs on-device through FluidAudio on the Neural Engine.
+Speech runs on-device unless somebody picks Google's engines. What listens and what speaks is chosen in Settings › General
+(`UI/VoiceSettings.swift`); `Voice/SpeechEngines.swift` lists the engines, knows which are ready and runs their downloads.
 
-- `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe with Parakeet when you let go.
-- `Voice/WakeWord.swift`: listens for "Hey SquadDive" or an agent's name.
+| Listens | Runs | Good for |
+|---|---|---|
+| Parakeet (default) | Neural Engine, through FluidAudio | 25 European languages |
+| Apple | macOS 26's recognizer (`Voice/AppleHearing.swift`), a fresh one for each phrase because a used one loses words | Names: it is told the agents' and open apps' names |
+| Qwen3 | CPU, in `squaddive-speech` (`Voice/QwenHearing.swift`) | Chinese, Japanese, Korean, Arabic, Hindi and more |
+| Google | Google's servers (`Voice/GeminiVoice.swift`) | Only when picked; sound leaves the Mac |
+
+The chosen engine reads what is meant for an agent: push-to-talk, a request after the wake phrase, and each finished turn in
+Live mode. Parakeet always spots the wake phrase, and its streaming model shows the words in Live mode, so an engine in the cloud
+never gets the rest of what the microphone hears. If the chosen engine fails, Parakeet reads the phrase, unless it is in a language Parakeet can't write.
+
+`squaddive-speech` (`app/Sources/SpeechHelper/main.c`) loads sherpa-onnx, which is downloaded with the model and signed by nobody we
+control. In a process of its own, only that process needs to accept foreign libraries. It talks through pipes, puts itself in a
+sandbox without network or access to your files, and ends after five quiet minutes. `Voice/PinnedDownload.swift` fetches the
+files: fixed URLs, sizes and SHA-256, resumable, and no file gets its name before its hash is right.
+
+A voice is saved by name: `en_gb_Maeve` is Phonon's, `kokoro:af_heart`, `system:<identifier>` and `gemini:Kore` say whose they are, and
+`system:` is the best macOS voice there is. Replies in another language than English use a macOS voice, except with Google's.
+
+- `Voice/PushToTalk.swift` and `Voice/VoiceEngine.swift`: hold Right ⌥, transcribe when you let go.
+- `Voice/WakeWord.swift`: listens for "Hey Friday", "Hey SquadDive" or "Hey" and an agent's name. Friday is also a day, so it only counts after a clear "hey" or "hi".
 - `Voice/LiveMode.swift` and `Voice/LiveListener.swift`: an always-open microphone with a streaming model; every pause in
-  your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs) without a
-  model call.
-- `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence.
+  your speech becomes a command. `Voice/LiveInstant.swift` runs plain commands (scroll, a shortcut, switch tabs, open an app)
+  without a model call, from every way of talking and from the command bar. The final reading of a turn starts at the first
+  0.2 s of quiet, before the turn is known to be over, and is thrown away if you talk on.
+- `Voice/Speaker.swift`: spoken replies, streamed sentence by sentence. Callers say who is speaking: `say(_:as:)` for a whole
+  reply, `enqueue(_:as:)` and `finished(_:)` for one that is still being written, `tell(_:as:)` for anything besides a reply.
+- `Voice/SpeechQueue.swift`: whose turn it is. One agent's reply is said whole before the next one starts, an agent's newer reply
+  replaces its older one, and Stop empties the queue and drops the rest of a reply that was still being written.
+- `Voice/AgentVoices.swift`: the voice of an agent nobody picked one for. It comes from the default voice's engine, is one no
+  other agent has while there are enough, and is kept in `agents/voices.json`, so it stays the same when the squad changes. The
+  lead agent has the default voice. In another language the installed macOS voices for it are spread the same way. With
+  "One voice for everyone" (`Settings.oneVoice`) none of this applies, and the picks in `agent.json` stay.
 
 ## Memory
 
@@ -117,16 +172,16 @@ All paths are under `app/Sources/SquadDive/`. Each file starts with a comment th
 
 | Folder | What's in it |
 |---|---|
-| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `squaddive://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), and the on-device probes and screenshot demo |
+| `App/` | Startup (`main.swift`, `AppDelegate.swift`), global hotkeys, settings, names and paths (`Brand.swift`), the local `/api/ask` endpoint and `squaddive://` links (`Inbound.swift`), the headless runner (`--run`, `--goal`), the MCP server (`--mcp`), `--doctor`, updates (`Updater.swift`, `UpdateInstaller.swift`), and the on-device probes and screenshot demo |
 | `Agent/` | The agent loop (`AgentSession`), model clients, the crew and CrewLink, tools, the system prompt, policy and trust, the vault, channels (`Gateway`), proactive check-ins, away mode, alarms, spend and the run ledger |
 | `Hands/` | Ways to act on the Mac: shell and sandbox, AX tree, AppleScript, `act`, input events, screen capture, browser control, background hands, takeover, watch-and-learn and routines |
-| `Chat/` | The main window: chats, the canvas and its viewers, Markdown, and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs |
-| `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop bubble and the group basket |
+| `Chat/` | The main window: chats, the canvas and its viewers, Markdown, how generated HTML is shown in light and dark (`WebPage.swift`), and the pages: Dashboard (`CrewStage.swift` shows working agents live), Memory, Agents, Activity and the Settings tabs, including Extensions (`ExtensionsPage.swift`, `ServicePage.swift`, `SkillPage.swift`) |
+| `Crew/` | The dock of agent orbs, drag-and-drop targets, the drop box, the group tray, and the same by voice (`SquadHands.swift`) |
 | `UI/` | Agents' named cursors (`AgentCursors.swift`), the command bar, HUD, floating panels, settings, the theme (`Theme.swift`), access map and shared views |
 | `Voice/` | Push-to-talk, wake word, Live mode, speech output and voice visuals |
 | `Memory/` | Knowledge graph, learning, personal index and graph view |
 | `Tasks/` | The task store and scheduler, and the Tasks page |
-| `Extensions/` | MCP client and OAuth, skills and plugins, the extension catalog, Google account |
+| `Extensions/` | The MCP client (`MCP.swift`) and its sign-in (`MCPAuth.swift`), the directory of known services and skills (`Directory.swift`), accounts and per-tool rules (`Connections.swift`), secrets in the Keychain (`SecretStore.swift`), logos, the registry, skill and plugin installs (`Catalog.swift`), Google account |
 | `Undo/` | The undo journal |
 
 Other parts of `app/`:
@@ -148,4 +203,5 @@ Other parts of `app/`:
 - **One place for names.** `Brand.swift` holds the app name, bundle id, Keychain service and data folder, so a fork can
   rename the app in one place.
 - **Restrained UI.** One accent color for interaction and live work, amber only for "needs you", red only for failure,
-  agent colors only as small marks (`UI/Theme.swift`).
+  and an agent's own color only on its cursor and while it works or needs you. At rest every agent is black and silver
+  (`UI/Theme.swift`, `UI/Avatar.swift`).

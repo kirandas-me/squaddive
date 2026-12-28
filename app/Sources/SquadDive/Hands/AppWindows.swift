@@ -15,8 +15,33 @@ enum AppWindows {
         }, pid: pid)
     }
 
-    /// The same without named windows that have been closed.
-    static func open(pid: pid_t) -> [Window] { list(pid: pid).filter { $0.title.isEmpty || isOpen($0, pid: pid) } }
+    /// The same without named windows that have been closed. Real windows without a title (template choosers, welcome
+    /// screens) get a stand-in one, so agents hear about them and can name them.
+    static func open(pid: pid_t) -> [Window] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        let all = list(pid: pid)
+        var real = Set<CGWindowID>()
+        if all.contains(where: { $0.title.isEmpty && $0.onScreen }) {
+            for w in AX.attr(app, kAXWindowsAttribute) as [AXUIElement]? ?? [] {
+                guard let r: String = AX.attr(w, kAXSubroleAttribute), [kAXStandardWindowSubrole, kAXDialogSubrole].contains(r), let id = id(of: w) else { continue }
+                real.insert(id)
+            }
+        }
+        return named(all.filter { $0.title.isEmpty || isOpen($0, pid: pid) }, real: real)
+    }
+
+    nonisolated static let noTitle = "(no title)"
+
+    /// Stand-in titles for the visible untitled windows in `real`, numbered when there are several.
+    nonisolated static func named(_ windows: [Window], real: Set<CGWindowID>) -> [Window] {
+        var n = 0
+        return windows.map { w in
+            guard w.title.isEmpty, w.onScreen, real.contains(w.id) else { return w }
+            n += 1
+            return Window(id: w.id, title: n == 1 ? noTitle : "\(noTitle) \(n)", frame: w.frame, onScreen: true)
+        }
+    }
 
     nonisolated static func parse(_ info: [[String: Any]], pid: pid_t) -> [Window] {
         var seen = Set<CGWindowID>(), shown: [Window] = [], hidden: [Window] = []
@@ -38,6 +63,8 @@ enum AppWindows {
         return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
     }
 
+    /// On the main thread only: from any other, macOS can hold this and the drawing of SquadDive's own windows up against each
+    /// other for half a second.
     static func frame(of id: CGWindowID) -> CGRect? {
         (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?.first.flatMap(rect)
     }
@@ -46,11 +73,11 @@ enum AppWindows {
 
     private typealias GetWindow = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
     /// The only exact link between an accessibility element and its window. Not public, so everything copes without it.
-    private static let getWindow: GetWindow? =
+    nonisolated private static let getWindow: GetWindow? =
         dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow").map { unsafeBitCast($0, to: GetWindow.self) }
 
     /// The window an element belongs to.
-    static func id(of el: AXUIElement) -> CGWindowID? {
+    nonisolated static func id(of el: AXUIElement) -> CGWindowID? {
         var id: CGWindowID = 0
         guard let getWindow, getWindow(el, &id) == .success, id != 0 else { return nil }
         return id
@@ -109,6 +136,14 @@ enum AppWindows {
         return x.host?.lowercased() == y.host?.lowercased() && path(x) == path(y)
     }
 
+    /// Whether an open file only got another name: the old one is gone and the new one is beside it. Apps that save as you
+    /// go name a new document after what's typed in it.
+    nonisolated static func renamed(_ a: String?, to b: String?) -> Bool {
+        guard let x = a.flatMap(URL.init(string:)), let y = b.flatMap(URL.init(string:)), x.isFileURL, y.isFileURL else { return false }
+        return x.pathExtension == y.pathExtension && x.deletingLastPathComponent().path == y.deletingLastPathComponent().path
+            && !FileManager.default.fileExists(atPath: x.path) && FileManager.default.fileExists(atPath: y.path)
+    }
+
     nonisolated static func shortPage(_ p: String) -> String {
         guard let c = URLComponents(string: p), let host = c.host, !host.isEmpty else { return (p.removingPercentEncoding ?? p).components(separatedBy: "/").last ?? p }
         return String((host + (c.path == "/" ? "" : c.path)).prefix(80))
@@ -151,6 +186,27 @@ enum HeldWindows {
     static func get(_ pid: pid_t) -> Held? { held[hand]?[pid] }
     static func window(hand: String, pid: pid_t) -> CGWindowID? { held[hand]?[pid]?.id }
     static func set(_ pid: pid_t, _ h: Held?) { held[hand, default: [:]][pid] = h }
+
+    /// What windows were called before. Apps rename a new document once there's something in it, and the agent in it still
+    /// knows it by the first name. Not kept for browsers: there another title is another page.
+    private static var former: [CGWindowID: Set<String>] = [:]
+
+    static func find(_ want: String, in all: [AppWindows.Window], pid: pid_t) -> AppWindows.Window? {
+        let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+        if id != "com.apple.Safari", Browser.chromium[id] == nil {
+            if former.count > 400 { former = former.filter { k, _ in all.contains { $0.id == k } } }
+            for w in all where !w.title.isEmpty { former[w.id, default: []].insert(w.title.lowercased()) }
+        }
+        return AppWindows.match(want, in: all, prefer: get(pid)?.id) ?? renamed(want, in: all, former: former, prefer: get(pid)?.id)
+    }
+
+    nonisolated static func renamed(_ want: String, in all: [AppWindows.Window], former: [CGWindowID: Set<String>], prefer: CGWindowID?) -> AppWindows.Window? {
+        let q = want.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hits = all.filter { former[$0.id]?.contains(q) == true }
+        // Two windows that once had the same name can't be told apart by it.
+        return hits.first { $0.id == prefer } ?? (hits.count == 1 ? hits.first : nil)
+    }
+
     /// A new request from the user is about what they have in front of them now.
     static func letGo(hand: String) { held[hand] = nil }
 
@@ -175,11 +231,13 @@ enum SeenScreen {
         return Seen(front: Act.frontPID(), windows: info.compactMap { w in
             guard w[kCGWindowLayer as String] as? Int == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
                   let id = w[kCGWindowNumber as String] as? CGWindowID, let r = AppWindows.rect(w), w[kCGWindowAlpha as String] as? Double ?? 1 > 0.05 else { return nil }
-            return Window(id: id, pid: pid, app: w[kCGWindowOwnerName as String] as? String ?? "", title: w[kCGWindowName as String] as? String ?? "", frame: r)
+            let hidden = PrivateApps.hides(pid: pid)
+            return Window(id: id, pid: pid, app: hidden ? "a private app" : w[kCGWindowOwnerName as String] as? String ?? "",
+                          title: hidden ? "" : w[kCGWindowName as String] as? String ?? "", frame: r)
         })
     }
 
-    static func looked() { seen[HeldWindows.hand] = now() }
+    static func looked() { seen[HeldWindows.hand] = now(); KeyboardGuard.looked() }
     /// After an agent's own action, whatever changes next may be its doing.
     static func acted() { seen[HeldWindows.hand] = nil }
 

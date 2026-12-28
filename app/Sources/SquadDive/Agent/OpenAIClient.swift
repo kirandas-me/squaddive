@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// OpenAI Responses API client. It takes the same Messages-shaped request the rest of SquadDive builds
 /// (system, messages with content blocks, tools, output_config) and returns the same Messages-shaped reply
@@ -11,12 +12,14 @@ final class OpenAIClient: @unchecked Sendable {
     typealias Event = AnthropicClient.Event
     typealias APIError = AnthropicClient.APIError
 
-    private let session: URLSession = {
+    static let session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 300
         c.timeoutIntervalForResource = 900
         return URLSession(configuration: c)
     }()
+
+    private var session: URLSession { Self.session }
 
     /// Optional request features, turned off for the rest of the process if the API rejects them.
     private var useSummaries = true
@@ -67,7 +70,7 @@ final class OpenAIClient: @unchecked Sendable {
         }
         var items: [[String: Any]] = []
         if let summary, !summary.isEmpty {
-            items.append(["role": "user", "content": [["type": "input_text", "text": "Summary of the earlier conversation:\n\(summary)"]]])
+            items.append(["role": "user", "content": [["type": "input_text", "text": "\(summaryStart)\n\(summary)"]]])
         }
         for m in messages[start...] {
             let role = m["role"] as? String ?? "user"
@@ -280,15 +283,73 @@ final class OpenAIClient: @unchecked Sendable {
         return ["role": "assistant", "model": model, "_model": model, "content": content, "stop_reason": stop, "usage": usage]
     }
 
+    // MARK: Fitting
+
+    /// How much a model takes, by our own count: learned when it turned something down as too long, since OpenAI's list of models
+    /// doesn't say.
+    private static let limits = OSAllocatedUnfairLock(initialState: [String: Int]())
+
+    static func isTooLong(_ message: String) -> Bool {
+        let m = message.lowercased()
+        return ["context_length", "context length", "context window", "maximum context"].contains { m.contains($0) }
+    }
+
+    /// Everything a request carries, by our own count.
+    private static func size(_ request: [String: Any]) -> Int { CompatibleClient.tokens([request["input"] ?? [], request["tools"] ?? [], request["instructions"] ?? ""] as [Any]) }
+
+    /// Makes a conversation fit as `CompatibleClient.shorten` does: older results shrink to a line, then the oldest exchanges go,
+    /// then the oldest steps of a single long one. A call and its result, and a thought and what it led to, stay or go together.
+    static func shorten(_ items: [[String: Any]], to budget: Int) -> [[String: Any]] {
+        var m = items, size = CompatibleClient.tokens(m)
+        guard size > budget else { return m }
+        let isResult = { (i: [String: Any]) in i["type"] as? String == "function_call_output" }
+        for (n, i) in m.indices.filter({ isResult(m[$0]) }).dropLast(3).enumerated() {
+            if size <= budget * 7 / 10, n % 4 == 0 { break }
+            let before = CompatibleClient.tokens(m[i])
+            m[i]["output"] = "[Older result left out to save space. Run the tool again if you need it.]"
+            size -= before - CompatibleClient.tokens(m[i])
+        }
+        let isUser = { (i: [String: Any]) in i["role"] as? String == "user" }
+        let summary = ((m.first?["content"] as? [[String: Any]])?.first?["text"] as? String)?.hasPrefix(summaryStart) == true ? 1 : 0
+        while CompatibleClient.tokens(m) > budget {
+            let starts = m.indices.filter { $0 >= summary && isUser(m[$0]) }
+            guard starts.count > 1 else { break }
+            m.removeSubrange(summary..<starts[1])
+        }
+        while CompatibleClient.tokens(m) > budget, let ask = m.indices.first(where: { $0 >= summary && isUser(m[$0]) }) {
+            guard let next = m.indices.first(where: { $0 > ask + 1 && isResult(m[$0 - 1]) && !isResult(m[$0]) }) else { break }
+            m.removeSubrange((ask + 1)..<next)
+        }
+        return m
+    }
+
+    private static let summaryStart = "Summary of the earlier conversation:"
+
+    /// The request as it is sent, cut to what the model is known to take.
+    private func fitted(_ body: [String: Any], stream: Bool) -> (request: [String: Any], cut: Bool) {
+        var out = translate(body, stream: stream)
+        guard let limit = Self.limits.withLock({ $0[out["model"] as? String ?? ""] }), Self.size(out) > limit else { return (out, false) }
+        let items = out["input"] as? [[String: Any]] ?? [], whole = Self.size(out)
+        out["input"] = Self.shorten(items, to: limit - (whole - CompatibleClient.tokens(items)))
+        return (out, Self.size(out) < whole)
+    }
+
+    /// The model turned `sent` down as too long: from now on it gets less. False when there was nothing left to cut.
+    private func cutShorter(_ sent: [String: Any], body: [String: Any], stream: Bool) -> Bool {
+        let size = Self.size(sent)
+        Self.limits.withLock { $0[sent["model"] as? String ?? ""] = size * 3 / 4 }
+        return Self.size(fitted(body, stream: stream).request) < size
+    }
+
     // MARK: HTTP
 
-    private func request(_ body: [String: Any], apiKey: String, stream: Bool) throws -> URLRequest {
+    private func request(_ translated: [String: Any], apiKey: String) throws -> URLRequest {
         var req = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "authorization")
         // Sorted keys: both providers reuse a cached prompt only when the same request is written byte for byte the same.
-        req.httpBody = try JSONSerialization.data(withJSONObject: translate(body, stream: stream), options: .sortedKeys)
+        req.httpBody = try JSONSerialization.data(withJSONObject: translated, options: .sortedKeys)
         return req
     }
 
@@ -308,10 +369,14 @@ final class OpenAIClient: @unchecked Sendable {
 
     func stream(_ body: [String: Any], apiKey: String, onEvent: @escaping @MainActor (Event) -> Void) async throws -> [String: Any] {
         let model = body["model"] as? String ?? ""
-        var attempt = 0
+        var attempt = 0, told = false
         while true {
             attempt += 1
-            let req = try request(body, apiKey: apiKey, stream: true)
+            let (sent, cut) = fitted(body, stream: true)
+            if cut, !told { told = true; await onEvent(.notice("Left out older parts of this chat to fit \(model)")) }
+            var req = try request(sent, apiKey: apiKey)
+            // It says less while it thinks than Claude does, so silence is given longer.
+            req.timeoutInterval = max(120, AnthropicClient.patience(attempt))
             var emittedAny = false
             do {
                 let (bytes, resp) = try await session.bytes(for: req)
@@ -320,6 +385,7 @@ final class OpenAIClient: @unchecked Sendable {
                     var raw = Data()
                     for try await b in bytes { raw.append(b); if raw.count > 20_000 { break } }
                     let msg = Self.errorMessage(raw, status: status)
+                    if status == 400, Self.isTooLong(msg) { throw APIError(status: status, message: msg) }
                     if status == 400, adapt(to: msg) { continue }
                     let retryAfter = Double((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after") ?? "")
                     let err = APIError(status: status, message: msg)
@@ -377,6 +443,7 @@ final class OpenAIClient: @unchecked Sendable {
                 let blocks = done.keys.sorted().compactMap { done[$0] }
                 return Self.message(from: final, blocks: blocks, model: model)
             } catch let e as APIError {
+                if Self.isTooLong(e.message), !emittedAny, cutShorter(sent, body: body, stream: true) { attempt -= 1; continue }
                 if e.retryable, !emittedAny, attempt < 4 { try await backoff(attempt, nil); continue }
                 throw e
             } catch {
@@ -393,7 +460,8 @@ final class OpenAIClient: @unchecked Sendable {
         var attempt = 0
         while true {
             attempt += 1
-            let (data, resp) = try await session.data(for: request(body, apiKey: apiKey, stream: false))
+            let sent = fitted(body, stream: false).request
+            let (data, resp) = try await session.data(for: request(sent, apiKey: apiKey))
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if status == 200 {
                 let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
@@ -401,6 +469,7 @@ final class OpenAIClient: @unchecked Sendable {
                 return Self.message(from: json, blocks: blocks, model: model)
             }
             let msg = Self.errorMessage(data, status: status)
+            if status == 400, Self.isTooLong(msg), cutShorter(sent, body: body, stream: false) { attempt -= 1; continue }
             if status == 400, adapt(to: msg) { continue }
             let err = APIError(status: status, message: msg)
             if err.retryable, attempt < 3 { try await backoff(attempt, nil); continue }

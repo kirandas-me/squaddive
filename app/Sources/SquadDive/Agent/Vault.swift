@@ -22,6 +22,12 @@ struct VaultEntry: Codable, Identifiable, Hashable {
     static let kinds = ["password", "api_key", "card", "note"]
 }
 
+extension VaultEntry: Kept {
+    static var blank: Self { .init(name: "") }
+    // Empty limits mean "anywhere" and "every agent", so an entry that lost its limits is left out rather than opened up.
+    static var needs: [String] { ["name", "sites", "agents"] }
+}
+
 /// Confidential information agents can *use* but never *read*: SquadDive fills a password into a field, or passes an
 /// API key to a command as an environment variable, and scrubs the value out of anything the model sees.
 @MainActor
@@ -33,9 +39,9 @@ final class Vault: ObservableObject {
     /// Values read this session, kept only in memory so outputs can be redacted.
     private var known: [String: String] = [:]
 
-    private init() { load() }
+    init() { load() }
 
-    static func normalize(_ name: String) -> String {
+    nonisolated static func normalize(_ name: String) -> String {
         let up = name.uppercased().map { $0.isLetter || $0.isNumber ? $0 : "_" }
         return String(up).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
     }
@@ -46,15 +52,13 @@ final class Vault: ObservableObject {
     }
 
     private func load() {
-        guard let d = try? Data(contentsOf: indexURL) else { return }
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        entries = (try? dec.decode([VaultEntry].self, from: d)) ?? []
+        entries = SafeStore.list(indexURL)
     }
 
     private func persist() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
-        try? enc.encode(entries).write(to: indexURL, options: .atomic)
+        SafeStore.write(try? enc.encode(entries), to: indexURL)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: indexURL.path)
     }
 
@@ -84,6 +88,7 @@ final class Vault: ObservableObject {
         } else { entries.append(e) }
         entries.sort { $0.name < $1.name }
         persist()
+        if value?.isEmpty == false { Needs.settle { $0.kind == .key && Self.normalize($0.what) == e.name } }
         return true
     }
 
@@ -110,7 +115,7 @@ final class Vault: ObservableObject {
     /// Channel credentials (bot tokens) for SquadDive's own connections. Never passed to a model.
     func secretForGateway(_ name: String) -> String? { entry(name) != nil ? value(Vault.normalize(name)) : nil }
 
-    /// Shows a value to the user after Touch ID / password. Used by Settings › Vault only.
+    /// Shows a value to the user after Touch ID / password. Used by Settings › Advanced › Passwords and secrets only.
     func reveal(_ name: String) async -> String? {
         let ctx = LAContext()
         var err: NSError?
@@ -194,9 +199,9 @@ final class Vault: ObservableObject {
                 return (ok ? "Filled \(e.name) (\(field)) into [\(browserID)] on \(host)." : redact(out), ok)
             }
             guard let t = Browser.target(browser) else { return ("No supported browser is running.", false) }
-            let (host, _) = Browser.js(t, "return location.host")
+            let (host, _) = await Browser.js(t, "return location.host")
             guard siteAllowed(e, host: host, app: t.name) else { return ("Refused: \(e.name) may only be filled on \(e.sites.joined(separator: ", ")), not \(host).", false) }
-            let (out, ok) = Browser.act(t, id: browserID, action: "fill", value: secret)
+            let (out, ok) = await Browser.act(t, id: browserID, action: "fill", value: secret, onlyOn: host)
             if ok { markUsed(e.name) }
             return (ok ? "Filled \(e.name) (\(field)) into [\(browserID)] on \(host)." : redact(out), ok)
         }
@@ -205,6 +210,7 @@ final class Vault: ObservableObject {
             guard let el = AX.element(id: axID) else { return ("Element [\(axID)] not found — take a fresh ax_snapshot.", false) }
             // What counts is the window the field is in, not the one the user has in front.
             let pid = AX.pid(of: el), owner = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+            if let why = OffLimits.appError(pid: pid) { return ("Refused: \(why).", false) }
             let win: AXUIElement? = AX.attr(el, kAXWindowAttribute)
             let page = win.flatMap { AppWindows.id(of: $0) }.flatMap { id in pid.flatMap { AppWindows.page(id, pid: $0) } }
             let site = page.flatMap { URL(string: $0)?.host }
@@ -215,7 +221,7 @@ final class Vault: ObservableObject {
             let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, secret as CFString)
             if err != .success {
                 // Secure fields often refuse AXValue: type it instead.
-                AX.makeMain(el)
+                await AX.makeMain(el)
                 try? await Task.sleep(nanoseconds: 120_000_000)
                 let focused: AXUIElement? = pid.flatMap { AX.attr(AXUIElementCreateApplication($0), kAXFocusedUIElementAttribute) }
                 guard let pid, let focused, CFEqual(focused, el), AX.hasKeyboard(el, pid: pid) else {
@@ -226,7 +232,9 @@ final class Vault: ObservableObject {
             markUsed(e.name)
             return ("Filled \(e.name) (\(field)) into [\(axID)].", true)
         }
+        // Built-in password managers stay open to this: unlocking one is a fill like any other, and nothing is read back.
         let app = WorldState.shared.lastUserApp
+        if PrivateApps.isOwn(app?.bundleIdentifier) { return ("Refused: \(PrivateApps.error(app?.localizedName)).", false) }
         let host = app.flatMap { WorldState.shared.browserURL(for: $0) }.flatMap { URL(string: $0)?.host }
         guard siteAllowed(e, host: host, app: app?.localizedName) else {
             return ("Refused: \(e.name) may only be filled in \(e.sites.joined(separator: ", ")), not \(host ?? app?.localizedName ?? "this app").", false)
@@ -247,7 +255,7 @@ final class Vault: ObservableObject {
 
     func describe(for agent: AgentProfile) -> String {
         let mine = entries.filter { usable($0, by: agent) }
-        guard !mine.isEmpty else { return "The vault is empty. The user adds items in Settings › Vault; you can store new ones with action=save." }
+        guard !mine.isEmpty else { return "The vault is empty. The user adds items in Settings › Advanced › Passwords and secrets; you can store new ones with action=save." }
         return mine.map { e in
             var s = "• \(e.name) [\(e.kind)]"
             if let u = e.username, !u.isEmpty { s += " user=\(u)" }

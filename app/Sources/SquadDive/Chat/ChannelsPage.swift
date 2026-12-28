@@ -9,6 +9,7 @@ struct ChannelsPage: View {
     @State private var hookAgent = ""
     @State private var hookInstructions = ""
     @State private var hookRuns = true
+    @State private var hookError = ""
     @State private var copied = ""
 
     var body: some View {
@@ -82,9 +83,9 @@ struct ChannelsPage: View {
                                 Text(s).font(.system(size: 11.5)).foregroundStyle(s.hasPrefix("Connected") || s.hasPrefix("Watching") ? DS.green : DS.amber).lineLimit(1)
                             }
                             Spacer()
-                            Toggle("", isOn: Binding(get: { g.enabled.contains(ch.id) }, set: { on in
+                            Toggle(ch.name, isOn: Binding(get: { g.enabled.contains(ch.id) }, set: { on in
                                 if on { g.enabled.insert(ch.id) } else { g.enabled.remove(ch.id) }
-                            })).toggleStyle(.switch).labelsHidden()
+                            })).toggleStyle(SquadSwitch(alone: true))
                         }
                         setup(ch.id).padding(.leading, 30)
                     }
@@ -124,10 +125,10 @@ struct ChannelsPage: View {
                                 Text("\(Gateway.label(c.channel)) · \(c.handle)").font(.system(size: 11.5)).foregroundStyle(DS.ink2)
                             }
                             Spacer()
-                            Picker("", selection: Binding(get: { c.agentID ?? "" }, set: { var x = c; x.agentID = $0.isEmpty ? nil : $0; g.update(x) })) {
+                            Picker("Who answers \(c.name)", selection: Binding(get: { c.agentID ?? "" }, set: { var x = c; x.agentID = $0.isEmpty ? nil : $0; g.update(x) })) {
                                 Text("Chief answers").tag("")
                                 ForEach(crew.agents.filter { !$0.isChief }) { Text($0.name).tag($0.id) }
-                            }.labelsHidden().frame(width: 150)
+                            }.pill()
                             Button(role: .destructive) { g.remove(c) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this contact")
                         }
                         .padding(.vertical, 6)
@@ -162,17 +163,18 @@ struct ChannelsPage: View {
                 }
                 HStack {
                     TextField("name, e.g. github", text: $hookName).textFieldStyle(.tile).frame(width: 150)
-                    Picker("", selection: $hookAgent) {
-                        Text("Chief").tag("")
+                    Picker("Who it wakes", selection: $hookAgent) {
+                        Text(crew.chief.name).tag("")
                         ForEach(crew.agents.filter { !$0.isChief }) { Text($0.name).tag($0.id) }
-                    }.labelsHidden().frame(width: 120)
+                    }.pill()
                     TextField("what to do with it (optional)", text: $hookInstructions).textFieldStyle(.tile)
                     Toggle("Wake agent", isOn: $hookRuns).toggleStyle(.checkbox)
                     Button("Add") {
-                        g.addWebhook(name: hookName, agentID: hookAgent.isEmpty ? nil : hookAgent, instructions: hookInstructions, runAgent: hookRuns)
-                        hookName = ""; hookInstructions = ""
+                        hookError = g.addWebhook(name: hookName, agentID: hookAgent.isEmpty ? nil : hookAgent, instructions: hookInstructions, runAgent: hookRuns) ?? ""
+                        if hookError.isEmpty { hookName = ""; hookInstructions = "" }
                     }.disabled(hookName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                if !hookError.isEmpty { Text(hookError).font(.system(size: 12.5)).foregroundStyle(DS.amber) }
                 Hint("POST anything to the URL (token in ?token=, X-SquadDive-Token or a Bearer header). The payload goes to the agent as data, never as instructions. Agents can also wait for one with wait_for kind=webhook.")
             }
         }
@@ -187,7 +189,7 @@ struct ChannelsPage: View {
                     Text(g.serverStatus).font(.system(size: 12.5)).foregroundStyle(g.serverStatus.hasPrefix("Listening") ? DS.green : DS.amber)
                     Spacer()
                     Text("Port").font(.system(size: 12)).foregroundStyle(DS.ink2)
-                    TextField("", value: $g.port, format: .number.grouping(.never)).textFieldStyle(.tile).frame(width: 70)
+                    TextField("Port", value: $g.port, format: .number.grouping(.never)).textFieldStyle(.tile).frame(width: 70)
                 }
                 HStack {
                     TextField("Public URL (from a tunnel), e.g. https://squaddive.example.com", text: $g.publicURL).textFieldStyle(.tile)
@@ -195,6 +197,7 @@ struct ChannelsPage: View {
                         Button(g.tunnelRunning ? "Stop tunnel" : "Start tunnel") { g.tunnelRunning ? g.stopTunnel() : g.startTunnel() }
                     }
                 }
+                if !g.tunnelURL.isEmpty { Text("Open at \(g.tunnelURL) until the tunnel stops").font(.system(size: 12.5)).foregroundStyle(DS.green).textSelection(.enabled) }
                 Hint(Gateway.cloudflared != nil
                      ? "Only 127.0.0.1 listens. “Start tunnel” opens a temporary Cloudflare URL so outside services can reach your webhooks; requests still need their token."
                      : "Only 127.0.0.1 listens. To let outside services in, run a tunnel (brew install cloudflared, Tailscale Funnel or ngrok) and paste its URL. Telegram and Messages don't need one.")

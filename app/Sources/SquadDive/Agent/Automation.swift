@@ -43,7 +43,9 @@ extension Tools {
                   "agent": ["type": "string"], "priority": ["type": "string", "enum": ["low", "normal", "high"]],
                   "run_at": ["type": "string"], "every_minutes": ["type": "integer"], "daily_at": ["type": "string"],
                   "weekdays": ["type": "array", "items": ["type": "integer"]],
+                  "until": ["type": "string", "description": "with a recurrence: what ends it. It repeats until this is so, then stops by itself"],
                   "run_now": ["type": "boolean", "description": "start it immediately (needs an agent)"],
+                  "follow_up": ["type": "boolean", "description": "your own follow-up: at `run_at` you come back to this chat with this brief, instead of a separate run"],
                   "check_script": ["type": "string", "description": "optional shell pre-check for recurring monitors: its output is passed to the agent; exit non-zero or print {\"wakeAgent\": false} last to skip the run at zero cost"]],
                  required: ["title"]),
             tool("list_tasks", "List tasks with ids, status, assignee and schedule.",
@@ -53,7 +55,7 @@ extension Tools {
                   "priority": ["type": "string", "enum": ["low", "normal", "high"]],
                   "status": ["type": "string", "enum": ["inbox", "todo", "done"]], "run_at": ["type": "string"],
                   "every_minutes": ["type": "integer"], "daily_at": ["type": "string"], "weekdays": ["type": "array", "items": ["type": "integer"]],
-                  "clear_schedule": ["type": "boolean"], "check_script": ["type": "string"]], required: ["id"]),
+                  "until": ["type": "string"], "clear_schedule": ["type": "boolean"], "check_script": ["type": "string"]], required: ["id"]),
             tool("run_task", "Start a task now with its assigned agent (or the given one).",
                  ["id": ["type": "string"], "agent": ["type": "string"]], required: ["id"]),
             tool("delete_task", "Delete a task from the board.", ["id": ["type": "string"]], required: ["id"]),
@@ -67,18 +69,35 @@ extension Tools {
         ]
     }
 
+    /// The agent a task names, by id. A name nobody has is an error, not a task for nobody.
+    @MainActor
+    private static func assignee(_ input: [String: Any]) -> (id: String?, unknown: Outcome?) {
+        guard let name = (input["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return (nil, nil) }
+        if let a = Crew.shared.agent(named: name) { return (a.id, nil) }
+        return (nil, Outcome(content: "Error: nobody is called “\(name)”. The crew: \(Crew.shared.agents.map(\.name).joined(separator: ", ")).", isError: true, summary: "No agent “\(name.prefix(30))”"))
+    }
+
     @MainActor
     static func runAutomation(_ name: String, _ input: [String: Any], ctx: ToolContext) -> Outcome? {
         let board = TaskBoard.shared
+        let to = ["create_task", "schedule_loop", "update_task", "run_task"].contains(name) ? assignee(input) : (id: nil, unknown: nil)
+        if let unknown = to.unknown { return unknown }
         switch name {
         case "create_task", "schedule_loop":
             var t = TaskItem(title: (input["title"] as? String) ?? (input["prompt"] as? String) ?? "Untitled")
             t.notes = input["notes"] as? String ?? (input["prompt"] as? String ?? "")
-            t.agentID = (input["agent"] as? String).flatMap { Crew.shared.agent(named: $0)?.id }
+            t.agentID = to.id
             if name == "schedule_loop", t.agentID == nil { t.agentID = ctx.agent.id }
             t.priority = TaskItem.Priority(rawValue: input["priority"] as? String ?? "normal") ?? .normal
             if let err = TaskBoard.applySchedule(&t, input) { return Outcome(content: "Error: \(err)", isError: true, summary: "Task not created") }
+            if let u = input["until"] as? String, !u.isEmpty { t.until = u }
             t.createdBy = ctx.agent.name
+            if input["follow_up"] as? Bool == true {
+                guard t.runAt != nil else { return Outcome(content: "Error: a follow-up needs run_at.", isError: true, summary: "Follow-up not set") }
+                t.followUp = true
+                t.agentID = ctx.agent.parentID ?? ctx.agent.id
+                t.seat = ctx.session.flatMap { $0.isSubtask ? nil : Seat($0) }
+            }
             if let c = input["check_script"] as? String, !c.isEmpty { t.checkScript = c }
             board.add(t)
             if input["run_now"] as? Bool == true, t.agentID != nil { board.run(t.id) }
@@ -97,8 +116,9 @@ extension Tools {
             guard var t = board.task(input["id"] as? String ?? "") else { return Outcome(content: "No such task.", isError: true, summary: "Task not found") }
             if let v = input["title"] as? String { t.title = v }
             if let v = input["notes"] as? String { t.notes = v }
+            if let v = input["until"] as? String { t.until = v.isEmpty ? nil : v }
             if let v = input["check_script"] as? String { t.checkScript = v.isEmpty ? nil : v }
-            if let v = input["agent"] as? String { t.agentID = Crew.shared.agent(named: v)?.id }
+            if input["agent"] is String { t.agentID = to.id }
             if let v = input["priority"] as? String, let p = TaskItem.Priority(rawValue: v) { t.priority = p }
             if input["clear_schedule"] as? Bool == true { t.runAt = nil; t.recurrence = nil; t.nextRun = nil }
             if let err = TaskBoard.applySchedule(&t, input) { return Outcome(content: "Error: \(err)", isError: true, summary: "Task not updated") }
@@ -107,7 +127,7 @@ extension Tools {
             return Outcome(content: "Updated \(t.id).", summary: "Updated task · \(t.title.prefix(40))")
         case "run_task":
             let id = input["id"] as? String ?? ""
-            if let a = (input["agent"] as? String).flatMap({ Crew.shared.agent(named: $0) }), var t = board.task(id) { t.agentID = a.id; board.update(t) }
+            if let a = to.id, var t = board.task(id) { t.agentID = a; board.update(t) }
             let r = board.run(id)
             return Outcome(content: r ?? "Started.", isError: r != nil, summary: "Run task")
         case "delete_task", "cancel_loop":

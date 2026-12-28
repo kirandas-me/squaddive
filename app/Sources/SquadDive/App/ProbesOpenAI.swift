@@ -23,7 +23,7 @@ extension Probes {
                                           "content": [["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png]]]]]],
         ]
         let ctx = ToolContext(agent: Crew.shared.chief, isSubtask: false)
-        let defs = Tools.definitions(for: ctx, screenshots: true) + Tools.webTools(model: "claude-opus-5-5")
+        let defs = Tools.definitions(for: ctx, screenshots: true) + Tools.webTools(model: "claude-opus-5-6")
         let body: [String: Any] = ["model": "gpt-6-luna", "max_tokens": 4000,
                                    "system": [["type": "text", "text": "SYS", "cache_control": ["type": "ephemeral"]]],
                                    "tools": defs, "output_config": ["effort": "low"], "messages": history]
@@ -72,13 +72,13 @@ extension Probes {
         check(AnthropicClient.forClaude(history).count == history.count, "a pure Claude history passes through unchanged")
 
         // 3. Resolution and pricing.
-        check(Settings.provider(of: "gpt-6.2-sol") == .openai && Settings.provider(of: "claude-opus-5-5") == .anthropic, "provider from model id")
+        check(Settings.provider(of: "gpt-6.2-sol") == .openai && Settings.provider(of: "claude-opus-5-6") == .anthropic, "provider from model id")
         check(Settings.fallback(after: "gpt-6.3-astra") == "gpt-6.2-sol" && Settings.fallback(after: "gpt-6-luna") == nil, "OpenAI fallback chain Astra → Sol → Terra → Luna")
-        check(Spend.prices("gpt-6.3-astra").0 == 8 && Spend.prices("gpt-6-luna").1 == 0.5, "OpenAI prices")
+        check(Spend.prices("gpt-6.3-astra")?.0 == 8 && Spend.prices("gpt-6-luna")?.1 == 0.5, "OpenAI prices")
         let hasA = s.hasAPIKey, hasO = s.hasOpenAIKey
         line("· keys: Anthropic \(hasA ? "yes" : "no"), OpenAI \(hasO ? "yes" : "no")")
         if hasA && !hasO {
-            check(s.resolve("gpt-6.2-sol") == "claude-sonnet-5-5" && s.resolve("gpt-6.3-astra") == "claude-opus-5-5", "without an OpenAI key, GPT picks run on the same Claude tier")
+            check(s.resolve("gpt-6.2-sol") == "claude-sonnet-5-6" && s.resolve("gpt-6.3-astra") == "claude-opus-5-6", "without an OpenAI key, GPT picks run on the same Claude tier")
             check(Settings.models.allSatisfy { Settings.provider(of: $0.id) == .anthropic }, "pickers show only Claude models")
         }
         if hasO && !hasA {
@@ -89,7 +89,7 @@ extension Probes {
             check(s.resolve("gpt-6.2-sol") == "gpt-6.2-sol" && s.resolve("claude-haiku-5-5") == "claude-haiku-5-5", "each model runs on its own provider")
         }
 
-        guard hasO else { line("· no OpenAI key (OPENAI_API_KEY in .env, or Settings › Brain): skipping the live OpenAI checks"); return }
+        guard hasO else { line("· no OpenAI key (OPENAI_API_KEY in .env, or Settings › AI model): skipping the live OpenAI checks"); return }
 
         // 4. Live calls.
         let client = AnthropicClient()
@@ -195,7 +195,7 @@ extension Probes {
               "and back on GPT-6 Luna, Claude's tool calls replay as OpenAI function calls: \(r4.prefix(80))")
     }
 
-    private static func redSquarePNG() -> String {
+    static func redSquarePNG() -> String {
         let img = NSImage(size: NSSize(width: 64, height: 64))
         img.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 64, height: 64).fill(); img.unlockFocus()
         guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) else { return "" }

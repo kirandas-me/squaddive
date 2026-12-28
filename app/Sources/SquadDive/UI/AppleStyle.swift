@@ -144,16 +144,3 @@ struct KeyCombo: View {
         return merged
     }
 }
-
-/// Behind-window vibrancy, the frosted glass macOS uses for sidebars: the desktop shows through, blurred.
-struct WindowGlass: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .sidebar
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = .behindWindow
-        v.state = .followsWindowActiveState
-        return v
-    }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
-}

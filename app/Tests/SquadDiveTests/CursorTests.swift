@@ -34,6 +34,16 @@ struct CursorTests {
         #expect(!WindowSight.pick(list, me: 99, pid: 20, at: CGPoint(x: 5, y: 5), window: nil).onScreen)
     }
 
+    @Test func theCursorIsNeverLeftInAnotherWindow() {
+        let page = CGRect(x: 1280, y: 130, width: 630, height: 640), old = CGPoint(x: 500, y: 300), inside = CGPoint(x: 1400, y: 300)
+        #expect(AgentCursors.spot(inside, last: old, in: page, writes: true) == inside)
+        #expect(AgentCursors.spot(nil, last: inside, in: page, writes: false) == inside)
+        #expect(AgentCursors.spot(nil, last: old, in: page, writes: false) == nil, "a shortcut in a new window has no place to show")
+        #expect(AgentCursors.spot(nil, last: old, in: page, writes: true).map(page.contains) == true, "typing shows in the window it goes to")
+        #expect(AgentCursors.spot(nil, last: nil, in: page, writes: true).map(page.contains) == true)
+        #expect(AgentCursors.spot(nil, last: nil, in: .zero, writes: true) == nil)
+    }
+
     @Test func overlaysDoNotCountAsCover() {
         let list = [window(9, pid: 30, CGRect(x: 0, y: 0, width: 900, height: 900), layer: 101), window(2, pid: 20, CGRect(x: 0, y: 0, width: 600, height: 400))]
         #expect(!WindowSight.pick(list, me: 99, pid: 20, at: CGPoint(x: 100, y: 100), window: nil).covered)
@@ -72,6 +82,16 @@ struct CursorTests {
                     win(6, 7, main)]
         #expect(WindowPicture.attached(to: 5, pid: 7, in: info) == [1])
         #expect(WindowPicture.attached(to: 99, pid: 7, in: info).isEmpty)
+    }
+
+    /// Numbers opens its formula editor as a small window with the document's own name; a second new document has that name too.
+    @Test func aSmallEditorNamedAfterItsDocumentBelongsToIt() {
+        let sheet = CGRect(x: 8, y: 60, width: 630, height: 700)
+        let info = [win(1, 7, CGRect(x: 220, y: 333, width: 303, height: 106), title: "Untitled"),
+                    win(2, 7, sheet.offsetBy(dx: 20, dy: 20), title: "Untitled"),
+                    win(3, 7, CGRect(x: 220, y: 333, width: 303, height: 106), title: "Inspector"),
+                    win(5, 7, sheet, title: "Untitled")]
+        #expect(WindowPicture.attached(to: 5, pid: 7, in: info) == [1])
     }
 }
 

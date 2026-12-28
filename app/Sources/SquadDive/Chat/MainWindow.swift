@@ -3,30 +3,10 @@ import SwiftUI
 
 /// The pages of the single main window. Chats and work come first; setup lives in Settings.
 enum MainRoute: String, CaseIterable, Identifiable {
-    case dashboard = "Dashboard", chat = "Chats", tasks = "Tasks", memory = "Memory", agents = "Agents", activity = "Activity", settings = "Settings"
+    case dashboard = "Board", chat = "Chats", connectors = "Connectors", settings = "Settings"
+    /// These open from the View menu and Settings › Advanced.
+    case tasks = "Tasks", memory = "Memory", activity = "Activity"
     var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .dashboard: return "square.grid.2x2"
-        case .chat: return "bubble.left.and.bubble.right"
-        case .tasks: return "checklist"
-        case .memory: return "brain"
-        case .agents: return "person.3"
-        case .activity: return "clock.arrow.circlepath"
-        case .settings: return "gearshape"
-        }
-    }
-    var shortcut: String {
-        switch self {
-        case .dashboard: return "0"
-        case .chat: return "1"
-        case .tasks: return "2"
-        case .memory: return "3"
-        case .agents: return "4"
-        case .activity: return "5"
-        case .settings: return ","
-        }
-    }
 }
 
 enum ActivityTab: String, CaseIterable { case runs = "Runs", files = "Files" }
@@ -38,119 +18,39 @@ struct Destination {
     var settings: SettingsTab? = nil
     var activity: ActivityTab? = nil
     var memory: MemoryTab? = nil
+    /// Everything about the agent in view, over its chat.
+    var details = false
 
-    var label: String { settings?.rawValue ?? activity?.rawValue ?? memory?.rawValue ?? route.rawValue }
+    var label: String { details ? "Agents" : settings?.rawValue ?? activity?.rawValue ?? memory?.rawValue ?? route.rawValue }
 
     static func named(_ name: String) -> Destination? {
         let n = name.lowercased().trimmingCharacters(in: .whitespaces)
+        if ["plugins", "skills", "mcp", "extensions"].contains(n) { return Destination(route: .connectors) }
         if let r = MainRoute.allCases.first(where: { $0.rawValue.lowercased() == n || "\($0)" == n }) { return Destination(route: r) }
         if let t = SettingsTab.allCases.first(where: { $0.rawValue.lowercased() == n || "\($0)" == n }) { return Destination(route: .settings, settings: t) }
         switch n {
-        case "home", "widgets": return Destination(route: .dashboard)
+        case "home", "widgets", "dashboard", "board": return Destination(route: .dashboard)
         case "conversation", "canvas": return Destination(route: .chat)
-        case "board", "task board", "schedule", "goals": return Destination(route: .tasks)
+        case "task board", "schedule", "goals": return Destination(route: .tasks)
         case "graph", "knowledge", "knowledge graph": return Destination(route: .memory, memory: .knowledge)
         case "people", "contacts": return Destination(route: .memory, memory: .people)
-        case "crew": return Destination(route: .agents)
+        case "crew", "agents", "squad": return Destination(route: .chat, details: true)
         case "files", "documents", "artifacts": return Destination(route: .activity, activity: .files)
         case "audit", "runs", "log", "history": return Destination(route: .activity, activity: .runs)
-        case "plugins", "skills", "mcp": return Destination(route: .settings, settings: .extensions)
         case "spend", "costs": return Destination(route: .settings, settings: .usage)
         case "secrets", "passwords": return Destination(route: .settings, settings: .vault)
-        case "preferences", "shortcuts": return Destination(route: .settings, settings: .general)
+        case "access": return Destination(route: .settings, settings: .permissions)
+        case "preferences": return Destination(route: .settings, settings: .general)
         default: return nil
         }
     }
 }
 
-// MARK: Sidebar navigation
-
-struct SidebarNavItem: View {
-    let route: MainRoute
-    var badge: Int = 0
-    @ObservedObject var controller: ChatWindowController
-    @State private var hover = false
-
-    var body: some View {
-        let on = controller.route == route
-        Button { controller.go(route) } label: {
-            HStack(spacing: 9) {
-                Image(systemName: route.symbol)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(on ? DS.accent : DS.ink2)
-                    .frame(width: 18)
-                Text(route.rawValue)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(on ? DS.ink : DS.ink2)
-                Spacer(minLength: 4)
-                if badge > 0 {
-                    Text("\(badge)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(on ? .white : DS.ink2)
-                        .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 17)
-                        .background(Capsule().fill(on ? DS.accent : DS.ink.opacity(0.07)))
-                        .contentTransition(.numericText())
-                }
-            }
-            .padding(.horizontal, 9).frame(height: 30)
-            .background {
-                if on {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                } else if hover {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045))
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
-        .help("\(route.rawValue) (⌘\(route.shortcut))")
-    }
-}
-
-/// Bottom of the sidebar: who is working, the model, today's spend and settings.
-struct SidebarFooter: View {
-    @ObservedObject var controller: ChatWindowController
-    @ObservedObject var settings = Settings.shared
-    @ObservedObject var crew = Crew.shared
-    @ObservedObject var spend = Spend.shared
-    @ObservedObject private var gateway = Gateway.shared
-
-    var body: some View {
-        let busy = crew.busySessions.count
-        HStack(spacing: 9) {
-            SquadDiveOrb(phase: busy == 0 ? .idle : .acting, size: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(Self.modelName(settings.model)).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink)
-                HStack(spacing: 4) {
-                    StatusDot(color: busy == 0 ? DS.green : DS.accent, pulse: busy > 0, size: 5)
-                    Text(busy == 0 ? "Ready" : "\(busy) working").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.ink2)
-                        .contentTransition(.numericText())
-                }
-            }
-            Spacer(minLength: 4)
-            Button { controller.go(.settings, settingsTab: .usage) } label: {
-                Text(String(format: "$%.2f", spend.today)).font(.system(size: 11, weight: .medium)).monospacedDigit()
-                    .foregroundStyle(spend.blocked(agentID: crew.chief.id) != nil ? DS.red : DS.ink2)
-                    .padding(.horizontal, 7).frame(height: 22)
-                    .background(Capsule().fill(DS.ink.opacity(0.05)))
-            }
-            .buttonStyle(.plain).help("Spent today — open Usage")
-            let waiting = gateway.pending.count   // people asking to pair on a channel
-            Button { controller.go(.settings, settingsTab: waiting > 0 ? .channels : nil) } label: { Image(systemName: "gearshape") }
-                .buttonStyle(.icon(26, active: controller.route == .settings))
-                .overlay(alignment: .topTrailing) { if waiting > 0 { StatusDot(color: DS.accent, size: 6).padding(3) } }
-                .help(waiting > 0 ? "\(waiting) waiting to pair in Channels" : "Settings (⌘,)")
-        }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .tile(radius: 12)
-        .padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 6)
-    }
-
+/// Names for models.
+enum SidebarFooter {
     static func modelName(_ id: String) -> String {
         if Settings.allModels.contains(where: { $0.id == id }) { return Settings.shortLabel(id).replacingOccurrences(of: "Claude ", with: "") }
+        if Settings.provider(of: id).isOther { return ModelCatalog.shared.name(id) }
         if Settings.provider(of: id) == .openai { return id.replacingOccurrences(of: "gpt", with: "GPT") }
         return id.replacingOccurrences(of: "claude-", with: "").split(separator: "-").enumerated()
             .map { $0.offset == 0 ? $0.element.capitalized : String($0.element) }.joined(separator: " ")
@@ -222,28 +122,6 @@ struct PageScaffold<Content: View, Actions: View>: View {
     }
 }
 
-struct SettingsPage: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        PageScaffold(title: "Settings", actions: {
-            PillTabs(selection: $model.tab, options: SettingsTab.allCases.map { ($0, $0.rawValue) })
-        }) {
-            Group {
-                switch model.tab {
-                case .general: GeneralTab()
-                case .extensions: ExtensionsPage()
-                case .channels: ChannelsPage()
-                case .vault: VaultPage()
-                case .usage: UsagePage()
-                case .permissions: AccessMapView()
-                }
-            }
-            .environment(\.embeddedPage, true)
-        }
-    }
-}
-
 /// What the crew did: every run with its steps and undo, and every file it made or changed.
 struct ActivityPage: View {
     @ObservedObject var controller: ChatWindowController
@@ -258,16 +136,6 @@ struct ActivityPage: View {
 struct ActivityTabs: View {
     @ObservedObject var controller: ChatWindowController
     var body: some View { PillTabs(selection: $controller.activityTab, options: ActivityTab.allCases.map { ($0, $0.rawValue) }) }
-}
-
-struct AgentsPage: View {
-    @ObservedObject var crew = Crew.shared
-    var body: some View {
-        PageScaffold(title: "Agents", subtitle: "\(crew.agents.count == 1 ? "One agent, with its" : "\(crew.agents.count) agents, each with their") own soul, memory, model and permissions",
-                     actions: { EmptyView() }) {
-            CrewTab()
-        }
-    }
 }
 
 struct MemoryPage: View {
@@ -414,9 +282,10 @@ struct KnowledgePage: View {
 /// SquadDive is a regular app while it runs: an icon in the Mac's Dock, ⌘Tab, and a menu bar with the standard commands.
 /// With "Show in the Mac's Dock" off, that lasts only while the main window is open.
 @MainActor
-final class MainMenu: NSObject, NSWindowDelegate {
+final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
     static let shared = MainMenu()
-    weak var controller: ChatWindowController?
+    /// The menus work before the window has been open.
+    private var controller: ChatWindowController? { ChatWindowController.shared }
 
     var inDock: Bool {
         get { UserDefaults.standard.object(forKey: "showInMacDock") as? Bool ?? true }
@@ -437,8 +306,15 @@ final class MainMenu: NSObject, NSWindowDelegate {
 
     func activate() {
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        install()
+    }
+
+    /// Without an icon in the Mac's Dock the menu bar isn't seen, but ⌘C, ⌘V and ⌘A in every field still come from it.
+    func install() {
         if NSApp.mainMenu?.item(withTitle: "View") == nil { NSApp.mainMenu = build() }
     }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !ChatWindowController.shared.pourAway() }
 
     func windowWillClose(_ notification: Notification) {
         if !inDock { NSApp.setActivationPolicy(.accessory) }
@@ -463,6 +339,7 @@ final class MainMenu: NSObject, NSWindowDelegate {
         }
         submenu(Brand.appName, [
             item("About \(Brand.appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp),
+            item("Check for Updates…", #selector(checkForUpdates)),
             .separator(),
             item("Settings…", #selector(openSettings), ","),
             .separator(),
@@ -472,8 +349,9 @@ final class MainMenu: NSObject, NSWindowDelegate {
             item("Quit \(Brand.appName)", #selector(NSApplication.terminate(_:)), "q", target: NSApp),
         ])
         submenu("File", [
-            item("New Chat", #selector(newChat), "n"),
-            item("New Task", #selector(openTasks), "n", [.command, .shift]),
+            item("New Agent…", #selector(newAgent), "n"),
+            item("Start Fresh with This Agent", #selector(newChat), "n", [.command, .option]),
+            item("New Task", #selector(newTask), "n", [.command, .shift]),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w", responder: true),
         ])
@@ -489,14 +367,16 @@ final class MainMenu: NSObject, NSWindowDelegate {
         ]
         submenu("Edit", edit)
         submenu("View", [
-            item("Chats", #selector(openChats), "1"),
-            item("Tasks", #selector(openTasks), "2"),
-            item("Memory", #selector(openMemory), "3"),
-            item("Agents", #selector(openAgents), "4"),
-            item("Activity", #selector(openActivity), "5"),
-            item("Dashboard", #selector(openDashboard), "0"),
+            item("Board", #selector(openDashboard), "0"),
+            item("Chat", #selector(openChats), "1"),
+            item("In the Background", #selector(openBackground), "2"),
+            item("Connectors", #selector(openConnectors), "3"),
+            item("About This Agent", #selector(openAgents), "i"),
             .separator(),
-            item("Toggle Sidebar", #selector(toggleSidebar), "s", [.command, .control]),
+            item("Tasks", #selector(openTasks), "4"),
+            item("Memory", #selector(openMemory), "5"),
+            item("Activity", #selector(openActivity), "6"),
+            .separator(),
             item("Toggle Canvas", #selector(toggleCanvas), "c", [.command, .option]),
         ])
         submenu("Window", [
@@ -506,15 +386,28 @@ final class MainMenu: NSObject, NSWindowDelegate {
         return main
     }
 
+    /// What is about one agent has nobody to be about in a group.
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        switch i.action {
+        case #selector(newChat): return controller?.canStartFresh ?? false
+        case #selector(openAgents): return controller?.group == nil
+        default: return true
+        }
+    }
+
     @objc func newChat() { controller?.go(.chat); controller?.newChat() }
+    @objc func newTask() { controller?.newTask = true; controller?.go(.tasks) }
     @objc func openChats() { controller?.go(.chat) }
     @objc func openTasks() { controller?.go(.tasks) }
     @objc func openMemory() { controller?.go(.memory) }
-    @objc func openAgents() { controller?.go(.agents) }
+    @objc func newAgent() { Welcome.shared.show(.another) }
+    @objc func openAgents() { controller?.go(Destination(route: .chat, details: true)) }
+    @objc func openConnectors() { controller?.go(.connectors) }
+    @objc func openBackground() { if controller?.isVisible != true { controller?.show() }; controller?.toggle(.background) }
     @objc func openActivity() { controller?.go(.activity) }
     @objc func openDashboard() { controller?.go(.dashboard) }
     @objc func openSettings() { controller?.go(.settings) }
-    @objc func toggleSidebar() { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { controller?.sidebarVisible.toggle() } }
+    @objc func checkForUpdates() { Updater.shared.check() }
     @objc func toggleCanvas() {
         controller?.go(.chat)
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller?.canvasVisible.toggle() }

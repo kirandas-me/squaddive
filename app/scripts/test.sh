@@ -4,6 +4,7 @@
 # so point it there.
 set -euo pipefail
 cd "${0:A:h}/.."
+source scripts/sdk.sh
 EXTRA=()
 DEV="$(xcode-select -p 2>/dev/null || true)"
 if [[ "$DEV" == *CommandLineTools* ]]; then

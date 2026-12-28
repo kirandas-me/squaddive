@@ -16,6 +16,11 @@ struct Person: Codable, Identifiable, Equatable {
     var updated = Date()
 }
 
+extension Person: Kept {
+    static var blank: Self { .init(name: "") }
+    static var needs: [String] { ["id", "name"] }
+}
+
 /// The user's people, stored locally in ~/.squaddive/people (nothing leaves the Mac).
 @MainActor
 final class People: ObservableObject {
@@ -26,13 +31,12 @@ final class People: ObservableObject {
 
     func load() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: file), let p = try? dec.decode([Person].self, from: d) { people = p }
+        people = SafeStore.list(file)
     }
 
     private func save() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
-        try? enc.encode(people).write(to: file, options: .atomic)
+        SafeStore.write(try? enc.encode(people), to: file)
         chmod(file.path, 0o600)
     }
 
@@ -49,7 +53,10 @@ final class People: ObservableObject {
     func upsert(_ p: Person) -> Person {
         var p = p
         p.updated = Date()
-        if let i = people.firstIndex(where: { $0.id == p.id }) { people[i] = p } else { people.append(p) }
+        if let i = people.firstIndex(where: { $0.id == p.id }) {
+            if people[i].name != p.name { MemoryStore.shared.rename(people[i].name, to: p.name) }
+            people[i] = p
+        } else { people.append(p) }
         save()
         syncToGraph(p)
         return p
@@ -60,6 +67,7 @@ final class People: ObservableObject {
         try? FileManager.default.trashItem(at: folder(p), resultingItemURL: nil)
         people.removeAll { $0.id == id }
         save()
+        MemoryStore.shared.forget(p.name)
     }
 
     /// Mirrors the person into the knowledge graph so every agent's recall finds them.

@@ -4,7 +4,7 @@
 building it from source, and for the optional pieces. Only the first four steps are required.
 
 - [1. Install the toolchain](#1-install-the-toolchain)
-- [2. Add your API key](#2-add-your-api-key)
+- [2. Choose a model](#2-choose-a-model)
 - [3. (Recommended) Create a signing identity](#3-recommended-create-a-signing-identity)
 - [4. Build and run](#4-build-and-run)
 - [5. Grant permissions](#5-grant-permissions)
@@ -25,15 +25,15 @@ You need macOS 14 or later on Apple Silicon and a Swift 6 toolchain. Either work
 
 Check it with `swift --version`; it should report Swift 6.0 or later.
 
-## 2. Add your API key
+## 2. Choose a model
 
-SquadDive needs an [Anthropic](https://console.anthropic.com/settings/keys) **or** an
-[OpenAI](https://platform.openai.com/api-keys) API key. Either one is enough; with both, every agent and chat can pick either
-provider's models. Usage is billed to that key, so set a spending limit with the provider if you want a hard cap. SquadDive also
+The simplest way is an API key from [Anthropic](https://console.anthropic.com/settings/keys),
+[OpenAI](https://platform.openai.com/api-keys) **or** [Google (Gemini)](https://aistudio.google.com/apikey). One is enough; with several, every agent and chat can pick any of
+those providers' models. Google's free tier covers some Gemini models, and Google may use what is sent on it to improve its products. Usage is billed to that key, so set a spending limit with the provider if you want a hard cap. SquadDive also
 has its own budgets in Settings › Usage.
 
 The easiest way is to skip this step: SquadDive asks for the key when it first opens, checks it, and saves it in your Keychain. To
-keep it in a file instead, copy the example and fill in one or both keys:
+keep it in a file instead, copy the example and fill in the keys you have:
 
 ```bash
 cp .env.example .env
@@ -42,10 +42,25 @@ open -e .env
 
 `.env` is git-ignored. SquadDive reads keys in this order, and the first one found wins:
 
-1. The environment variables `ANTHROPIC_API_KEY` (or `SQUADDIVE_ANTHROPIC_KEY`) and `OPENAI_API_KEY`
+1. The environment variables `ANTHROPIC_API_KEY` (or `SQUADDIVE_ANTHROPIC_KEY`), `OPENAI_API_KEY` and `GEMINI_API_KEY`
 2. `.env` in the project root, then `app/.env` (the build records where the project is)
 3. `~/.squaddive/.env`
 4. The macOS Keychain (the setup window, or Settings › General › Brain › paste a key › Save)
+
+### Other models
+
+All of these are in Settings › General › Brain, and in setup:
+
+| | What you need |
+|---|---|
+| **OpenRouter** | A key from [openrouter.ai](https://openrouter.ai/settings/keys) (or `OPENROUTER_API_KEY`) |
+| **ChatGPT plan** | The [Codex CLI](https://developers.openai.com/codex/cli). Run `codex login` in Terminal and choose ChatGPT. SquadDive starts Codex in the background with Codex's own tools switched off, and never reads its sign-in files |
+| **Ollama** | [Ollama](https://ollama.com) running, with a model that can use tools |
+| **LM Studio** | Its local server running, and a model loaded with a context of 32k or more |
+| **Your own server** | The address of any OpenAI-compatible server, and its key if it has one |
+
+Local models cost nothing and need no key. An agent's instructions and tools take about 15,000 tokens before you say anything, so
+the context matters as much as the model.
 
 ## 3. (Recommended) Create a signing identity
 
@@ -94,12 +109,16 @@ open the right pane of System Settings.
 
 | Permission | What it's for | Needed for |
 |---|---|---|
-| Accessibility | Reading app UI and sending clicks and keystrokes | Almost everything that works in apps |
+| Accessibility (called Device Control and Data Access on macOS 27.0 to 27.2, and System & App Protection Override from 27.3) | Reading app UI and sending clicks and keystrokes | Almost everything that works in apps |
 | Screen Recording | Pictures of app windows when the UI can't be read as text | Vision fallback, background hands |
 | Automation (per app) | AppleScript control of apps like Finder, Mail and your browser | Scripting apps |
-| Microphone | Push-to-talk, "Hey SquadDive" and Live mode. Speech is recognized on the Mac, so macOS Speech Recognition isn't needed | Voice |
+| Microphone | Push-to-talk, "Hey Friday" and Live mode. Speech is recognized on the Mac, so macOS Speech Recognition isn't needed | Voice |
 | Full Disk Access (optional) | Reading Messages and other protected folders | iMessage channel, personal index |
 | Contacts, Calendars, Reminders (optional) | Names, events and reminders | Personal features |
+
+On macOS 27.3 and later there is no prompt for the first one: in **System Settings › Privacy & Security › System & App
+Protection Override**, click **+**, choose SquadDive, then **Override System Protections**. **Choose Apps** also works, but
+then agents can only work in the apps you picked.
 
 If a permission seems stuck after a rebuild, see [Troubleshooting](#troubleshooting).
 
@@ -107,15 +126,26 @@ If a permission seems stuck after a rebuild, see [Troubleshooting](#troubleshoot
 
 All of these are off until you set them up, and each one is configured inside the app.
 
-- **Google (Gmail, Calendar, Tasks, Contacts):** Settings › General › Google Account. Google requires you to create your own
-  OAuth client once (about two minutes, free); the "How to set it up" section in the app walks through it.
+- **Google (Gmail, Calendar, Tasks, Contacts):** Settings › Extensions › Google. Google requires you to create your own
+  OAuth client once (about two minutes, free); that page shows the steps. After that, each account you add only needs a sign-in.
 - **Messaging channels (Telegram, iMessage/SMS):** Settings › Channels. Each channel lists what it needs; tokens go into the Vault, never into a file. New contacts must pair with a code before an agent answers
   them.
-- **MCP servers, skills and plugins:** Settings › Extensions. You can import the MCP servers you already use in Claude
+- **Connectors, skills and plugins:** Settings › Extensions. You can import the MCP servers you already use in Claude
   Desktop and Claude Code. Skills in `~/.claude/skills` are picked up too; switch that off in the same place.
 - **Claude Code and Codex as workers:** install the official `claude` and/or `codex` CLIs and sign in to them as usual.
   SquadDive runs them headless for big coding tasks and never reads their credentials.
-- **Voice:** speech recognition (Parakeet) and the neural voice (Phonon) are downloaded on first use and run on-device.
+- **Voice:** speech recognition (Parakeet) and the neural voice (Phonon) are downloaded on first use and run on-device. Settings ›
+  General has others: Apple's recognizer (macOS 26, names), Qwen3 (about 1 GB, for Chinese, Japanese, Korean, Arabic, Hindi and
+  more; Apple silicon), Kokoro voices (about 200 MB, macOS 15) and Google's cloud speech, which sends sound to Google. They are
+  downloaded only when you press Download, and can be deleted there.
+- **Gemma on your Mac:** install [Ollama](https://ollama.com/download), then Settings › General › Brain › Other models › Ollama offers the
+  size that suits your Mac's memory and downloads it.
+- **Your squad in other agents:** `SquadDive --mcp` is an MCP server that hands work to the SquadDive you have open. To add it to
+  Claude Code:
+  ```bash
+  claude mcp add squaddive -- /Applications/SquadDive.app/Contents/MacOS/SquadDive --mcp
+  ```
+  Any other MCP client takes the same command.
 - **The memory graph view:** prebuilt in `app/Resources/MemoryGraph`. Rebuild it only if you change
   `app/Web/memory-graph/main.js` (needs Node): `app/Web/memory-graph/build.sh`.
 
@@ -140,6 +170,13 @@ open -n --env SQUADDIVE_DATA_DIR=/tmp/squaddive-scratch app/build/SquadDive.app
 
 ## Troubleshooting
 
+**Not sure what's wrong?** This checks permissions, the model, voice, connections and storage, and says what to do about each
+problem. Settings › Access › Copy diagnostics gives the same report. It contains no keys or personal content.
+
+```bash
+/Applications/SquadDive.app/Contents/MacOS/SquadDive --doctor
+```
+
 **macOS says it can't check SquadDive, or that it's damaged.**
 The download isn't signed with an Apple Developer ID yet. Open **System Settings › Privacy & Security** and click **Open Anyway**,
 or use the [one-line installer](../README.md#install), which checks the download's SHA-256 instead.
@@ -150,6 +187,10 @@ rebuild, then in System Settings › Privacy & Security remove SquadDive from th
 
 **The build fails with `no such module 'Testing'` when running tests.**
 Use `make test` (or `app/scripts/test.sh`). It adds the framework paths that the Command Line Tools need.
+
+**After an update macOS asks for the permissions again.**
+Until SquadDive is signed with an Apple Developer ID, macOS treats each version as a new app. Remove SquadDive from the list in
+System Settings and add it again.
 
 **It says there is no API key.**
 Check the key name in `.env` is exactly `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` and that the file is in the repository root. Settings › General

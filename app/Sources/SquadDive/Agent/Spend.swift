@@ -1,6 +1,11 @@
 import Foundation
 import UserNotifications
 
+extension Spend.Bucket: Kept {
+    static var blank: Self { .init() }
+    static var needs: [String] { [] }
+}
+
 /// Every model call's cost, by day, agent and model — and the budgets that cap it.
 /// Totals live in ~/.squaddive/spend.json; each call is also appended to ~/.squaddive/spend.jsonl.
 @MainActor
@@ -10,10 +15,13 @@ final class Spend: ObservableObject {
     struct Bucket: Codable, Equatable {
         var cost = 0.0, calls = 0, input = 0, output = 0, cacheRead = 0, cacheWrite = 0, searches = 0
         var byModel: [String: Double] = [:]
+        /// Calls to models whose price nobody told us, by model. Their cost is not in any total. Optional so older files still load.
+        var unpriced: [String: Int]?
         mutating func add(_ b: Bucket) {
             cost += b.cost; calls += b.calls; input += b.input; output += b.output
             cacheRead += b.cacheRead; cacheWrite += b.cacheWrite; searches += b.searches
             for (m, c) in b.byModel { byModel[m, default: 0] += c }
+            if let u = b.unpriced { unpriced = (unpriced ?? [:]).merging(u, uniquingKeysWith: +) }
         }
     }
 
@@ -31,11 +39,11 @@ final class Spend: ObservableObject {
     private var log: URL { Brand.dataDir.appendingPathComponent("spend.jsonl") }
     private var warned: Set<String> = []
 
-    private init() {
+    init() {
         monthlyBudget = d.double(forKey: "budgetMonthly")
         dailyBudget = d.double(forKey: "budgetDaily")
         hardStop = d.object(forKey: "budgetHardStop") as? Bool ?? true
-        if let data = try? Data(contentsOf: file), let v = try? JSONDecoder().decode([String: [String: Bucket]].self, from: data) { days = v }
+        days = SafeStore.load(file) { $0.maps() } ?? [:]
     }
 
     static func dayKey(_ date: Date = Date()) -> String {
@@ -44,8 +52,9 @@ final class Spend: ObservableObject {
     }
     static var monthPrefix: String { String(dayKey().prefix(7)) }
 
-    /// USD per million tokens: (input, output, cache read). Cache writes cost 1.25× input.
-    static func prices(_ model: String) -> (Double, Double, Double) {
+    /// USD per million tokens: (input, output, cache read). Cache writes cost 1.25× input. nil when the price isn't known.
+    static func prices(_ model: String) -> (Double, Double, Double)? {
+        if Settings.provider(of: model).isOther { return ModelCatalog.shared.price(model) }
         switch model {
         // OpenAI list prices; cached input billed at 10% of input (assumed — the models page doesn't list it).
         case let m where m.contains("astra"): return (8, 40, 0.80)
@@ -71,17 +80,20 @@ final class Spend: ObservableObject {
         b.cacheWrite = u["cache_creation_input_tokens"] as? Int ?? 0
         b.cacheRead = u["cache_read_input_tokens"] as? Int ?? 0
         b.searches = (u["server_tool_use"] as? [String: Any])?["web_search_requests"] as? Int ?? 0
-        let (pin, pout, pcr) = Self.prices(model)
-        b.cost = (Double(b.input) * pin + Double(b.cacheWrite) * pin * 1.25 + Double(b.cacheRead) * pcr + Double(b.output) * pout) / 1_000_000
-            + Double(b.searches) * 0.01
+        if let charged = u["cost_usd"] as? Double {
+            b.cost = charged   // the provider's own figure, searches included
+        } else if let (pin, pout, pcr) = Self.prices(model) {
+            b.cost = (Double(b.input) * pin + Double(b.cacheWrite) * pin * 1.25 + Double(b.cacheRead) * pcr + Double(b.output) * pout) / 1_000_000
+                + Double(b.searches) * 0.01
+        } else { b.unpriced = [model: 1] }
         b.calls = 1
         b.byModel[model] = b.cost
         let day = Self.dayKey()
         days[day, default: [:]][agentID, default: Bucket()].add(b)
         let line = ["t": ISO8601DateFormatter().string(from: Date()), "agent": agentID, "model": model, "kind": kind,
-                    "cost": (b.cost * 1_000_000).rounded() / 1_000_000, "in": b.input, "out": b.output, "cr": b.cacheRead, "cw": b.cacheWrite] as [String: Any]
+                    "cost": b.unpriced != nil ? NSNull() : (b.cost * 1_000_000).rounded() / 1_000_000, "in": b.input, "out": b.output, "cr": b.cacheRead, "cw": b.cacheWrite] as [String: Any]
         if let data = try? JSONSerialization.data(withJSONObject: line), let h = try? FileHandle(forWritingTo: log) {
-            h.seekToEndOfFile(); h.write(data + Data("\n".utf8)); try? h.close()
+            _ = try? h.seekToEnd(); try? h.write(contentsOf: data + Data("\n".utf8)); try? h.close()
         } else if let data = try? JSONSerialization.data(withJSONObject: line) {
             try? (data + Data("\n".utf8)).write(to: log)
         }
@@ -100,6 +112,8 @@ final class Spend: ObservableObject {
 
     func total(day: String) -> Double { days[day]?.values.reduce(0) { $0 + $1.cost } ?? 0 }
     var today: Double { total(day: Self.dayKey()) }
+    /// Calls today that no total includes because the model's price isn't known.
+    var unpricedToday: Int { days[Self.dayKey()]?.values.reduce(0) { $0 + ($1.unpriced?.values.reduce(0, +) ?? 0) } ?? 0 }
     var thisMonth: Double { days.filter { $0.key.hasPrefix(Self.monthPrefix) }.values.flatMap(\.values).reduce(0) { $0 + $1.cost } }
     func month(agent: String) -> Bucket {
         var b = Bucket()
@@ -134,8 +148,12 @@ final class Spend: ObservableObject {
 
     // MARK: Budgets
 
+    /// Set while pictures of the app are taken with sample data, so nothing on screen can start real, paid work.
+    var samplesOnly = false
+
     /// The budget an agent would exceed by working now, as a sentence; nil when it may run.
     func blocked(agentID: String) -> String? {
+        if samplesOnly { return "Samples only: nothing here may reach a model." }
         guard hardStop else { return nil }
         if dailyBudget > 0, today >= dailyBudget { return String(format: "Daily budget reached ($%.2f of $%.2f).", today, dailyBudget) }
         if monthlyBudget > 0, thisMonth >= monthlyBudget { return String(format: "Monthly budget reached ($%.2f of $%.2f).", thisMonth, monthlyBudget) }
@@ -158,11 +176,12 @@ final class Spend: ObservableObject {
             guard warned.insert("\(key)-\(level)").inserted else { continue }
             let what = key.hasPrefix("day") ? "daily budget" : key.hasPrefix("month") ? "monthly budget" : "\(Crew.shared.agents.first { $0.id == root }?.name ?? root)'s budget"
             let body = String(format: "$%.2f of $%.2f %@ used.", spent, cap, what) + (level == "over" ? (hardStop ? " Agents are paused until it resets or you raise it." : "") : "")
-            guard Bundle.main.bundlePath.hasSuffix(".app") else { continue }
+            guard Brand.isTheApp else { continue }
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
             let content = UNMutableNotificationContent()
             content.title = level == "over" ? "Budget reached" : "80% of budget used"
             content.body = body
+            if key.hasPrefix(root) { content.userInfo = ["agent": root] }
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key + level, content: content, trigger: nil))
         }
     }

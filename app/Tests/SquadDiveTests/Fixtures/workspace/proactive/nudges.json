@@ -1,0 +1,24 @@
+{
+  "digest": [
+    {
+      "body": "From Ada",
+      "date": "2026-12-20T09:00:00Z",
+      "delivered": "digest",
+      "id": "n2",
+      "kind": "mail",
+      "prompt": "Reply",
+      "title": "A letter"
+    }
+  ],
+  "nudges": [
+    {
+      "body": "Meeting at 10",
+      "date": "2026-12-20T09:00:00Z",
+      "delivered": "banner",
+      "id": "n1",
+      "kind": "calendar",
+      "outcome": "acted",
+      "title": "Leave now"
+    }
+  ]
+}

@@ -27,12 +27,13 @@ extension Tools {
         if let watch, UndoJournal.isBulkRewrite(cmd), !watch.covers(cmd) {
             _ = UndoJournal.shared.checkpoint(ctx.undoGroup, folder: watch.folders.last ?? ctx.cwd)
         }
-        let logged = UndoJournal.shared.group(ctx.undoGroup)?.ops.count ?? 0
+        // Stopped meanwhile, the agent may already be on its next run.
+        let run = ctx.undoGroup, logged = UndoJournal.shared.group(run)?.ops.count ?? 0
         let r = await Shell.run(wrapped, timeout: 600, env: env, sandbox: level)
-        UndoJournal.shared.drain(ctx.undoGroup)
+        UndoJournal.shared.drain(run)
         if let watch {
-            let seen = Array((UndoJournal.shared.group(ctx.undoGroup)?.ops ?? []).dropFirst(logged))
-            for op in watch.changes(seen: seen) { UndoJournal.shared.record(ctx.undoGroup, op) }
+            let seen = Array((UndoJournal.shared.group(run)?.ops ?? []).dropFirst(logged))
+            for op in watch.changes(seen: seen) { UndoJournal.shared.record(run, op) }
         }
         var out = r.output
         if let range = out.range(of: marker, options: .backwards) {
@@ -100,7 +101,7 @@ extension Tools {
     @MainActor
     static func stopJob(_ input: [String: Any]) -> Outcome {
         guard let j = jobs[input["id"] as? String ?? ""] else { return Outcome(content: "No such job.", isError: true, summary: "Job not found") }
-        if j.process.isRunning { j.process.terminate() }
+        if j.process.isRunning { j.process.endAll() }
         return Outcome(content: "Stopped \(j.id).", summary: "Stopped \(j.id)")
     }
 

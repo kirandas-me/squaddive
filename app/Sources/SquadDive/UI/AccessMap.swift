@@ -9,7 +9,7 @@ import SwiftUI
 final class AccessModel: ObservableObject {
     static let shared = AccessModel()
 
-    enum State: Equatable { case granted, missing, notAsked, notRunning }
+    enum State: Equatable { case granted, limited, missing, notAsked, notRunning }
 
     struct Permission: Identifiable {
         let id: String
@@ -62,9 +62,13 @@ final class AccessModel: ObservableObject {
         case .notDetermined: .notAsked
         default: .missing
         }
+        let control: State = switch ControlPermission.scope { case .all: .granted; case .someApps: .limited; case .none: .missing }
+        let controlWhy = control == .limited
+            ? "Only the apps you chose are allowed, so agents can't work in the others. For every app, turn on Control Your Entire Mac and All Apps."
+            : ["Read and operate any app's interface, in the background.", control == .missing ? ControlPermission.steps() : nil].compactMap { $0 }.joined(separator: " ")
         permissions = [
-            Permission(id: "ax", name: "Accessibility", symbol: "accessibility", why: "Read and operate any app's interface, in the background",
-                       state: AXIsProcessTrusted() ? .granted : .missing, pane: "Privacy_Accessibility"),
+            Permission(id: "ax", name: ControlPermission.name(), symbol: "accessibility", why: controlWhy,
+                       state: control, pane: "Privacy_Accessibility"),
             Permission(id: "screen", name: "Screen & System Audio Recording", symbol: "rectangle.dashed.badge.record",
                        why: "See windows, even covered ones, when an interface can't be read",
                        state: CGPreflightScreenCaptureAccess() ? .granted : .missing, pane: "Privacy_ScreenCapture"),
@@ -93,8 +97,7 @@ final class AccessModel: ObservableObject {
     func grant(_ p: Permission) {
         switch p.id {
         case "ax":
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
+            ControlPermission.request()
         case "screen": _ = CGRequestScreenCaptureAccess()
         case "mic" where p.state == .notAsked:
             AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in AccessModel.shared.refreshPermissions() } }
@@ -115,17 +118,50 @@ final class AccessModel: ObservableObject {
         let me = Bundle.main.bundleIdentifier
         let apps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && $0.bundleIdentifier != nil && $0.bundleIdentifier != me && Self.isScriptable($0)
+                && !PrivateApps.hides($0.bundleIdentifier)
         }
         let probes: [(String, String, NSImage?)] = apps.map { ($0.bundleIdentifier!, $0.localizedName ?? $0.bundleIdentifier!, $0.icon) }
-        let results = await Task.detached(priority: .utility) { () -> [(String, State)] in
-            probes.map { ($0.0, Self.automationState($0.0, ask: false)) }
-        }.value
-        let byID = Dictionary(results, uniquingKeysWith: { a, _ in a })
-        automation = probes.map { AutomationGrant(id: $0.0, name: $0.1, icon: $0.2, state: byID[$0.0] ?? .notAsked) }
+        let ids = probes.map(\.0)
+        let byID = await OwnHands.aside { () -> [String: State] in
+            var out: [String: State] = [:]
+            // While macOS has a question open no lookup is answered, so one that isn't stands for the rest.
+            for id in ids { guard let s = Self.automation(id) else { break }; out[id] = s }
+            return out
+        }
+        let before = Dictionary(automation.map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
+        automation = probes.map { AutomationGrant(id: $0.0, name: $0.1, icon: $0.2, state: byID[$0.0] ?? before[$0.0] ?? .notAsked) }
             .sorted { ($0.state == .granted ? 0 : $0.state == .missing ? 1 : 2, $0.name) < ($1.state == .granted ? 0 : $1.state == .missing ? 1 : 2, $1.name) }
     }
 
-    nonisolated static func automationState(_ bundleID: String, ask: Bool) -> State {
+    /// One lookup or question at a time per app; everybody who wants to know waits for the same one.
+    private final class Lookup: @unchecked Sendable {
+        let done = DispatchGroup()
+        var state = State.notAsked
+        static let lock = NSLock()
+        nonisolated(unsafe) static var open: [String: Lookup] = [:]
+    }
+
+    /// Whether SquadDive may script an app; nil when macOS doesn't say in time. It answers at once, except while it has
+    /// a permission question open, about any app: then every lookup waits until the user has answered it.
+    nonisolated static func automation(_ bundleID: String, ask: Bool = false, within limit: TimeInterval = 0.6) -> State? {
+        let key = (ask ? "?" : "") + bundleID
+        Lookup.lock.lock()
+        let mine = Lookup.open[key] ?? {
+            let l = Lookup()
+            l.done.enter()
+            Lookup.open[key] = l
+            Thread.detachNewThread {
+                l.state = automationState(bundleID, ask: ask)
+                Lookup.lock.lock(); Lookup.open[key] = nil; Lookup.lock.unlock()
+                l.done.leave()
+            }
+            return l
+        }()
+        Lookup.lock.unlock()
+        return mine.done.wait(timeout: .now() + limit) == .success ? mine.state : nil
+    }
+
+    private nonisolated static func automationState(_ bundleID: String, ask: Bool) -> State {
         let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
         guard let desc = target.aeDesc else { return .notAsked }
         let st = AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, ask)
@@ -149,7 +185,7 @@ final class AccessModel: ObservableObject {
         if g.state == .missing { Self.openPane("Privacy_Automation"); return }
         let id = g.id
         Task {
-            _ = await Task.detached { Self.automationState(id, ask: true) }.value
+            _ = await OwnHands.aside { Self.automation(id, ask: true, within: 120) }
             await refreshAutomation()
         }
     }
@@ -175,11 +211,13 @@ final class AccessModel: ObservableObject {
 struct AccessMapView: View {
     @ObservedObject var model = AccessModel.shared
     @ObservedObject var settings = Settings.shared
-    @ObservedObject var google = GoogleAccount.shared
+    @ObservedObject var extensions = Extensions.shared
     @ObservedObject var crew = Crew.shared
-    @ObservedObject var mcp = MCPHub.shared
     @ObservedObject var vault = Vault.shared
     @ObservedObject var stats = HandsStats.shared
+    @State private var own = PrivateApps.own
+    @State private var builtIn = PrivateApps.installedBuiltIn
+    @State private var copied = false
     var compact = false
 
     var body: some View {
@@ -189,6 +227,7 @@ struct AccessMapView: View {
                 sandboxCard
                 accountsCard
             }
+            privateCard
             automationCard
             if !compact { footprintCard }
         }
@@ -206,17 +245,36 @@ struct AccessMapView: View {
                         iconTile(p.symbol, tint: p.state == .granted ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).font(.system(size: 13, weight: .medium))
-                            Text(p.why).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
+                            Text(p.why).font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
                         if p.state == .granted {
                             stateBadge("Allowed", Color(nsColor: .systemGreen))
                         } else {
-                            Button(p.state == .notAsked ? "Allow…" : "Open Settings…") { model.grant(p) }.controlSize(.small)
+                            Button(p.state == .notAsked ? "Allow…" : "Open Settings…") { model.grant(p) }.buttonStyle(.pill(.secondary, small: true))
                         }
                     }
                     .padding(.vertical, 9)
                     if i < model.permissions.count - 1 { Divider().opacity(0.4).padding(.leading, 44) }
+                }
+                if !compact {
+                    Divider().opacity(0.4)
+                    HStack(spacing: 12) {
+                        Hint("Something not working? Copy a report of what is ready on this Mac, with nothing personal in it.")
+                        Spacer(minLength: 8)
+                        Button(copied ? "Copied" : "Copy diagnostics") {
+                            Task {
+                                let report = await Doctor.report().text
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(report, forType: .string)
+                                copied = true
+                                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                                copied = false
+                            }
+                        }
+                        .buttonStyle(.pill(.secondary, small: true))
+                    }
+                    .padding(.top, 10)
                 }
             }
         }
@@ -248,16 +306,55 @@ struct AccessMapView: View {
     private var accountsCard: some View {
         card("Accounts & keys", symbol: "person.crop.circle.badge.checkmark") {
             VStack(alignment: .leading, spacing: 10) {
-                accountRow("Google", detail: google.connected ? (google.email ?? "Connected") : "Not connected — mail, calendar, tasks, contacts",
-                           ok: google.connected, symbol: "envelope.fill")
-                accountRow("Connectors", detail: mcp.clients.isEmpty ? "None connected" : "\(mcp.clients.count) MCP server\(mcp.clients.count == 1 ? "" : "s")",
-                           ok: !mcp.clients.isEmpty, symbol: "point.3.connected.trianglepath.dotted")
+                let services = Connections.shared.services(extensions.servers)
+                accountRow("Connectors", detail: services.isEmpty ? "None connected" : services.map(\.name).joined(separator: ", "),
+                           ok: !services.isEmpty, symbol: "point.3.connected.trianglepath.dotted")
                 accountRow("Vault", detail: vault.entries.isEmpty ? "No stored secrets" : "\(vault.entries.count) secret\(vault.entries.count == 1 ? "" : "s"), given to agents by name only",
                            ok: true, symbol: "key.fill")
                 Text("Credential stores (Keychains, SSH keys) are blocked to agent shells unless the sandbox is off.")
                     .font(.system(size: 11)).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var privateCard: some View {
+        card("Private apps", symbol: "eye.slash", trailing: "Password managers are always private") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Agents can't see these apps or work in them. They're left out of every picture and recording.")
+                    .font(.system(size: 11.5)).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                    ForEach(builtIn) { privateTile($0, removable: false) }
+                    ForEach(own) { privateTile($0, removable: true) }
+                }
+                Button("Add app…", action: addPrivate).buttonStyle(.pill(.secondary, small: true))
+            }
+        }
+    }
+
+    private func privateTile(_ a: PrivateApps.App, removable: Bool) -> some View {
+        HStack(spacing: 9) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: a.path)).resizable().frame(width: 24, height: 24)
+            Text(a.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 2)
+            if removable {
+                Button { PrivateApps.remove(a.id); own = PrivateApps.own } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .medium)) }
+                    .buttonStyle(.borderless).help("Let agents use \(a.name) again").accessibilityLabel("Remove \(a.name)")
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.board))
+    }
+
+    private func addPrivate() {
+        let p = NSOpenPanel()
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        p.allowedContentTypes = [.application]
+        p.allowsMultipleSelection = true
+        p.prompt = "Make private"
+        guard p.runModal() == .OK else { return }
+        let problems = p.urls.compactMap(PrivateApps.add)
+        own = PrivateApps.own
+        if let first = problems.first { Activity.shared.post(title: "Couldn't add an app", body: first) }
     }
 
     private var automationCard: some View {

@@ -33,28 +33,29 @@ enum DS {
     static let tileHover = Color.adaptive(light: NSColor(srgbRed: 0.985, green: 0.985, blue: 0.980, alpha: 1),
                                           dark: NSColor(srgbRed: 0.175, green: 0.175, blue: 0.180, alpha: 1))
     /// A recessed well: code, payloads, tracks behind a thumb.
-    static let well = Color.adaptive(light: NSColor(white: 0, alpha: 0.045), dark: NSColor(white: 0, alpha: 0.32))
+    static let well = Color.adaptive(light: NSColor(white: 0, alpha: 0.05), dark: NSColor(white: 0, alpha: 0.32))
 
     /// Hairlines.
     static let line = Color.adaptive(light: NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.075),
                                      dark: NSColor(white: 1, alpha: 0.075))
     static let lineStrong = Color.adaptive(light: NSColor(white: 0, alpha: 0.13), dark: NSColor(white: 1, alpha: 0.13))
 
-    /// Ink: primary text, labels, and the quiet third tone.
+    /// Ink: primary text, labels, and the quiet third tone. The quiet two are see-through, so they keep their contrast on
+    /// glass whatever colour comes through it.
     static let ink = Color.adaptive(light: NSColor(srgbRed: 0.067, green: 0.067, blue: 0.075, alpha: 1),
                                     dark: NSColor(srgbRed: 0.957, green: 0.957, blue: 0.949, alpha: 1))
-    static let ink2 = Color.adaptive(light: NSColor(srgbRed: 0.427, green: 0.427, blue: 0.443, alpha: 1),
-                                     dark: NSColor(srgbRed: 0.604, green: 0.604, blue: 0.620, alpha: 1))
-    static let ink3 = Color.adaptive(light: NSColor(srgbRed: 0.627, green: 0.627, blue: 0.639, alpha: 1),
-                                     dark: NSColor(srgbRed: 0.400, green: 0.400, blue: 0.416, alpha: 1))
+    static let ink2 = Color.adaptive(light: NSColor(srgbRed: 0.02, green: 0.02, blue: 0.05, alpha: 0.62),
+                                     dark: NSColor(srgbRed: 0.98, green: 0.98, blue: 1, alpha: 0.64))
+    static let ink3 = Color.adaptive(light: NSColor(srgbRed: 0.02, green: 0.02, blue: 0.05, alpha: 0.50),
+                                     dark: NSColor(srgbRed: 0.98, green: 0.98, blue: 1, alpha: 0.50))
 
     /// The one accent.
     static let accent = Color(nsColor: accentNS)
     static let accentNS = NSColor.adaptive(light: NSColor(srgbRed: 0.106, green: 0.420, blue: 0.965, alpha: 1),
                                            dark: NSColor(srgbRed: 0.231, green: 0.553, blue: 1.0, alpha: 1))
-    static let accentSoft = Color.adaptive(light: NSColor(srgbRed: 0.106, green: 0.420, blue: 0.965, alpha: 0.10),
-                                           dark: NSColor(srgbRed: 0.231, green: 0.553, blue: 1.0, alpha: 0.16))
-    static let amber = Color.adaptive(light: NSColor(srgbRed: 0.851, green: 0.467, blue: 0.024, alpha: 1),
+    static let accentSoft = Color.adaptive(light: NSColor(srgbRed: 0.106, green: 0.420, blue: 0.965, alpha: 0.12),
+                                           dark: NSColor(srgbRed: 0.231, green: 0.553, blue: 1.0, alpha: 0.18))
+    static let amber = Color.adaptive(light: NSColor(srgbRed: 0.722, green: 0.373, blue: 0, alpha: 1),
                                       dark: NSColor(srgbRed: 1.0, green: 0.714, blue: 0.251, alpha: 1))
     static let green = Color.adaptive(light: NSColor(srgbRed: 0.086, green: 0.639, blue: 0.290, alpha: 1),
                                       dark: NSColor(srgbRed: 0.290, green: 0.871, blue: 0.502, alpha: 1))
@@ -363,6 +364,8 @@ struct PillTabs<T: Hashable>: View {
     @Binding var selection: T
     var options: [(T, String)]
     var small = false
+    /// Without the trough behind it, on a surface that is one already.
+    var flat = false
     @Namespace private var ns
 
     var body: some View {
@@ -386,11 +389,11 @@ struct PillTabs<T: Hashable>: View {
                         }
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)
-        .background(Capsule(style: .continuous).fill(DS.well))
+        .background(Capsule(style: .continuous).fill(flat ? .clear : DS.well))
         .fixedSize()
     }
 }
@@ -481,10 +484,35 @@ extension SectionHeader where Accessory == EmptyView {
 
 // MARK: Search field
 
+extension Picker {
+    /// A choice from a menu, drawn as one of our pills instead of the system's grey pop-up button.
+    func pill(_ label: String = "") -> some View {
+        HStack(spacing: 10) {
+            if !label.isEmpty { Text(label) }
+            self.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).font(.system(size: 12.5, weight: .medium)).tint(DS.ink).fixedSize()
+                .padding(.leading, 6).padding(.trailing, 4).frame(height: 28)
+                .background(Capsule(style: .continuous).fill(DS.tile))
+                .overlay(Capsule(style: .continuous).strokeBorder(DS.line, lineWidth: 1))
+        }
+    }
+}
+
+private struct SearchSurface: ViewModifier {
+    var onGlass: Bool, focused: Bool
+    func body(content: Content) -> some View {
+        if onGlass {
+            content.background(Capsule(style: .continuous).fill(DS.ink.opacity(0.06)))
+                .overlay(Capsule(style: .continuous).strokeBorder(focused ? DS.accent : DS.line, lineWidth: focused ? 1.5 : 1))
+        } else { content.tile(radius: DS.rControl, selected: focused) }
+    }
+}
+
 struct SearchField: View {
     var prompt: String = "Search"
     @Binding var text: String
     var shortcut: String? = nil
+    /// In the sidebar the field is pressed into the glass instead of being a tile on it.
+    var onGlass = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -501,7 +529,7 @@ struct SearchField: View {
             }
         }
         .padding(.horizontal, 10).frame(height: 30)
-        .tile(radius: DS.rControl, selected: focused)
+        .modifier(SearchSurface(onGlass: onGlass, focused: focused))
         .animation(.easeOut(duration: 0.12), value: focused)
         // AppKit makes the first text field in a new window first responder; a search box shouldn't grab focus on open.
         .onAppear { DispatchQueue.main.async { focused = false } }

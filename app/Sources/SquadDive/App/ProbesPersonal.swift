@@ -196,7 +196,7 @@ extension Probes {
     /// `--wake-probe`: wake-phrase matching, plus the real pipeline end to end — speech synthesised to a file, cut into
     /// utterances by the voice-activity detector, transcribed by the on-device model, wake phrase found.
     static func wake() async {
-        let names = ["squaddive", "maya", "atlas", "fred"]
+        let names = ["squaddive", "friday", "maya", "atlas", "iris"]
         func hit(_ s: String) -> (String, String)? {
             WakeWord.findWake(in: s, names: names).map { ($0.key, String(s[$0.end...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))) }
         }
@@ -206,7 +206,7 @@ extension Probes {
         check(hit("Okay squad dive play music")?.0 == "squaddive", "“squad dive” heard as two words matches")
         check(hit("SquadDive, set a timer for ten minutes")?.0 == "squaddive", "a leading “SquadDive, …” addresses the chief")
         check(hit("I installed SquadDive this morning") == nil, "the name inside a sentence doesn't trigger")
-        check(hit("hey fred") != nil && hit("hey ted") == nil, "short names need an exact match")
+        check(hit("hey iris") != nil && hit("hey ted") == nil, "short names need an exact match")
 
         // End to end through the real model.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("squaddive-wake-\(UUID().uuidString)")
@@ -214,14 +214,14 @@ extension Probes {
         let file = dir.appendingPathComponent("say.aiff")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        p.arguments = ["-o", file.path, "[[slnc 600]] Hey SquadDive, what's the weather like tomorrow? [[slnc 1200]]"]
-        try? p.run(); p.waitUntilExit()
+        p.arguments = ["-o", file.path, "[[slnc 600]] Hey Friday, what's the weather like tomorrow? [[slnc 1200]]"]
+        p.runToEnd()
         guard let f = try? AVAudioFile(forReading: file),
               let pcm = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
               (try? f.read(into: pcm)) != nil else { check(false, "synthesised a test utterance"); return }
         let tap = WakeTap()
         var utterances: [([Float], Double)] = []
-        tap.onUtterance = { s, r in utterances.append((s, r)) }
+        tap.onUtterance = { utterances.append(($0.samples, $0.rate)) }
         tap.configure(rate: f.processingFormat.sampleRate)
         tap.enabled = true
         // Feed it as the mic would: 2048-frame buffers.
@@ -239,11 +239,11 @@ extension Probes {
         guard let u = utterances.first else { return }
         do {
             let t0 = Date()
-            let text = try await VoiceEngine.shared.transcribe(u.0, rate: u.1)
+            let text = try await VoiceEngine.shared.transcribe(u.0, rate: u.1, language: nil, by: .parakeet)
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
             print("  transcript (\(ms) ms): \(text)")
             let h = WakeWord.findWake(in: text, names: names)
-            check(h?.key == "squaddive", "on-device model heard the wake phrase")
+            check(h?.key == "friday", "on-device model heard the wake phrase")
             if let h { check(String(text[h.end...]).lowercased().contains("weather"), "request after the wake phrase survives") }
         } catch { check(false, "transcription: \(error.localizedDescription)") }
         await conversation(dir: dir)
@@ -274,7 +274,7 @@ extension Probes {
             let f = dir.appendingPathComponent("\(voice)-\(abs(text.hashValue)).aiff")
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
             p.arguments = ["-v", voice, "-o", f.path, text]
-            try? p.run(); p.waitUntilExit()
+            p.runToEnd()
             guard let af = try? AVAudioFile(forReading: f),
                   let pcm = AVAudioPCMBuffer(pcmFormat: af.processingFormat, frameCapacity: AVAudioFrameCount(af.length)),
                   (try? af.read(into: pcm)) != nil, let ch = pcm.floatChannelData else { return nil }
@@ -282,8 +282,8 @@ extension Probes {
         }
         let id = VoiceID.shared
         guard await id.load() != nil else { check(false, "speaker model loads (\(id.status))"); return }
-        guard let a1 = audio("Samantha", "Hey SquadDive, what's on my calendar today?"),
-              let a2 = audio("Samantha", "Hey SquadDive, turn on focus mode for an hour."),
+        guard let a1 = audio("Samantha", "Hey Friday, what's on my calendar today?"),
+              let a2 = audio("Samantha", "Hey Friday, turn on focus mode for an hour."),
               let a3 = audio("Samantha", "Remind me to call the bank tomorrow morning please."),
               let b1 = audio("Daniel", "Remind me to call the bank tomorrow morning please.") else { check(false, "synthesised voice samples"); return }
         guard let e1 = await id.embed(a1.0, rate: a1.1), let e2 = await id.embed(a2.0, rate: a2.1),
@@ -484,8 +484,10 @@ extension Probes {
         guard !start.isError else { check(false, "recording starts"); return }
         let sound = dir.appendingPathComponent("s.aiff")
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say"); p.arguments = ["-o", sound.path, "Recording test, one two three."]
-        try? p.run(); p.waitUntilExit()
-        let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = [sound.path]; try? play.run()
+        p.runToEnd()
+        let play = Process(); play.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); play.arguments = ["-v", "0", sound.path]; try? play.run()
+        let twice = await rec.runTool(["action": "start_recording", "path": dir.appendingPathComponent("second.mp4").path], reveal: false)
+        check("\(twice.content)".hasPrefix("Already recording"), "a second start leaves the first alone")
         for _ in 0..<150 where rec.recording { try? await Task.sleep(nanoseconds: 100_000_000) }
         check(!rec.recording, "recording stops by itself after the requested seconds")
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -496,6 +498,23 @@ extension Probes {
         print(String(format: "   clip: %.1f s, %d video, %d audio track(s)", dur, video, audio))
         check(video == 1 && dur > 2.5, "MP4 screen recording with video")
         check(audio >= 1, "…and system audio")
+        async let a = rec.start(kind: "screen", app: nil, window: nil, display: nil, audio: false, mic: false, seconds: nil, path: dir.appendingPathComponent("a.mp4").path)
+        async let b = rec.start(kind: "screen", app: nil, window: nil, display: nil, audio: false, mic: false, seconds: nil, path: dir.appendingPathComponent("b.mp4").path)
+        let both = await [a, b]
+        check(both.filter { $0.hasPrefix("Recording ") }.count == 1, "two starts in the same moment make one recording")
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        async let c = rec.stop()
+        async let d = rec.stop()
+        let ends = await [c, d]
+        check(ends[0] == ends[1] && ends[0].hasPrefix("Saved") && !rec.isBusy, "two stops both come back, with the same file")
+        // Quitting waits until the file can be played.
+        let last = dir.appendingPathComponent("last.mp4")
+        _ = await rec.start(kind: "screen", app: nil, window: nil, display: nil, audio: false, mic: false, seconds: nil, path: last.path)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let quit = AppDelegate().applicationShouldTerminate(NSApp)
+        for _ in 0..<100 where rec.isBusy { try? await Task.sleep(nanoseconds: 100_000_000) }
+        let kept = (try? await AVURLAsset(url: last).load(.duration)).map(CMTimeGetSeconds) ?? 0
+        check(quit == .terminateLater && !rec.isBusy && kept > 0.5, String(format: "quitting finishes the recording first (%.1f s)", kept))
         try? FileManager.default.removeItem(at: dir)
     }
 }
@@ -727,12 +746,12 @@ extension Probes {
                             "remind me to call mom", "play some jazz", "turn on do not disturb", "email the team that the meeting moved",
                             "book a table for two", "what's the latest news", "is it going to rain", "clean up the downloads folder"]
         var leaked: [String] = []
-        for q in mustEscalate { if let a = await LocalModel.fastReply(q) { leaked.append("\(q) → \(a.prefix(60))") } }
+        for q in mustEscalate { if let a = await LocalModel.fastReply(q, name: "Juno") { leaked.append("\(q) → \(a.prefix(60))") } }
         check(leaked.isEmpty, "everything that needs tools, data, facts or numbers goes to Claude\(leaked.isEmpty ? "" : ": \(leaked)")")
         var local = 0
         let t0 = Date()
         for q in ["hey, thanks a lot!", "translate 'see you tomorrow' into Spanish", "rewrite this more politely: send me the file now", "write a haiku about rain", "good morning", "what's a synonym for happy"] {
-            let a = await LocalModel.fastReply(q)
+            let a = await LocalModel.fastReply(q, name: "Juno")
             print("   \(q) → \(a.map { "on-device: \($0.replacingOccurrences(of: "\n", with: " ").prefix(70))" } ?? "Claude")")
             if a != nil { local += 1 }
         }
@@ -787,7 +806,7 @@ extension Probes {
     /// The local HTTP API, end to end over the loopback socket (two short model calls).
     @MainActor static func api() async {
         print("— /api/ask —")
-        Crew.shared.load(); Dashboard.shared.load()
+        Crew.shared.load(); Dashboard.shared.load(); Gateway.shared.load(); Gateway.shared.startServer()
         Gateway.shared.port = 18_000 + Int.random(in: 0..<999)   // didSet restarts the server
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("   \(Gateway.shared.serverStatus)")
@@ -856,7 +875,7 @@ extension Probes {
         print("   next reply: \(hello.prefix(140))")
         check(hello.contains("Captain"), "the next conversation uses it")
         UserDefaults.standard.set(true, forKey: "localModel.fast")
-        if LocalModel.available, let local = await LocalModel.fastReply("Hi!", style: p.compactStyle) {
+        if LocalModel.available, let local = await LocalModel.fastReply("Hi!", name: "Juno", style: p.compactStyle) {
             print("   on-device: \(local.prefix(120))")
             check(local.contains("Captain"), "the on-device fast path follows it too")
         }

@@ -49,6 +49,7 @@ comment saying what it is for.
 3. Before you push:
    ```bash
    make test
+   make lint
    make app && make selftest && make prompt-check
    ```
 4. For UI changes, run `make screenshots` and include before and after images in the pull request.
@@ -58,25 +59,9 @@ Never commit `.env`, keys, tokens, personal data, or screenshots that show your 
 
 ## Releasing
 
-GitHub builds the download. The [Release workflow](.github/workflows/release.yml) builds `SquadDive.dmg` and `SHA256SUMS` and
-puts them on a **draft** release. Nobody sees a draft until a maintainer publishes it on GitHub.
-
-1. Set `VERSION` in `app/scripts/build-app.sh` and write the notes in `docs/releases/v<version>.md`.
-2. Merge to `main`, then push a matching tag:
-   ```bash
-   git tag v0.1.0 && git push origin v0.1.0
-   ```
-   You can also run the workflow by hand from the Actions tab (or `gh workflow run Release`) to rebuild the draft from `main`.
-3. Check the draft on the Releases page and publish it.
-
-The workflow refuses a tag that doesn't match `VERSION` and never touches a published release. Pull requests that change the
-build scripts or the workflow build the DMG too, as a workflow artifact, without making a release.
-
-**Signing.** Without secrets the app is signed ad hoc, which macOS treats as a new app after every update, so people grant
-Accessibility and Screen Recording again. To keep those permissions across updates, add a code signing identity as two
-repository secrets: `SQUADDIVE_SIGNING_P12` (the base64 of a `.p12` export of the certificate and its private key) and
-`SQUADDIVE_SIGNING_PASSWORD` (its password). Always sign releases with the same identity. `make release-draft` does the same
-job from your own Mac with your local identity.
+Maintainers: [docs/RELEASING.md](docs/RELEASING.md) has the steps. GitHub builds the download, installs and checks it on clean Macs,
+and puts it on a draft release that a maintainer publishes. Pull requests that change the release scripts build and check the
+download too, without making a release.
 
 ## Reporting bugs
 

@@ -4,6 +4,13 @@ import SwiftUI
 /// Borderless floating panel that can take keyboard input without activating SquadDive,
 /// so the user's app stays "frontmost" (like Spotlight / Raycast).
 final class KeyPanel: NSPanel {
+    /// macOS offers completions in a panel of its own, which can flash up empty beside the text as the field takes the keyboard.
+    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+        let editor = super.fieldEditor(createFlag, for: object)
+        (editor as? NSTextView)?.isAutomaticTextCompletionEnabled = false
+        return editor
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -60,6 +67,24 @@ enum PanelFactory {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
     }
+}
+
+/// Calls back when the user clicks anywhere outside a panel, so boxes that float over their work close the way menus do.
+@MainActor
+final class ClickAway {
+    private var monitors: [Any] = []
+
+    func watch(_ panel: NSPanel, _ away: @escaping @MainActor () -> Void) {
+        stop()
+        let kinds: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: { _ in Task { @MainActor in away() } }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: kinds, handler: { [weak panel] e in
+            if e.window !== panel { Task { @MainActor in away() } }
+            return e
+        }) { monitors.append(m) }
+    }
+
+    func stop() { monitors.forEach(NSEvent.removeMonitor); monitors = [] }
 }
 
 @MainActor

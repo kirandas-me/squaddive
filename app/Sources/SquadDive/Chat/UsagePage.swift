@@ -10,7 +10,9 @@ struct UsagePage: View {
     var body: some View {
         PageScaffold(title: "Usage", subtitle: "What your agents spend on models, and the limits you set",
                      actions: {
-                         Button { NSWorkspace.shared.open(Brand.dataDir.appendingPathComponent("spend.jsonl")) } label: { Label("Raw log", systemImage: "doc.text") }
+                         // It is made with the first call to a model.
+                         let log = Brand.dataDir.appendingPathComponent("spend.jsonl")
+                         if FileManager.default.fileExists(atPath: log.path) { Button { NSWorkspace.shared.open(log) } label: { Label("Raw log", systemImage: "doc.text") } }
                      }) {
             tiles
             dailyChart
@@ -117,21 +119,28 @@ struct UsagePage: View {
                     Spacer()
                 }
                 Toggle("Stop agents when a budget is reached (otherwise just notify)", isOn: $spend.hardStop)
-                Hint("0 means no limit. You get a notification at 80% and at 100%. Per-agent budgets are set in the rows above; helpers and sub-agents count toward the agent that started them. Prices are estimates from published per-token rates.")
+                Hint("0 means no limit. You get a notification at 80% and at 100%. Per-agent budgets are set in the rows above; helpers and sub-agents count toward the agent that started them. Prices are estimates from published per-token rates; calls to a model with an unknown price aren't counted.")
             }
         }
     }
 
     private var models: some View {
-        let m = spend.monthByModel.sorted { $0.value > $1.value }
+        let m = spend.monthByModel.sorted { ($0.value, $1.key) > ($1.value, $0.key) }, unpriced = spend.monthTotals.unpriced ?? [:]
         return SettingsSection(title: "By model · this month") {
             VStack(spacing: 6) {
                 if m.isEmpty { Hint("No calls yet this month.") }
                 ForEach(m, id: \.key) { k, v in
-                    HStack { Text(k).font(.system(size: 12, design: .monospaced)); Spacer(); Text(usd(v)).monospacedDigit().font(.system(size: 12.5)) }
+                    HStack { Text(k).font(.system(size: 12, design: .monospaced)); Spacer(); Text(cost(k, v, unpriced[k] ?? 0)).monospacedDigit().font(.system(size: 12.5)) }
                 }
             }
         }
+    }
+
+    /// A model on the user's own Mac is free; one whose price nobody told us says so instead of showing $0.
+    private func cost(_ model: String, _ v: Double, _ unpriced: Int) -> String {
+        if unpriced > 0 { return (v > 0 ? usd(v) + " + " : "") + "\(unpriced) call\(unpriced == 1 ? "" : "s"), price unknown" }
+        if Settings.provider(of: model) == .chatgpt { return "Included in your plan" }
+        return v == 0 && Settings.provider(of: model).isLocal ? "Free" : usd(v)
     }
 }
 

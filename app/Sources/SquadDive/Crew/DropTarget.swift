@@ -33,6 +33,9 @@ struct DropTarget: Equatable {
         }
     }
 
+    /// Where it is, in full, for the squad's shared record.
+    var place: String { path ?? url.map { "\(title) — \($0)" } ?? (paths.isEmpty ? "\(appName) window \"\(title)\"" : paths.joined(separator: ", ")) }
+
     var shortLabel: String {
         switch kind {
         case .folder, .file, .desktop: return ((path ?? title) as NSString).lastPathComponent
@@ -80,59 +83,126 @@ struct DropTarget: Equatable {
     }
 }
 
-@MainActor
 enum TargetDetector {
     private static let browsers: [String: String] = [
         "com.google.Chrome": "chrome", "com.brave.Browser": "chrome", "com.microsoft.edgemac": "chrome",
         "company.thebrowser.Browser": "chrome", "com.apple.Safari": "safari",
     ]
-    private static var cache: (windowID: CGWindowID, target: DropTarget, at: Date)?
+    @MainActor private static var cache: (windowID: CGWindowID, target: DropTarget, at: Date)?
 
-    /// `p` is in global CG coordinates (top-left origin).
-    static func target(at p: CGPoint, excludingPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> DropTarget? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
+    /// What macOS says is under a point, before the app is asked for the rest.
+    enum Hit {
+        case nothing
+        /// One of SquadDive's own windows.
+        case own
+        /// An app the user keeps private, or a macOS prompt.
+        case hidden
+        case found(DropTarget)
+        /// A Finder window: which folder it shows is Finder's to say.
+        case finder(DropTarget)
+        /// A browser window: which page is its front tab's.
+        case browser(DropTarget, kind: String)
+    }
+
+    /// What something is being dragged over. `p` is in global CG coordinates (top-left origin). Which window that is, is known at
+    /// once; its app is asked for the rest beside the main thread, so a slow one doesn't hold up what's being carried.
+    @MainActor static func under(_ p: CGPoint) async -> DropTarget? {
+        let h = hit(at: p) { _, _ in nil }, w: DropTarget
+        switch h {
+        case .nothing, .own, .hidden: return nil
+        case .found(let t): w = t
+        case .finder(let t), .browser(let t, _): w = t
+        }
+        if w.bundleID == "com.apple.finder" {
+            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: w.bundleID).first?.processIdentifier
+            if let pid, let item = await OwnHands.aside({ finderItem(at: p, pid: pid) }) { return item }
+        }
+        if case .found = h { return w }
+        if let c = cache, c.windowID == w.windowID, Date().timeIntervalSince(c.at) < 1.5 { return c.target }
+        let t = await rest(h, at: p)
+        cache = t.map { (w.windowID, $0, Date()) }
+        return t
+    }
+
+    /// The same, away from the main thread, for words instead of a drag: nothing waits for the app to answer.
+    static func look(at p: CGPoint) async -> (hit: Hit, target: DropTarget?) {
+        let h = await Task.detached(priority: .userInitiated) { hit(at: p) }.value
+        return (h, await rest(h, at: p))
+    }
+
+    private static func rest(_ h: Hit, at p: CGPoint) async -> DropTarget? {
+        switch h {
+        case .nothing, .own, .hidden: return nil
+        case .found(let t): return t
+        case .finder(let w): return withFolder(w, await ScriptRunner.runApart(folderScript(at: p), language: .appleScript, timeout: 2))
+        case .browser(let w, let kind):
+            let url = await OwnHands.aside { address(of: w) }
+            return withPage(w, await ScriptRunner.runApart(pageScript(bundle: w.bundleID, kind: kind, window: w.windowID, rect: w.frame, url: url), language: .appleScript, timeout: 2), url: url)
+        }
+    }
+
+    /// The page a window shows, by the window's own id. Safari doesn't say.
+    private static func address(of w: DropTarget) -> String? {
+        guard AXIsProcessTrusted(), let pid = NSRunningApplication.runningApplications(withBundleIdentifier: w.bundleID).first?.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success,
+              let win = (v as? [AXUIElement])?.first(where: { AppWindows.id(of: $0) == w.windowID }) else { return nil }
+        var d: CFTypeRef?
+        AXUIElementCopyAttributeValue(win, kAXDocumentAttribute as CFString, &d)
+        return (d as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// `item` asks Finder for the icon under the point.
+    static func hit(at p: CGPoint, excludingPID: pid_t = ProcessInfo.processInfo.processIdentifier, item: (CGPoint, pid_t) -> DropTarget? = { finderItem(at: $0, pid: $1) }) -> Hit {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return .nothing }
         for w in list {
-            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != excludingPID,
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat],
                   let layer = w[kCGWindowLayer as String] as? Int else { continue }
             let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
             guard rect.contains(p), rect.width > 40, rect.height > 30 else { continue }
             let alpha = w[kCGWindowAlpha as String] as? CGFloat ?? 1
             if alpha < 0.05 { continue }
+            // SquadDive's floating panels are see-through to a drop. One of its windows isn't: what's behind it can't be meant.
+            if pid == excludingPID { if layer <= 0 { return .own } else { continue } }
             let owner = w[kCGWindowOwnerName as String] as? String ?? ""
             let wid = w[kCGWindowNumber as String] as? CGWindowID ?? 0
             let app = NSRunningApplication(processIdentifier: pid)
             let bundle = app?.bundleIdentifier ?? ""
+            if PrivateApps.hides(bundle) { return .hidden }
 
             // Finder's desktop lives on a negative layer; normal windows are layer 0. Skip menus, HUDs, the Dock.
             if bundle == "com.apple.finder", layer < 0 {
-                return finderItem(at: p, pid: pid) ?? DropTarget(kind: .desktop, title: "Desktop", appName: "Finder", bundleID: bundle,
-                                                                 path: NSHomeDirectory() + "/Desktop", frame: rect, windowID: wid)
+                return .found(item(p, pid) ?? DropTarget(kind: .desktop, title: "Desktop", appName: "Finder", bundleID: bundle,
+                                                                        path: NSHomeDirectory() + "/Desktop", frame: rect, windowID: wid))
             }
             guard layer == 0 else { continue }
             let title = w[kCGWindowName as String] as? String ?? ""
-
-            if bundle == "com.apple.finder" {
-                if let item = finderItem(at: p, pid: pid) { return item }
-                // A window with no real folder behind it (Recents, search results) is the app, not some folder.
-                guard let folder = finderWindowFolder(at: p) else {
-                    return DropTarget(kind: .app, title: title, appName: "Finder", bundleID: bundle, frame: rect, windowID: wid)
-                }
-                return DropTarget(kind: .folder, title: (folder as NSString).lastPathComponent, appName: "Finder",
-                                  bundleID: bundle, path: folder, frame: rect, windowID: wid)
-            }
-            if let c = cache, c.windowID == wid, Date().timeIntervalSince(c.at) < 1.5 { return c.target }
-            var t: DropTarget
-            if let kind = browsers[bundle] {
-                let (url, tabTitle) = browserTab(bundle: bundle, kind: kind, windowRect: rect)
-                t = DropTarget(kind: .web, title: tabTitle ?? title, appName: app?.localizedName ?? owner, bundleID: bundle, url: url, frame: rect, windowID: wid)
-            } else {
-                t = DropTarget(kind: .app, title: title, appName: app?.localizedName ?? owner, bundleID: bundle, frame: rect, windowID: wid)
-            }
-            cache = (wid, t, Date())
-            return t
+            let t = DropTarget(kind: .app, title: title, appName: app?.localizedName ?? owner, bundleID: bundle, frame: rect, windowID: wid)
+            if bundle == "com.apple.finder" { return item(p, pid).map(Hit.found) ?? .finder(t) }
+            if let kind = browsers[bundle] { return .browser(t, kind: kind) }
+            return .found(t)
         }
-        return nil
+        return .nothing
+    }
+
+    /// A window with no real folder behind it (Recents, search results) is the app, not some folder.
+    private static func withFolder(_ w: DropTarget, _ r: ScriptRunner.Result) -> DropTarget {
+        guard r.ok, !r.output.isEmpty else { return w }
+        var t = w
+        t.kind = .folder; t.title = (r.output as NSString).lastPathComponent; t.path = r.output
+        return t
+    }
+
+    /// Without an answer about this very window it is still the browser's window, but no page is made up for it.
+    static func withPage(_ w: DropTarget, _ r: ScriptRunner.Result, url: String?) -> DropTarget {
+        let parts = r.ok ? r.output.components(separatedBy: "\n") : []
+        var t = w
+        t.kind = .web; t.url = parts.first.flatMap { $0.isEmpty ? nil : $0 } ?? url
+        if parts.count > 1, !parts[1].isEmpty { t.title = parts[1] }
+        return t
     }
 
     /// A Finder icon or row under the point, via the app's own accessibility hit-test (ignores SquadDive's windows).
@@ -171,8 +241,8 @@ enum TargetDetector {
     }
 
     /// The folder shown by the Finder window under the point (AppleScript bounds are global, top-left origin).
-    private static func finderWindowFolder(at p: CGPoint) -> String? {
-        let script = """
+    private static func folderScript(at p: CGPoint) -> String {
+        """
         with timeout of 2 seconds
         tell application "Finder"
           repeat with i from 1 to (count Finder windows)
@@ -190,31 +260,38 @@ enum TargetDetector {
         end timeout
         return ""
         """
-        let r = ScriptRunner.run(script, language: .appleScript)
-        return r.ok && !r.output.isEmpty ? r.output : nil
     }
 
-    private static func browserTab(bundle: String, kind: String, windowRect: CGRect) -> (String?, String?) {
-        let tabExpr = kind == "safari" ? "current tab of w" : "active tab of w"
-        let titleExpr = kind == "safari" ? "name of current tab of w" : "title of active tab of w"
-        let script = """
+    /// Safari's ids are the window server's. The others' aren't: there it is the window at this place, and where several lie
+    /// on top of each other, the one that shows `url`, else the frontmost of them.
+    static func pageScript(bundle: String, kind: String, window: CGWindowID, rect: CGRect, url: String?) -> String {
+        if kind == "safari" {
+            return """
+            with timeout of 2 seconds
+            tell application id "\(bundle)" to return (URL of current tab of window id \(window)) & "\\n" & (name of current tab of window id \(window))
+            end timeout
+            """
+        }
+        let wanted = (url ?? "").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return """
         with timeout of 2 seconds
         tell application id "\(bundle)"
+          set found to ""
           repeat with w in every window
-            set b to bounds of w
-            if (item 1 of b) = \(Int(windowRect.minX)) and (item 2 of b) = \(Int(windowRect.minY)) then
-              return (URL of \(tabExpr)) & "\\n" & (\(titleExpr))
-            end if
+            try
+              set b to bounds of w
+              if (item 1 of b) = \(Int(rect.minX)) and (item 2 of b) = \(Int(rect.minY)) then
+                set u to URL of active tab of w
+                set s to u & "\\n" & (title of active tab of w)
+                if u = "\(wanted)" then return s
+                if found = "" and "\(wanted)" = "" then set found to s
+              end if
+            end try
           end repeat
-          set w to front window
-          return (URL of \(tabExpr)) & "\\n" & (\(titleExpr))
+          return found
         end tell
         end timeout
         """
-        let r = ScriptRunner.run(script, language: .appleScript)
-        guard r.ok else { return (nil, nil) }
-        let parts = r.output.components(separatedBy: "\n")
-        return (parts.first, parts.count > 1 ? parts[1] : nil)
     }
 }
 

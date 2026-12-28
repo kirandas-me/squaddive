@@ -20,7 +20,7 @@ extension Probes {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "printf 'a,b\\n1,2\\n' > '\(dir.path)/direct.csv'; mkdir -p '\(dir.path)/node_modules'; echo x > '\(dir.path)/node_modules/skip.js'"]
-        try? p.run(); p.waitUntilExit()
+        p.runToEnd()
         let seen = watch.stop()
         check(seen.contains { $0.path == dir.appendingPathComponent("direct.csv").path && $0.created }, "a file written by another process is seen as new")
         check(!seen.contains { $0.path.contains("/node_modules/") }, "dependency folders are ignored")

@@ -2,9 +2,19 @@ import Foundation
 
 /// One MCP server connection (stdio subprocess or Streamable HTTP). JSON-RPC 2.0.
 final class MCPClient: @unchecked Sendable {
-    struct Tool { let name: String; let description: String; let schema: [String: Any]; let readOnly: Bool; let destructive: Bool }
+    struct Tool {
+        let name: String, description: String, schema: [String: Any], readOnly: Bool, destructive: Bool
+        var title: String? = nil
+        /// The name to show people: the server's own title, else the tool's name in words.
+        var label: String {
+            if let title, !title.isEmpty { return title }
+            let words = name.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+                .replacingOccurrences(of: "[_-]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces).lowercased()
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
+    }
 
-    let config: Extensions.ServerConfig
+    fileprivate(set) var config: Extensions.ServerConfig
     private(set) var tools: [Tool] = []
     private(set) var status: String = "starting"
     private(set) var lastError: String?
@@ -55,14 +65,16 @@ final class MCPClient: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", line]
         var env = ProcessInfo.processInfo.environment
-        for (k, v) in config.env { env[k] = v }
+        for (k, v) in config.live(config.env) { env[k] = v }
+        // A key the person pasted stays in the Keychain and is only handed to the server when it starts.
+        if let variable = Connector.of(config)?.keyVariable, let key = MCPAuth.token(for: config.name)?.access { env[variable] = key }
         p.environment = env
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
         let logs = Brand.dataDir.appendingPathComponent("logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-        let logURL = logs.appendingPathComponent("mcp-\(config.name).log")
+        let logURL = logs.appendingPathComponent("mcp-\(MCPHub.sanitize(config.name)).log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         p.standardError = (try? FileHandle(forWritingTo: logURL)) ?? FileHandle.nullDevice
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in self?.consume(h.availableData) }
@@ -155,7 +167,8 @@ final class MCPClient: @unchecked Sendable {
                 let ann = t["annotations"] as? [String: Any] ?? [:]
                 all.append(Tool(name: t["name"] as? String ?? "", description: t["description"] as? String ?? "",
                                 schema: t["inputSchema"] as? [String: Any] ?? ["type": "object"],
-                                readOnly: ann["readOnlyHint"] as? Bool ?? false, destructive: ann["destructiveHint"] as? Bool ?? false))
+                                readOnly: ann["readOnlyHint"] as? Bool ?? false, destructive: ann["destructiveHint"] as? Bool ?? false,
+                                title: t["title"] as? String ?? ann["title"] as? String))
             }
             cursor = r["nextCursor"] as? String
         } while cursor != nil
@@ -221,7 +234,7 @@ final class MCPClient: @unchecked Sendable {
             let t = blocks.compactMap { $0["text"] as? String }.joined(separator: " ").lowercased()
             if t.contains("missing required authentication credential") || t.contains("invalid authentication credentials")
                 || t.contains("request had invalid authentication") || t.contains("unauthenticated") {
-                if let token = await MCPAuth.validToken(for: config.name), token.refresh != nil, !retriedAuth {
+                if let token = await MCPAuth.validToken(for: config.name, at: config.url ?? ""), token.refresh != nil, !retriedAuth {
                     // A stale token that still looked valid: refresh once and retry.
                     if (try? await MCPAuth.refresh(config.name, token)) != nil {
                         retriedAuth = true; defer { retriedAuth = false }
@@ -229,7 +242,7 @@ final class MCPClient: @unchecked Sendable {
                     }
                 }
                 needsAuth = true
-                let fix = GoogleAccount.handles(config.url ?? "") ? "connect_account with server \"google\" (or Settings › Google account)" : "the Sign in button or the connect_account tool"
+                let fix = GoogleAccount.handles(config.url ?? "") ? "connect_account with server \"google\" (or Connectors › Google)" : "the Sign in button or the connect_account tool"
                 return ([["type": "text", "text": "needs sign-in — \(config.name) is not connected to the user's account. Connect it with \(fix), then retry."]], true)
             }
             if t.contains("insufficient authentication scopes") || t.contains("access_token_scope_insufficient") {
@@ -238,6 +251,16 @@ final class MCPClient: @unchecked Sendable {
         }
         needsAuth = false
         return (blocks, isError)
+    }
+
+    /// The readable part of an error reply: its message, not a web page.
+    static func reason(_ data: Data) -> String {
+        if let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let e = o["error"] as? [String: Any]
+            if let m = e?["message"] as? String ?? o["error_description"] as? String ?? o["message"] as? String ?? o["error"] as? String { return String(m.prefix(200)) }
+        }
+        let s = String(decoding: data.prefix(200), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty || s.hasPrefix("<") ? "no details given" : s
     }
 
     // MARK: Streamable HTTP
@@ -261,7 +284,7 @@ final class MCPClient: @unchecked Sendable {
     private func postHTTP(_ body: [String: Any], retried: Bool = false) async throws -> ([[String: Any]], HTTPURLResponse?) {
         guard let s = config.url, let url = URL(string: s) else { throw MCPError("bad url") }
         let hasAuthHeader = config.headers.keys.contains { $0.lowercased() == "authorization" }
-        let token = hasAuthHeader ? nil : await MCPAuth.validToken(for: config.name)
+        let token = hasAuthHeader ? nil : await MCPAuth.validToken(for: config.name, at: s)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 180
@@ -269,7 +292,7 @@ final class MCPClient: @unchecked Sendable {
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("2025-06-18", forHTTPHeaderField: "MCP-Protocol-Version")
         if let sid = sessionID { req.setValue(sid, forHTTPHeaderField: "Mcp-Session-Id") }
-        for (k, v) in config.headers { req.setValue(v, forHTTPHeaderField: k) }
+        for (k, v) in config.live(config.headers) { req.setValue(v, forHTTPHeaderField: k) }
         if let token { req.setValue("Bearer \(token.access)", forHTTPHeaderField: "Authorization") }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await http.data(for: req)
@@ -280,11 +303,15 @@ final class MCPClient: @unchecked Sendable {
             if code == 401, !retried, let token, token.refresh != nil, (try? await MCPAuth.refresh(config.name, token)) != nil {
                 return try await postHTTP(body, retried: true)
             }
-            needsAuth = true
-            throw MCPError(hasAuthHeader ? "unauthorized (\(code)) — the auth header in Extensions was rejected"
-                                         : "needs sign-in (\(code)) — connect it with " + (GoogleAccount.handles(s) ? "connect_account with server \"google\" (or Settings › Google account)" : "the Sign in button or the connect_account tool"))
+            // A plain "forbidden" is about this one request; only a challenge asks for a (wider) sign-in.
+            if code == 401 || h?.value(forHTTPHeaderField: "WWW-Authenticate") != nil || (token == nil && !hasAuthHeader) {
+                needsAuth = true
+                if hasAuthHeader || token?.isKey == true { throw MCPError("unauthorized (\(code)) — the key for \(config.name) was rejected. The user can replace it in Connectors") }
+                throw MCPError("needs sign-in (\(code)) — connect it with " + (GoogleAccount.handles(s) ? "connect_account with server \"google\" (or Connectors › Google)" : "the Sign in button or the connect_account tool"))
+            }
+            throw MCPError("the service refused this (HTTP 403): \(Self.reason(data))")
         }
-        if let code = h?.statusCode, code >= 400 { throw MCPError("HTTP \(code): \(String(decoding: data.prefix(200), as: UTF8.self))") }
+        if let code = h?.statusCode, code >= 400 { throw MCPError("HTTP \(code): \(Self.reason(data))") }
         if (h?.value(forHTTPHeaderField: "Content-Type") ?? "").contains("text/event-stream") {
             let text = String(decoding: data, as: UTF8.self)
             let msgs = text.components(separatedBy: "\n").filter { $0.hasPrefix("data:") }
@@ -308,13 +335,15 @@ final class MCPHub: ObservableObject {
     /// (Re)connects servers to match the current configuration.
     func sync() {
         let wanted = Extensions.shared.servers.filter { !$0.disabled }
-        for (name, c) in clients where !wanted.contains(where: { $0.name == name && $0 == c.config }) {
+        for (name, c) in clients {
+            // New labels and rules reach a running connection; anything else needs a new one.
+            if let w = wanted.first(where: { $0.name == name }), w.connectsLike(c.config) { c.config = w; continue }
             c.stop(); clients.removeValue(forKey: name)
         }
         for cfg in wanted where clients[cfg.name] == nil {
             let c = MCPClient(config: cfg)
             clients[cfg.name] = c
-            Task { await c.start(); self.revision += 1 }
+            Task { await c.start(); self.revision += 1; if clients[cfg.name] === c { Needs.answered(cfg) } }
         }
         revision += 1
     }
@@ -328,34 +357,80 @@ final class MCPHub: ObservableObject {
         sync()
     }
 
-    private static func sanitize(_ s: String) -> String {
+    nonisolated static func sanitize(_ s: String) -> String {
         String(s.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" ? $0 : "_" })
     }
 
-    /// Tool definitions for the model. Names are capped to the API's 64-character limit.
+    static func fullName(_ server: String, _ tool: String) -> String { String("mcp__\(sanitize(server))__\(sanitize(tool))".prefix(64)) }
+
+    private var ready: [(key: String, value: MCPClient)] { clients.filter { $0.value.status == "ready" }.sorted { $0.key < $1.key } }
+
+    /// Definitions of every connected tool the person hasn't turned off, for the model. Names are capped to the API's 64 characters.
     func toolDefinitions() -> [[String: Any]] {
-        var defs: [[String: Any]] = []
-        for (server, c) in clients.sorted(by: { $0.key < $1.key }) where c.status == "ready" {
-            for t in c.tools {
-                let name = String("mcp__\(Self.sanitize(server))__\(Self.sanitize(t.name))".prefix(64))
+        ready.flatMap { server, c in
+            c.tools.filter { c.config.rules[$0.name] != "off" }.map { t in
                 var schema = t.schema
                 if schema["type"] == nil { schema["type"] = "object" }
-                defs.append(["name": name, "description": String("[\(server)] \(t.description)".prefix(1000)), "input_schema": schema])
+                let from = c.config.account.map { "\(server), \($0)" } ?? server
+                return ["name": Self.fullName(server, t.name), "description": String("[\(from)] \(t.description)".prefix(1000)), "input_schema": schema]
             }
         }
-        return defs
+    }
+
+    /// Up to this many tools go along with every request; with more connected, agents look up the ones they need.
+    static let allAtOnce = 40
+    nonisolated static let lookup = "find_connector_tools"
+
+    /// What an agent gets: every tool when there are few, else the lookup and the ones it already looked up.
+    func offered(_ found: Set<String>) -> [[String: Any]] {
+        let all = toolDefinitions()
+        guard all.count > Self.allAtOnce else { return all }
+        return [Tools.tool(Self.lookup,
+                           "Look up tools of the connected services by what you want to do. The best matches become callable from your next step, with their full definitions. Search again for anything else you need.",
+                           ["query": ["type": "string", "description": "the action and the thing it's about, in a few words"],
+                            "server": ["type": "string", "description": "only this connector"]], required: ["query"])]
+            + all.filter { found.contains($0["name"] as? String ?? "") }
+    }
+
+    /// The tools that fit a request best: words in the name count most, then the connector, then the description.
+    func find(_ query: String, server: String? = nil, limit: Int = 12) -> [[String: Any]] {
+        func words(_ s: String) -> [String] {
+            s.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).lowercased()
+                .split { !$0.isLetter && !$0.isNumber }.map { w in w.count > 3 && w.hasSuffix("s") ? String(w.dropLast()) : String(w) }
+        }
+        let wanted = Set(words(query)).subtracting(["the", "a", "an", "to", "of", "in", "on", "for", "and", "my", "me", "with", "from"])
+        let all = toolDefinitions().filter { d in server.map { (d["name"] as? String ?? "").hasPrefix("mcp__\(Self.sanitize($0))__") } ?? true }
+        let scored = all.map { d -> (Int, [String: Any]) in
+            let parts = (d["name"] as? String ?? "").components(separatedBy: "__")
+            let name = Set(words(parts.dropFirst(2).joined(separator: " "))), from = Set(words(parts.count > 1 ? parts[1] : ""))
+            let text = Set(words(d["description"] as? String ?? ""))
+            return (wanted.reduce(0) { $0 + (name.contains($1) ? 5 : 0) + (from.contains($1) ? 4 : 0) + (text.contains($1) ? 1 : 0) }, d)
+        }
+        let hits = scored.enumerated().filter { $0.element.0 > 0 }.sorted { ($0.element.0, -$0.offset) > ($1.element.0, -$1.offset) }.map(\.element.1)
+        return Array((hits.isEmpty && server != nil ? all : hits).prefix(limit))
     }
 
     func resolve(_ fullName: String) -> (MCPClient, MCPClient.Tool)? {
         for (server, c) in clients {
-            for t in c.tools where String("mcp__\(Self.sanitize(server))__\(Self.sanitize(t.name))".prefix(64)) == fullName { return (c, t) }
+            for t in c.tools where Self.fullName(server, t.name) == fullName { return (c, t) }
         }
         return nil
     }
 
     var summary: String {
-        let ready = clients.filter { $0.value.status == "ready" }
-        guard !ready.isEmpty else { return "" }
-        return ready.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value.tools.count) tools)" }.joined(separator: ", ")
+        ready.map { server, c in "\(server) (\(c.config.account.map { "account \($0), " } ?? "")\(c.tools.count) tools)" }.joined(separator: ", ")
+    }
+}
+
+extension Tools {
+    @MainActor static func runFindConnectorTools(_ input: [String: Any], ctx: ToolContext) -> Outcome {
+        let query = input["query"] as? String ?? ""
+        let hits = MCPHub.shared.find(query, server: input["server"] as? String)
+        guard !hits.isEmpty else {
+            return Outcome(content: "Nothing connected fits \"\(query)\". Connected: \(MCPHub.shared.summary.ifEmpty("nothing")).", summary: "No matching tools")
+        }
+        ctx.connectorTools.formUnion(hits.compactMap { $0["name"] as? String })
+        return Outcome(content: "Callable from your next step:\n" + hits.map { "- \($0["name"] as? String ?? ""): \(($0["description"] as? String ?? "").prefix(160))" }.joined(separator: "\n"),
+                       summary: "Found \(hits.count) tools")
     }
 }

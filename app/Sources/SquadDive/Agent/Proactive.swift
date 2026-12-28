@@ -10,6 +10,8 @@ final class Heartbeat: ObservableObject {
     @Published var minutes: Int { didSet { d.set(minutes, forKey: "heartbeatMinutes"); schedule() } }
     @Published var model: String { didSet { d.set(model, forKey: "heartbeatModel") } }
     @Published var quiet: [Int] { didSet { d.set(quiet, forKey: "heartbeatQuiet") } }   // [startHour, endHour) of silence
+    /// The most it may spend in a day, in dollars.
+    @Published var limit: Double { didSet { d.set(limit, forKey: "heartbeatLimit") } }
     @Published private(set) var lastBeat: Date?
     @Published private(set) var lastResult = ""
     @Published private(set) var lastReflection: Date?
@@ -20,16 +22,45 @@ final class Heartbeat: ObservableObject {
     private var log: URL { Brand.dataDir.appendingPathComponent("heartbeat.md") }
 
     init() {
-        enabled = d.bool(forKey: "heartbeat")   // off until the user turns it on: every check is a model call
-        minutes = d.object(forKey: "heartbeatMinutes") as? Int ?? 60
+        enabled = d.object(forKey: "heartbeat") as? Bool ?? true
+        minutes = d.object(forKey: "heartbeatMinutes") as? Int ?? 30
         model = d.string(forKey: "heartbeatModel") ?? "cheap"
         quiet = d.array(forKey: "heartbeatQuiet") as? [Int] ?? [23, 7]
+        limit = d.object(forKey: "heartbeatLimit") as? Double ?? 1
         lastBeat = d.object(forKey: "heartbeatLast") as? Date
         lastReflection = d.object(forKey: "reflectionLast") as? Date
         lastResult = d.string(forKey: "heartbeatResult") ?? ""
     }
 
     func start() { schedule() }
+
+    /// What check-ins have cost today.
+    var mayAct: Bool { enabled && Settings.shared.hasAnyKey && spent < limit && Spend.shared.blocked(agentID: "heartbeat") == nil }
+    func charge(_ dollars: Double) { if dollars > 0 { spent += dollars } }
+
+    /// The same time, or the end of the quiet hours it falls in.
+    func awake(_ at: Date) -> Date {
+        guard quiet.count == 2, quiet[0] != quiet[1] else { return at }
+        let h = Calendar.current.component(.hour, from: at)
+        guard quiet[0] > quiet[1] ? (h >= quiet[0] || h < quiet[1]) : (h >= quiet[0] && h < quiet[1]) else { return at }
+        return Calendar.current.nextDate(after: at, matching: DateComponents(hour: quiet[1], minute: 5), matchingPolicy: .nextTime) ?? at
+    }
+
+    private(set) var spent: Double {
+        get { d.string(forKey: "heartbeatSpentOn") == Self.day ? d.double(forKey: "heartbeatSpent") : 0 }
+        set { d.set(Self.day, forKey: "heartbeatSpentOn"); d.set(newValue, forKey: "heartbeatSpent") }
+    }
+    private static var day: String { Date().formatted(.iso8601.year().month().day()) }
+
+    nonisolated static func money(_ v: Double) -> String { v == v.rounded() ? "$\(Int(v))" : String(format: "$%.2f", v) }
+
+    /// Runs one of its briefs and counts what that cost.
+    private func ask(_ agent: AgentProfile, _ brief: String, origin: String) async -> String {
+        let s = Crew.shared.subtaskSession(for: agent)
+        let reply = await s.runAndWait(brief, origin: origin)
+        spent += s.costUSD
+        return reply
+    }
 
     /// Why a manual check-in makes sense right now, or nil. The heartbeat normally runs by itself, so the button only
     /// appears when one is overdue (missed while asleep, or blocked by budget or a missing key) outside quiet hours.
@@ -56,24 +87,50 @@ final class Heartbeat: ObservableObject {
     }
 
     func tick() {
-        guard enabled, !running, Settings.shared.hasAnyKey, Spend.shared.blocked(agentID: "heartbeat") == nil else { return }
+        guard enabled, !running, Settings.shared.hasAnyKey, Spend.shared.blocked(agentID: "heartbeat") == nil, spent < limit else { return }
         // Daily reflection: once a day, during quiet hours, when nobody's working.
         if isQuietHour, Crew.shared.busySessions.isEmpty, (lastReflection.map { Date().timeIntervalSince($0) > 20 * 3600 } ?? true) {
             Task { await reflect() }
             return
         }
         guard !isQuietHour else { return }
+        for a in Pulses.shared.due().prefix(2) { Task { await Pulses.shared.look(a) } }
         if let last = lastBeat, Date().timeIntervalSince(last) < Double(max(10, minutes)) * 60 { return }
-        Task { await beat() }
+        Task { await beat(quietly: true) }
+    }
+
+    private var seen: Set<String> = []
+
+    /// What there is to act on, found without a model: events and reminders in the next hours, cards that fail, work that is stuck.
+    private func outlook() async -> Set<String> {
+        let now = Date(), soon = now.addingTimeInterval(3 * 3600)
+        var out: Set<String> = []
+        for a in Alarms.shared.alarms where a.enabled && a.at < soon { out.insert("alarm \(a.id) \(a.at)") }
+        for t in TaskBoard.shared.tasks where t.status == .failed || t.status == .needsYou { out.insert("task \(t.id) \(t.status) \(t.updatedAt)") }
+        for w in Dashboard.shared.widgets where w.error != nil { out.insert("card \(w.id) \(w.error ?? "")") }
+        if case .ok(let json) = await GoogleAccount.shared.call("google-calendar", "list_events",
+                                                                ["startTime": GoogleAccount.localTime(now), "endTime": GoogleAccount.localTime(soon), "orderBy": "startTime", "pageSize": 20]) {
+            for e in Proactive.upcoming(from: json, after: now) { out.insert("event \(e.id) \(e.start)") }
+        }
+        return out
     }
 
     /// One proactive check. Returns what happened.
     @discardableResult
-    func beat() async -> String {
+    func beat(quietly: Bool = false) async -> String {
         guard !running, var chief = Crew.shared.agents.first(where: \.isChief) else { return "No chief agent." }
         running = true
         defer { running = false }
+        let first = !(lastBeat.map(Calendar.current.isDateInToday) ?? false)
         lastBeat = Date(); d.set(lastBeat, forKey: "heartbeatLast")
+        // Looking is free; asking a model isn't. After the day's first check, one is asked only when something is new.
+        let signs = await outlook()
+        if quietly, !first, signs.isSubset(of: seen) {
+            lastResult = "Nothing new."
+            d.set(lastResult, forKey: "heartbeatResult")
+            return lastResult
+        }
+        seen = signs
         if !model.isEmpty { chief.model = model }
         let now = Date()
         let brief = """
@@ -107,7 +164,7 @@ final class Heartbeat: ObservableObject {
         \(recentLog(5).ifEmpty("(none)"))
         </recent_heartbeats>
         """
-        let reply = await Crew.shared.subtaskSession(for: chief).runAndWait(brief, origin: "Heartbeat")
+        let reply = await ask(chief, brief, origin: "Heartbeat")
         let silent = reply.contains("[SILENT]")
         lastResult = silent ? "Nothing needed doing." : String(reply.prefix(400))
         d.set(lastResult, forKey: "heartbeatResult")
@@ -122,16 +179,23 @@ final class Heartbeat: ObservableObject {
         guard !running else { return "Busy." }
         running = true
         defer { running = false }
+        let before = lastReflection
         lastReflection = Date(); d.set(lastReflection, forKey: "reflectionLast")
         var done: [String] = []
         for var agent in Crew.shared.agents where !agent.id.hasPrefix("plugin-") {
             let mem = MemoryStore.shared
-            var logs = ""
+            var logs = "", newest: Date?
             for day in 0..<3 {
                 let f = mem.memoryDir(agent.id).appendingPathComponent("\(MemoryStore.dayFormatter.string(from: Date().addingTimeInterval(Double(-day) * 86_400))).md")
-                if let t = try? String(contentsOf: f, encoding: .utf8) { logs += t.suffix(5000) + "\n" }
+                if let t = try? String(contentsOf: f, encoding: .utf8) {
+                    logs += t.suffix(5000) + "\n"
+                    let at = (try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date
+                    newest = [newest, at].compactMap { $0 }.max()
+                }
             }
-            guard !logs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            guard !logs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, spent < limit else { continue }
+            // Nothing done since the last time: nothing to learn from it either.
+            if let before, let newest, newest < before { continue }
             if !model.isEmpty, agent.isChief == false { agent.model = model }
             let brief = """
             Daily reflection — improve yourself. Read your last few days of work below. Look for: corrections the user made, \
@@ -146,7 +210,7 @@ final class Heartbeat: ObservableObject {
             \(logs.suffix(12000))
             </your_recent_work>
             """
-            let r = await Crew.shared.subtaskSession(for: agent).runAndWait(brief, origin: "Reflection · \(agent.name)")
+            let r = await ask(agent, brief, origin: "Reflection · \(agent.name)")
             if !r.contains("[SILENT]") { done.append("\(agent.name): \(r.prefix(300))") }
         }
         let out = done.isEmpty ? "Reflection: nothing to change." : done.joined(separator: "\n")
@@ -155,7 +219,7 @@ final class Heartbeat: ObservableObject {
     }
 
     private func appendLog(_ text: String) {
-        if let h = try? FileHandle(forWritingTo: log) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: log) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(text.utf8)); try? h.close() }
         else { try? text.write(to: log, atomically: true, encoding: .utf8) }
     }
 

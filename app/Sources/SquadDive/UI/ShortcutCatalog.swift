@@ -1,16 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Every keyboard shortcut and command SquadDive has, in one place. Settings › General lists them.
+/// Every keyboard shortcut and command SquadDive has, in one place. Settings › Advanced › Shortcuts lists them.
 enum ShortcutCatalog {
     enum Kind { case keys, command, phrase }
     struct Item: Identifiable { let name: String; let keys: String; var kind: Kind = .keys; var id: String { name + keys } }
     struct Group: Identifiable { let title: String; let note: String?; let items: [Item]; var id: String { title } }
 
-    static var groups: [Group] {
+    @MainActor static var groups: [Group] {
         [
             Group(title: "Anywhere on your Mac", note: "These work from any app.", items: [
-                Item(name: "Ask \(Brand.appName)", keys: "⌥Space or ⌃⌥Space"),
+                Item(name: "Ask \(Crew.shared.chief.name)", keys: "⌥Space or ⌃⌥Space"),
                 Item(name: "Talk", keys: "hold Right ⌥"),
                 Item(name: "Live mode — always listening, acts as you talk", keys: "⌃⌥L"),
                 Item(name: "Stop everything (agents and Live mode)", keys: "Esc Esc"),
@@ -18,7 +18,7 @@ enum ShortcutCatalog {
                 Item(name: "Watch and learn / done watching", keys: "⌃⌥W"),
                 Item(name: "Undo the last agent action", keys: "⌃⌥Z"),
                 Item(name: "Tasks", keys: "⌃⌥T"),
-                Item(name: "Show or hide the agent dock", keys: "⌃⌥D"),
+                Item(name: "Show or hide the rail on the desktop", keys: "⌃⌥D"),
                 Item(name: "Hide from screen sharing", keys: "⌃⌥H"),
                 Item(name: "Background Mode (no pop-ups)", keys: "⌃⌥B"),
             ]),
@@ -27,18 +27,19 @@ enum ShortcutCatalog {
                 Item(name: "Deny, or stop the run", keys: "⌥Esc"),
             ]),
             Group(title: "In the \(Brand.appName) window", note: nil, items: [
-                Item(name: "Dashboard", keys: "⌘0"),
-                Item(name: "Chats", keys: "⌘1"),
-                Item(name: "Tasks", keys: "⌘2"),
-                Item(name: "Memory", keys: "⌘3"),
-                Item(name: "Agents", keys: "⌘4"),
-                Item(name: "Activity", keys: "⌘5"),
+                Item(name: "Board", keys: "⌘0"),
+                Item(name: "Chat", keys: "⌘1"),
+                Item(name: "In the background", keys: "⌘2"),
+                Item(name: "Connectors", keys: "⌘3"),
+                Item(name: "Tasks", keys: "⌘4"),
+                Item(name: "Memory", keys: "⌘5"),
+                Item(name: "Activity", keys: "⌘6"),
+                Item(name: "About this agent", keys: "⌘I"),
                 Item(name: "Settings", keys: "⌘,"),
-                Item(name: "New chat", keys: "⌘N"),
+                Item(name: "New agent", keys: "⌘N"),
+                Item(name: "Start fresh", keys: "⌥⌘N"),
                 Item(name: "New task", keys: "⇧⌘N"),
-                Item(name: "Send a message", keys: "↩"),
-                Item(name: "Steer a running task", keys: "⌘↩"),
-                Item(name: "Toggle the sidebar", keys: "⌃⌘S"),
+                Item(name: "Send a message, also while they work", keys: "↩"),
                 Item(name: "Toggle the canvas", keys: "⌥⌘C"),
             ]),
             Group(title: "Commands", note: "Type them in the command bar or a chat. Type / to see them all.", items: [
@@ -52,9 +53,13 @@ enum ShortcutCatalog {
                 Item(name: "Start a fresh conversation", keys: "/new", kind: .command),
                 Item(name: "Run a saved skill", keys: "/<skill name>", kind: .command),
             ]),
-            Group(title: "Say it", note: "Hold Right ⌥, or turn on the wake word in Settings → Voice.", items: [
-                Item(name: "Wake word", keys: "“Hey \(Brand.appName), …”", kind: .phrase),
-                Item(name: "Talk to one agent", keys: "“Maya, …”", kind: .phrase),
+            Group(title: "Say it", note: "Hold Right ⌥, or turn on the wake word in Settings › Voices.", items: [
+                Item(name: "Wake word", keys: "“Hey \(Crew.shared.chief.name), …”", kind: .phrase),
+                Item(name: "Do one thing now, with no model", keys: "“Scroll down” · “Open Safari”", kind: .phrase),
+                Item(name: "Talk to one agent", keys: "“\(Crew.shared.exampleName ?? "Name"), …”", kind: .phrase),
+                Item(name: "Gather a group", keys: "“Put \(Crew.shared.exampleName ?? "Name") and … in the basket”", kind: .phrase),
+                Item(name: "Send them to what you point at", keys: "“Drop them on this and …”", kind: .phrase),
+                Item(name: "Give each their own part", keys: "“\(Crew.shared.exampleName ?? "Name"), … . \(Crew.shared.chief.name), …”", kind: .phrase),
                 Item(name: "Start teaching", keys: "“Watch this and learn”", kind: .phrase),
                 Item(name: "Finish and name it", keys: "“Done, call it Weekly report”", kind: .phrase),
                 Item(name: "Stop talking / stop the task", keys: "“Stop” · “Cancel”", kind: .phrase),

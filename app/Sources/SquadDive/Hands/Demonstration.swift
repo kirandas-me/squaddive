@@ -44,7 +44,7 @@ final class Demonstration: ObservableObject {
     func start(name: String = "", goal: String = "") -> String {
         guard !recording else { return "Already watching (\(steps.count) steps so far)." }
         guard AXIsProcessTrusted() else {
-            return "Error: \(Brand.appName) needs Accessibility permission to watch what you do — System Settings › Privacy & Security › Accessibility."
+            return "Error: \(Brand.appName) needs a permission to watch what you do: System Settings › Privacy & Security › \(ControlPermission.name())."
         }
         self.name = name; self.goal = goal
         steps = []; typing = nil; shots = 0; started = Date(); recording = true
@@ -53,13 +53,15 @@ final class Demonstration: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         folder = dir
         let mon = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { e in
+            let cg = e.cgEvent, mark = cg?.getIntegerValueField(.eventSourceUserData) ?? 0, from = cg?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+            if MainActor.assumeIsolated({ Self.isAgents(mark: mark, from: from, scripts: !Crew.shared.busySessions.isEmpty) }) { return }
             let loc = NSEvent.mouseLocation, type = e.type, flags = e.modifierFlags, chars = e.characters ?? "", raw = e.charactersIgnoringModifiers ?? "", code = e.keyCode
             Task { @MainActor in Demonstration.shared.handle(type: type, mouse: loc, flags: flags, chars: chars, raw: raw, keyCode: code) }
         }
         if let mon { monitors.append(mon) }
         appObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
             let app = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
-            Task { @MainActor in Demonstration.shared.appActivated(app) }
+            MainActor.assumeIsolated { Demonstration.shared.appActivated(app) }
         }
         status = "Watching"
         appActivated(NSWorkspace.shared.frontmostApplication)
@@ -85,8 +87,10 @@ final class Demonstration: ObservableObject {
 
     /// Has the chief turn the recording into a reusable skill built around the compiled routine: run the routine
     /// first (fast, no model), and know how to do the task another way when the app has changed.
-    func writeSkill(for r: Routine, markdown md: String, folder dir: URL?) async -> String {
-        guard let chief = Crew.shared.agents.first(where: \.isChief) else { return "" }
+    /// `written` is only true when the skill is really there: without a connection the reply is the reason it isn't.
+    func writeSkill(for r: Routine, markdown md: String, folder dir: URL?) async -> (reply: String, written: Bool) {
+        guard let chief = Crew.shared.agents.first(where: \.isChief) else { return ("", false) }
+        let begun = Date()
         status = "Writing the skill…"
         let brief = """
         The user just showed you how to do something on this Mac and named it “\(r.name)”.\(r.goal.isEmpty ? "" : " They described it as: \(r.goal)") \
@@ -100,9 +104,18 @@ final class Demonstration: ObservableObject {
 
         \(md.suffix(30_000))
         """
-        let reply = await Crew.shared.subtaskSession(for: chief).runAndWait(brief, origin: "Learned skill")
-        status = "Skill saved"
-        return reply
+        let session = Crew.shared.subtaskSession(for: chief), reply = await session.runAndWait(brief, origin: "Learned skill")
+        let written = session.phase != .failed && Self.isWritten(about: r.id, since: begun, in: Extensions.shared.skillsDir)
+        status = written ? "Skill saved" : "Skill not written"
+        return (reply, written)
+    }
+
+    /// A skill that came or changed since then and runs the routine.
+    nonisolated static func isWritten(about id: String, since: Date, in dir: URL) -> Bool {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).map { $0.appendingPathComponent("SKILL.md") }.contains { f in
+            ((try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date).map { $0 >= since.addingTimeInterval(-1) } == true
+                && (try? String(contentsOf: f, encoding: .utf8))?.contains(id) == true
+        }
     }
 
     // MARK: Events
@@ -110,8 +123,13 @@ final class Demonstration: ObservableObject {
     private var t: Double { Date().timeIntervalSince(started ?? Date()) }
 
     private func appActivated(_ app: NSRunningApplication?) {
-        guard recording, let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        // An agent that has the front for a moment hasn't taken the user to another app.
+        guard recording, let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !Front.isLent else { return }
         flushTyping()
+        if PrivateApps.hides(app.bundleIdentifier) {
+            if steps.last?.kind != "private" { steps.append(Step(t: t, kind: "private", app: "", window: "")) }
+            return
+        }
         let name = app.localizedName ?? app.bundleIdentifier ?? "?"
         if steps.last?.kind == "app", steps.last?.app == name { return }
         var st = Step(t: t, kind: "app", app: name, window: AX.focusedWindowTitle(pid: app.processIdentifier) ?? "", url: WorldState.shared.browserURL(for: app))
@@ -119,8 +137,15 @@ final class Demonstration: ObservableObject {
         steps.append(st)
     }
 
+    /// What agents do meanwhile isn't the user's to show: their own presses and keys are marked, and scripts press keys through
+    /// System Events. Real keys that were held back while an agent had the front are the user's, and come with another mark.
+    nonisolated static func isAgents(mark: Int64, from pid: Int64, scripts: Bool) -> Bool {
+        mark == Input.marker || scripts && pid != 0 && NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier == "com.apple.systemevents"
+    }
+
     func handle(type: NSEvent.EventType, mouse: NSPoint, flags: NSEvent.ModifierFlags, chars: String, raw: String, keyCode: UInt16) {
-        guard recording, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        guard recording, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              !PrivateApps.hides(front.bundleIdentifier) else { return }
         let app = front.localizedName ?? "?"
         let window = AX.focusedWindowTitle(pid: front.processIdentifier) ?? ""
         switch type {
@@ -129,6 +154,8 @@ final class Demonstration: ObservableObject {
             // AppKit's mouse location is bottom-left based; AX wants top-left.
             let h = NSScreen.screens.first?.frame.height ?? 0
             let p = CGPoint(x: mouse.x, y: h - mouse.y)
+            // A private app's menu bar panel, or a prompt, can be clicked while another app is in front.
+            guard OffLimits.pointError(at: p) == nil else { return }
             let el = Self.describeElement(at: p)
             guard !el.hasPrefix("[\(Brand.appName)]") else { return }
             var s = Step(t: t, kind: type == .rightMouseDown ? "right-click" : "click", app: app, window: window, element: el, point: [Double(p.x), Double(p.y)],
@@ -216,7 +243,7 @@ final class Demonstration: ObservableObject {
             for a in [kAXTitleAttribute, kAXDescriptionAttribute, "AXLabel", kAXHelpAttribute, kAXPlaceholderValueAttribute] {
                 if let s: String = AX.attr(e, a as String), !s.trimmingCharacters(in: .whitespaces).isEmpty { return String(s.prefix(80)) }
             }
-            if let s: String = AX.attr(e, kAXValueAttribute as String), !s.isEmpty, s.count < 80 { return s }
+            if let s = OffLimits.value(of: e), !s.isEmpty, s.count < 80 { return s }
             return ""
         }
         let role: String = AX.attr(el, kAXRoleAttribute as String) ?? "?"
@@ -244,7 +271,7 @@ final class Demonstration: ObservableObject {
         for a in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
             if let s: String = AX.attr(f, a as String), !s.isEmpty { name = s; break }
         }
-        return ("\(role)\(name.isEmpty ? "" : " “\(name.prefix(60))”")", sub == "AXSecureTextField")
+        return ("\(role)\(name.isEmpty ? "" : " “\(name.prefix(60))”")", OffLimits.isPassword(role: role, subrole: sub) || PrivateApps.hides(pid: AX.pid(of: f)))
     }
 
     // MARK: Screenshots
@@ -255,14 +282,13 @@ final class Demonstration: ObservableObject {
         let file = String(format: "step-%03d.jpg", steps.count + 1)
         let url = folder.appendingPathComponent(file)
         Task.detached {
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+            guard let content = try? await Sight.content(),
                   let d = content.displays.first(where: { $0.frame.contains(p) }) ?? content.displays.first else { return }
-            let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
             let cfg = SCStreamConfiguration()
             let scale = min(1, 1280 / max(d.frame.width, d.frame.height))
             cfg.width = Int(d.frame.width * scale); cfg.height = Int(d.frame.height * scale)
             cfg.showsCursor = true
-            guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, excludingApplications: me, exceptingWindows: []), configuration: cfg),
+            guard let cg = try? await Sight.picture(Sight.screen(d, content), cfg),
                   let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
             try? jpg.write(to: url)
         }
@@ -283,6 +309,7 @@ final class Demonstration: ObservableObject {
             case "type": line += "Typed “\(s.text)” into \(s.element.isEmpty ? "the focused field" : s.element) in \(s.app)"
             case "key": line += "Pressed \(s.text) in \(s.app)"
             case "scroll": line += "Scrolled in \(s.app)"
+            case "private": line += "Used an app they keep private (not recorded)"
             default: line += s.kind
             }
             if let u = s.url { line += " · URL \(u)" }

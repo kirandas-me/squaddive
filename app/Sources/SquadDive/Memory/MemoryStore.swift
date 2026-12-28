@@ -40,6 +40,16 @@ struct KGEdge: Codable, Equatable, Hashable {
     func same(_ o: KGEdge) -> Bool { from == o.from && relation.lowercased() == o.relation.lowercased() && to == o.to && owner == o.owner }
 }
 
+extension KGNode: Kept {
+    static var blank: Self { .init(key: "", name: "", type: "topic", summary: "") }
+    static var needs: [String] { ["key", "name"] }
+}
+
+extension KGEdge: Kept {
+    static var blank: Self { .init(from: "", relation: "", to: "") }
+    static var needs: [String] { ["from", "relation", "to"] }
+}
+
 /// One change to the graph, for the history timeline.
 struct KGChange: Codable, Identifiable {
     var id = UUID()
@@ -74,7 +84,14 @@ final class MemoryStore: ObservableObject {
     private var coreFile: URL { knowledgeDir.appendingPathComponent("core.md") }
     private var stateFile: URL { knowledgeDir.appendingPathComponent("dream-state.json") }
     private var historyFile: URL { knowledgeDir.appendingPathComponent("history.jsonl") }
-    private var pendingTurns: [(agent: AgentProfile, text: String)] = []
+    /// `tries`: how often an answer about this turn couldn't be read.
+    private(set) var pendingTurns: [(agent: AgentProfile, text: String, tries: Int)] = []
+    private var extractFailures = 0, dreamFailures = 0
+    /// After a dream that failed, not before this.
+    private(set) var dreamAgain = Date.distantPast
+
+    /// How long to leave paid work alone that failed this many times in a row: 10 minutes at first, 6 hours at most.
+    nonisolated static func pause(after failures: Int) -> TimeInterval { min(6 * 3600, 600 * pow(2, Double(min(max(failures, 1), 10) - 1))) }
     private var extractTask: Task<Void, Never>?
     private var timer: Timer?
     private var entriesSinceDream = 0
@@ -84,11 +101,13 @@ final class MemoryStore: ObservableObject {
     func start() {
         try? FileManager.default.createDirectory(at: knowledgeDir.appendingPathComponent("dreams"), withIntermediateDirectories: true)
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: graphFile), let g = try? dec.decode(Graph.self, from: d) { nodes = g.nodes; edges = g.edges }
+        if let g: Graph = SafeStore.load(graphFile, salvage: { r in
+            r.list("nodes").flatMap { nodes in r.list("edges").map { Graph(nodes: nodes, edges: $0) } }
+        }) { nodes = g.nodes; edges = g.edges }
         coreMemory = (try? String(contentsOf: coreFile, encoding: .utf8)) ?? ""
         history = ((try? String(contentsOf: historyFile, encoding: .utf8)) ?? "").split(separator: "\n").suffix(400)
             .compactMap { try? dec.decode(KGChange.self, from: Data($0.utf8)) }
-        if let d = try? Data(contentsOf: stateFile), let s = try? dec.decode(DreamState.self, from: d) { lastDream = s.last; entriesSinceDream = s.pending; lastDreamSummary = s.summary }
+        if let s: DreamState = SafeStore.load(stateFile, salvage: { DreamState(last: $0.value("last"), pending: $0.value("pending") ?? 0, summary: $0.value("summary") ?? "") }) { lastDream = s.last; entriesSinceDream = s.pending; lastDreamSummary = s.summary }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in Task { @MainActor in MemoryStore.shared.maybeDream() } }
     }
@@ -98,12 +117,12 @@ final class MemoryStore: ObservableObject {
 
     private func saveGraph() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(Graph(nodes: nodes, edges: edges)).write(to: graphFile, options: .atomic)
+        SafeStore.write(try? enc.encode(Graph(nodes: nodes, edges: edges)), to: graphFile)
     }
 
     private func saveState() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(DreamState(last: lastDream, pending: entriesSinceDream, summary: lastDreamSummary)).write(to: stateFile, options: .atomic)
+        SafeStore.write(try? enc.encode(DreamState(last: lastDream, pending: entriesSinceDream, summary: lastDreamSummary)), to: stateFile)
     }
 
     // MARK: Episodic memory (dated logs)
@@ -133,7 +152,7 @@ final class MemoryStore: ObservableObject {
     }
 
     private func append(_ text: String, to file: URL) {
-        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: file) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(text.utf8)); try? h.close() }
         else { try? text.write(to: file, atomically: true, encoding: .utf8) }
     }
 
@@ -262,6 +281,28 @@ final class MemoryStore: ObservableObject {
         return out + "\(owner != nil ? " (private to \(agent.name))" : "")."
     }
 
+    /// Someone or something the user took out themselves, with everything linked to it, whoever noted it.
+    func forget(_ name: String) {
+        let key = name.lowercased().trimmingCharacters(in: .whitespaces)
+        guard nodes.contains(where: { $0.key == key }) else { return }
+        nodes.removeAll { $0.key == key }
+        edges.removeAll { $0.from == key || $0.to == key }
+        log("removed", name, by: "you")
+        saveGraph()
+    }
+
+    /// Another name for the same one: what is known stays with it.
+    func rename(_ old: String, to new: String) {
+        let from = old.lowercased().trimmingCharacters(in: .whitespaces), to = new.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !to.isEmpty else { return }
+        if from != to, nodes.contains(where: { $0.key == to }) { forget(old); return }   // the new name has its own entry already
+        for i in nodes.indices where nodes[i].key == from { nodes[i].key = to; nodes[i].name = new }
+        for i in edges.indices {
+            if edges[i].from == from { edges[i].from = to }
+            if edges[i].to == from { edges[i].to = to }
+        }
+    }
+
     // MARK: History
 
     private func log(_ op: String, _ subject: String, _ detail: String = "", by: String) {
@@ -286,27 +327,41 @@ final class MemoryStore: ObservableObject {
     /// Queues a finished turn; a cheap model extracts entities and relations from a batch of turns a minute later.
     func queueExtraction(agent: AgentProfile, text: String) {
         guard UserDefaults.standard.object(forKey: "autoExtract") as? Bool ?? true, !agent.id.hasPrefix("guest-"), agent.id != "dream" else { return }
-        pendingTurns.append((agent, String(text.prefix(4000))))
+        pendingTurns.append((agent, String(text.prefix(4000)), 0))
+        if pendingTurns.count > 60 { pendingTurns.removeFirst(pendingTurns.count - 60) }
+        scheduleExtraction(in: 60)
+    }
+
+    private func scheduleExtraction(in wait: TimeInterval) {
         guard extractTask == nil else { return }
         extractTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
             await self.extractPending()
             self.extractTask = nil
+            guard !self.pendingTurns.isEmpty, Settings.shared.hasAnyKey else { return }
+            self.scheduleExtraction(in: self.extractFailures > 0 ? Self.pause(after: self.extractFailures) : 60)
         }
+    }
+
+    /// Turns whose knowledge wasn't saved wait for the next try, ahead of newer ones. One whose answer can't be read three times is let go.
+    private func putBack(_ turns: [(agent: AgentProfile, text: String, tries: Int)], unread: Bool) {
+        pendingTurns.insert(contentsOf: turns.map { ($0.agent, $0.text, $0.tries + (unread ? 1 : 0)) }.filter { $0.2 < 3 }, at: 0)
     }
 
     @discardableResult
     func extractPending() async -> String {
         guard !pendingTurns.isEmpty else { return "Nothing to extract." }
         guard Settings.shared.hasAnyKey else { return "No API key." }
+        if let why = Spend.shared.blocked(agentID: "memory") { extractFailures += 1; return why }
         let batch = pendingTurns.prefix(12); pendingTurns.removeFirst(batch.count)
+        var failed = false
         extracting = true
         defer { extracting = false }
         // Group by memory scope so private agents' facts stay private.
-        var groups: [String: (AgentProfile, [String])] = [:]
-        for (a, t) in batch { let k = a.privateMemory ? a.id : "shared"; groups[k, default: (a, [])].1.append(t) }
+        var groups: [String: (AgentProfile, [(agent: AgentProfile, text: String, tries: Int)])] = [:]
+        for t in batch { let k = t.agent.privateMemory ? t.agent.id : "shared"; groups[k, default: (t.agent, [])].1.append(t) }
         var results: [String] = []
-        for (_, (agent, texts)) in groups {
+        for (_, (agent, turns)) in groups {
             let known = nodes.filter { visible($0.owner, to: agent) && $0.archived != true }.sorted { $0.weight > $1.weight }.prefix(120)
                 .map { "\($0.name) [\($0.type)]" }.joined(separator: ", ")
             let current = edges.filter { visible($0.owner, to: agent) && $0.isCurrent }.suffix(120)
@@ -330,7 +385,7 @@ final class MemoryStore: ObservableObject {
             \(current.isEmpty ? "(none)" : current)
             </current_relations>
             <turns>
-            \(texts.joined(separator: "\n---\n"))
+            \(turns.map(\.text).joined(separator: "\n---\n"))
             </turns>
             """
             let str: [String: Any] = ["type": "string"], num: [String: Any] = ["type": "number"]
@@ -350,7 +405,10 @@ final class MemoryStore: ObservableObject {
                 let resp = try await AnthropicClient().send(body)
                 Spend.shared.record(resp, model: model, agentID: "memory", kind: "extract")
                 let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
-                guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { continue }
+                guard let out = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
+                    failed = true; putBack(turns, unread: true)
+                    results.append("The answer couldn't be read."); continue
+                }
                 let ents = (out["entities"] as? [[String: Any]] ?? []).filter { ($0["confidence"] as? Double ?? 1) >= 0.5 && !WorldState.looksSecret("\($0)") }
                 var rels = (out["relations"] as? [[String: Any]] ?? []).filter { ($0["confidence"] as? Double ?? 1) >= 0.5 }
                 rels = rels.map { var r = $0; if (r["since"] as? String ?? "").isEmpty { r.removeValue(forKey: "since") }; return r }
@@ -360,9 +418,11 @@ final class MemoryStore: ObservableObject {
                 if agent.privateMemory { scribe = agent }
                 results.append(upsert(entities: ents, relations: rels, by: scribe))
             } catch {
+                failed = true; putBack(turns, unread: false)
                 results.append("Extraction failed: \(error.localizedDescription)")
             }
         }
+        extractFailures = failed ? extractFailures + 1 : 0
         return results.isEmpty ? "Nothing worth keeping." : results.joined(separator: " ")
     }
 
@@ -415,7 +475,7 @@ final class MemoryStore: ObservableObject {
 
     /// Dream when it's been a while and there's material, preferably at night or while nobody is working.
     func maybeDream() {
-        guard !dreaming, entriesSinceDream > 0, Crew.shared.busySessions.isEmpty else { return }
+        guard !dreaming, entriesSinceDream > 0, Date() >= dreamAgain, Crew.shared.busySessions.isEmpty else { return }
         let hour = Calendar.current.component(.hour, from: Date())
         let since = lastDream.map { Date().timeIntervalSince($0) } ?? .infinity
         let nightly = (2...5).contains(hour) && since > 12 * 3600
@@ -427,8 +487,14 @@ final class MemoryStore: ObservableObject {
     func dream() async -> String {
         guard !dreaming else { return "Already dreaming." }
         guard Settings.shared.hasAnyKey else { return "No API key." }
+        if let why = Spend.shared.blocked(agentID: "dreaming") { return why }
         dreaming = true
-        defer { dreaming = false }
+        var failed = false
+        defer {
+            dreaming = false
+            dreamFailures = failed ? dreamFailures + 1 : 0
+            dreamAgain = failed ? Date().addingTimeInterval(Self.pause(after: dreamFailures)) : .distantPast
+        }
         // Material: up to the last 3 days of non-private logs.
         var logs = ""
         for a in Crew.shared.agents where !a.privateMemory {
@@ -486,6 +552,7 @@ final class MemoryStore: ObservableObject {
             Spend.shared.record(resp, model: Settings.shared.model, agentID: "dreaming", kind: "dream")
             let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
             guard let data = text.data(using: .utf8), let out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                failed = true
                 return "Dream output wasn't valid JSON."
             }
             let backup = self.backup(label: "dream")
@@ -500,6 +567,7 @@ final class MemoryStore: ObservableObject {
             saveState()
             return "Dreamt over recent activity. \(r)"
         } catch {
+            failed = true
             return "Dreaming failed: \(error.localizedDescription)"
         }
     }
@@ -591,6 +659,7 @@ final class MemoryStore: ObservableObject {
             try? FileManager.default.removeItem(at: dst)   // a file missing from the backup didn't exist then
             if FileManager.default.fileExists(atPath: src.path) { try? FileManager.default.copyItem(at: src, to: dst) }
         }
+        nodes = []; edges = []   // a backup from before there was a graph has none to load
         start()
         return "Restored memory from \(dir.lastPathComponent)."
     }

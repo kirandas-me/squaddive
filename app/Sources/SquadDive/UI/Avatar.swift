@@ -1,16 +1,17 @@
 import AppKit
 import SwiftUI
-import ThinkingOrbsKit
 
-/// An agent's face: its avatar image or animated GIF when set, otherwise the animated orb.
-/// A tinted ring pulses around a picture avatar while the agent works.
+/// An agent's face: its avatar image or animated GIF when set, otherwise its letter in pixels, which turns into the orb while
+/// it works. An arc circles it then too.
 struct AgentAvatar: View {
     let agent: AgentProfile
     var phase: AgentSession.Phase = .idle
     var size: CGFloat = 30
     var colored: Bool = true
-    /// While the agent works, play the orb animation around its face (the dock). Elsewhere a thin arc turns.
+    /// The dock's livelier face: see `AgentMonogram.orbMotion`.
     var orbMotion: Bool = false
+    /// The letter in the agent's colour though it isn't working: it has just learned something.
+    var lit: Bool = false
 
     var body: some View {
         if let path = agent.avatar, FileManager.default.fileExists(atPath: path) {
@@ -18,88 +19,125 @@ struct AgentAvatar: View {
             AnimatedImage(path: path)
                 .frame(width: size, height: size)
                 .clipShape(Circle())
-                .overlay(Circle().strokeBorder(agent.tint.opacity(busy ? 0.95 : 0.35), lineWidth: max(1, size / 22)))
-                .shadow(color: agent.tint.opacity(busy ? 0.7 : 0), radius: busy ? size / 5 : 0)
-                .modifier(Pulse(active: busy))
-                .overlay { if orbMotion { HUDRings(size: size, active: busy, tint: phase == .awaitingApproval ? DS.amber : agent.tint) } }
-        } else if size <= 40 {
-            AgentMonogram(agent: agent, phase: phase, size: size, orbMotion: orbMotion)
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
+                .overlay(WorkArc(active: busy, tint: phase == .awaitingApproval ? DS.amber : agent.face, width: size >= 32 ? 2 : 1.4, gap: size >= 32 ? 4 : 2.2))
         } else {
-            SquadDiveOrb(phase: phase, size: size, tint: agent.tint, colored: colored)
-        }
-    }
-
-    private struct Pulse: ViewModifier {
-        let active: Bool
-        @State private var on = false
-        func body(content: Content) -> some View {
-            content.scaleEffect(active && on ? 1.06 : 1)
-                .animation(active ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: on)
-                .onAppear { on = active }
-                .onChange(of: active) { _, now in on = now }
+            AgentMonogram(agent: agent, phase: phase, size: size, orbMotion: orbMotion, lit: lit)
         }
     }
 }
 
-/// A small agent face: the first letter on a soft wash of the agent's colour. A ring turns while it works.
+extension AgentProfile {
+    /// The agent's colour for its cursor, and for its name in a line of text on a light background.
+    var deep: Color { Color(nsColor: nsTint.deep) }
+}
+
+extension NSColor {
+    /// This colour, darkened just enough that a white letter on it is easy to read (contrast 3:1).
+    var carryingWhite: NSColor { carryingWhite(3) }
+
+    /// Deep enough for small white text on it, and to be small text on white (contrast 5:1).
+    var deep: NSColor { carryingWhite(5, saturation: 0.8) }
+
+    private func carryingWhite(_ contrast: CGFloat, saturation: CGFloat = 0.62) -> NSColor {
+        guard let c = usingColorSpace(.sRGB) else { return self }
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        // Pale colours need body before depth, or they turn grey on the way down.
+        if s > 0.15 { s = max(s, saturation) }
+        var out = NSColor(hue: h, saturation: s, brightness: b, alpha: 1)
+        while b > 0.3 {
+            out = NSColor(hue: h, saturation: s, brightness: b, alpha: 1).usingColorSpace(.sRGB) ?? out
+            let l = 0.2126 * linear(out.redComponent) + 0.7152 * linear(out.greenComponent) + 0.0722 * linear(out.blueComponent)
+            if 1.05 / (l + 0.05) >= contrast { break }
+            b -= 0.02
+        }
+        return out
+    }
+
+    /// This colour, lightened just enough to be easy to read on black (contrast 5:1).
+    var glowingOnBlack: NSColor {
+        guard let c = usingColorSpace(.sRGB) else { return self }
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        var mix: CGFloat = 0
+        while mix < 1 {
+            let r = c.redComponent + (1 - c.redComponent) * mix, g = c.greenComponent + (1 - c.greenComponent) * mix, b = c.blueComponent + (1 - c.blueComponent) * mix
+            if (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) + 0.05) / 0.06 >= 5 { return NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+            mix += 0.02
+        }
+        return .white
+    }
+}
+
+/// Black and silver, like the logo. Everyone wears it at rest, so colour always means that someone is working or needs you.
+enum Silver {
+    static let disc = LinearGradient(colors: [Color(white: 0.20), Color(white: 0.05)], startPoint: .top, endPoint: .bottom)
+    static let rim = LinearGradient(colors: [Color(white: 0.92), Color(white: 0.45), Color(white: 0.70)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let letter = LinearGradient(colors: [.white, Color(white: 0.74)], startPoint: .top, endPoint: .bottom)
+    /// Glass on its way from someone who is not working.
+    static let glass = Color(white: 0.72)
+}
+
+/// An agent's face: its initial in silver pixels on a black disc. While it works the pixels take its colour, the same as its
+/// cursor's, and fly apart into a turning globe; they come back when it is done. Waiting for an answer shows the letter, still lit,
+/// so you see who is asking.
 struct AgentMonogram: View {
     let agent: AgentProfile
     var phase: AgentSession.Phase = .idle
     var size: CGFloat = 20
     var orbMotion: Bool = false
-    @Environment(\.colorScheme) private var scheme
-
-    private var orbState: OrbState {
-        switch phase {
-        case .thinking: return .solving
-        case .awaitingApproval: return .connecting
-        default: return .working
-        }
-    }
+    var lit: Bool = false
 
     var body: some View {
-        let busy = phase == .thinking || phase == .acting || phase == .awaitingApproval
-        let live = phase == .awaitingApproval ? DS.amber : agent.tint
-        ZStack {
-            Circle().fill(LinearGradient(colors: [agent.tint.opacity(0.30), agent.tint.opacity(0.16)], startPoint: .top, endPoint: .bottom))
-            Circle().strokeBorder(agent.tint.opacity(0.35), lineWidth: 0.8)
-            if busy && orbMotion {
-                // The orb's particles move behind the letter, so the face stays readable.
-                ThinkingOrb(state: orbState, size: .px64, theme: .dark, displaySize: Double(size * 0.94))
-                    .colorMultiply(live)
-                    .opacity(scheme == .dark ? 0.6 : 0.32)
-                    .transition(.opacity)
-            }
-            if agent.isChief, agent.name == Brand.appName {
-                // SquadDive's own initial is the app's mark.
-                SquadDiveMarkView(size: size * 0.62, flat: agent.tint)
-            } else {
-                Text(String(agent.name.prefix(1)).uppercased())
-                    .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundStyle(agent.tint)
-            }
-            if orbMotion {
-                HUDRings(size: size, active: busy, tint: live)
-            } else if busy {
-                TimelineView(.animation) { ctx in
-                    Circle().trim(from: 0, to: 0.3)
-                        .stroke(live, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                        .rotationEffect(.degrees(ctx.date.timeIntervalSinceReferenceDate * 300))
-                        .padding(-2)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .background {
-            if busy && orbMotion {
+        let works = phase == .thinking || phase == .acting, asks = phase == .awaitingApproval
+        HeroFace(name: agent.name, globe: works, tint: works || asks || lit ? agent.nsTint.glowingOnBlack : nil, arc: works ? .turning : asks ? .resting : nil, disc: 0.86)
+            .frame(width: size, height: size)
+    }
+}
+
+/// A short arc with a fading tail that circles whoever is working.
+struct WorkArc: View {
+    var active: Bool
+    var tint: Color
+    var width: CGFloat = 2
+    var gap: CGFloat = 4
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        if active {
+            TimelineView(.animation(paused: still)) { ctx in
                 Circle()
-                    .fill(RadialGradient(stops: [.init(color: .clear, location: 0.58), .init(color: live.opacity(0.5), location: 0.72), .init(color: .clear, location: 1)],
-                                         center: .center, startRadius: 0, endRadius: size * 0.7))
-                    .frame(width: size * 1.4, height: size * 1.4)
-                    .blur(radius: 3)
+                    .trim(from: 0, to: 0.6)
+                    .stroke(AngularGradient(colors: [tint.opacity(0), tint], center: .center, startAngle: .degrees(0), endAngle: .degrees(216)),
+                            style: StrokeStyle(lineWidth: width, lineCap: .round))
+                    .rotationEffect(.degrees((ctx.date.timeIntervalSinceReferenceDate * 240).truncatingRemainder(dividingBy: 360)))
+                    .padding(-gap)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+}
+
+/// Faces side by side, overlapping. `fanned` spreads them out so each one can be pointed at.
+struct AvatarStack: View {
+    let members: [AgentProfile]
+    var size: CGFloat = 30
+    var fanned = false
+    /// The surface behind, which shows as a thin gap between the faces.
+    var surface: Color = DS.tile
+    var phase: (AgentProfile) -> AgentSession.Phase = { _ in .idle }
+
+    var body: some View {
+        HStack(spacing: fanned ? 4 : -size * 0.13) {
+            ForEach(Array(members.enumerated()), id: \.element.id) { i, a in
+                AgentAvatar(agent: a, phase: phase(a), size: size)
+                    .background(Circle().fill(surface).padding(-max(1.5, size / 16)))
+                    .zIndex(Double(members.count - i))
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.4), value: phase)
     }
 }
 
@@ -183,7 +221,7 @@ extension Crew {
 extension Tools {
     static func avatarDefinitions() -> [[String: Any]] {
         [tool("set_avatar",
-              "Set an agent's avatar (shown in the dock, chat and HUD instead of the orb) from an image or animated GIF file. Use when the user asks to change how an agent looks — generate or find the image first. path empty = back to the orb.",
+              "Set an agent's avatar (shown in the dock, chat and HUD instead of its letter) from an image or animated GIF file. Use when the user asks to change how an agent looks — generate or find the image first. path empty = back to its letter.",
               ["agent": ["type": "string", "description": "agent name; defaults to you"], "path": ["type": "string"]], required: ["path"])]
     }
 

@@ -126,7 +126,7 @@ enum TeachProbe {
         }
         // Register it the way ax_snapshot would, so the real ax_act tool path is exercised.
         var so = AX.SnapshotOptions(); so.scope = "app"; so.maxNodes = 800; so.query = nil
-        _ = AX.snapshot(appQuery: "TextEdit", options: so)
+        _ = await AX.snapshot(appQuery: "TextEdit", options: so)
         let areaID: Int? = area.flatMap { a in AX.registryID(of: a) }
         check("found the scratch document's text area in the background", areaID != nil, docName)
         let group = "probe-\(UUID().uuidString.prefix(6))"

@@ -8,46 +8,159 @@ final class ChatWindowController: ObservableObject {
     static let shared = ChatWindowController()
     @Published var agentID: String = Crew.shared.chief.id
     @Published var canvasVisible = false
-    @Published var draft = ""
-    @Published var pendingAttachments: [String] = []
+    /// What is written but not sent, and the files with it: every chat keeps its own, also over a restart.
+    struct Draft: Codable, Equatable { var text = "", files: [String] = [], goal: Bool? }
+    @Published private var drafts: [String: Draft] = (UserDefaults.standard.data(forKey: "chat.drafts").flatMap { try? JSONDecoder().decode([String: Draft].self, from: $0) }) ?? [:]
+    private var place: String { group?.id ?? agentID }
+    var draft: String { get { drafts[place]?.text ?? "" } set { drafts[place, default: Draft()].text = newValue } }
+    var pendingAttachments: [String] { get { drafts[place]?.files ?? [] } set { drafts[place, default: Draft()].files = newValue } }
+    func keepDrafts() { UserDefaults.standard.set(try? JSONEncoder().encode(drafts.filter { $0.value != Draft() }), forKey: "chat.drafts") }
     @Published var route: MainRoute = .chat
-    @Published var sidebarVisible = true
+    /// What lies over the window: what runs in the background, or everything about the agent in view.
+    @Published var over: Over?
+    enum Over { case background, details }
+    /// Keep going until the next message is done, however many steps that takes.
+    var asGoal: Bool { get { drafts[place]?.goal == true } set { drafts[place, default: Draft()].goal = newValue ? true : nil } }
+    /// The widget the next message is about, clicked on the board.
+    @Published var about: DashWidget?
+    /// Flips to put the cursor in the message box.
+    @Published var wantsFocus = false
+    /// Why what is written can't be done as a command.
+    @Published var problem: String?
+    /// Where each thing on the rail is, from the window's top left.
+    var railSpots: [String: CGRect] = [:]
     /// The group chat shown instead of an agent's chat, if any.
     @Published var groupID: String?
     var group: GroupChat? { groupID.flatMap { GroupChats.shared.room($0) } }
+    /// Work of the agent in view apart from its own chat (on a schedule, on the side, for somebody else), shown instead of it
+    /// until the user goes elsewhere.
+    @Published private(set) var side: AgentSession?
+    /// A talk to scroll back to in the chat in view.
+    @Published var wanted: String?
+    /// File › New Task: the Tasks page opens its form.
+    @Published var newTask = false
     let settingsModel = SettingsModel()
     @Published var activityTab: ActivityTab = .runs
     @Published var memoryTab: MemoryTab = .knowledge
     private var window: NSWindow?
-    var isVisible: Bool { window?.isVisible ?? false }
+    var isVisible: Bool { !closing && window?.isVisible == true }
     /// Visible and not fully covered by other windows.
     var isOnScreen: Bool { isVisible && window?.occlusionState.contains(.visible) == true }
     var windowNumber: Int? { window?.windowNumber }
 
     /// Switches the main window to a page, and to one of its tabs when given (opening the window if needed).
     func go(_ d: Destination) {
-        if let t = d.settings { settingsModel.tab = t }
+        if d.route == .settings { settingsModel.tab = d.settings ?? .general }
         if let t = d.activity { activityTab = t }
         if let t = d.memory { memoryTab = t }
-        withAnimation(Motion.soft) { route = d.route }
+        route = d.route
+        withAnimation(Motion.sheet) { over = d.details ? .details : nil }
         show()
+        if d.route == .chat { saw(place) }
+    }
+
+    /// An agent's chat, from the rail or the background list.
+    func look(at id: String) {
+        guard let a = Crew.shared.agents.first(where: { $0.id == id }) else { return }
+        withAnimation(Motion.sheet) { over = nil }
+        route = .chat
+        show(agent: a)
+        saw(id)
+    }
+
+    /// A group is about to go. On another page it was still the one to come back to.
+    func leave(room id: String) {
+        drafts[id] = nil
+        guard groupID == id else { return }
+        if route == .chat { look(at: Crew.shared.chief.id) } else { groupID = nil; agentID = Crew.shared.chief.id; side = nil }
+    }
+
+    /// Where a run can be followed and answered: the agent's chat, its group, or the run by itself.
+    func show(run s: AgentSession) {
+        if let g = s.groupID, GroupChats.shared.room(g) != nil { showGroup(g); return }
+        look(at: Crew.shared.agents.first { $0.id == (s.agent.parentID ?? s.agent.id) }?.id ?? Crew.shared.chief.id)
+        if !s.isMain { side = s }
+    }
+
+    /// Whether the user has this run in front of them.
+    func isShowing(_ s: AgentSession) -> Bool {
+        guard NSApp?.isActive == true, isKey, route == .chat else { return false }
+        return group.map { s.groupID == $0.id } ?? (s === (side ?? Crew.shared.mainSession(of: agentID)))
+    }
+
+    /// Opens or closes what lies over the page.
+    func toggle(_ o: Over) { withAnimation(o == .details ? Motion.sheet : Motion.pop) { over = over == o ? nil : o } }
+    func closeOver() { withAnimation(.easeOut(duration: 0.2)) { over = nil } }
+
+    // MARK: Read and unread
+
+    /// When the user last had each chat in front of them.
+    @Published private var seen = (UserDefaults.standard.dictionary(forKey: "chat.seen") as? [String: Date]) ?? [:]
+    private lazy var since: Date = {
+        if let d = UserDefaults.standard.object(forKey: "chat.seenSince") as? Date { return d }
+        let now = Date(); UserDefaults.standard.set(now, forKey: "chat.seenSince"); return now
+    }()
+
+    func saw(_ id: String) { seen[id] = Date(); UserDefaults.standard.set(seen, forKey: "chat.seen") }
+
+    /// Whether something was said here since then.
+    func unread(_ id: String) -> Bool {
+        let last: Date? = if let g = GroupChats.shared.room(id) { g.messages.last { $0.from != "you" }?.at }
+        // After a restart its talk is only on disk.
+        else { Crew.shared.mainSession(of: id)?.transcript.last { $0.role == .assistant }?.at ?? ConversationStore.shared.list(id).first(where: ChatThread.belongs)?.updated }
+        return last.map { $0 > seen[id] ?? since } ?? false
+    }
+
+    /// Something was let go over a chat: files go along with the message, a link goes into it.
+    func take(_ urls: [URL]) -> Bool {
+        attach(urls.filter(\.isFileURL))
+        for u in urls where !u.isFileURL { draft += (draft.isEmpty || draft.last?.isWhitespace == true ? "" : " ") + u.absoluteString + " " }
+        wantsFocus.toggle()
+        return !urls.isEmpty
+    }
+
+    /// Something was let go over a face on the rail.
+    func dropped(_ files: [URL], on id: String) {
+        if GroupChats.shared.room(id) != nil { showGroup(id); saw(id) } else { look(at: id) }
+        attach(files); wantsFocus.toggle()
+    }
+
+    func pickFiles() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = true
+        if p.runModal() == .OK { attach(p.urls) }
+    }
+
+    /// The window makes room, and what the user does next is watched for the agent in view.
+    func watchAndLearn() { AppDelegate.toggleTeach() }
+
+    /// Where something on the rail is on screen.
+    func railCenter(_ id: String) -> NSPoint? {
+        guard let w = window, let r = railSpots[id] else { return nil }
+        return NSPoint(x: w.frame.minX + r.midX, y: w.frame.maxY - r.midY)
     }
 
     func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) { go(Destination(route: r, settings: settingsTab)) }
     func goFiles() { go(Destination(route: .activity, activity: .files)) }
 
     var frame: NSRect? { window?.frame }
+    /// For pictures at a known size.
+    func place(_ r: NSRect) { window?.setFrame(r, display: true) }
     var isKey: Bool { window?.isKeyWindow ?? false }
     var agent: AgentProfile { Crew.shared.agents.first { $0.id == agentID } ?? Crew.shared.chief }
-    var session: AgentSession { Crew.shared.session(for: agent) }
+    var session: AgentSession { side ?? Crew.shared.session(for: agent) }
 
     init() {
         CanvasModel.shared.onShow = { [weak self] reveal in
             guard let self else { return }
+            // In a small window the canvas would even take the place of what they are typing in.
+            guard !Typing.shared.isNow else { return self.showCanvasLater() }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self.canvasVisible = true }
             // The canvas lives beside the chat: switch there and bring the window forward so the result is in
             // front of the user — unless background mode is on or this came from a background run.
-            guard reveal else { return }
+            // What the user is typing in stays in front; the result waits in the chat.
+            guard reveal, !Front.isTheirs || self.isKey else { return }
             // Activity › Files has its own canvas beside the list; everywhere else the canvas lives beside the chat.
             let onFiles = self.route == .activity && self.activityTab == .files
             if self.route != .chat && !onFiles { withAnimation(.easeOut(duration: 0.15)) { self.route = .chat } }
@@ -55,52 +168,122 @@ final class ChatWindowController: ObservableObject {
         }
     }
 
-    /// Opens one of an agent's saved chats (from Files, for example).
+    private var canvasWaits: Task<Void, Never>?
+    /// Beside the chat, without going there, once the user has finished what they are typing.
+    private func showCanvasLater() {
+        canvasWaits?.cancel()
+        canvasWaits = Task { [weak self] in
+            while Typing.shared.isNow { try? await Task.sleep(for: .seconds(1)); if Task.isCancelled { return } }
+            withAnimation(Motion.sheet) { self?.canvasVisible = true }
+        }
+    }
+
+    /// Goes to where something was said (from Files, for example): a place in the agent's chat, a group, or a run by itself.
     func openChat(agentID: String, conversation: String?) {
+        if let g = GroupChats.shared.rooms.first(where: { conversation.map($0.conversations.values.contains) ?? false }) { showGroup(g.id); return }
+        if let s = Crew.shared.sessions.first(where: { $0.conversationID == conversation }) { show(run: s); return }
         guard let a = Crew.shared.agents.first(where: { $0.id == agentID }) else { return }
-        withAnimation(.easeOut(duration: 0.15)) { route = .chat }
-        show(agent: a, conversation: conversation)
+        look(at: a.id)
+        guard let m = conversation.flatMap(ConversationStore.shared.find) else { return }
+        if ChatThread.belongs(m) { wanted = m.id; return }
+        let s = AgentSession(agent: a, isSubtask: true)
+        s.open(m.id); s.origin = m.origin
+        side = s
     }
 
     func showGroup(_ id: String) {
-        groupID = id
-        withAnimation(.easeOut(duration: 0.15)) { route = .chat }
+        groupID = id; side = nil
+        if over != nil { withAnimation(Motion.sheet) { over = nil } }
+        route = .chat
         show()
+        saw(id)
     }
 
     func show(agent: AgentProfile? = nil, conversation: String? = nil) {
-        if let agent { agentID = agent.id; groupID = nil }
+        if let agent { if agentID != agent.id { about = nil }; agentID = agent.id; groupID = nil; side = nil }
         if let conversation { session.open(conversation) }
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 760, height: 480)
             w.title = Brand.appName
-            w.isOpaque = true
-            w.backgroundColor = DS.pageNS
+            // The root view draws the whole window as glass; an opaque window would stand between it and the desktop.
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            // An empty toolbar gives the window the large corners that go with the rail.
+            let bar = NSToolbar(identifier: "rail"); bar.showsBaselineSeparator = false
+            w.toolbar = bar; w.toolbarStyle = .unified; w.titlebarSeparatorStyle = .none
             let host = NSHostingView(rootView: ChatRootView(controller: self))
             host.sizingOptions = []
             w.contentView = host
             if let vf = NSScreen.main?.visibleFrame {
-                let s = NSSize(width: min(1280, vf.width - 40), height: min(820, vf.height - 40))
+                let s = NSSize(width: min(1240, vf.width - 40), height: min(820, vf.height - 40))
                 w.setFrame(NSRect(x: vf.midX - s.width / 2, y: vf.midY - s.height / 2, width: s.width, height: s.height), display: false)
             }
-            w.setFrameAutosaveName("SquadDiveChatWindow")
+            w.setFrameAutosaveName("SquadDiveWindow")
             w.delegate = MainMenu.shared
-            MainMenu.shared.controller = self
             window = w
-            ConversationStore.shared.reloadIndex()
+            for n in [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didExitFullScreenNotification] {
+                NotificationCenter.default.addObserver(forName: n, object: w, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.placeLights() } }
+            }
+            for n in [NSWindow.didBecomeKeyNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification, NSWindow.didChangeOcclusionStateNotification] {
+                NotificationCenter.default.addObserver(forName: n, object: w, queue: .main) { [weak self] _ in DispatchQueue.main.async { self?.frontChanged() } }
+            }
+            for n in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification] {
+                NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.keepDrafts(); self?.frontChanged() } }
+            }
         }
         bringToFront()
+        placeLights()
+    }
+
+    // MARK: One rail
+
+    /// The window's rail and the dock are the same thing, so only one of them shows: the window's while the window is in front.
+    var onFront: ((Bool) -> Void)?
+    private var arriving = false
+    private(set) var isFront = false
+
+    private func frontChanged() {
+        guard let w = window else { return }
+        let front = NSApp.isActive && w.isVisible && !w.isMiniaturized && w.isOnActiveSpace && !closing && !arriving
+        guard front != isFront else { return }
+        isFront = front
+        onFront?(front)
+        if front, route == .chat { saw(place) }
+    }
+
+    /// The faces on the window's rail, where they are on screen, by the names the dock knows them by.
+    var railFrames: [String: NSRect] {
+        guard isFront, let w = window else { return [:] }
+        return Dictionary(uniqueKeysWithValues: railSpots.map { id, r in
+            let known = GroupChats.shared.room(id) != nil ? "group." + id : Crew.shared.agents.contains { $0.id == id } ? id : "tool." + id
+            return (known, NSRect(x: w.frame.minX + r.minX, y: w.frame.maxY - r.maxY, width: r.width, height: r.height))
+        })
+    }
+
+    /// An agent's face, carried off the window's rail.
+    var onCarry: ((AgentProfile) -> Void)?, onLetGo: ((AgentProfile, NSPoint?) -> Void)?
+
+    /// The window's three buttons sit above the rail, in line with it.
+    private func placeLights() {
+        guard let w = window, !w.styleMask.contains(.fullScreen) else { return }
+        for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+            guard let b = w.standardWindowButton(kind), let bar = b.superview else { continue }
+            let up = bar.isFlipped ? 22 - b.frame.height / 2 : bar.bounds.height - 22 - b.frame.height / 2
+            let at = NSPoint(x: 25 + CGFloat(i) * 20 - b.frame.width / 2, y: up)
+            if b.frame.origin != at { b.setFrameOrigin(at) }
+        }
     }
 
     /// Reliably brings the window in front of other apps, onto the current Space. Called from non-activating panels
     /// (the crew dock), hotkeys and agents — cases where a plain `makeKeyAndOrderFront` leaves it behind.
     func bringToFront() {
         guard let w = window else { return }
+        finishClosing(false)
         MainMenu.shared.activate()
         w.collectionBehavior.insert(.moveToActiveSpace)
         if w.isMiniaturized { w.deminiaturize(nil) }
@@ -124,26 +307,112 @@ final class ChatWindowController: ObservableObject {
         }
     }
 
+    /// What in the dock the window came out of.
+    private var openedFrom = "tool.board"
+    /// Closing goes into what was in view, or back to where it came from when that has no place in the dock.
+    private var goesTo: String {
+        let shown = route == .dashboard ? "tool.board" : route == .chat ? groupID ?? agentID : openedFrom
+        return Pour.shared.spout(shown) == nil ? openedFrom : shown
+    }
+    private var closing = false
+
+    /// Opens the window out of the dock, from an agent or a button. When it is open already it only comes forward.
+    func pour(from place: String, _ open: (ChatWindowController) -> Void) {
+        finishClosing()     // still on its way out: it turns around
+        let hidden = !isVisible && window?.isMiniaturized != true
+        if hidden { window?.alphaValue = 0; arriving = true }
+        open(self)
+        guard hidden, let w = window else { return }
+        openedFrom = place
+        w.alphaValue = 0
+        let reveal = { [weak self] in
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; w.animator().alphaValue = 1 }
+            self?.arriving = false; self?.frontChanged()
+        }
+        if !Pour.shared.out("window", from: Pour.shared.spout(place), to: { w.frame }, corner: 26, tint: glassTint(place), landed: reveal) { w.alphaValue = 1; arriving = false; frontChanged() }
+    }
+
+    private func glassTint(_ place: String) -> Color { Crew.shared.agents.first { $0.id == place }?.glow ?? Silver.glass }
+
+    /// Closes the window into the dock. False when there is no dock to go to, and then nothing has happened.
+    func pourAway() -> Bool {
+        guard !closing, let w = window, w.isVisible, w.isOnActiveSpace, !w.styleMask.contains(.fullScreen),
+              // The glass is in place before the window goes, so the desktop doesn't flash through.
+              Pour.shared.back("window", from: w.frame, to: Pour.shared.spout(goesTo), corner: 26, tint: glassTint(goesTo), covered: { [weak self] in
+                  if self?.closing == true { w.alphaValue = 0; w.ignoresMouseEvents = true }
+              }, home: { [weak self] in self?.finishClosing() }) else { return false }
+        closing = true
+        frontChanged()
+        return true
+    }
+
+    /// Taking a window away holds the app up for a few frames, so it waits until the glass is home.
+    private func finishClosing(_ close: Bool = true) {
+        guard closing, let w = window else { return }
+        closing = false; arriving = false
+        if close { w.close() }
+        w.alphaValue = 1; w.ignoresMouseEvents = false
+    }
+
     static func activateApp() {
+        guard NSApp != nil else { return }   // unit tests have no app
         if #available(macOS 14.0, *) { NSApp.activate() }
         NSRunningApplication.current.activate(options: [.activateAllWindows])
     }
 
-    func close() { window?.orderOut(nil) }
+    func close() { if !pourAway() { window?.orderOut(nil) } }
 
-    func send(asGoal: Bool = false) {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
-        let files = pendingAttachments
-        draft = ""; pendingAttachments = []
-        if let g = group { GroupChats.shared.post(text, to: g, attachments: files); return }
-        // While the agent works, a message steers the current run (after the current step).
-        if session.isBusy { session.steer(text.isEmpty ? "See the attached files." : text, attachments: files); return }
-        session.run(text.isEmpty ? "Take a look at the attached file\(files.count == 1 ? "" : "s")." : text,
-                    asGoal: asGoal, attachments: files, keepThread: true)
+    /// Does what a line with a slash says. False when it is an ordinary message.
+    func sendCommand() -> Bool {
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines), room = group, s = session
+        guard let c = CommandRouter.slash(in: typed, group: room != nil) else { return false }
+        if case .wrong(let why) = c { problem = why; return true }
+        // A skill is for whoever in the group takes it, and one for a single agent is an ordinary message to them.
+        if case .skill = c { return false }
+        if case .goal = c, room == nil, !session.isBusy { return false }
+        let files = c.takesFiles ? pendingAttachments : []
+        draft = ""; if c.takesFiles { pendingAttachments = [] }
+        keepDrafts()
+        CommandRouter.perform(c, by: room == nil ? agent : Crew.shared.chief, alone: room != nil, attachments: files, said: room == nil ? { s.answered($0, to: typed) } : nil)
+        return true
     }
 
-    func newChat() { groupID = nil; guard !session.isBusy else { return }; session.startNewConversation(); session.steps = []; session.finalText = "" }
+    func send() {
+        if sendCommand() { return }
+        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines), display: String?
+        guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
+        if group == nil {
+            switch CommandRouter.slash(in: text) {
+            case .goal(let what): display = text; text = what; asGoal = true
+            case .skill(let name, let rest): display = text; text = CommandRouter.use(skill: name, rest)
+            default: break
+            }
+        }
+        let files = pendingAttachments
+        let widget = about.map { Dashboard.shared.widget($0.id) ?? $0 }, subject = widget.map { "the “\($0.title)” widget [\($0.id)] on the user's board" }, shows = widget.map { "It shows: \($0.data.prefix(3000))" }, goal = asGoal
+        draft = ""; pendingAttachments = []; about = nil; asGoal = false; keepDrafts()
+        // What they have in front of them comes along, unless they took it out.
+        let alone = InFront.shared.leftOut
+        let moment: Task<ScreenMoment, Never>? = alone ? Task { ScreenMoment(world: await WorldState.shared.reading(app: false)) } : nil
+        if let g = group { GroupChats.shared.post(text, to: g, attachments: files); return }
+        // While the agent works, a message steers the current run (after the current step).
+        if session.isBusy { session.steer(text.isEmpty ? "See the attached files." : text, attachments: files, moment: moment, about: subject.map { "\($0). \(shows ?? "")" }, asGoal: goal); return }
+        if let side { Crew.shared.rejoin(side) }
+        session.run(text.isEmpty ? "Take a look at the attached file\(files.count == 1 ? "" : "s")." : text,
+                    context: subject.map { "The user is asking about \($0). \(shows ?? "")" }, asGoal: goal, origin: side?.origin ?? "", attachments: files, keepThread: true, display: display, moment: moment, about: subject)
+    }
+
+    /// Stops what is running in the chat in view. False when nothing is.
+    func stopWhatShows() -> Bool {
+        guard route == .chat else { return false }
+        if let g = group { guard g.busy else { return false }; GroupChats.shared.stop(g); return true }
+        guard session.isBusy else { return false }
+        session.cancel(); return true
+    }
+
+    /// Whether the agent in view can start fresh: a group has nobody to do that, and what is running is finished first.
+    var canStartFresh: Bool { group == nil && !(Crew.shared.mainSession(of: agentID)?.isBusy ?? false) }
+    func newChat() { guard canStartFresh else { return }; side = nil; session.startFresh() }
 
     func attach(_ urls: [URL]) { pendingAttachments += urls.map(\.path).filter { !pendingAttachments.contains($0) } }
 }
@@ -153,378 +422,132 @@ struct ChatRootView: View {
     @ObservedObject var crew = Crew.shared
 
     var body: some View {
-        HStack(spacing: 0) {
-            if controller.sidebarVisible {
-                ChatSidebar(controller: controller)
-                    .frame(width: 244)
-                    .transition(.move(edge: .leading))
+        ZStack(alignment: .topLeading) {
+            page.padding(.leading, WindowRail.width).padding([.top, .trailing, .bottom], 8)
+            if controller.over == .background {
+                Color.clear.contentShape(Rectangle()).onTapGesture { controller.closeOver() }
+                BackgroundList(controller: controller)
+                    .padding(.leading, 90).padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .transition(.pop(UnitPoint(x: 0, y: 0.85)))
             }
-            Group {
-                switch controller.route {
-                case .chat:
-                    HStack(spacing: 0) {
-                        if let g = controller.group {
-                            GroupChatView(controller: controller, room: g).id(g.id)
-                                .frame(minWidth: 420, maxWidth: .infinity)
-                        } else {
-                            ConversationView(controller: controller, session: controller.session)
-                                .frame(minWidth: 420, maxWidth: .infinity)
+            WindowRail(controller: controller).environment(\.onGlass, true)
+        }
+        .ignoresSafeArea()
+        .background { WindowSheet() }
+        .onExitCommand { if controller.over != nil { controller.closeOver() } }
+    }
+
+    private var page: some View {
+        let sheet = RoundedRectangle(cornerRadius: 19, style: .continuous)
+        return ZStack {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if controller.over == .details, controller.route == .chat, controller.group == nil {
+                Scrim().onTapGesture { controller.closeOver() }.transition(.opacity.animation(.easeOut(duration: 0.25)))
+                AgentDetails(controller: controller, agent: controller.agent).id(controller.agentID)
+                    .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .transition(.slideIn)
+            }
+        }
+        .background(DS.page)
+        .clipShape(sheet)
+        .overlay { sheet.strokeBorder(DS.line, lineWidth: 0.5).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.06), radius: 1.5, y: 1)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch controller.route {
+        case .chat:
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    // In a small window the canvas takes the chat's place until it is closed.
+                    if !controller.canvasVisible || g.size.width >= 800 {
+                        Group {
+                            if let g = controller.group { GroupChatView(controller: controller, room: g).id(g.id) }
+                            else { AgentChat(controller: controller, session: controller.session).id(controller.session.id) }
                         }
-                        if controller.canvasVisible {
-                            // The canvas floats as an inset sheet beside the chat (Kobra's sheet), not a split pane.
-                            CanvasView(conversationIDs: controller.group.map { Array($0.conversations.values) } ?? [controller.session.conversationID],
-                                       controller: controller) { withAnimation(Motion.soft) { controller.canvasVisible = false } }
-                                .background(DS.tile)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-                                .shadow(color: .black.opacity(0.07), radius: 24, x: -4, y: 8)
-                                .padding(.vertical, 10).padding(.trailing, 10)
-                                .frame(minWidth: 380, idealWidth: 540, maxWidth: .infinity)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        }
+                        .frame(minWidth: 420, maxWidth: .infinity)
                     }
-                case .tasks: TasksPage()
-                case .memory: MemoryPage(controller: controller)
-                case .agents: AgentsPage()
-                case .activity: ActivityPage(controller: controller)
-                case .dashboard: DashboardPage()
-                case .settings: SettingsPage(model: controller.settingsModel)
+                    if controller.canvasVisible {
+                        // The canvas floats as an inset sheet beside the chat, not a split pane.
+                        CanvasView(conversationIDs: controller.group.map { Array($0.conversations.values) } ?? [controller.session.conversationID],
+                                   controller: controller) { withAnimation(Motion.sheet) { controller.canvasVisible = false } }
+                            .background(DS.tile)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(DS.line, lineWidth: 0.5))
+                            .shadow(color: .black.opacity(0.07), radius: 24, x: -4, y: 8)
+                            .padding(.vertical, 10).padding(.trailing, 10).padding(.leading, g.size.width >= 800 ? 0 : 10)
+                            .frame(minWidth: 380, idealWidth: 540, maxWidth: .infinity)
+                            .transition(.slideIn)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DS.page.ignoresSafeArea())
-            .overlay(alignment: .topLeading) {
-                // With the sidebar hidden, keep a way back next to the window buttons.
-                if !controller.sidebarVisible {
-                    Button { withAnimation(Motion.soft) { controller.sidebarVisible = true } } label: {
-                        Image(systemName: "sidebar.left")
-                    }
-                    .buttonStyle(.icon(26)).help("Show sidebar (⌃⌘S)")
-                    .padding(.leading, 80).padding(.top, 9)
-                }
-            }
+        case .dashboard: DashboardPage()
+        case .connectors: ConnectorsPage()
+        case .settings: SettingsPage(model: controller.settingsModel, controller: controller)
+        case .tasks: TasksPage()
+        case .memory: MemoryPage(controller: controller)
+        case .activity: ActivityPage(controller: controller)
         }
     }
 }
 
-// MARK: Sidebar
-
-struct ChatSidebar: View {
-    @ObservedObject var controller: ChatWindowController
-    @ObservedObject var crew = Crew.shared
-    @ObservedObject var store = ConversationStore.shared
-    @ObservedObject var rooms = GroupChats.shared
-    @State private var query = ""
-    @State private var results: [ConversationStore.Meta] = []
-    @ObservedObject private var board = TaskBoard.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 2) {
-                HStack(spacing: 7) {
-                    SquadDiveMarkView(size: 22)
-                    Text(Brand.appName).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(DS.ink)
-                }
-                .padding(.leading, 8)
-                .accessibilityElement(children: .combine)
-                Spacer()
-                Button { withAnimation(Motion.soft) { controller.sidebarVisible = false } } label: { Image(systemName: "sidebar.left") }
-                    .buttonStyle(.icon(26)).help("Hide sidebar (⌃⌘S)")
-                Button { controller.go(.chat); controller.newChat() } label: { Image(systemName: "square.and.pencil") }
-                    .buttonStyle(.icon(26)).help("New chat (⌘N)")
-            }
-            .padding(.horizontal, 10).padding(.top, 9).frame(height: 40)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
-                    SearchField(prompt: "Search chats", text: $query)
-                        .padding(.bottom, 10)
-                        .task(id: query) {
-                            // Searching reads chats from disk: wait for a pause in typing.
-                            guard !query.isEmpty else { results = []; return }
-                            try? await Task.sleep(nanoseconds: 180_000_000)
-                            guard !Task.isCancelled else { return }
-                            results = store.search(query)
-                        }
-
-                    if !query.isEmpty {
-                        SectionLabel("Results")
-                        if results.isEmpty { Text("No chats match.").text(.caption, DS.ink3).padding(.horizontal, 10).padding(.vertical, 6) }
-                        ForEach(results) { m in ConversationRow(meta: m, controller: controller, showAgent: true) }
-                    } else {
-                        ForEach(MainRoute.allCases.filter { $0 != .settings }) { r in
-                            SidebarNavItem(route: r, badge: r == .tasks ? board.openCount : 0, controller: controller)
-                        }
-
-                        SectionLabel("Squad")
-                        ForEach(crew.agents) { a in CrewRow(agent: a, controller: controller) }
-                        if !rooms.rooms.isEmpty {
-                            SectionLabel("Groups")
-                            ForEach(rooms.rooms.prefix(12)) { g in GroupRow(room: g, controller: controller) }
-                        }
-                        ForEach(groups, id: \.0) { g in
-                            SectionLabel(g.0)
-                            ForEach(g.1) { m in ConversationRow(meta: m, controller: controller, showAgent: false) }
-                        }
-                    }
-                }
-                .padding(.horizontal, 10).padding(.bottom, 12)
-            }
-            .scrollIndicators(.never)
-            SidebarFooter(controller: controller)
-        }
-        // A real macOS sidebar: behind-window vibrancy, tinted toward the rail colour so it stays calm over busy wallpapers.
-        .background { ZStack { WindowGlass(material: .sidebar); DS.rail.opacity(0.62) }.ignoresSafeArea() }
-        .overlay(alignment: .trailing) { Hairline(vertical: true).ignoresSafeArea() }
-    }
-
-    private var groups: [(String, [ConversationStore.Meta])] {
-        let cal = Calendar.current
-        let metas = store.list(controller.agentID)
-        var today: [ConversationStore.Meta] = [], yesterday: [ConversationStore.Meta] = [], week: [ConversationStore.Meta] = [], older: [ConversationStore.Meta] = []
-        for m in metas {
-            if cal.isDateInToday(m.updated) { today.append(m) }
-            else if cal.isDateInYesterday(m.updated) { yesterday.append(m) }
-            else if m.updated > Date().addingTimeInterval(-7 * 86_400) { week.append(m) }
-            else { older.append(m) }
-        }
-        return [("Today", today), ("Yesterday", yesterday), ("Previous 7 days", week), ("Older", older)].filter { !$0.1.isEmpty }
-    }
+/// Dims the page behind a sheet.
+struct Scrim: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View { (scheme == .dark ? Color.black.opacity(0.36) : Color(red: 0.04, green: 0.04, blue: 0.08).opacity(0.10)).contentShape(Rectangle()) }
 }
 
-/// One agent in the sidebar: avatar, name, a live dot while it works, and how many chats it has.
-struct CrewRow: View {
-    let agent: AgentProfile
-    @ObservedObject var controller: ChatWindowController
-    @ObservedObject var crew = Crew.shared
-    @ObservedObject var store = ConversationStore.shared
-    @State private var hover = false
-
+/// The window itself: glass with the desktop behind it, tinted just enough to read on.
+private struct WindowSheet: View {
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        let a = agent
-        let busy = crew.sessions.contains { $0.agent.id == a.id && $0.isBusy }
-        let on = controller.route == .chat && controller.agentID == a.id && controller.groupID == nil
-        Button { controller.agentID = a.id; controller.groupID = nil; controller.go(.chat) } label: {
-            HStack(spacing: 9) {
-                ZStack(alignment: .bottomTrailing) {
-                    AgentAvatar(agent: a, size: 20)
-                    if busy {
-                        StatusDot(color: DS.accent, pulse: true, size: 6)
-                            .padding(1.5).background(Circle().fill(DS.rail)).offset(x: 3, y: 3)
-                    }
-                }
-                Text(a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? DS.ink : DS.ink2)
-                Spacer(minLength: 4)
-                let chats = store.list(a.id).count
-                if busy { ShimmerText(text: "working", font: .system(size: 10.5, weight: .medium), base: DS.ink3) .fixedSize() }
-                else if chats > 0 { Text("\(chats)").font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(DS.ink3).help("\(chats) chat\(chats == 1 ? "" : "s")") }
-            }
-            .padding(.horizontal, 9).frame(height: 30)
-            .background {
-                if on {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
-            }
-            .contentShape(Rectangle())
+        let dark = scheme == .dark
+        let tint = (dark ? Color(red: 0.086, green: 0.086, blue: 0.125) : Color(red: 0.925, green: 0.933, blue: 0.98)).opacity(solid ? 1 : dark ? 0.5 : 0.34)
+        Group {
+            if solid { tint } else { Rectangle().fill(.ultraThinMaterial).overlay(tint) }
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .help("Chat with \(a.name) — \(a.role)")
-    }
-}
-
-struct SectionLabel: View {
-    let text: String
-    init(_ t: String) { text = t }
-    var body: some View {
-        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
-            .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 5)
-    }
-}
-
-struct ConversationRow: View {
-    let meta: ConversationStore.Meta
-    @ObservedObject var controller: ChatWindowController
-    var showAgent: Bool
-    @State private var hover = false
-    @State private var renaming = false
-    @State private var newTitle = ""
-
-    var body: some View {
-        let active = controller.route == .chat && controller.groupID == nil && controller.agentID == meta.agentID && controller.session.conversationID == meta.id
-        VStack(alignment: .leading, spacing: 2) {
-            if renaming {
-                TextField("Title", text: $newTitle, onCommit: {
-                    ConversationStore.shared.rename(meta.id, agentID: meta.agentID, to: newTitle)
-                    if active { controller.session.title = newTitle }
-                    renaming = false
-                }).textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium))
-            } else {
-                HStack(spacing: 5) {
-                    if showAgent, let a = Crew.shared.agents.first(where: { $0.id == meta.agentID }) { Circle().fill(a.tint).frame(width: 6, height: 6) }
-                    if !meta.origin.isEmpty { Image(systemName: meta.origin.hasPrefix("Task") ? "rectangle.3.group" : "arrow.triangle.branch").font(.system(size: 9)).foregroundStyle(DS.ink3) }
-                    Text(meta.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(active ? DS.ink : DS.ink.opacity(0.85)).lineLimit(1)
-                }
-            }
-            Text(meta.preview).font(.system(size: 11)).foregroundStyle(DS.ink3).lineLimit(1)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if active {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.tile)
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-            } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.ink.opacity(0.045)) }
-        }
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
-        .onTapGesture {
-            controller.agentID = meta.agentID
-            controller.groupID = nil
-            controller.session.open(meta.id)
-            controller.go(.chat)
-        }
-        .contextMenu {
-            Button("Rename") { newTitle = meta.title; renaming = true }
-            Button("Delete", role: .destructive) { ConversationStore.shared.delete(meta.id, agentID: meta.agentID) }
-        }
-    }
-}
-
-// MARK: Conversation
-
-struct ConversationView: View {
-    @ObservedObject var controller: ChatWindowController
-    @ObservedObject var session: AgentSession
-    @ObservedObject var voice = VoiceEngine.shared
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            Hairline()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 22) {
-                        if session.transcript.isEmpty && !session.isBusy { emptyState }
-                        ForEach(session.transcript) { item in ChatItemView(item: item, agent: session.agent, session: session).id(item.id) }
-                        if session.isBusy {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 7) {
-                                    AgentAvatar(agent: session.agent, phase: session.phase, size: 20)
-                                    Text(session.agent.name).text(.label, DS.ink)
-                                }
-                                LiveTurnView(session: session)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id("live")
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(.horizontal, 32).padding(.vertical, 24)
-                    .frame(maxWidth: 800)
-                    .frame(maxWidth: .infinity)
-                }
-                .onChange(of: session.transcript.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .onChange(of: session.steps.count) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
-                .onChange(of: session.conversationID) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            Composer(controller: controller, session: session)
-        }
-        .dropDestination(for: URL.self) { urls, _ in controller.attach(urls.filter(\.isFileURL)); return true }
-    }
-
-    private var header: some View {
-        HStack(spacing: 9) {
-            AgentAvatar(agent: session.agent, phase: session.phase, size: 22)
-            Text(session.agent.name).text(.bodyMedium)
-            Text(session.title.isEmpty ? "New chat" : session.title).text(.body, DS.ink2).lineLimit(1)
-            if session.isBusy { Chip(text: session.phase == .awaitingApproval ? "Needs you" : "Working", dot: session.phase == .awaitingApproval ? DS.amber : DS.accent, pulse: true) }
-            Spacer()
-            if session.costUSD > 0 { Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.ink3) }
-            if !controller.canvasVisible { CanvasToggle(controller: controller, conversationIDs: [session.conversationID]) }
-        }
-        .padding(.horizontal, 18).frame(height: 44).padding(.top, 8)
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            AgentAvatar(agent: session.agent, size: 48)
-            Text("Chat with \(session.agent.name)").text(.title)
-            Text(session.agent.role).text(.body, DS.ink2).multilineTextAlignment(.center).frame(maxWidth: 440)
-        }
-        .frame(maxWidth: .infinity).padding(.top, 110)
-        .transition(.blurFade)
+        .ignoresSafeArea()
     }
 }
 
 /// Finds local file paths in text so they can be opened in the canvas.
 enum PathFinder {
-    private static let re = try! NSRegularExpression(pattern: #"(~|/Users|/private/tmp|/tmp|/Volumes|/Applications)/[^\s"'`),;]+\.[A-Za-z0-9]{1,6}"#)
+    private static let start = try! NSRegularExpression(pattern: #"(~|/Users|/private/tmp|/tmp|/Volumes|/Applications)/"#)
+    private static let ends = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`”’),;:.]*>"))
     private static let memo = Memo<[String]>()
 
     /// Existing files mentioned in a reply (shown as "Open" chips). Memoized: it checks the disk.
     static func paths(in text: String) -> [String] { memo.value(for: text) { find(in: text) } }
 
-    private static func find(in text: String) -> [String] {
+    static func find(in text: String) -> [String] {
         var out: [String] = []
-        for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let r = Range(m.range, in: text) else { continue }
-            var p = String(text[r]).trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            p = (p as NSString).expandingTildeInPath
-            if FileManager.default.fileExists(atPath: p), !out.contains(p) { out.append(p) }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let line = String(line)
+            var from = line.startIndex
+            while from < line.endIndex, let m = start.firstMatch(in: line, range: NSRange(from..., in: line)), let r = Range(m.range, in: line) {
+                guard let (p, end) = file(in: line[r.lowerBound...].prefix(400)) else { from = r.upperBound; continue }
+                if !out.contains(p) { out.append(p) }
+                from = end
+            }
         }
         return Array(out.prefix(6))
     }
-}
 
-struct ChatItemView: View {
-    let item: ChatItem
-    let agent: AgentProfile
-    var session: AgentSession? = nil
-    @State private var hovering = false
-
-    var body: some View {
-        switch item.role {
-        case .user:
-            HStack {
-                Spacer(minLength: 80)
-                VStack(alignment: .trailing, spacing: 6) {
-                    if !item.attachments.isEmpty { AttachmentChips(paths: item.attachments) }
-                    MarkdownView(text: item.text, fontSize: 14, fill: false)
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous).fill(DS.board))
-                }
+    /// The file a stretch of text starts with. Names can have spaces and commas in them, so it is the longest one that exists.
+    private static func file(in s: Substring) -> (String, String.Index)? {
+        var end = s.endIndex
+        while end > s.startIndex {
+            let part = String(s[..<end])
+            if part.range(of: #"\.[A-Za-z0-9]{1,6}$"#, options: .regularExpression) != nil {
+                for p in [part, part.replacingOccurrences(of: "\\ ", with: " "), part.removingPercentEncoding ?? part].map({ ($0 as NSString).expandingTildeInPath }) where FileManager.default.fileExists(atPath: p) { return (p, end) }
             }
-        case .assistant:
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 7) {
-                    AgentAvatar(agent: agent, size: 20)
-                    Text(agent.name).text(.label, DS.ink)
-                }
-                TurnView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) }, text: item.text, failed: item.failed, seconds: item.seconds)
-                let paths = PathFinder.paths(in: item.text)
-                if !paths.isEmpty { AttachmentChips(paths: paths, label: "Open") }
-                if let g = item.undoGroup, UndoJournal.shared.canUndo(g) {
-                    Button { _ = UndoJournal.shared.undo(g) } label: { Label("Undo these changes", systemImage: "arrow.uturn.backward").font(.system(size: 11.5)) }
-                        .buttonStyle(.pill).controlSize(.small)
-                }
-                ForEach(item.offers ?? []) { OfferCard(offer: $0, session: session) }
-                if !item.text.isEmpty {
-                    MessageActions(text: item.text, seconds: item.seconds, costUSD: item.costUSD).opacity(hovering ? 1 : 0).padding(.leading, -4)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovering = h } }
-        case .notice:
-            HStack(spacing: 10) {
-                Hairline()
-                Text(item.text).text(.caption, DS.ink3).fixedSize()
-                Hairline()
-            }
+            // Back to before the next thing a name can end at.
+            guard let cut = s[..<end].lastIndex(where: { $0.unicodeScalars.allSatisfy(ends.contains) }) else { return nil }
+            end = cut
         }
+        return nil
     }
 }
 
@@ -533,23 +556,36 @@ struct MarkdownText: View {
     var body: some View { MarkdownView(text: text) }
 }
 
+/// Opens a file or folder beside the chat, and says so when it isn't there any more.
+struct OpenFile<Label: View>: View {
+    let path: String
+    @ViewBuilder var label: () -> Label
+    @State private var gone = false
+    var body: some View {
+        Button { gone = CanvasModel.shared.open(path).hasPrefix("Error") } label: {
+            HStack(spacing: 6) {
+                label()
+                if gone { Text("Moved or deleted").font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.amber).fixedSize() }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(path)
+    }
+}
+
 struct AttachmentChips: View {
     let paths: [String]
     var label: String? = nil
     var body: some View {
         FlowLayout(spacing: 6) {
             ForEach(paths, id: \.self) { p in
-                Button { CanvasModel.shared.open(p) } label: {
-                    HStack(spacing: 6) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 15, height: 15)
-                        Text((p as NSString).lastPathComponent).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1)
-                        if let label { Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.accent) }
-                    }
-                    .padding(.horizontal, 8).frame(height: 26)
-                    .tile(radius: DS.rControl)
+                OpenFile(path: p) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 15, height: 15)
+                    Text((p as NSString).lastPathComponent).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DS.ink).lineLimit(1)
+                    if let label { Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.accent) }
                 }
-                .buttonStyle(.plain)
-                .help("Open in canvas: \(p)")
+                .padding(.horizontal, 8).frame(height: 26)
+                .tile(radius: DS.rControl)
             }
         }
     }
@@ -580,8 +616,8 @@ struct LiveTurnView: View {
                         .tile(radius: DS.rControl)
                     ApprovalPreview(a: a)
                     HStack {
-                        Button("Approve") { session.resolveApproval(true) }.buttonStyle(.pill(.primary))
-                        Button("Deny") { session.resolveApproval(false) }.buttonStyle(.pill)
+                        Button("Approve") { session.resolveApproval(true) }.buttonStyle(.pill(.primary)).keyHint("⌥↩", session)
+                        Button("Deny") { session.resolveApproval(false) }.buttonStyle(.pill).keyHint("⌥⎋", session)
                     }
                     .controlSize(.small)
                 }
@@ -595,81 +631,6 @@ struct LiveTurnView: View {
     }
 }
 
-struct Composer: View {
-    @ObservedObject var controller: ChatWindowController
-    @ObservedObject var session: AgentSession
-    @ObservedObject var voice = VoiceEngine.shared
-    @State private var goal = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !controller.pendingAttachments.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(controller.pendingAttachments, id: \.self) { p in
-                        HStack(spacing: 4) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: 13, height: 13)
-                            Text((p as NSString).lastPathComponent).font(.system(size: 11)).lineLimit(1)
-                            Button { controller.pendingAttachments.removeAll { $0 == p } } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .semibold)) }
-                                .buttonStyle(.plain).foregroundStyle(DS.ink2).help("Remove attachment")
-                        }
-                        .padding(.horizontal, 8).frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: DS.rChip, style: .continuous).fill(DS.board))
-                    }
-                }
-            }
-            TextField(goal ? "Describe the goal — \(session.agent.name) will work until it's done" : "Message \(session.agent.name)…",
-                      text: $controller.draft, axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...10)
-                .focused($focused)
-                .onSubmit { controller.send(asGoal: goal); goal = false }
-            HStack(spacing: 6) {
-                Button { pickFiles() } label: { Image(systemName: "plus") }.buttonStyle(.icon(28)).help("Attach files").accessibilityLabel("Attach files")
-                Button { withAnimation(Motion.snap) { goal.toggle() } } label: { Label("Goal", systemImage: "scope") }
-                    .buttonStyle(.pill(goal ? .secondary : .quiet, small: true))
-                    .foregroundStyle(goal ? DS.accent : DS.ink2)
-                    .help("Goal mode: keep working until it's verifiably done")
-                ModelEffortMenu(session: session)
-                Spacer()
-                Button { voice.toggle() } label: { Image(systemName: voice.state == .listening ? "waveform" : "mic").accessibilityLabel("Talk") }
-                    .buttonStyle(.icon(28, active: voice.state == .listening)).help("Talk (or hold Right ⌥)")
-                if session.isBusy {
-                    if !controller.draft.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Button { controller.send() } label: { Image(systemName: "arrow.turn.down.right") }
-                            .buttonStyle(.pill(.secondary, small: true)).help("Steer the current run (⌘↩)")
-                            .keyboardShortcut(.return, modifiers: .command)
-                    }
-                    Button { session.cancel() } label: { SendDisc(symbol: "stop.fill", enabled: true) }.buttonStyle(.plain)
-                        .help("Stop (⌘.)").accessibilityLabel("Stop").keyboardShortcut(".", modifiers: .command)
-                } else {
-                    let empty = controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty
-                    Button { controller.send(asGoal: goal); goal = false } label: { SendDisc(symbol: "arrow.up", enabled: !empty).accessibilityLabel("Send") }
-                        .buttonStyle(.plain).help(goal ? "Send as a goal (↩)" : "Send (↩)")
-                        .disabled(controller.draft.trimmingCharacters(in: .whitespaces).isEmpty && controller.pendingAttachments.isEmpty)
-                        .keyboardShortcut(.return, modifiers: .command)
-                }
-            }
-        }
-        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 9)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(DS.tile)
-            .shadow(color: .black.opacity(focused ? 0.08 : 0.05), radius: focused ? 18 : 10, y: 4))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(goal ? DS.accent.opacity(0.6) : focused ? DS.lineStrong : DS.line, lineWidth: 1))
-        .overlay(IridescentRim(shape: RoundedRectangle(cornerRadius: 20, style: .continuous), active: session.isBusy))
-        .animation(Motion.snap, value: focused)
-        .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
-        .frame(maxWidth: 840)
-        .onAppear { focused = true }
-    }
-
-    private func pickFiles() {
-        let p = NSOpenPanel()
-        p.allowsMultipleSelection = true
-        p.canChooseDirectories = true
-        if p.runModal() == .OK { controller.attach(p.urls) }
-    }
-}
-
-
 /// The round send / stop button at the end of the composer.
 struct SendDisc: View {
     var symbol: String
@@ -682,70 +643,5 @@ struct SendDisc: View {
             .background(Circle().fill(enabled ? DS.ink : DS.ink.opacity(0.08)))
             .contentShape(Circle())
             .animation(Motion.snap, value: enabled)
-    }
-}
-
-/// Per-chat model and effort, like the model picker in Claude and Codex. Applies to this conversation only.
-struct ModelEffortMenu: View {
-    @ObservedObject var session: AgentSession
-    static let efforts = ["low", "medium", "high", "xhigh", "max"]
-
-    var body: some View {
-        Menu {
-            Section("Model for this chat") {
-                Button { session.modelOverride = nil } label: { check(session.modelOverride == nil, "Default (\(SidebarFooter.modelName(session.agent.model ?? Settings.shared.model)))") }
-                let models = Settings.models
-                let both = Set(models.map { Settings.provider(of: $0.id) }).count > 1
-                ForEach(models, id: \.id) { m in
-                    Button { session.modelOverride = m.id } label: { check(session.modelOverride == m.id, m.label) }
-                    if both, m.id == models.last(where: { Settings.provider(of: $0.id) == .anthropic })?.id { Divider() }
-                }
-            }
-            Section("Effort") {
-                Button { session.effortOverride = nil } label: { check(session.effortOverride == nil, "Default (\(session.agent.effort ?? Settings.shared.effort))") }
-                ForEach(Self.efforts, id: \.self) { e in
-                    Button { session.effortOverride = e } label: { check(session.effortOverride == e, e.capitalized) }
-                }
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Text(SidebarFooter.modelName(session.effectiveModel))
-                if let e = session.effortOverride { Text("· \(e)").foregroundStyle(DS.ink3) }
-                if !session.lastModel.isEmpty, session.lastModel != session.effectiveModel {
-                    Image(systemName: "arrow.triangle.branch").help("The last turn fell back to \(SidebarFooter.modelName(session.lastModel))")
-                }
-            }
-            .font(.system(size: 11.5, weight: .medium))
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-        .foregroundStyle(session.modelOverride != nil || session.effortOverride != nil ? DS.accent : DS.ink2)
-        .help("Model and effort for this chat")
-    }
-
-    @ViewBuilder private func check(_ on: Bool, _ title: String) -> some View {
-        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
-    }
-}
-
-
-/// Shows the canvas (and the chat's files in it). Hidden while the canvas is open: the canvas has its own hide button.
-struct CanvasToggle: View {
-    @ObservedObject var controller: ChatWindowController
-    let conversationIDs: [String]
-    @ObservedObject var history = FileHistory.shared
-
-    var body: some View {
-        let count = history.records(conversations: conversationIDs).count
-        Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller.canvasVisible = true } } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "sidebar.right")
-                if count > 0 { Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(DS.ink2) }
-            }
-            .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
-            .padding(.horizontal, 7).frame(height: 26).contentShape(Rectangle())
-            .background(Capsule(style: .continuous).fill(count > 0 ? DS.board : .clear))
-        }
-        .buttonStyle(.plain)
-        .hint(count > 0 ? "Show canvas · \(count) file\(count == 1 ? "" : "s") from this chat" : "Show canvas", edge: .leading)
     }
 }

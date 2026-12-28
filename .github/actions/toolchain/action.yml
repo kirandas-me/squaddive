@@ -1,0 +1,9 @@
+name: Swift toolchain
+description: Uses the newest Xcode on the runner. The code needs a recent Swift 6 (it is developed on 6.4).
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+        swift --version

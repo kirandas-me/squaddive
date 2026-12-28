@@ -33,6 +33,34 @@ struct WindowTests {
         #expect(AppWindows.samePage(nil, "https://a.com"), "an app that doesn't say can't be held to it")
     }
 
+    @Test("Only a document an app draws itself may get a press twice, never a control")
+    func pressesAreOnlyRepeatedOnDrawnDocuments() {
+        #expect(Act.isDrawn(role: "AXScrollArea") && Act.isDrawn(role: "AXLayoutArea"))
+        for r in ["AXButton", "AXWebArea", "AXGroup", "AXCell", "AXImage", "AXLink", nil] { #expect(!Act.isDrawn(role: r)) }
+    }
+
+    @Test func windowsWithoutATitleCanBeNamed() {
+        let info = [window(1), window(2, title: "Memo"), window(3), window(4), window(5, on: false)]
+        // 4 is a helper the app doesn't count as a window, 5 isn't shown.
+        let w = AppWindows.named(AppWindows.parse(info, pid: 7), real: [1, 2, 3, 5])
+        #expect(w.map(\.title) == ["(no title)", "Memo", "(no title) 2", "", ""])
+        #expect(AppWindows.match("(no title)", in: w)?.id == 1 && AppWindows.match("(no title) 2", in: w)?.id == 3)
+        #expect(AppWindows.names(w, except: 2) == "“(no title)”, “(no title) 2”")
+    }
+
+    @Test func aDocumentThatRenamesItselfIsStillTheSameOne() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rename-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = dir.appendingPathComponent("Untitled.numbers"), new = dir.appendingPathComponent("Monthly Revenue.numbers")
+        try Data().write(to: new)
+        #expect(AppWindows.renamed(old.absoluteString, to: new.absoluteString))
+        #expect(!AppWindows.renamed(old.absoluteString, to: dir.appendingPathComponent("x/Monthly Revenue.numbers").absoluteString))
+        try Data().write(to: old)
+        #expect(!AppWindows.renamed(old.absoluteString, to: new.absoluteString), "both files exist, so another one was opened")
+        #expect(!AppWindows.renamed("https://a.com/x", to: "https://a.com/y"))
+    }
+
     @Test func coordinatesFollowAWindowThatMoved() {
         let then = CGRect(x: 100, y: 100, width: 800, height: 600), now = then.offsetBy(dx: 50, dy: -20)
         // A pop-over made the picture start left of the window; it was taken at half size.
@@ -81,5 +109,52 @@ struct WindowTests {
         func first(_ s: String) -> Int { Int(s.components(separatedBy: "var id=i+").last!.prefix { $0.isNumber }) ?? 0 }
         let a = first(Browser.readScript(maxChars: 100)), b = first(Browser.readScript(maxChars: 100))
         #expect(b - a >= 200)
+    }
+}
+
+@MainActor @Suite struct TypingTests {
+    @Test func halfASentenceKeepsItsPlace() {
+        let now = Date()
+        #expect(Typing.isBusy(text: "Chart what each", since: now.addingTimeInterval(-2), now: now))
+        #expect(!Typing.isBusy(text: "", since: now, now: now))
+        #expect(!Typing.isBusy(text: nil, since: now, now: now))
+        #expect(!Typing.isBusy(text: "left behind", since: now.addingTimeInterval(-60), now: now))
+    }
+}
+
+@Suite struct BrowserWordsTests {
+    @Test func stepsOnAPageReadLikeWords() {
+        #expect(Browser.did("click", "Go") == "Clicked Go")
+        #expect(Browser.did("fill", "From") == "Filled in From")
+        #expect(Browser.did("scroll_to", "US dollar") == "Scrolled to US dollar")
+        #expect(Browser.did("click", "") == "Clicked something on the page")
+        #expect(Browser.site("https://www.openstreetmap.org/directions?from=a") == "openstreetmap.org")
+        #expect(Browser.site("not an address") == "not an address")
+    }
+    @Test @MainActor func aTeammateIsNamedInTheStep() {
+        #expect(AgentSession.pendingTitle("crew", ["action": "tell", "agent": "Maya"]) == "Telling Maya…")
+        #expect(AgentSession.pendingTitle("crew", ["action": "tell", "agent": "Maya", "wait": true]) == "Asking Maya…")
+        #expect(AgentSession.pendingTitle("crew", ["action": "status"]) == "Checking on the others…")
+        #expect(AgentSession.pendingTitle("browser_navigate", ["url": "https://www.ecb.europa.eu/x"]) == "Opening ecb.europa.eu…")
+    }
+}
+
+@Suite struct CaretTests {
+    let text = "We make time for it. See you soon!\nThe Toronto team\n" as NSString
+    @Test func aClickLandsBeforeOrAfterTheCharacterUnderIt() {
+        let s = CFRange(location: 21, length: 1), box = CGRect(x: 100, y: 0, width: 8, height: 16)
+        #expect(Act.caret(char: s, box: box, click: CGPoint(x: 101, y: 8), in: text) == 21)
+        #expect(Act.caret(char: s, box: box, click: CGPoint(x: 107, y: 8), in: text) == 22)
+    }
+    @Test func aClickPastTheEndStaysOnItsLine() {
+        let end = CFRange(location: 34, length: 1)
+        #expect(Act.caret(char: end, box: CGRect(x: 200, y: 0, width: 4, height: 16), click: CGPoint(x: 400, y: 8), in: text) == 34)
+        #expect(Act.caret(char: CFRange(location: text.length, length: 0), box: .zero, click: .zero, in: text) == text.length)
+    }
+    @Test func theAgentIsToldWhereTheCursorIs() {
+        #expect(Act.whereabouts(21, in: text) == "between “We make time for it. ” and “See you soon!”")
+        #expect(Act.whereabouts(34, in: text) == "at the end of the line, after “me for it. See you soon!”")
+        #expect(Act.whereabouts(35, in: text) == "at the start of the line, before “The Toronto team”")
+        #expect(Act.whereabouts(text.length, in: text) == "on an empty line")
     }
 }

@@ -4,33 +4,79 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:   # release.yml runs the checks and the tests again on the commit it releases
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  build-and-test:
-    # Needs a Swift 6 toolchain recent enough for the code (the project is developed on Swift 6.3).
-    runs-on: macos-26
-    timeout-minutes: 45
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ACTIONLINT: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Toolchain
+      - name: Version, release notes, secrets and links
+        run: python3 app/scripts/check-repo.py
+
+      - name: Install zsh and actionlint
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-          swift --version
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends zsh
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT/actionlint_${ACTIONLINT}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP/bin" actionlint
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - name: Cache SwiftPM
-        uses: actions/cache@v4
+      - name: Scripts and workflows
+        run: app/scripts/lint.sh
+
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20   # normally 2 to 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: app/.build
-          key: spm-${{ runner.os }}-${{ hashFiles('app/Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
-
+          key: spm-test-${{ runner.os }}-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: spm-test-${{ runner.os }}-
       - name: Unit tests
         run: make test
 
+  app:
+    # A release builds and checks its own app.
+    if: github.workflow == 'CI'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: app/.build
+          key: spm-app-${{ runner.os }}-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: spm-app-${{ runner.os }}-
       - name: Build the app bundle
         run: make app
+      - name: Check that it runs
+        run: app/scripts/smoke.sh --app app/build/SquadDive.app

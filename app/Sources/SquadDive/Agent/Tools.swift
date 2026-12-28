@@ -9,6 +9,8 @@ final class ToolContext {
     var isSubtask: Bool
     /// The session these tools run for (to deliver background events back to it).
     weak var session: AgentSession?
+    /// Tools of connected services this session has looked up (see `MCPHub.offered`).
+    var connectorTools: Set<String> = []
     init(agent: AgentProfile, isSubtask: Bool) { self.agent = agent; self.isSubtask = isSubtask }
 }
 
@@ -22,11 +24,11 @@ enum Tools {
 
     /// Names an agent's `tools` allowlist can use for whole families.
     static func family(of name: String) -> String {
-        if name.hasPrefix("mcp__") { return "mcp" }
-        if computerToolsetMembers.contains(name) || name == "press_keys" || name == "act" { return "computer" }
+        if name.hasPrefix("mcp__") || name == MCPHub.lookup { return "mcp" }
+        if computerToolsetMembers.contains(name) || ["press_keys", "act", "point_at"].contains(name) { return "computer" }
         switch name {
         case "bash", "start_job", "job_output", "stop_job": return "shell"
-        case "spawn_subagents", "delegate", "subagents", "team_up", "crew": return "agents"
+        case "spawn_subagents", "delegate", "subagents", "team_up", "crew", "squad": return "agents"
         case "str_replace_based_edit_tool": return "files"
         case "run_applescript": return "applescript"
         case "ax_snapshot", "ax_act", "menu": return "ui"
@@ -57,7 +59,7 @@ enum Tools {
                  ["id": ["type": "string"], "tail_lines": ["type": "integer", "description": "default 80"]], required: ["id"]),
             tool("stop_job", "Stop a background job.", ["id": ["type": "string"]], required: ["id"]),
             tool("run_applescript",
-                 "Run AppleScript or JXA in-process (milliseconds). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Use it rather than osascript in bash, and address windows and tabs by id or name rather than \"front\": the user may switch at any moment. Returns the script's result as text.",
+                 "Run AppleScript or JXA (fast; stopped after 2 minutes). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Use it rather than osascript in bash, and address windows and tabs by id or name rather than \"front\": the user may switch at any moment. Returns the script's result as text.",
                  ["script": ["type": "string"], "language": ["type": "string", "enum": ["applescript", "javascript"]]],
                  required: ["script"]),
             tool("ax_snapshot",
@@ -88,7 +90,7 @@ enum Tools {
                  "Open a file (PDF, image, video, audio, Markdown, code, Office/iWork document) or a URL in the canvas beside the chat so the user can see it. Use it to present results: the CSV you made, a report, a chart, a page.",
                  ["target": ["type": "string", "description": "file path or URL"], "title": ["type": "string"]], required: ["target"]),
             tool("create_artifact",
-                 "Create and show a rich artifact in the canvas: a self-contained HTML page (dashboards, charts with inline JS/SVG, reports, mini apps), a Markdown document, or an SVG. Saved under \(Brand.dataPath)/artifacts.",
+                 "Create and show a rich artifact in the canvas: a self-contained HTML page (dashboards, charts with inline JS/SVG, reports, mini apps), a Markdown document, or an SVG. People open it in light and dark mode: set both text and background colors, for both schemes. Saved under \(Brand.dataPath)/artifacts.",
                  ["title": ["type": "string"], "kind": ["type": "string", "enum": ["html", "markdown", "svg"]], "content": ["type": "string"]],
                  required: ["title", "kind", "content"]),
             tool("files",
@@ -124,7 +126,7 @@ enum Tools {
         // The user's personal layer: dashboard, reminders, people, self-improvement. Not for outside contacts (guests).
         if !ctx.agent.id.hasPrefix("guest-") {
             defs += dashboardDefinitions
-            defs += [remindersDefinition, peopleDefinition, selfImproveDefinition]
+            defs += [remindersDefinition, peopleDefinition, selfImproveDefinition, heartbeatDefinition]
         }
         defs += offerDefinitions
         defs += automationDefinitions()
@@ -142,6 +144,7 @@ enum Tools {
                 defs.append(tool("delegate",
                                  "Hand a self-contained task to a crew member, who works on it in the background in their own session (visible to the user) while you keep going; they report back with a <subagent_result>. wait=true blocks until they finish instead. Give a complete brief: they don't see this conversation.",
                                  ["agent": ["type": "string", "enum": crew], "task": ["type": "string"], "wait": ["type": "boolean"]], required: ["agent", "task"]))
+                if ctx.session?.groupID == nil { defs.append(SquadHands.toolDefinition) }
             }
         }
         if !ctx.isSubtask {
@@ -166,7 +169,7 @@ enum Tools {
                          ["id": ["type": "string"], "max_chars": ["type": "integer", "description": "default 20000; the newest part is kept"]], required: ["id"]))
         defs.append(tool("usage", "Report model API spend (Anthropic and OpenAI): today, this month, projected, per agent and per model, and the budgets set. Read-only (budgets are set by the user in Settings › Usage).", [:]))
         defs.append(ScreenRecorder.toolDefinition)
-        defs.append(PersonalIndexer.toolDefinition)
+        if PersonalIndexer.isOn { defs.append(PersonalIndexer.toolDefinition) }
         defs.append(Proactive.toolDefinition)
         defs.append(Demonstration.toolDefinition)
         defs.append(Routines.shared.toolDefinition)
@@ -174,7 +177,7 @@ enum Tools {
         defs.append(BackgroundHands.rewindDefinition)
         defs.append(Personality.toolDefinition)
         if LocalModel.available { defs.append(LocalModel.toolDefinition) }
-        defs += MCPHub.shared.toolDefinitions()
+        defs += MCPHub.shared.offered(ctx.connectorTools)
 
         // Fine-grained streaming of tool inputs: large inputs (file contents, scripts) arrive as they're generated.
         defs = defs.map { d in
@@ -186,7 +189,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "team" || n == "crew" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "files" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "team" || n == "crew" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "heartbeat" || n == "notify" || n == "show_ui" || n == "files" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -194,6 +197,7 @@ enum Tools {
             var act = Act.definition
             act["eager_input_streaming"] = true
             defs.append(act)
+            defs.append(Pointing.definition)
         }
         if screenshots && wantsComputer {
             defs.append(["type": "computer_toolset_20260801", "configs": ["hold_key": ["enabled": false]]])
@@ -216,6 +220,8 @@ enum Tools {
         var content: Any          // String or [[String: Any]] content blocks
         var isError = false
         var summary: String       // one line for the activity feed
+        /// Whether what it did changed anything visible, when that's known (see `StillGuard`).
+        var changed: Bool?
     }
 
     /// Adds a human label to inputs whose target is only known at run time (used by the policy gate and the UI).
@@ -231,8 +237,9 @@ enum Tools {
             if let c = input["coordinate"] as? [Double], c.count == 2 { i["_label"] = Policy.labelAt(Screen.toScreenPoint(c)) }
             else { i["_label"] = Policy.labelAt(Input.cursor) }
         default:
-            if name.hasPrefix("mcp__"), let (_, t) = MCPHub.shared.resolve(name) {
-                i["_readOnly"] = t.readOnly; i["_destructive"] = t.destructive
+            if name.hasPrefix("mcp__"), let (c, t) = MCPHub.shared.resolve(name) {
+                i["_readOnly"] = t.readOnly; i["_destructive"] = t.destructive; i["_rule"] = c.config.rules[t.name]
+                i["_does"] = "\(Connector.of(c.config)?.name ?? c.config.name) › \(t.label)"
             }
         }
         return i
@@ -240,8 +247,12 @@ enum Tools {
 
     @MainActor
     static func run(_ name: String, _ input: [String: Any], ctx: ToolContext) async -> Outcome {
+        if let why = PrivateApps.refusal(tool: name, input: input) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
         switch name {
-        case "bash": return await runBash(input, ctx: ctx)
+        case "bash":
+            var out = Outcome(content: "", summary: "")
+            await Front.keep(Front.named(in: input["command"] as? String ?? "", shell: true)) { out = await runBash(input, ctx: ctx) }
+            return out
         case "str_replace_based_edit_tool":
             if let refused = GroupChats.shared.editGuard(input, ctx: ctx) { return refused }
             return editFile(input, ctx: ctx)
@@ -251,7 +262,9 @@ enum Tools {
 
         case "run_applescript":
             let lang: ScriptRunner.Language = (input["language"] as? String) == "javascript" ? .javaScript : .appleScript
-            let r = ScriptRunner.run(input["script"] as? String ?? "", language: lang)
+            let script = input["script"] as? String ?? ""
+            var r = ScriptRunner.Result(ok: false, output: "", ms: 0)
+            await Front.keep(Front.named(in: script, shell: false)) { r = await ScriptRunner.runApart(script, language: lang) }
             let first = (input["script"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
             return Outcome(content: r.output.isEmpty ? "OK" : r.output, isError: !r.ok, summary: "\(lang == .javaScript ? "JXA" : "AppleScript") · \(first.prefix(60)) · \(r.ms) ms")
 
@@ -261,8 +274,8 @@ enum Tools {
             o.query = input["query"] as? String
             o.window = (input["window"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             o.maxNodes = min(input["max_nodes"] as? Int ?? 350, 1500)
-            let out = AX.snapshot(appQuery: input["app"] as? String, options: o)
-            return Outcome(content: out, isError: out.hasPrefix("Error"), summary: "Read UI · " + (out.split(separator: "\n").first.map(String.init) ?? ""))
+            let out = await AX.snapshot(appQuery: input["app"] as? String, options: o)
+            return Outcome(content: out, isError: out.hasPrefix("Error"), summary: out.hasPrefix("Error") ? String(out.prefix(120)) : "Read \(out.components(separatedBy: " — ").first.map { String($0.prefix(50)) } ?? "the window")")
 
         case "ax_act":
             let id = input["id"] as? Int ?? -1
@@ -270,8 +283,9 @@ enum Tools {
             let label = input["_label"] as? String ?? ""
             // Remember what a field held before SquadDive changes it, so Rewind can put it back.
             var before: (AXUIElement, String)?
-            if action == "set_value" || action == "insert_text", let el = AX.element(id: id), let v: String = AX.attr(el, kAXValueAttribute) { before = (el, v) }
-            let out = AX.act(id: id, action: action, value: input["value"] as? String)
+            if action == "set_value" || action == "insert_text", let el = AX.element(id: id), let v = OffLimits.value(of: el) { before = (el, v) }
+            let value = input["value"] as? String
+            let out = await whole { await AX.act(id: id, action: action, value: value) }
             let ok = !(out.hasPrefix("Error") || out.hasPrefix("Denied"))
             if ok, let (el, old) = before {
                 let app = AX.pid(of: el).flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "an app"
@@ -282,24 +296,29 @@ enum Tools {
 
         case "menu":
             let path = input["path"] as? [String] ?? []
-            let out = AX.pickMenu(appQuery: input["app"] as? String, path: path)
+            let app = input["app"] as? String
+            let out = await whole { await AX.pickMenu(appQuery: app, path: path) }
             return Outcome(content: out, isError: out.hasPrefix("Error"), summary: "Menu › " + path.joined(separator: " › "))
 
         case "open":
-            var out = openTarget(input["target"] as? String ?? "", withApp: input["with_app"] as? String)
+            let behind = Front.isTheirs
+            var out = Outcome(content: "", summary: "Open")
+            // Some apps come forward when they open something, whatever they were asked.
+            await Front.keep(for: 6, { !Front.isMe($0) }) { out = openTarget(input["target"] as? String ?? "", withApp: input["with_app"] as? String, behind: behind) }
             if !out.isError, let launched = launchedAppURL {
                 // Launching is asynchronous: wait until the app is running and has a window so the next step can use it.
                 let deadline = Date().addingTimeInterval(6)
                 var ready: NSRunningApplication?
-                while Date() < deadline {
+                while Date() < deadline, !Task.isCancelled {
                     ready = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == launched.standardizedFileURL }
                     if let r = ready, r.isFinishedLaunching, AX.focusedWindowTitle(pid: r.processIdentifier) != nil || !AXIsProcessTrusted() { break }
                     try? await Task.sleep(nanoseconds: 60_000_000)
                 }
-                if let r = ready { r.activate(); out.content = "\(out.content) (running, frontmost)" }
+                if let r = ready { if !behind { r.activate() }; out.content = "\(out.content) (running\(behind ? "" : ", frontmost"))" }
                 else { out.content = "\(out.content) (still launching)" }
             }
             launchedAppURL = nil
+            if behind, !out.isError { out.content = "\(out.content). The user is working in another app, so it opened behind that: work in it by naming it (`act`, `ax_snapshot`, `see_window`)." }
             return out
 
         case "clipboard":
@@ -334,14 +353,14 @@ enum Tools {
         case "learn_by_watching":
             return await Demonstration.shared.runTool(input)
         case "routine":
-            return await Routines.shared.runTool(input)
+            return await Routines.shared.runTool(input, trust: ctx.session?.trust ?? .autonomous)
         case "see_window":
             return await BackgroundHands.seeWindow(input)
         case "rewind":
             return await BackgroundHands.rewind(input, ctx: ctx)
 
         case "proactive":
-            return await Proactive.shared.runTool(input)
+            return await Proactive.shared.runTool(input, agent: ctx.agent.parentID ?? ctx.agent.id)
 
         case "search_personal":
             if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
@@ -377,15 +396,16 @@ enum Tools {
 
         case "vault": return await runVault(input, ctx: ctx)
         case "send_message": return await runMessaging(input, ctx: ctx)
-        case "dashboard", "notify", "reminders", "people", "self_improve":
+        case "dashboard", "notify", "reminders", "people", "self_improve", "heartbeat":
             if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
             switch name {
             case "dashboard": return await runDashboard(input, ctx: ctx)
             case "reminders": return runRemindersAction(input, agent: ctx.agent)
             case "people": return await runPeople(input, ctx: ctx)
             case "self_improve": return runSelfImprove(input, ctx: ctx)
+            case "heartbeat": return runHeartbeat(input, ctx: ctx)
             default:
-                notify(title: input["title"] as? String ?? Brand.appName, body: input["body"] as? String ?? "", speak: input["speak"] as? Bool ?? false)
+                notify(title: input["title"] as? String ?? Brand.appName, body: input["body"] as? String ?? "", speak: input["speak"] as? Bool ?? false, from: ctx.agent)
                 return Outcome(content: "Notified the user.", summary: "Notified · \(input["title"] as? String ?? "")")
             }
 
@@ -399,7 +419,7 @@ enum Tools {
             return Outcome(content: "No skill named '\(n)'. Available: \(Extensions.shared.skills.map(\.name).joined(separator: ", "))", isError: true, summary: "Skill not found")
 
         default:
-            if name == "extensions" { return await runCatalog(input) }
+            if name == "extensions" { return await runCatalog(input, ctx: ctx) }
             if name == "search_chats" {
                 let store = ConversationStore.shared
                 let aid = (input["agent"] as? String).flatMap { Crew.shared.agent(named: $0)?.id }
@@ -433,6 +453,7 @@ enum Tools {
             if let r = await GroupChats.shared.run(name, input, ctx: ctx) { return r }
             if let r = runAutomation(name, input, ctx: ctx) { return r }
             if let r = await runBrowser(name, input) { return r }
+            if name == MCPHub.lookup { return runFindConnectorTools(input, ctx: ctx) }
             if name.hasPrefix("mcp__") {
                 guard let (client, t) = MCPHub.shared.resolve(name) else {
                     return Outcome(content: "MCP tool \(name) is not available (server not connected).", isError: true, summary: "MCP unavailable")
@@ -462,6 +483,8 @@ enum Tools {
             }
             if computerToolsetMembers.contains(name) || name == "press_keys" { return await runComputer(name, input) }
             if name == "act" { return await Act.run(input, ctx: ctx) }
+            if name == "point_at" { return await Pointing.run(input, ctx: ctx) }
+            if name == "squad" { return await SquadHands.shared.run(input, ctx: ctx) }
             if name == "crew" { return await CrewLink.shared.run(input, ctx: ctx) }
             return Outcome(content: "Unknown tool \(name)", isError: true, summary: "Unknown tool \(name)")
         }
@@ -484,6 +507,9 @@ extension Tools {
         guard BackgroundMode.mayInterrupt(ctx.session) else {
             let why = BackgroundMode.shared.isOn ? "Background mode is on" : "This is a background run"
             return Outcome(content: "\(why), so I didn't bring SquadDive forward. Tell the user it's ready under \(name).", summary: "Stayed in the background")
+        }
+        guard !Typing.shared.isNow else {
+            return Outcome(content: "The user is typing in SquadDive, so I left their page as it is. Tell them it's ready under \(name).", summary: "Didn't interrupt")
         }
         if place.route == .chat, let who = input["agent"] as? String, let a = Crew.shared.agent(named: who) { c.agentID = a.id }
         if view == "canvas" { c.canvasVisible = true }

@@ -15,10 +15,8 @@ enum Workers {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", "command -v \(name)"]
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        p.waitUntilExit()
-        let path = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        p.standardError = FileHandle.nullDevice
+        guard let path = p.output(limit: 10)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         return path.hasPrefix("/") ? Engine(name: name, path: path) : nil
     }
 
@@ -52,6 +50,7 @@ enum Workers {
         p.standardOutput = out; p.standardError = err
         p.standardInput = FileHandle.nullDevice
 
+        let leash = Leash()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<(String, Bool), Never>) in
                 DispatchQueue.global().async {
@@ -62,7 +61,8 @@ enum Workers {
                         let d = h.availableData
                         errLock.withLock { if errData.count < 200_000 { errData.append(d) } }
                     }
-                    do { try p.run() } catch { cont.resume(returning: ("Couldn't start \(engine.name): \(error.localizedDescription)", false)); return }
+                    let ended = p.ended()
+                    do { try leash.run(p) } catch { cont.resume(returning: ("Couldn't start \(engine.name): \(error.localizedDescription)", false)); return }
                     var final = "", buffer = Data(), transcript: [String] = []
                     let handle = out.fileHandleForReading
                     while true {
@@ -81,7 +81,7 @@ enum Workers {
                             }
                         }
                     }
-                    p.waitUntilExit()
+                    ended.wait()
                     err.fileHandleForReading.readabilityHandler = nil
                     if engine.name == "codex", let s = try? String(contentsOfFile: lastMessage, encoding: .utf8), !s.isEmpty {
                         final = s; try? FileManager.default.removeItem(atPath: lastMessage)
@@ -94,7 +94,7 @@ enum Workers {
                     cont.resume(returning: (final, ok))
                 }
             }
-        } onCancel: { if p.isRunning { p.terminate() } }
+        } onCancel: { leash.end() }
     }
 
     /// Pulls a status line and/or the final result out of one stream-json (claude) or --json (codex) event.

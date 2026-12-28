@@ -575,7 +575,8 @@ final class PersonalIndexer: ObservableObject {
     @Published private(set) var lastRun: Date?
     private var timer: Timer?
 
-    var enabled: Bool { UserDefaults.standard.object(forKey: "personalIndex") as? Bool ?? true }
+    var enabled: Bool { Self.isOn }
+    nonisolated static var isOn: Bool { UserDefaults.standard.object(forKey: "personalIndex") as? Bool ?? true }
 
     func start() {
         refreshCounts()
@@ -591,8 +592,8 @@ final class PersonalIndexer: ObservableObject {
         }
     }
 
-    func run(force: Bool = false) {
-        guard enabled || force, !running else { return }
+    func run() {
+        guard enabled, !running else { return }
         running = true
         Task.detached(priority: .utility) {
             let r = await PersonalIndex.shared.indexAll { s in Task { @MainActor in PersonalIndexer.shared.current = s } }
@@ -618,13 +619,14 @@ final class PersonalIndexer: ObservableObject {
     ]
 
     func runTool(_ input: [String: Any]) async -> Tools.Outcome {
+        guard enabled else { return Tools.Outcome(content: "The user has switched the index of their own data off in Settings. Look another way.", isError: true, summary: "Personal index is off") }
         switch input["action"] as? String ?? "search" {
         case "status":
             refreshCounts()
             let lines = PersonalIndex.sources.map { "- \($0): \(counts[$0] ?? 0) items — \(statuses[$0] ?? "not indexed yet")" }
             return Tools.Outcome(content: (running ? "Indexing now (\(current))…\n" : "") + lines.joined(separator: "\n"), summary: "Personal index · status")
         case "reindex":
-            run(force: true)
+            run()
             return Tools.Outcome(content: "Re-indexing in the background.", summary: "Personal index · reindex")
         default:
             let query = input["query"] as? String ?? ""
@@ -654,7 +656,7 @@ struct PersonalIndexSettings: View {
                 }
             }
             HStack {
-                Button(ix.running ? "Indexing \(ix.current)…" : "Re-index now") { ix.run(force: true) }.disabled(ix.running).controlSize(.small)
+                Button(ix.running ? "Indexing \(ix.current)…" : "Re-index now") { ix.run() }.disabled(ix.running || !on).controlSize(.small)
                 if ix.statuses.values.contains(where: { $0.contains("Full Disk Access") }) {
                     Button("Open Full Disk Access settings") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)

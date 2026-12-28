@@ -1,0 +1,14 @@
+# Opens pull requests for new versions. Actions are pinned by commit; the version in the comment next to it is updated too.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }
+  # A new FluidAudio also needs its version changed in THIRD_PARTY_NOTICES.md.
+  - package-ecosystem: swift
+    directory: /app
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

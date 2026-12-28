@@ -8,7 +8,8 @@ import Foundation
 final class AgentBrowser {
     static let shared = AgentBrowser()
 
-    let port = 9333
+    /// A check brings its own, so that it never ends up in the browser of a SquadDive that is running.
+    let port = ProcessInfo.processInfo.environment["SQUADDIVE_BROWSER_PORT"].flatMap(Int.init) ?? 9333
     private(set) var headless = true
     /// The tab each agent is in, when it last used it, and what its last tab list's numbers stand for.
     private var targets: [String: (id: String, used: Date)] = [:]
@@ -45,10 +46,29 @@ final class AgentBrowser {
 
     var isRunning: Bool { get async { await http("/json/version") != nil } }
 
+    /// Starting, showing and hiding it, one after another: whoever needs it meanwhile waits.
+    private var changing: Task<Void, Error>?
+
     /// Starts the agent browser if needed. `visible` relaunches it with a window (e.g. so the user can sign in).
     func ensureRunning(visible: Bool? = nil) async throws {
-        if let v = visible, v == headless, await isRunning { await shutdown() }  // mode change → restart on the same profile
-        if await isRunning { return }
+        while let c = changing { _ = try? await c.value }
+        let t = Task { try await bringUp(visible: visible) }
+        changing = t
+        defer { changing = nil }
+        try await t.value
+    }
+
+    private func bringUp(visible: Bool?) async throws {
+        var open: [(url: String, hands: [String])] = []
+        if await isRunning {
+            // One from before a restart of SquadDive runs the way it was started then.
+            if process?.isRunning != true, let p = own() { headless = Self.isHidden(UserApps.arguments(of: p)) }
+            guard let v = visible, v == headless else { return }
+            // Mode change: a restart on the same profile, with everybody's pages open again.
+            open = await pages().filter { $0.url != "about:blank" }.map { p in (p.url, targets.filter { $0.value.id == p.id }.map(\.key)) }
+            await shutdown()
+            if await isRunning { throw NSError(domain: "AgentBrowser", code: 5, userInfo: [NSLocalizedDescriptionKey: "The agent browser didn't close, so it stays as it was."]) }
+        }
         if let v = visible { headless = !v }
         guard let bin = Self.candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             throw NSError(domain: "AgentBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "No Chromium browser found (install Google Chrome)."])
@@ -67,7 +87,12 @@ final class AgentBrowser {
         process = p
         for _ in 0..<60 {
             try await Task.sleep(nanoseconds: 150_000_000)
-            if await isRunning { return }
+            guard await isRunning else { continue }
+            for page in open {
+                guard let id = await newPage(page.url, window: !headless) else { continue }
+                for h in page.hands { targets[h] = (id, Date()) }
+            }
+            return
         }
         throw NSError(domain: "AgentBrowser", code: 2, userInfo: [NSLocalizedDescriptionKey: "The agent browser didn't start (port \(port) busy?)."])
     }
@@ -76,9 +101,33 @@ final class AgentBrowser {
         if let c = conns.values.first(where: \.isOpen) { _ = try? await c.send("Browser.close") }
         conns.values.forEach { $0.close() }
         conns = [:]; targets = [:]; listed = [:]
-        process?.terminate(); process = nil
-        for _ in 0..<20 where await isRunning { try? await Task.sleep(nanoseconds: 150_000_000) }
+        // One it took over after a restart has no connection to close it by.
+        let mine = own()
+        if let mine { kill(mine, SIGTERM) }
+        process = nil; shownPID = nil
+        for _ in 0..<30 {
+            guard await isRunning || mine.map({ kill($0, 0) == 0 }) == true else { break }
+            await whole { try? await Task.sleep(nanoseconds: 150_000_000) }
+        }
     }
+
+    /// SquadDive is quitting: nobody is left to use the hidden one. One in sight is the user's to close.
+    func quit() {
+        guard let p = own(), Self.isHidden(UserApps.arguments(of: p)) else { return }
+        kill(p, SIGTERM)
+    }
+
+    /// The process of this browser, started now or before a restart: on this port and with this profile, and never another.
+    private func own() -> pid_t? {
+        if let process, process.isRunning { return process.processIdentifier }
+        return Process.Running.all().first { Self.isOwn(UserApps.arguments(of: $0.pid), port: port, profile: Self.profileDir.path) }?.pid
+    }
+
+    /// Chrome's helpers carry the profile too, but have a type.
+    nonisolated static func isOwn(_ arguments: [String], port: Int, profile: String) -> Bool {
+        arguments.contains("--remote-debugging-port=\(port)") && arguments.contains("--user-data-dir=\(profile)") && !arguments.contains { $0.hasPrefix("--type=") }
+    }
+    nonisolated static func isHidden(_ arguments: [String]) -> Bool { arguments.contains { $0.hasPrefix("--headless") } }
 
     // MARK: Targets (tabs)
 
@@ -105,6 +154,8 @@ final class AgentBrowser {
             let hand = HeldWindows.hand
             let busy = Set(targets.filter { $0.key != hand && Date().timeIntervalSince($0.value.used) < 1800 }.map(\.value.id))
             target = ps.first { !busy.contains($0.id) }
+            // In sight, everybody has a window of their own.
+            if target == nil, !headless, let id = await newPage("about:blank", window: true) { ps = await pages(); target = ps.first { $0.id == id } }
             if target == nil, let made = await http("/json/new?about:blank", method: "PUT") as? [String: Any], let id = made["id"] as? String {
                 ps = await pages(); target = ps.first { $0.id == id }
             }
@@ -117,7 +168,52 @@ final class AgentBrowser {
         c.open()
         conns[target.id] = c
         _ = try? await c.send("Page.enable")
+        // Every page takes keys as if it were the one in front, so agents in several of them can type at the same moment.
+        _ = try? await c.send("Emulation.setFocusEmulationEnabled", ["enabled": true])
         return c
+    }
+
+    /// Through the protocol, which takes an address as it is; as part of another address, what follows a # would be lost.
+    private func newPage(_ url: String, window: Bool) async -> String? {
+        guard let v = await http("/json/version") as? [String: Any], let ws = (v["webSocketDebuggerUrl"] as? String).flatMap(URL.init(string:)) else { return nil }
+        let c = CDPConnection(url: ws)
+        c.open(); defer { c.close() }
+        return try? await c.send("Target.createTarget", ["url": url, "newWindow": window, "background": true])["targetId"] as? String
+    }
+
+    // MARK: In sight
+
+    private var pid: pid_t? {
+        if let process, process.isRunning { return process.processIdentifier }
+        return own() ?? NSWorkspace.shared.runningApplications.first { a in
+            Self.bundleIDs.contains(a.bundleIdentifier ?? "") && UserApps.arguments(of: a.processIdentifier).contains("--remote-debugging-port=\(port)")
+        }?.processIdentifier
+    }
+
+    /// Its process while it is in sight. Its pages know better than the app where somebody is typing.
+    private(set) var shownPID: pid_t?
+
+    /// The window this agent's page is in, and where the page begins on the screen.
+    func window() async -> (pid: pid_t, id: CGWindowID, page: CGPoint)? {
+        guard !headless, let pid = shownPID ?? pid else { shownPID = nil; return nil }
+        shownPID = pid
+        let (out, ok) = await js("return [screenX,screenY,outerWidth,outerHeight,innerWidth,innerHeight]")
+        guard ok, let v = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [Double], v.count == 6 else { return nil }
+        let frame = CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
+        let near = AppWindows.list(pid: pid).compactMap { w in AppWindows.frame(of: w.id).map { (w.id, abs($0.minX - frame.minX) + abs($0.minY - frame.minY) + abs($0.width - frame.width)) } }.min { $0.1 < $1.1 }
+        guard let near, near.1 < 12 else { return nil }
+        return (pid, near.0, CGPoint(x: v[0] + (v[2] - v[4]) / 2, y: v[1] + v[3] - v[5]))
+    }
+
+    /// The agent's cursor goes to a place on its page: on the window itself when that is in sight, else in the live view.
+    private func lead(_ action: HandAction, to p: CGPoint, viewport: CGSize, label: String) async -> CGPoint? {
+        guard let w = await window() else { AgentCursors.shared.ownBrowser(Hand.current, action, at: p, viewport: viewport, label: label); return nil }
+        let at = CGPoint(x: w.page.x + p.x, y: w.page.y + p.y)
+        HeldWindows.set(w.pid, .init(id: w.id, title: ""))
+        let t = AgentCursors.shared.lead(Hand.current, to: at, pid: w.pid)
+        if t > 0 { try? await Task.sleep(nanoseconds: UInt64(t * 1e9)) }
+        AgentCursor.show(action, at: at, pid: w.pid, label: label)
+        return at
     }
 
     func tabs(action: String, index: Int?, url: String?) async -> (String, Bool) {
@@ -126,8 +222,25 @@ final class AgentBrowser {
         switch action {
         case "open":
             let u = url ?? "about:blank"
-            guard let obj = await http("/json/new?\(u)", method: "PUT") as? [String: Any], let id = obj["id"] as? String else { return ("Couldn't open a tab.", false) }
+            // A tab of its own window; the browser would put it into whichever was used last.
+            if !headless, let mine = currentTarget, ps.contains(where: { $0.id == mine }), let c = try? await current() {
+                let quoted = String(decoding: (try? JSONSerialization.data(withJSONObject: [u])) ?? Data("[\"about:blank\"]".utf8), as: UTF8.self)
+                _ = try? await c.send("Runtime.evaluate", ["expression": "window.open(\(quoted)[0], '_blank', 'noopener')", "userGesture": true])
+                for _ in 0..<20 {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    guard let new = await pages().first(where: { p in !ps.contains { $0.id == p.id } && !targets.values.contains { $0.id == p.id } }) else { continue }
+                    currentTarget = new.id
+                    await waitForLoad()
+                    return ("Opened \(u) in a new agent-browser tab.", true)
+                }
+            }
+            guard let id = await newPage(u, window: false) else { return ("Couldn't open a tab.", false) }
             currentTarget = id
+            // The blank page it begins with counts as loaded.
+            for _ in 0..<30 where u != "about:blank" && !Task.isCancelled {
+                guard await js("return location.href").0 == "about:blank" else { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
             await waitForLoad()
             return ("Opened \(u) in a new agent-browser tab.", true)
         case "activate", "close":
@@ -178,7 +291,7 @@ final class AgentBrowser {
     func navigate(_ url: String) async -> (String, Bool) {
         do {
             let c = try await current()
-            AgentCursors.shared.ownBrowser(Hand.current, .point, at: nil, viewport: .zero, label: url)
+            if headless { AgentCursors.shared.ownBrowser(Hand.current, .point, at: nil, viewport: .zero, label: url) }
             let r = try await c.send("Page.navigate", ["url": url], timeout: 30)
             if let err = r["errorText"] as? String, !err.isEmpty { return ("Navigation failed: \(err)", false) }
             await waitForLoad()
@@ -189,7 +302,7 @@ final class AgentBrowser {
     func waitForLoad(timeout: Double = 15) async {
         let deadline = Date().addingTimeInterval(timeout)
         try? await Task.sleep(nanoseconds: 300_000_000)
-        while Date() < deadline {
+        while Date() < deadline, !Task.isCancelled {
             let (state, ok) = await js("return document.readyState")
             if !ok || state == "complete" { return }
             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -204,11 +317,12 @@ final class AgentBrowser {
 
     /// Acts on an element from the last read. Clicks and typing use real input events (trusted by pages).
     func act(id: Int, action: String, value: String?) async -> (String, Bool) {
-        if action == "click" || action == "type" {
-            let (rect, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; e.scrollIntoView({block:'center'}); var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
+        if action == "click" || action == "type" || action == "locate" {
+            let (rect, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(action == "locate" ? "" : "e.scrollIntoView({block:'center'});") var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
             guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 4 else { return (rect, false) }
-            AgentCursors.shared.ownBrowser(Hand.current, action == "type" ? .type : .click, at: CGPoint(x: pt[0], y: pt[1]),
-                                           viewport: CGSize(width: pt[2], height: pt[3]), label: Browser.cursorLabel(id))
+            let seen = await lead(action == "locate" ? .point : action == "type" ? .type : .click, to: CGPoint(x: pt[0], y: pt[1]),
+                                  viewport: CGSize(width: pt[2], height: pt[3]), label: action == "locate" ? value ?? "" : Browser.cursorLabel(id))
+            if action == "locate" { return ("found", true) }
             do {
                 let c = try await current()
                 if action == "click" {
@@ -222,7 +336,21 @@ final class AgentBrowser {
                 }
                 _ = try await c.send("Input.dispatchMouseEvent", ["type": "mousePressed", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
                 _ = try await c.send("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
-                _ = try await c.send("Input.insertText", ["text": value ?? ""])
+                let text = value ?? "", slowly = seen != nil && AgentCursors.shared.isOut(Hand.current)
+                if slowly {
+                    // Somebody can watch it being written.
+                    let hand = Hand.current, gap = OwnHands.gap(text.count) * 1.6
+                    OwnHands.writes(hand, true); defer { OwnHands.writes(hand, false) }
+                    let ends = await textEnds(id, text)
+                    for (i, ch) in text.enumerated() {
+                        _ = try await c.send("Input.insertText", ["text": String(ch)])
+                        // The cursor goes along with the words.
+                        if i % 3 == 2 || i == text.count - 1, ends.indices.contains(i), let seen, let pid = shownPID {
+                            AgentCursor.show(.type, at: CGPoint(x: seen.x - pt[0] + ends[i], y: seen.y), pid: pid, label: Browser.cursorLabel(id), by: hand)
+                        }
+                        try? await Task.sleep(nanoseconds: UInt64(gap * 1e9))
+                    }
+                } else { _ = try await c.send("Input.insertText", ["text": text]) }
                 return ("typed", true)
             } catch { return (error.localizedDescription, false) }
         }
@@ -239,6 +367,13 @@ final class AgentBrowser {
         }
         guard let code = Browser.actScript(id: id, action: action, value: value) else { return ("Error: unknown action \(action)", false) }
         return await js(code)
+    }
+
+    /// Where a field's text would end after each character, across the page, as far as the field is wide.
+    private func textEnds(_ id: Int, _ text: String) async -> [Double] {
+        let quoted = String(decoding: (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8), as: UTF8.self)
+        let (out, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e||e.tagName!=='INPUT') return '[]'; var s=getComputedStyle(e), r=e.getBoundingClientRect(), g=document.createElement('canvas').getContext('2d'); g.font=s.fontWeight+' '+s.fontSize+' '+s.fontFamily; var x=r.left+parseFloat(s.paddingLeft)+g.measureText(e.value||'').width, a=[], t=''; for(const c of \(quoted)[0]){t+=c; a.push(Math.min(r.right-8, x+g.measureText(t).width+2))} return a")
+        return ok ? (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [Double] ?? [] : []
     }
 
     /// PNG screenshot of the viewport (or the full page), base64.

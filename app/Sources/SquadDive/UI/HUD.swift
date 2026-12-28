@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The JARVIS-style HUD under the menu bar: a voice pill while you talk, then one live pill per working agent.
+/// The glass at the bottom of the screen: the voice bar while you talk, and above it a pill per working agent.
 /// One click-through-safe panel that hugs its content; never steals focus.
 @MainActor
 final class HUDController: ObservableObject {
@@ -10,47 +10,179 @@ final class HUDController: ObservableObject {
     /// Sessions currently shown. Published here because a session's own `hudVisible` flips don't make Crew publish,
     /// which left the stack view stale (an empty, 52×36 panel) while work and approvals were happening.
     @Published private(set) var visibleIDs: [UUID] = []
+    /// What the voice bar shows. Nil while there is none.
+    @Published private(set) var scene: VoiceScene?
     private var bag = Set<AnyCancellable>()
-    var onOpenBar: ((AgentProfile) -> Void)?
-    var onOpenGroup: ((String) -> Void)?
+    /// A pill was clicked.
+    var onOpen: ((AgentSession) -> Void)?
 
     init() {
         panel = PanelFactory.make(HUDPanel.self, root: HUDStackView(controller: self), size: NSSize(width: 600, height: 400))
         PanelFactory.onContentSize(panel) { [weak self] s in self?.resize(to: s) }
         // Show/hide the panel whenever anything visible changes.
         Crew.shared.objectWillChange.merge(with: VoiceEngine.shared.objectWillChange, WakeWord.shared.objectWillChange, LiveMode.shared.objectWillChange, BackgroundMode.shared.objectWillChange, ScreenRecorder.shared.objectWillChange, Demonstration.shared.objectWillChange)
+            .merge(with: Speaker.shared.$speaking.removeDuplicates().map { _ in () }, Speaker.shared.$saying.map { _ in () })
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &bag)
+        // The words of a recording land once, when they come.
+        VoiceEngine.shared.$lastTranscript.dropFirst().sink { [weak self] in self?.transcribed = ($0, Date()) }.store(in: &bag)
         Timer.publish(every: 0.5, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.refresh() }.store(in: &bag)
     }
 
     var frame: NSRect { panel.frame }
 
+    // MARK: Pouring
+
+    /// Pills whose glass has arrived; the others are laid out but not shown yet.
+    @Published private(set) var landed: Set<String> = []
+    /// Pills that came as liquid glass, which has their exact shape when they show. The others rise from below.
+    @Published private(set) var poured: Set<String> = []
+    /// Each pill's place in the stack (origin top left), and how high that is.
+    var pillFrames: [String: CGRect] = [:]
+    private var stackHeight: CGFloat = 0
+    /// The dock button clicked last.
+    var pressed: () -> (id: String, at: Date)? = { nil }
+    private var pills: [String] = []
+    private var changed = Date.distantPast, voiceLeft = Date.distantPast
+
+    /// A pill on screen. The stack stands on the bottom of the screen, centered, whatever size it is about to be.
+    private func place(ofPill key: String) -> NSRect {
+        guard let f = pillFrames[key] else { return .zero }
+        let vf = (NSScreen.main ?? PanelFactory.activeScreen()).visibleFrame
+        return NSRect(x: vf.midX - f.width / 2, y: vf.minY + Self.bottom - HUDStackView.foot + stackHeight - f.maxY, width: f.width, height: f.height)
+    }
+
+    /// How far the lowest pill stands above the bottom of the screen.
+    static let bottom: CGFloat = 34
+
+    private func isVoice(_ key: String) -> Bool { key == "voice" }
+    private func corner(_ key: String) -> CGFloat { isVoice(key) ? 30 : 24 }
+
+    /// Who in the dock a pill belongs to.
+    private func home(_ key: String) -> (spout: String, tint: Color) {
+        let crew = Crew.shared
+        if let s = crew.sessions.first(where: { $0.id.uuidString == key }) { return (s.agent.id, s.agent.glow) }
+        if LiveMode.shared.isOn { return ("tool.live", DS.red) }
+        if VoiceEngine.shared.isActive { return ("tool.talk", DS.accent) }
+        if case .them(let id, _) = scene, let a = crew.agents.first(where: { $0.id == id }) { return (a.id, a.glow) }
+        let who = WakeWord.shared.called.flatMap(crew.agent(named:)) ?? crew.chief
+        return (who.id, who.glow)
+    }
+
+    private var homes: [String: (spout: String, tint: Color)] = [:]
+
+    func pillsChanged(to now: [String]) {
+        let added = now.filter { !pills.contains($0) }, removed = pills.filter { !now.contains($0) }
+        pills = now
+        guard !added.isEmpty || !removed.isEmpty else { return }
+        if !added.isEmpty { changed = Date() }
+        for key in removed {
+            let at = place(ofPill: key), home = homes[key] ?? home(key)
+            landed.remove(key); poured.remove(key); homes[key] = nil; pillFrames[key] = nil
+            let back = { _ = Pour.shared.back(key, from: at, to: Pour.shared.spout(home.spout), corner: self.corner(key), tint: home.tint) }
+            if isVoice(key) {
+                // What you said has become an agent's pill in the same spot, or its glass is already on the way back.
+                voiceLeft = Date()
+            } else if !Pour.shared.isPouring("window") { back() }
+        }
+        for key in added {
+            let home = home(key)
+            homes[key] = home
+            if isVoice(key) ? false : voiceLeft.timeIntervalSinceNow > -0.6 { landed.insert(key); continue }
+            // After this layout pass, when the pill has a size; and after glass on its way back to the same agent.
+            let wait = Pour.shared.spout(home.spout).map(Pour.shared.busy(at:)) ?? 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, self.pills.contains(key) else { return }
+                if Pour.shared.out(key, from: Pour.shared.spout(home.spout), to: { [weak self] in self?.place(ofPill: key) ?? .zero }, corner: self.corner(key), tint: home.tint,
+                                   landed: { [weak self] in self?.land(key) }) { self.poured.insert(key) } else { self.land(key) }
+            }
+        }
+    }
+
+    private func land(_ key: String) {
+        guard pills.contains(key) else { return }
+        withAnimation(poured.contains(key) ? .spring(response: 0.3, dampingFraction: 0.85) : Motion.up) { _ = landed.insert(key) }
+    }
+
     var hasContent: Bool {
-        LiveMode.shared.isOn || VoiceEngine.shared.isActive || WakeWord.shared.isHeard || ScreenRecorder.shared.recording || Self.voiceError != nil || !Self.shownSessions.isEmpty
+        scene != nil || ScreenRecorder.shared.recording || !Self.shownSessions.isEmpty
     }
 
-    /// Agent pills on screen. Background mode hides them all; proactive runs only surface when they need you.
+    /// Agent pills on screen. In background mode only what answers something the user just did; proactive runs only surface when they need you.
     static var shownSessions: [AgentSession] {
-        if BackgroundMode.shared.isOn { return [] }
-        // A run you're already watching in the focused chat window doesn't also get a floating pill.
         let chat = ChatWindowController.shared
-        let watching: String? = NSApp.isActive && chat.isKey && chat.route == .chat ? chat.agentID : nil
-        return Crew.shared.sessions.filter { $0.hudVisible && ($0.origin.isEmpty || $0.approval != nil) && $0.agent.id != watching }
+        return Crew.shared.sessions.filter { s in
+            guard s.hudVisible, s.origin.isEmpty || s.approval != nil, !answersOnBar(s), !BackgroundMode.shared.isOn || s.answersUser else { return false }
+            // What can be read in the chat window in front of the user doesn't also get a pill. Other work of the same agent does.
+            return s.showsNotice ? !(s.noticeInChat && Crew.shared.mainSession(of: s.agent.id).map(chat.isShowing) == true) : !chat.isShowing(s)
+        }
     }
 
-    static var voiceError: String? {
-        if case .failed(let m) = VoiceEngine.shared.state { return m }
-        return nil
+    /// A short answer to something said shows where the words were, on the voice bar.
+    static func answersOnBar(_ s: AgentSession) -> Bool {
+        s.viaVoice && s.phase == .done && s.origin.isEmpty && !s.isSubtask && !s.showsNotice && s.offers.isEmpty && !s.canUndo && VoiceScene.fits(s.finalText)
+    }
+
+    // MARK: The voice bar
+
+    private var heard = (text: "", at: Date.distantPast), transcribed = (text: "", at: Date.distantPast)
+    private var answered: [UUID: Date] = [:]
+    /// For pictures: this instead of what is really said.
+    var demoScene: VoiceScene? { didSet { refresh() } }
+
+    private func look() -> VoiceScene? {
+        if let demoScene { return demoScene }
+        let live = LiveMode.shared, voice = VoiceEngine.shared, speaker = Speaker.shared, now = Date()
+        VoiceHold.shared.look(voice.state)
+        var s = VoiceScene.Sources()
+        s.live = live.state; s.caption = live.caption; s.lastHeard = live.lastHeard; s.liveProblem = live.problem; s.userHasControl = live.userHasControl
+        if live.lastHeard != heard.text { heard = (live.lastHeard, now) }
+        s.heardAgo = now.timeIntervalSince(heard.at)
+        s.onIt = Crew.shared.sessions.contains { $0.viaVoice && $0.isBusy }
+        if case .heard(let t) = WakeWord.shared.state { s.called = t }
+        s.talk = voice.state; s.talkProblem = voice.problem; s.held = VoiceHold.shared.held; s.modelsReady = voice.modelsReady
+        s.transcript = transcribed.text; s.transcribedAgo = now.timeIntervalSince(transcribed.at)
+        if speaker.speaking, let l = speaker.saying { s.saying = (l.agent.isEmpty ? Crew.shared.chief.id : l.agent, l.text) }
+        // An answer stays as long as it takes to read. One that was said aloud has been on the bar already.
+        for a in Crew.shared.sessions where !a.isBusy && a.hudVisible && Self.answersOnBar(a) {
+            let since = answered[a.id] ?? now
+            answered[a.id] = since
+            let aloud = speaker.speaking || speaker.lastSpoke > since.addingTimeInterval(-4)
+            if aloud ? !speaker.speaking && now.timeIntervalSince(since) > 1 : now.timeIntervalSince(since) > VoiceScene.reading(a.finalText) { a.dismissHUD(); continue }
+            if !aloud { s.answer = (a.agent.id, Speaker.speakable(a.finalText)) }
+        }
+        answered = answered.filter { id, _ in Crew.shared.sessions.contains { $0.id == id && !$0.isBusy && $0.hudVisible } }
+        return VoiceScene.of(s)
+    }
+
+    /// The bar's ✕ ends whatever it shows.
+    func closeBar() {
+        if LiveMode.shared.isOn { LiveMode.shared.stop(); return }
+        transcribed.at = .distantPast
+        if VoiceEngine.shared.state != .idle { VoiceEngine.shared.cancel() }
+        if WakeWord.shared.isHeard { WakeWord.shared.cancelHeard() }
+        if Speaker.shared.speaking { Speaker.shared.stop() }
+        for a in Crew.shared.sessions where a.hudVisible && Self.answersOnBar(a) { a.dismissHUD() }
+        refresh()
     }
 
     func refresh() {
+        // Whatever happens to the glass, a pill is never left unseen: it may be asking for an OK.
+        if changed.timeIntervalSinceNow < -1.8 { for key in pills where !landed.contains(key) { land(key) } }
+        let now = look()
+        // What was read in the chat doesn't come up again as a pill once the user looks at something else.
+        for s in Crew.shared.sessions where s.hudVisible && !s.isBusy && s.approval == nil && ChatWindowController.shared.isShowing(s) { s.dismissHUD() }
+        ApprovalKeys.shared.look()
         let ids = Self.shownSessions.map(\.id)
+        if now != nil { leaving = false }
+        if now != scene {
+            if now == nil, landed.contains("voice"), ids.allSatisfy(visibleIDs.contains) { leaveBar() } else { leaving = false; withAnimation(Motion.snap) { scene = now } }
+        }
         if ids != visibleIDs { visibleIDs = ids; DispatchQueue.main.async { [weak self] in self?.layout() } }
         if ProcessInfo.processInfo.environment["SQUADDIVE_HUD_TRACE"] == "1" {
             let line = "\(Date().timeIntervalSince1970) content=\(hasContent) visible=\(panel.isVisible) frame=\(panel.frame) onScreen=\(panel.isOnActiveSpace) sessions=\(Crew.shared.sessions.map { "\($0.agent.name):\($0.phase):\($0.hudVisible)" })\n"
-            if let h = FileHandle(forWritingAtPath: "/tmp/squaddive-hud.log") { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            if let h = FileHandle(forWritingAtPath: "/tmp/squaddive-hud.log") { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close() }
             else { try? line.write(toFile: "/tmp/squaddive-hud.log", atomically: true, encoding: .utf8) }
         }
         if hasContent {
@@ -63,13 +195,29 @@ final class HUDController: ObservableObject {
         }
     }
 
+    private var leaving = false
+    /// The voice bar goes once its glass covers it. It waits a moment first: what you said usually becomes an agent's pill there.
+    private func leaveBar() {
+        guard !leaving else { return }
+        leaving = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, self.leaving else { return }
+            let home = self.homes["voice"] ?? self.home("voice")
+            let go = { [weak self] in
+                guard let self, self.leaving else { return }
+                self.leaving = false; self.scene = nil
+            }
+            if !Pour.shared.back("voice", from: self.place(ofPill: "voice"), to: Pour.shared.spout(home.spout), corner: self.corner("voice"), tint: home.tint, covered: go) { go() }
+        }
+    }
+
     func resize(to size: CGSize) {
         guard size.height > 4 else { return }
         // Never resize the window inside a layout pass: AppKit can loop updating constraints and abort.
         DispatchQueue.main.async { [weak self] in self?.place(size) }
     }
 
-    /// Measures the content and pins the panel to the top-center of the main screen, inside the visible area.
+    /// Measures the content and stands the panel on the bottom of the main screen, in the middle.
     func layout() {
         if let fit = panel.contentView?.fittingSize, fit.height > 4 { place(fit) }
     }
@@ -78,191 +226,58 @@ final class HUDController: ObservableObject {
         let screen = NSScreen.main ?? PanelFactory.activeScreen()
         let vf = screen.visibleFrame
         let w = ceil(size.width), h = ceil(min(size.height, vf.height - 8))
-        let target = PanelFactory.clamp(NSRect(x: vf.midX - w / 2, y: vf.maxY - h - 2, width: w, height: h))
+        stackHeight = h
+        let target = NSRect(x: vf.midX - w / 2, y: vf.minY + Self.bottom - HUDStackView.foot, width: w, height: h)
         guard panel.frame.integral != target.integral else { return }
         panel.setFrame(target, display: true)
     }
 }
 
 struct HUDStackView: View {
+    /// Room for the shadow under the lowest pill.
+    static let foot: CGFloat = 30
     @ObservedObject var controller: HUDController
     @ObservedObject var crew = Crew.shared
-    @ObservedObject var voice = VoiceEngine.shared
-    @ObservedObject var wake = WakeWord.shared
     @ObservedObject var recorder = ScreenRecorder.shared
     @ObservedObject var demo = Demonstration.shared
-    @ObservedObject var live = LiveMode.shared
 
     var body: some View {
+        let shown = crew.sessions.filter { controller.visibleIDs.contains($0.id) }
+        let pills = shown.map(\.id.uuidString) + (controller.scene == nil ? [] : ["voice"])
         VStack(spacing: 10) {
-            if live.isOn {
-                LivePill(live: live, session: crew.session(for: crew.chief))
-                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
+            if shown.count > 1 { AllPill(sessions: shown).transition(.opacity) }
+            if recorder.recording { RecordingPill().transition(.fromBelow) }
+            ForEach(shown) { s in
+                SessionPill(session: s, onOpen: { controller.onOpen?(s) })
+                    .modifier(Poured(controller: controller, key: s.id.uuidString))
             }
-            if recorder.recording {
-                RecordingPill().transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
-            }
-            if case .heard(let text) = wake.state {
-                WakePill(text: text)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
-            }
-            if voice.isActive || HUDController.voiceError != nil {
-                VoicePill(voice: voice)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity), removal: .opacity))
-            }
-            ForEach(crew.sessions.filter { controller.visibleIDs.contains($0.id) }) { s in
-                SessionPill(session: s, onOpen: { if let g = s.groupID { controller.onOpenGroup?(g) } else { controller.onOpenBar?(s.agent) } })
-                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .top)),
-                                            removal: .opacity.combined(with: .scale(scale: 0.95, anchor: .top))))
+            if let scene = controller.scene {
+                VoiceBar(scene: scene) { controller.closeBar() }.modifier(Poured(controller: controller, key: "voice"))
             }
         }
-        .padding(.horizontal, 26).padding(.top, 6).padding(.bottom, 30)
+        .padding(.horizontal, 30).padding(.top, 30).padding(.bottom, Self.foot)
+        .coordinateSpace(name: "hud")
         .fixedSize()                     // measure the natural height so the panel can grow to fit every pill
-        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: controller.visibleIDs)
-        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: voice.isActive)
-        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: live.isOn)
-        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: wake.isHeard)
-        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: recorder.recording)
-        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: demo.recording)
+        .animation(Motion.row, value: controller.visibleIDs)
+        .animation(Motion.row, value: controller.scene == nil)
+        .animation(Motion.row, value: recorder.recording)
         .reportSize { controller.resize(to: $0) }
+        .onChange(of: pills, initial: true) { _, now in controller.pillsChanged(to: now) }
     }
 }
 
-// MARK: Live pill
+/// A pill that shows once its glass has arrived from the dock. Without glass it rises from below.
+private struct Poured: ViewModifier {
+    @ObservedObject var controller: HUDController
+    let key: String
 
-/// Live mode: always listening. Shows what it hears as you speak, how fast it reacted, and how to stop.
-struct LivePill: View {
-    @ObservedObject var live: LiveMode
-    @ObservedObject var session: AgentSession
-    private let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-
-    var body: some View {
-        HStack(spacing: 12) {
-            LiveMeterRing(meter: live.meter, active: live.state == .listening)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text("LIVE").font(.system(size: 9.5, weight: .heavy)).tracking(0.8)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(DS.red))
-                    Text(status).font(.system(size: 10.5, weight: .medium)).foregroundStyle(DS.ink2)
-                        .lineLimit(1).fixedSize()
-                }
-                Group {
-                    switch live.state {
-                    case .loading:
-                        ShimmerText(text: "Getting the realtime speech model ready…", font: .system(size: 13, weight: .medium))
-                    case .failed(let m):
-                        Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber)
-                    default:
-                        if !live.caption.isEmpty {
-                            Text(live.caption).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary)
-                        } else if live.userHasControl {
-                            Text("You have control — I'll continue when you pause").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.amber)
-                        } else {
-                            Text(live.lastHeard.isEmpty ? "Just talk — I'm listening" : "“\(live.lastHeard)”")
-                                .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.primary.opacity(live.lastHeard.isEmpty ? 0.85 : 0.6))
-                        }
-                    }
-                }
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(.easeOut(duration: 0.12), value: live.caption)
-            }
-            if live.state == .listening { LiveMeterWave(meter: live.meter) }
-            Menu {
-                Picker("Speed", selection: Binding(get: { live.speed }, set: { live.speed = $0 })) {
-                    ForEach(LiveMode.Speed.allCases) { s in Text("\(s.label) — \(s.detail)").tag(s) }
-                }
-            } label: {
-                Image(systemName: "hare.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.ink2)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("Speed: \(live.speed.label)")
-            CloseX { live.stop() }.help("Stop Live mode — ⌃⌥L, or Esc twice")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(width: 500)
-        .glass(shape, tint: DS.accent)
-        .overlay(BorderBeam(shape: shape, intensity: live.state == .listening ? 0.75 : 0.4, speed: 1.2))
-    }
-
-    private var status: String {
-        var parts: [String] = []
-        switch session.phase {
-        case .thinking: parts.append("Thinking")
-        case .acting: parts.append("Acting")
-        case .awaitingApproval: parts.append("Needs your OK")
-        default: parts.append("Listening")
-        }
-        if let a = live.lastTiming?.actMs { parts.append(String(format: "reacted in %.1f s", Double(a) / 1000)) }
-        parts.append(live.speed.label)
-        return parts.joined(separator: " · ")
-    }
-}
-
-private struct LiveMeterRing: View {
-    @ObservedObject var meter: LiveMode.Meter
-    var active: Bool
-    var body: some View { VoiceRing(level: meter.level, size: 34, active: active) }
-}
-
-private struct LiveMeterWave: View {
-    @ObservedObject var meter: LiveMode.Meter
-    var body: some View { Waveform(levels: Array(meter.levels.suffix(14)), height: 22) }
-}
-
-// MARK: Voice pill
-
-/// Shown after "Hey SquadDive": the words heard so far, sent when you pause.
-struct WakePill: View {
-    let text: String
-    private let shape = Capsule(style: .continuous)
-    var body: some View {
-        HStack(spacing: 12) {
-            VoiceRing(level: 0.6, size: 30, active: true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(text.isEmpty ? "I'm listening" : text).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
-                Text("Pause to send").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
-            }
-            Spacer(minLength: 8)
-            CloseX { WakeWord.shared.cancelHeard() }.help("Stop listening")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(width: 440)
-        .glass(shape, tint: DS.accent)
-        .overlay(BorderBeam(shape: shape, intensity: 0.8, speed: 0.9))
-    }
-}
-
-struct VoicePill: View {
-    @ObservedObject var voice: VoiceEngine
-    private let shape = Capsule(style: .continuous)
-
-    var body: some View {
-        HStack(spacing: 12) {
-            VoiceRing(level: voice.level, size: 30, active: voice.state == .listening)
-            VStack(alignment: .leading, spacing: 3) {
-                switch voice.state {
-                case .listening:
-                    Text("Listening").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-                    Text("Release ⌥ to send · say an agent's name to address them").font(.system(size: 10.5)).foregroundStyle(DS.ink2)
-                case .transcribing:
-                    ShimmerText(text: voice.modelsReady ? "Transcribing…" : "Loading speech model (first time only)…",
-                                font: .system(size: 13, weight: .medium))
-                case .failed(let m):
-                    Text(m).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.amber).lineLimit(2)
-                case .idle:
-                    EmptyView()
-                }
-            }
-            Spacer(minLength: 8)
-            if voice.state == .listening { Waveform(levels: voice.levels, height: 24) }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(width: 440)
-        .glass(shape, tint: DS.accent)
-        .overlay(BorderBeam(shape: shape, intensity: voice.state == .listening ? 0.5 + voice.level * 0.5 : 0.4, speed: 0.9))
+    func body(content: Content) -> some View {
+        let shown = controller.landed.contains(key), glass = controller.poured.contains(key) || !Motion.allowed
+        content
+            .scaleEffect(shown ? 1 : glass ? 0.97 : 0.9).offset(y: shown || glass ? 0 : 30).opacity(shown ? 1 : 0).allowsHitTesting(shown)
+            .background(GeometryReader { g in Color.clear.onAppear { controller.pillFrames[key] = g.frame(in: .named("hud")) }
+                .onChange(of: g.frame(in: .named("hud"))) { _, f in controller.pillFrames[key] = f } })
+            .transition(.asymmetric(insertion: .identity, removal: key == "voice" ? .identity : .opacity.animation(.easeOut(duration: 0.12))))
     }
 }
 
@@ -272,102 +287,88 @@ struct SessionPill: View {
     @ObservedObject var session: AgentSession
     var onOpen: () -> Void
 
-    private var agentTint: Color { session.agent.tint }
-    private var tint: Color {
-        switch session.phase {
-        case .awaitingApproval: return DS.amber
-        case .failed: return DS.red
-        case .done: return DS.green
-        default: return agentTint
-        }
-    }
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: session.approval != nil || isResult ? 22 : 24, style: .continuous)
-        VStack(alignment: .leading, spacing: 9) {
+        let open = isExpanded
+        VStack(alignment: .leading, spacing: 11) {
             header
             if let a = session.approval { approvalCard(a) }
             else if isResult { resultBody }
-            else if !session.liveText.isEmpty, session.phase == .thinking {
-                Text(session.liveText.suffix(280))
-                    .font(.system(size: 12.5)).foregroundStyle(DS.ink)
-                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
-            }
-            if session.hudHovering, session.steps.count > 0, session.approval == nil {
-                VStack(alignment: .leading, spacing: 6) { ForEach(session.steps.suffix(6)) { StepRow(step: $0) } }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            if let g = session.goal, session.isBusy, let last = g.progress.last {
-                HStack(spacing: 6) {
-                    Image(systemName: "target").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink2)
-                    Text(last).font(.system(size: 11)).foregroundStyle(DS.ink2).lineLimit(1)
-                }
-            }
+            else if session.hudHovering { working }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(width: isExpanded ? 540 : 460, alignment: .leading)
-        .glass(shape, tint: tint)
-        .overlay(BorderBeam(shape: shape,
-                            colors: session.phase == .awaitingApproval ? [DS.amber, .white, DS.amber] : [DS.accent, .white, DS.accent],
-                            intensity: session.isBusy ? 1 : 0, speed: session.phase == .awaitingApproval ? 0.9 : 0.6))
-        .onHover { h in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { session.hudHovering = h } }
-        .onTapGesture { if isResult { onOpen() } }
+        .padding(.leading, open ? 16 : 12).padding(.trailing, open ? 12 : 16).padding(.top, open ? 13 : 10).padding(.bottom, open ? 15 : 11)
+        .frame(width: open ? 540 : nil, alignment: .leading)
+        .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onHover { h in withAnimation(Motion.row) { session.hudHovering = h } }
+        .onTapGesture { onOpen() }
         .contextMenu {
             if session.isBusy { Button("Stop") { session.cancel() } }
             Button("Dismiss") { session.dismissHUD() }
         }
-        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: session.approval)
-        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: session.phase)
+        .animation(Motion.row, value: session.approval)
+        .animation(Motion.row, value: session.phase)
     }
 
     private var isResult: Bool { session.phase == .done || session.phase == .failed }
     private var isExpanded: Bool { session.approval != nil || isResult || session.hudHovering }
 
+    /// Who, and what they are doing. Under the pointer there is more: how long, and ways to stop it or put it away.
     private var header: some View {
-        HStack(spacing: 10) {
-            AgentAvatar(agent: session.agent, phase: session.phase, size: 24, colored: false)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    AgentMark(agent: session.agent)
-                    if session.goal != nil { Tag(text: "GOAL", color: DS.ink2) }
-                    if !session.origin.isEmpty { Tag(text: session.origin, color: DS.ink2) }
-                    else if session.isSubtask { Tag(text: "DELEGATED", color: DS.ink2) }
-                }
-                Group {
-                    if isResult {
-                        Label(session.phase == .done ? "Done" : "Stopped", systemImage: session.phase == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(DS.ink)
-                            .symbolRenderingMode(.palette)
-                            .labelStyle(TintedIconLabel(color: session.phase == .done ? DS.green : DS.red))
-                    } else {
-                        ShimmerText(text: currentLine, font: .system(size: 13, weight: .medium), active: session.isBusy)
+        HStack(spacing: 11) {
+            AgentAvatar(agent: session.agent, phase: session.phase, size: 30)
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(session.agent.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.ink)
+                        if session.goal != nil { Tag(text: "GOAL", color: DS.ink2) }
+                        if !session.origin.isEmpty { Tag(text: session.origin, color: DS.ink2) }
+                        else if session.isSubtask { Tag(text: "DELEGATED", color: DS.ink2) }
                     }
+                    Text(session.phase == .done ? "Done" : session.phase == .failed ? "Stopped" : currentLine)
+                        .font(.system(size: 12)).foregroundStyle(DS.ink2).contentTransition(.opacity)
                 }
-            }
-            Spacer(minLength: 6)
-            if session.isBusy {
-                Button { session.cancel() } label: { Image(systemName: "stop.fill").font(.system(size: 9, weight: .semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink2).help("Stop (⌥⎋)").accessibilityLabel("Stop")
-                TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                    Text(String(format: "%.1fs", session.elapsed))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(DS.ink2)
+                .lineLimit(1)
+                Spacer(minLength: 6)
+                if session.isBusy {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(String(format: "%d:%02d", Int(session.elapsed) / 60, Int(session.elapsed) % 60))
+                            .font(.system(size: 12).monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+                    }
+                    // A clock that ticks during another animation would crossfade over Stop.
+                    .transaction { $0.animation = nil }
+                    Button("Stop") { session.cancel() }.buttonStyle(WordButton()).help("Stop (⌥⎋)")
+                } else if session.costUSD > 0, !session.showsNotice {
+                    Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(DS.ink3)
                 }
-                Keycap(text: "⌥⎋")
-            } else if session.costUSD > 0 {
-                Text(String(format: "$%.3f", session.costUSD)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DS.ink3)
+                RoundButton(symbol: "xmark", label: session.isBusy ? "Hide (keeps working)" : "Dismiss") { session.dismissHUD() }
+            } else {
+                Text(currentLine).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink)
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 420, alignment: .leading).fixedSize()
+                    .contentTransition(.opacity).animation(Motion.snap, value: currentLine)
+                    .accessibilityLabel("\(session.agent.name): \(currentLine)")
             }
-            CloseX { session.dismissHUD() }.help(session.isBusy ? "Hide (keeps working)" : "Dismiss")
+        }
+    }
+
+    /// The last steps, what is being written, and how far a goal is.
+    @ViewBuilder private var working: some View {
+        if !session.liveText.isEmpty, session.phase == .thinking {
+            Text(session.liveText.suffix(280)).font(.system(size: 13)).foregroundStyle(DS.ink)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        }
+        if !session.steps.isEmpty { VStack(alignment: .leading, spacing: 6) { ForEach(session.steps.suffix(6)) { StepRow(step: $0) } } }
+        if let last = session.goal?.progress.last {
+            Text(last).font(.system(size: 12)).foregroundStyle(DS.ink2).lineLimit(1)
         }
     }
 
     private var currentLine: String {
         if session.phase == .awaitingApproval { return "Needs your OK" }
+        if let place = DropNotes.shared.place(session.agent.id) { return "On it, in \(place)" }
         if let running = session.steps.last(where: { $0.state == .running }) { return running.title }
         if !session.note.isEmpty { return session.note.replacingOccurrences(of: "\n", with: " ") }
         if session.phase == .thinking, let last = session.steps.last { return last.title }
-        return session.phase == .thinking ? "Thinking…" : "Working…"
+        return session.phase == .thinking ? "Thinking" : "On it"
     }
 
     private var resultBody: some View {
@@ -376,7 +377,7 @@ struct SessionPill: View {
             MarkdownView(text: shown, fontSize: 13)
                 .foregroundStyle(DS.ink)
             if cut {
-                Button { ChatWindowController.shared.show(agent: session.agent) } label: {
+                Button(action: onOpen) {
                     Label("Read the full reply in chat", systemImage: "text.bubble").font(.system(size: 11.5, weight: .medium))
                 }
                 .buttonStyle(.plain).foregroundStyle(DS.accent)
@@ -413,23 +414,12 @@ struct SessionPill: View {
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.line, lineWidth: 1))
             }
             ApprovalPreview(a: a)
-            HStack(spacing: 8) {
-                Button { session.resolveApproval(true) } label: {
-                    HStack(spacing: 7) { Text("Approve"); Text("⌥↩").font(.system(size: 10.5, weight: .medium)).opacity(0.6) }
-                        .foregroundStyle(DS.page)
-                        .padding(.horizontal, 13).frame(height: 30)
-                        .background(Capsule(style: .continuous).fill(DS.ink))
-                }
-                .buttonStyle(.plain)
-                Button { session.resolveApproval(false) } label: {
-                    HStack(spacing: 7) { Text("Deny"); Text("⌥⎋").font(.system(size: 10.5, weight: .medium)).opacity(0.5) }
-                        .foregroundStyle(DS.ink)
-                        .padding(.horizontal, 13).frame(height: 30)
-                        .background(Capsule(style: .continuous).fill(DS.ink.opacity(0.06)))
-                        .overlay(Capsule(style: .continuous).strokeBorder(DS.line, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                Button("Don’t") { session.resolveApproval(false) }.buttonStyle(WordButton()).keyHint("⌥⎋", session)
+                Button("Approve") { session.resolveApproval(true) }.buttonStyle(ChipButton()).keyHint("⌥↩", session)
             }
+            .padding(.trailing, 4)
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.primary)
         }
@@ -454,23 +444,37 @@ struct Tag: View {
 struct TintedIconLabel: LabelStyle {
     var color: Color
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) { configuration.icon.foregroundStyle(color); configuration.title }
+        HStack(spacing: 5) { configuration.icon.symbolRenderingMode(.palette).foregroundStyle(.white, color); configuration.title }
     }
 }
 
-/// The small round ✕ used to dismiss overlays.
+/// The round ✕ used to dismiss overlays. The whole 28-point circle takes the click.
 struct CloseX: View {
     var action: () -> Void
-    @State private var hover = false
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(hover ? 0.95 : 0.55))
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(Color.primary.opacity(hover ? 0.18 : 0.08)))
+        Button(action: action) { Image(systemName: "xmark") }
+            .buttonStyle(.icon(28))
+            .accessibilityLabel("Close")
+    }
+}
+
+/// Everything on screen at once: stop it all, or clear it all away.
+private struct AllPill: View {
+    let sessions: [AgentSession]
+    var body: some View { TimelineView(.periodic(from: .now, by: 0.5)) { _ in pill } }
+
+    @ViewBuilder private var pill: some View {
+        let busy = sessions.filter(\.isBusy)
+        HStack(spacing: 4) {
+            if !busy.isEmpty {
+                Text("\(busy.count) working").font(.system(size: 11.5)).foregroundStyle(DS.ink2).padding(.leading, 8).padding(.trailing, 4)
+                Button("Stop all") { Crew.shared.stopEverything() }.buttonStyle(.pill(.quiet, small: true))
+                Hairline(vertical: true).frame(height: 14)
+            }
+            Button(busy.isEmpty ? "Clear all" : "Hide all") { sessions.filter { $0.approval == nil }.forEach { $0.dismissHUD() } }
+                .buttonStyle(.pill(.quiet, small: true)).help(busy.isEmpty ? "Clear these results" : "Hide these. The work goes on.")
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .accessibilityLabel("Close")
+        .padding(4)
+        .glass(Capsule(style: .continuous))
     }
 }

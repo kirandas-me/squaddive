@@ -194,7 +194,7 @@ struct FileRowView: View {
             Button("Open in Its App") { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)) }.disabled(!exists)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.path)]) }.disabled(!exists)
             Button("Copy Path") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(record.path, forType: .string) }
-            if showChat {
+            if showChat, Crew.shared.agents.contains(where: { $0.id == record.agentID }) {
                 Button("Open Chat") { controller.openChat(agentID: record.agentID, conversation: record.conversationID) }
             }
             Divider()

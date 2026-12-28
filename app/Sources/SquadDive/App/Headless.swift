@@ -10,14 +10,9 @@ enum Headless {
         Extensions.shared.reload(); Crew.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
         let entries = RunLedger.shared.takeInterrupted()
         out("interrupted runs: \(entries.count)")
-        var sessions: [AgentSession] = []
-        for e in entries {
-            guard let agent = Crew.shared.agents.first(where: { $0.id == e.agentID }) else { continue }
-            out("↻ [\(agent.name)] \(e.goalObjective ?? e.command)  (conversation \(e.conversationID))")
-            let s = Crew.shared.session(for: agent)
-            s.resume(e)
-            sessions.append(s)
-        }
+        Gateway.shared.load()
+        for e in entries { out("↻ [\(Crew.shared.agents.first { $0.id == e.agentID }?.name ?? e.agentID)] \(e.goalObjective ?? e.command)  (conversation \(e.conversationID))") }
+        let sessions = RunLedger.shared.resume(entries)
         let t0 = Date()
         while sessions.contains(where: { $0.isBusy }), Date().timeIntervalSince(t0) < 900 {
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -28,6 +23,71 @@ enum Headless {
             out("■ \(s.phase == .done ? "DONE" : "FAILED") — \(s.finalText)")
         }
         out("ledger after: \(RunLedger.shared.entries.count) entries")
+    }
+
+    /// `SquadDive --update-probe`: the whole update from a server on this Mac (SQUADDIVE_UPDATE_FROM), as the Update button
+    /// does it. The new copy starts with the same arguments and ends here with "up to date". Text after the flag is given to
+    /// the lead agent first, to see the update wait for it.
+    static func updateProbe() async -> Never {
+        guard UpdateInstaller.testServer() != nil else { print("Set SQUADDIVE_UPDATE_FROM to a server on this Mac."); exit(2) }
+        let u = Updater.shared, args = CommandLine.arguments
+        print("\(Brand.appName) \(Brand.version)")
+        if let i = args.firstIndex(of: "--update-probe"), i + 1 < args.count {
+            Crew.shared.load()
+            let s = Crew.shared.subtaskSession(for: Crew.shared.chief)
+            Task { _ = await s.runAndWait(args[i + 1]); print("agent done") }
+        }
+        u.check()
+        var last = Updater.Phase.idle
+        while true {
+            if u.phase != last {
+                last = u.phase
+                switch last {
+                case .downloading(let p) where p > 0: break
+                default: print(last)
+                }
+                fflush(stdout)
+                switch last {
+                case .available(let r): u.install(r)
+                case .failed: exit(1)
+                case .upToDate, .noRelease: exit(0)
+                default: break
+                }
+            }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    /// `SquadDive --serve`: the squad and the local API without windows, Dock icon, shortcuts or microphone, until it's
+    /// stopped. With its own SQUADDIVE_DATA_DIR and a port in that folder's gateway.json it runs beside the app.
+    static func serve() async -> Never {
+        // A check on a Mac somebody is using: what would open in their browser is only named.
+        if ProcessInfo.processInfo.environment["SQUADDIVE_NO_BROWSER"] != nil { MCPAuth.openURL = { print("[would open] \($0.host ?? "")"); fflush(stdout) } }
+        try? FileManager.default.createDirectory(at: Brand.dataDir, withIntermediateDirectories: true)
+        Extensions.shared.reload()
+        Crew.shared.load()
+        MCPHub.shared.sync()
+        UndoJournal.shared.start()
+        MemoryStore.shared.start()
+        Dashboard.shared.load()
+        Takeover.shared.install()
+        Gateway.shared.load()
+        Gateway.shared.startServer()
+        for _ in 0..<50 where Gateway.shared.serverStatus == "Starting…" { try? await Task.sleep(for: .milliseconds(100)) }
+        print("\(Brand.appName) \(Brand.version): \(Gateway.shared.serverStatus)"); fflush(stdout)
+        if !Gateway.shared.serverStatus.hasPrefix("Listening") { exit(1) }
+        // Nobody else has this data now, so what the squad does by itself runs here.
+        TaskBoard.shared.start()
+        SleepWatch.shared.start()
+        SleepWatch.shared.onWake.append { Heartbeat.shared.tick() }
+        AlwaysOn.shared.start()
+        Alarms.shared.start()
+        Heartbeat.shared.start()
+        while true {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            // There is no window to ask in.
+            for s in Crew.shared.sessions where s.phase == .awaitingApproval { s.resolveApproval(ProcessInfo.processInfo.environment["SQUADDIVE_HEADLESS_APPROVE"] == "1") }
+        }
     }
 
     static func run(_ command: String, goal: Bool) async {

@@ -1,0 +1,23 @@
+{
+  "aliases": [
+    "pippin"
+  ],
+  "budgetUSD": 5,
+  "color": "#C39BFF",
+  "effort": "high",
+  "icon": "sparkles",
+  "id": "pip",
+  "isChief": false,
+  "model": "smart",
+  "name": "Pip",
+  "privateMemory": true,
+  "role": "Reads papers",
+  "sandbox": "strict",
+  "tone": "calm",
+  "tools": [
+    "shell",
+    "files"
+  ],
+  "trust": "askFirst",
+  "voice": "alba"
+}

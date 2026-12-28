@@ -139,7 +139,7 @@ enum AXFinder {
         repeat {
             if let el = find(loc, pid: pid) { return el }
             try? await Task.sleep(nanoseconds: delay); delay = min(delay * 2, 800_000_000)
-        } while Date() < end
+        } while Date() < end && !Task.isCancelled
         return nil
     }
 
@@ -221,6 +221,11 @@ struct Routine: Codable, Identifiable, Equatable {
     }
 }
 
+extension Routine: Kept {
+    static var blank: Self { .init(id: "", name: "") }
+    static var needs: [String] { ["id", "name", "steps"] }
+}
+
 @MainActor
 final class Routines: ObservableObject {
     static let shared = Routines()
@@ -232,10 +237,9 @@ final class Routines: ObservableObject {
 
     func load() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         all = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "json" }
-            .compactMap { try? dec.decode(Routine.self, from: Data(contentsOf: $0)) }
+            .compactMap { SafeStore.load($0) { $0.record() } }
             .sorted { $0.updated > $1.updated }
     }
 
@@ -243,7 +247,7 @@ final class Routines: ObservableObject {
         var r = r; r.updated = Date()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(r).write(to: dir.appendingPathComponent("\(r.id).json"), options: .atomic)
+        SafeStore.write(try? enc.encode(r), to: dir.appendingPathComponent("\(r.id).json"))
         all.removeAll { $0.id == r.id }; all.insert(r, at: 0)
     }
 
@@ -299,48 +303,64 @@ final class Routines: ObservableObject {
 
     // MARK: Running
 
-    struct RunResult { var ok: Bool; var log: [String]; var failedAt: Int?; var usedScreen: Int; var background: Int }
+    struct RunResult { var ok: Bool; var log: [String]; var failedAt: Int?; var usedScreen: Int; var background: Int; var stopped = false }
 
-    func run(_ r: Routine, inputs: [String: String] = [:]) async -> RunResult {
-        guard AXIsProcessTrusted() else { return .init(ok: false, log: ["\(Brand.appName) needs Accessibility permission to run routines."], failedAt: 0, usedScreen: 0, background: 0) }
+    /// A step's text with the run's own words in it.
+    static func fill(_ text: String, _ r: Routine, _ inputs: [String: String]) -> String {
+        r.inputs.reduce(text) { $0.replacingOccurrences(of: "{{\($1.name)}}", with: inputs[$1.name] ?? inputs[$1.label] ?? $1.example) }
+    }
+
+    /// `careful`: the user wants to be asked before risky clicks, so a spot where something else is now isn't clicked blindly.
+    func run(_ r: Routine, inputs: [String: String] = [:], careful: Bool = false) async -> RunResult {
+        guard AXIsProcessTrusted() else { return .init(ok: false, log: ["\(Brand.appName) needs the \(ControlPermission.name()) permission to run routines."], failedAt: 0, usedScreen: 0, background: 0) }
         running = r.id
         defer { running = nil; progress = nil }
         let userFront = NSWorkspace.shared.frontmostApplication
         var log: [String] = [], usedScreen = 0, bg = 0
         var pid: pid_t?
-        var activated = false
+        var brought: pid_t?
 
-        func fill(_ t: String) -> String {
-            var out = t
-            for i in r.inputs { out = out.replacingOccurrences(of: "{{\(i.name)}}", with: inputs[i.name] ?? inputs[i.label] ?? i.example) }
-            return out
-        }
+        func fill(_ t: String) -> String { Self.fill(t, r, inputs) }
         func app(_ bundle: String?) -> NSRunningApplication? {
             guard let bundle else { return pid.flatMap { NSRunningApplication(processIdentifier: $0) } }
             return UserApps.running(bundleID: bundle)
         }
-        func bringForward(_ a: NSRunningApplication) async {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier != a.processIdentifier {
-                a.activate(); activated = true
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
+        func isFront(_ a: NSRunningApplication) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == a.processIdentifier }
+        /// Clicks and keys go to whatever is in front, so without the app there the step isn't made.
+        func bringForward(_ a: NSRunningApplication) async -> Bool {
+            while Front.isLent, !Task.isCancelled { try? await Task.sleep(nanoseconds: 10_000_000) }
+            if Task.isCancelled { return false }
+            if isFront(a) { return true }
+            brought = a.processIdentifier
+            await Front.bring(a)
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            return !Task.isCancelled && isFront(a)
+        }
+        func behind(_ s: Routine.Step) -> String { "\(s.appName ?? "The app") didn't come to the front, so nothing was clicked or typed." }
+        // However it ends, the user gets back the app they were in, unless they went somewhere else meanwhile.
+        defer {
+            if let brought, NSWorkspace.shared.frontmostApplication?.processIdentifier == brought,
+               let u = userFront, u.processIdentifier != brought, u.processIdentifier != ProcessInfo.processInfo.processIdentifier { u.activate() }
         }
         func fail(_ i: Int, _ why: String) -> RunResult {
-            log.append("✗ \(i + 1). \(why)")
-            return .init(ok: false, log: log, failedAt: i, usedScreen: usedScreen, background: bg)
+            log.append("✗ \(i + 1). \(Task.isCancelled ? "Stopped." : why)")
+            return .init(ok: false, log: log, failedAt: i, usedScreen: usedScreen, background: bg, stopped: Task.isCancelled)
         }
 
         var lastTarget: AXUIElement?   // the element the previous step worked on; shortcuts go to its window
         for (i, s) in r.steps.enumerated() {
             if Task.isCancelled { return fail(i, "Stopped.") }
             progress = (i + 1, r.steps.count, s.summary)
+            if let why = PrivateApps.refusal(app(s.app)) ?? s.app.flatMap(PrivateApps.named).map({ PrivateApps.error($0.name) }) ?? (s.kind == "open" ? s.text.map(fill).flatMap(PrivateApps.opening) : nil) {
+                return fail(i, why)
+            }
             switch s.kind {
             case "app":
                 guard let b = s.app else { continue }
                 var a = app(b)
                 if a == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
                     a = try? await NSWorkspace.shared.openApplication(at: url, configuration: UserApps.opening(url, activates: false))
-                    for _ in 0..<30 where (AXFinder.windows(pid: a?.processIdentifier ?? 0, prefer: nil)).isEmpty { try? await Task.sleep(nanoseconds: 250_000_000) }
+                    for _ in 0..<30 where (AXFinder.windows(pid: a?.processIdentifier ?? 0, prefer: nil)).isEmpty && !Task.isCancelled { try? await Task.sleep(nanoseconds: 250_000_000) }
                 }
                 guard let a else { return fail(i, "\(s.appName ?? b) isn't installed.") }
                 pid = a.processIdentifier
@@ -365,19 +385,22 @@ final class Routines: ObservableObject {
                     lastTarget = el
                     let action = s.kind == "right_click" ? kAXShowMenuAction : (loc.isText ? nil : kAXPressAction)
                     var ok = false
-                    if let action { ok = AXUIElementPerformAction(el, action as CFString) == .success }
+                    // Clicked as well only when the press can't have arrived: one step presses once.
+                    if let action { ok = await AX.trying(el, action) != .no }
                     else { ok = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
                     if ok { log.append("✓ \(i + 1). \(s.summary)"); bg += 1; HandsStats.shared.record(background: true); break }
                     if let c = AX.center(of: el) {
-                        await bringForward(a)
+                        guard await bringForward(a) else { return fail(i, behind(s)) }
                         Input.click(at: c, button: s.kind == "right_click" ? .right : .left)
                         log.append("✓ \(i + 1). \(s.summary) (clicked)"); usedScreen += 1; HandsStats.shared.record(background: false); break
                     }
                 }
                 // Last resort: the same spot in the same window.
                 if let rel = loc.rel, let win = AXFinder.windows(pid: a.processIdentifier, prefer: loc.window).first, let f = AXFinder.frame(win) {
-                    await bringForward(a)
-                    Input.click(at: CGPoint(x: f.minX + rel[0], y: f.minY + rel[1]), button: s.kind == "right_click" ? .right : .left)
+                    guard await bringForward(a) else { return fail(i, behind(s)) }
+                    let p = CGPoint(x: f.minX + rel[0], y: f.minY + rel[1]), there = careful ? Policy.labelAt(p) : ""
+                    if careful, Policy.isRisky(there) { return fail(i, "Couldn't find \(loc.summary); “\(there)” is at its place now, so it wasn't clicked.") }
+                    Input.click(at: p, button: s.kind == "right_click" ? .right : .left)
                     log.append("~ \(i + 1). \(s.summary) — not found by name, clicked where it was"); usedScreen += 1; HandsStats.shared.record(background: false)
                     break
                 }
@@ -392,16 +415,27 @@ final class Routines: ObservableObject {
                 if let el {
                     lastTarget = el
                     let role: String = AX.attr(el, kAXRoleAttribute) ?? "", sub: String = AX.attr(el, kAXSubroleAttribute) ?? ""
-                    if role == "AXSecureTextField" || sub == "AXSecureTextField" { return fail(i, "That's a password field — \(Brand.appName) never types passwords.") }
+                    if OffLimits.isPassword(role: role, subrole: sub) { return fail(i, "That's a password field — \(Brand.appName) never types passwords.") }
                     AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                     let before: String = AX.attr(el, kAXValueAttribute) ?? ""
-                    if AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFString) == .success,
-                       let after: String = AX.attr(el, kAXValueAttribute), after != before, after.contains(text) {
+                    // Some apps show it a little later: typed again too soon, it would be there twice.
+                    var taken = false
+                    if !text.isEmpty, AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
+                        for _ in 0..<8 where !taken {
+                            taken = (AX.attr(el, kAXValueAttribute) as String?).map { $0 != before } ?? false
+                            if !taken { try? await Task.sleep(nanoseconds: 80_000_000) }
+                        }
+                    }
+                    if taken {
                         log.append("✓ \(i + 1). Typed “\(text.prefix(40))”"); bg += 1; HandsStats.shared.record(background: true); break
                     }
                 }
-                await bringForward(a)
-                Input.type(text)
+                guard await bringForward(a) else { return fail(i, behind(s)) }
+                for piece in KeyboardGuard.pieces(text) {
+                    guard !Task.isCancelled, isFront(a) else { return fail(i, "\(s.appName ?? "The app") didn't stay in front, so typing stopped.") }
+                    Input.type(piece)
+                    await Task.yield()
+                }
                 log.append("✓ \(i + 1). Typed “\(text.prefix(40))” (keyboard)"); usedScreen += 1; HandsStats.shared.record(background: false)
             case "key":
                 guard let combo = s.text, let a = app(s.app) else { continue }
@@ -416,19 +450,19 @@ final class Routines: ObservableObject {
                 }
                 if mods.isEmpty, ["return", "enter"].contains(key),
                    let f: AXUIElement = AX.attr(AXUIElementCreateApplication(a.processIdentifier), kAXFocusedUIElementAttribute),
-                   AXUIElementPerformAction(f, kAXConfirmAction as CFString) == .success {
+                   await AX.trying(f, kAXConfirmAction) != .no {
                     log.append("✓ \(i + 1). Return"); bg += 1; HandsStats.shared.record(background: true); break
                 }
-                await bringForward(a)
-                if let lastTarget { AX.makeMain(lastTarget); AXUIElementSetAttributeValue(lastTarget, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+                guard await bringForward(a) else { return fail(i, behind(s)) }
+                if let lastTarget { await AX.makeMain(lastTarget); AXUIElementSetAttributeValue(lastTarget, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
                 guard Input.press(combo: combo) else { return fail(i, "Unknown key \(combo).") }
                 log.append("✓ \(i + 1). Pressed \(combo)"); usedScreen += 1; HandsStats.shared.record(background: false)
             case "menu":
-                let r = AX.pickMenu(appQuery: s.app ?? s.appName, path: s.path ?? [])
-                guard r == "OK" else { return fail(i, r) }
+                let r = await whole { await AX.pickMenu(appQuery: s.app ?? s.appName, path: s.path ?? []) }
+                guard r.hasPrefix("OK") else { return fail(i, r) }
                 log.append("✓ \(i + 1). \(s.summary)"); bg += 1; HandsStats.shared.record(background: true)
             case "script":
-                let res = ScriptRunner.run(fill(s.text ?? ""), language: .appleScript)
+                let res = await ScriptRunner.runApart(fill(s.text ?? ""), language: .appleScript)
                 guard res.ok else { return fail(i, "Script failed: \(res.output.prefix(200))") }
                 log.append("✓ \(i + 1). Script\(res.output.isEmpty ? "" : " → \(res.output.prefix(80))")"); bg += 1
             case "wait":
@@ -439,22 +473,25 @@ final class Routines: ObservableObject {
             }
             try? await Task.sleep(nanoseconds: 220_000_000)
         }
-        // Give the screen back if a step had to bring an app forward.
-        if activated, let u = userFront, u.processIdentifier != ProcessInfo.processInfo.processIdentifier { u.activate() }
         return .init(ok: true, log: log, failedAt: nil, usedScreen: usedScreen, background: bg)
     }
 
     /// Runs a routine and records the outcome on it.
     @discardableResult
-    func runAndRecord(_ id: String, inputs: [String: String] = [:]) async -> RunResult {
-        guard var r = all.first(where: { $0.id == id }) else { return .init(ok: false, log: ["No routine \(id)."], failedAt: nil, usedScreen: 0, background: 0) }
+    func runAndRecord(_ id: String, inputs: [String: String] = [:], careful: Bool = false) async -> RunResult {
+        guard let r = all.first(where: { $0.id == id }) else { return .init(ok: false, log: ["No routine \(id)."], failedAt: nil, usedScreen: 0, background: 0) }
         let t0 = Date()
-        let res = await run(r, inputs: inputs)
-        r.runs += 1; r.lastRun = Date()
-        r.lastResult = res.ok ? "Done in \(String(format: "%.1f", Date().timeIntervalSince(t0)))s, \(res.background) of \(res.background + res.usedScreen) steps in the background"
-            : "Stopped at step \((res.failedAt ?? 0) + 1): \(res.log.last ?? "")"
-        save(r)
+        let res = await run(r, inputs: inputs, careful: careful)
+        note(id, res.ok ? "Done in \(String(format: "%.1f", Date().timeIntervalSince(t0)))s, \(res.background) of \(res.background + res.usedScreen) steps in the background"
+            : "Stopped at step \((res.failedAt ?? 0) + 1): \(res.log.last ?? "")")
         return res
+    }
+
+    /// Writes how a run went on the routine as it is now: it may have been changed or deleted while it ran.
+    func note(_ id: String, _ result: String) {
+        guard var r = all.first(where: { $0.id == id }) else { return }
+        r.runs += 1; r.lastRun = Date(); r.lastResult = result
+        save(r)
     }
 
     // MARK: Tool
@@ -482,7 +519,7 @@ final class Routines: ObservableObject {
         ]
     }
 
-    func runTool(_ input: [String: Any]) async -> Tools.Outcome {
+    func runTool(_ input: [String: Any], trust: TrustMode = .autonomous) async -> Tools.Outcome {
         let action = input["action"] as? String ?? "list"
         let name = input["name"] as? String ?? ""
         func out(_ s: String, _ summary: String, error: Bool = false) -> Tools.Outcome { Tools.Outcome(content: s, isError: error, summary: summary) }
@@ -503,7 +540,7 @@ final class Routines: ObservableObject {
         case "run":
             guard let r = find(name) else { return out("No routine matches “\(name)”.", "Routine not found", error: true) }
             let vals = (input["inputs"] as? [String: Any] ?? [:]).mapValues { "\($0)" }
-            let res = await runAndRecord(r.id, inputs: vals)
+            let res = await runAndRecord(r.id, inputs: vals, careful: trust != .autonomous)
             let head = res.ok ? "Ran “\(r.name)”: \(res.background) step(s) in the background, \(res.usedScreen) needed the screen."
                 : "“\(r.name)” stopped at step \((res.failedAt ?? 0) + 1). Finish the task another way, then fix the step with update_step."
             return out(head + "\n" + res.log.joined(separator: "\n"), res.ok ? "Ran \(r.name)" : "Routine stopped", error: !res.ok)

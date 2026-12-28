@@ -136,17 +136,16 @@ enum ActionPreview {
 
     /// A crop of the screen around the click target with a ring on the exact point.
     static func clickShot(at p: CGPoint) async -> Data? {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+        guard let content = try? await Sight.content(),
               let d = content.displays.first(where: { $0.frame.contains(p) }) ?? content.displays.first else { return nil }
-        let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
         let w: CGFloat = 420, h: CGFloat = 240
         let local = CGPoint(x: p.x - d.frame.minX, y: p.y - d.frame.minY)
         let rect = CGRect(x: max(0, min(d.frame.width - w, local.x - w / 2)), y: max(0, min(d.frame.height - h, local.y - h / 2)), width: w, height: h)
         let cfg = SCStreamConfiguration()
-        let filter = SCContentFilter(display: d, excludingApplications: me, exceptingWindows: [])
-        let scale = CGFloat(filter.pointPixelScale)
+        let filter = Sight.screen(d, content)
+        let scale = filter.scale
         cfg.sourceRect = rect; cfg.width = Int(w * scale); cfg.height = Int(h * scale); cfg.showsCursor = false
-        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else { return nil }
+        guard let cg = try? await Sight.picture(filter, cfg) else { return nil }
         let img = NSImage(size: NSSize(width: w, height: h))
         img.lockFocus()
         NSImage(cgImage: cg, size: NSSize(width: w, height: h)).draw(in: NSRect(x: 0, y: 0, width: w, height: h))
@@ -218,6 +217,8 @@ final class Audit: ObservableObject {
         var ok: Bool?
         var result: String
         var actions: [Entry]
+        /// What it was for, as it is listed.
+        @MainActor var title: String { Background.widget(origin) ?? command }
     }
 
     @Published private(set) var recent: [Entry] = []
@@ -239,7 +240,7 @@ final class Audit: ObservableObject {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         guard var line = try? enc.encode(e) else { return }
         line.append(0x0A)
-        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(line); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: file) { _ = try? h.seekToEnd(); try? h.write(contentsOf: line); try? h.close() }
         else { try? line.write(to: file) }
     }
 
@@ -269,7 +270,7 @@ final class Audit: ObservableObject {
         let q = q.lowercased()
         return byRun.values
             .filter { !$0.command.isEmpty || !$0.actions.isEmpty }
-            .filter { q.isEmpty || $0.command.lowercased().contains(q) || $0.agent.lowercased().contains(q) || $0.result.lowercased().contains(q)
+            .filter { q.isEmpty || $0.command.lowercased().contains(q) || $0.title.lowercased().contains(q) || $0.agent.lowercased().contains(q) || $0.result.lowercased().contains(q)
                 || $0.actions.contains { ($0.tool ?? "").lowercased().contains(q) || $0.title.lowercased().contains(q) || ($0.input ?? "").lowercased().contains(q) } }
             .sorted { $0.started > $1.started }
     }
@@ -280,7 +281,6 @@ final class Audit: ObservableObject {
 struct AuditPage: View {
     @ObservedObject var controller: ChatWindowController
     @ObservedObject var audit = Audit.shared
-    @ObservedObject var undo = UndoJournal.shared
     @State private var query = ""
     @State private var open: String?
     /// The UI demo opens the newest run to show the expanded trace.
@@ -324,7 +324,7 @@ struct AuditPage: View {
                     Image(systemName: r.ok == nil ? "circle.dotted" : r.ok! ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(r.ok == nil ? Color.secondary : r.ok! ? Palette.mint : Palette.amber).font(.system(size: 12))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(r.command.isEmpty ? "(background work)" : r.command).font(.system(size: 13, weight: .medium)).lineLimit(isOpen ? 6 : 1)
+                        Text(r.title.isEmpty ? "(background work)" : r.title).font(.system(size: 13, weight: .medium)).lineLimit(isOpen ? 6 : 1)
                         Text("\(r.agent)\(r.origin.isEmpty ? "" : " · \(r.origin)") · \(r.started.formatted(date: .abbreviated, time: .shortened)) · \(r.actions.filter { $0.kind == "tool" }.count) action\(r.actions.filter { $0.kind == "tool" }.count == 1 ? "" : "s")\(r.actions.contains { $0.kind == "approval" } ? " · approvals" : "")\(r.actions.contains { $0.kind == "blocked" } ? " · blocked" : "")")
                             .font(.system(size: 11)).foregroundStyle(DS.ink2)
                     }
@@ -341,9 +341,7 @@ struct AuditPage: View {
                                                   blocked: e.kind == "blocked" ? true : nil), index: i)
                 }, text: r.result)
                 HStack(spacing: 8) {
-                    if undo.canUndo(r.id) {
-                        Button { _ = undo.undo(r.id) } label: { Label("Undo this run", systemImage: "arrow.uturn.backward") }
-                    }
+                    UndoRun(group: r.id, title: "Undo this run")
                     if !r.command.isEmpty, let a = Crew.shared.agents.first(where: { $0.id == r.agentID }) {
                         Button {
                             ChatWindowController.shared.show(agent: a)

@@ -34,36 +34,75 @@ extension Color {
 
 // MARK: Glass surface
 
+/// A sheet of glass over whatever is behind the window: see-through, with a lit edge and a short soft shadow.
+/// `clear` lets much more through (the dock: icons only); `sheet` keeps enough body behind it for reading text.
+/// With Reduce Transparency on, both are solid.
 struct GlassSurface<S: InsettableShape>: ViewModifier {
+    enum Weight { case clear, sheet }
     var shape: S
-    var tint: Color = Palette.accent     // accepted for API compatibility; surfaces stay neutral
+    var weight = Weight.sheet
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.onGlass) private var onGlass
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        // A floating sheet: a near-opaque neutral surface over a touch of glass, a hairline edge and a soft
-        // shadow that fits in the panel's own margin (16 pt; a longer one is cut off square), so it reads as one calm object above whatever window is underneath.
-        let underlay = dark ? Color(white: 0.11).opacity(0.86) : Color.white.opacity(0.84)
-        let rim = dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
-        let lift = dark ? 0.45 : 0.13
-        if #available(macOS 26.0, *) {
-            content
-                .background(shape.fill(underlay))
-                .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(rim, lineWidth: 1))
-                .shadow(color: .black.opacity(lift), radius: 7, y: 3)
-        } else {
-            content
-                .background(shape.fill(underlay))
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(rim, lineWidth: 1))
-                .shadow(color: .black.opacity(lift), radius: 7, y: 3)
+        let body = solid ? 0.98 : weight == .clear ? (dark ? 0.32 : onGlass ? 0.42 : 0.30) : (dark ? 0.76 : 0.74)
+        let glass = !dark ? Color.white : weight == .clear ? Color(red: 0.07, green: 0.07, blue: 0.094) : Color(red: 0.102, green: 0.102, blue: 0.118)
+        let base = content.background(shape.fill(glass.opacity(body)))
+        // The shadow fits in the panel's own margin (16 pt); a longer one is cut off square.
+        Group {
+            if solid || onGlass && weight == .clear { base } else { base.background(.ultraThinMaterial, in: shape) }
+        }
+        .overlay(GlassRim(shape: shape))
+        // Only around it: a shadow underneath would show through and grey the glass.
+        .background {
+            shape.inset(by: 1).fill(.black).shadow(color: dark ? .black.opacity(0.42) : Color(red: 0.08, green: 0.08, blue: 0.2).opacity(0.17), radius: 8, y: 4)
+                .mask { Rectangle().padding(-24).overlay(shape.blendMode(.destinationOut)).compositingGroup() }
         }
     }
 }
 
+/// Set where the sheet behind is glass already: a second blur over it would only dull the colours.
+private struct OnGlass: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var onGlass: Bool { get { self[OnGlass.self] } set { self[OnGlass.self] = newValue } } }
+
+/// Light catching the edge of a piece of glass: bright at the top left, gone along the sides, back at the bottom right.
+struct GlassRim<S: InsettableShape>: View {
+    var shape: S
+    var strength = 1.0
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let light = { (o: Double) in Color.white.opacity(o * strength) }
+        ZStack {
+            shape.strokeBorder(Color.black.opacity(dark ? 0.35 : 0.10), lineWidth: 0.5)
+            shape.inset(by: 0.5).strokeBorder(
+                LinearGradient(stops: [.init(color: light(dark ? 0.55 : 1), location: 0), .init(color: light(dark ? 0.10 : 0.42), location: 0.3),
+                                       .init(color: light(dark ? 0.10 : 0.42), location: 0.7), .init(color: light(dark ? 0.34 : 0.9), location: 1)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The lens over the item that is selected or under the pointer: a thicker, brighter spot in the glass.
+struct GlassLens<S: InsettableShape>: View {
+    var shape: S
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.24 : 0.92), .white.opacity(dark ? 0.09 : 0.52)], startPoint: .top, endPoint: .bottom))
+            .overlay(GlassRim(shape: shape, strength: dark ? 0.8 : 1))
+            .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 3, y: 1)
+    }
+}
+
 extension View {
-    func glass<S: InsettableShape>(_ shape: S, tint: Color = Palette.accent) -> some View { modifier(GlassSurface(shape: shape, tint: tint)) }
+    func glass<S: InsettableShape>(_ shape: S, tint: Color = Palette.accent) -> some View { modifier(GlassSurface(shape: shape)) }
+    func clearGlass<S: InsettableShape>(_ shape: S) -> some View { modifier(GlassSurface(shape: shape, weight: .clear)) }
 }
 
 // MARK: Border beam: a comet of light orbiting the edge while SquadDive works
@@ -72,8 +111,8 @@ struct BorderBeam<S: InsettableShape>: View {
     var shape: S
     var colors: [Color] = [Palette.accent, .white, Palette.accent]
     var intensity: Double = 1      // 0 = off, 1 = full
-    var speed: Double = 0.55       // revolutions per second
-    var lineWidth: CGFloat = 1.2
+    var speed: Double = 1 / 3.6    // revolutions per second
+    var lineWidth: CGFloat = 1.5
     /// Adds a soft blurred halo around the comet (the dock while agents work).
     var glow = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -86,9 +125,9 @@ struct BorderBeam<S: InsettableShape>: View {
                 gradient: Gradient(stops: [
                     .init(color: .clear, location: 0.00),
                     .init(color: .clear, location: 0.55),
-                    .init(color: colors[0].opacity(0.8), location: 0.80),
-                    .init(color: colors[1].opacity(0.9), location: 0.90),
-                    .init(color: colors[0].opacity(0.8), location: 0.96),
+                    .init(color: colors[0], location: 0.78),
+                    .init(color: colors[1], location: 0.89),
+                    .init(color: colors.count > 2 ? colors[2] : colors[0], location: 0.95),
                     .init(color: .clear, location: 1.00),
                 ]),
                 center: .center, angle: angle)
@@ -96,7 +135,7 @@ struct BorderBeam<S: InsettableShape>: View {
                 if glow { shape.strokeBorder(grad, lineWidth: lineWidth * 2.5).blur(radius: 4).opacity(0.3) }
                 shape.strokeBorder(grad, lineWidth: lineWidth)
             }
-            .opacity(intensity * (glow ? 0.75 : 0.6))
+            .opacity(intensity)
         }
         .allowsHitTesting(false)
     }
@@ -164,54 +203,13 @@ struct HUDRings: View {
     }
 }
 
-/// The agent's face: the libraries.dev Thinking Orb inside HUD rings, glowing with the current state.
-struct SquadDiveOrb: View {
-    var phase: AgentSession.Phase
-    var size: CGFloat = 30
-    var tint: Color? = nil
-    /// Show the agent's color in the orb itself (the dock). Elsewhere the orb is neutral and only lights up while working.
-    var colored: Bool = false
-
-    private var orbState: OrbState {
-        switch phase {
-        case .thinking: return .solving
-        case .acting: return .working
-        case .awaitingApproval: return .connecting
-        case .done, .failed, .idle: return .breathing
-        }
-    }
-    private var busy: Bool { phase == .thinking || phase == .acting || phase == .awaitingApproval }
-    private var accent: Color {
-        if phase == .awaitingApproval { return Palette.amber }
-        return colored ? (tint ?? Palette.accent) : Palette.accent
-    }
-
-    var body: some View {
-        ZStack {
-            if busy || colored {
-                Circle()
-                    .fill(RadialGradient(colors: [accent.opacity(colored ? 0.35 : 0.22), .clear], center: .center, startRadius: 0, endRadius: size * 0.7))
-                    .frame(width: size * 1.4, height: size * 1.4)
-                    .blur(radius: 3)
-            }
-            ThinkingOrb(state: orbState, size: .px64, theme: .dark, displaySize: Double(size * 0.82))
-                .frame(width: size * 0.82, height: size * 0.82)
-                .colorMultiply(colored ? (tint ?? .white) : .white)
-                .opacity(busy || colored ? 1 : 0.75)
-            HUDRings(size: size, active: busy, tint: accent)
-        }
-        .frame(width: size * 1.2, height: size * 1.2)
-        .animation(.easeInOut(duration: 0.4), value: phase)
-    }
-}
-
-/// A small identity mark for an agent: colored dot + name.
+/// A small identity mark for an agent: its face + name.
 struct AgentMark: View {
     let agent: AgentProfile
     var size: CGFloat = 11
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(agent.tint).frame(width: 6, height: 6)
+            AgentAvatar(agent: agent, size: size + 3)
             Text(agent.name).font(.system(size: size, weight: .semibold, design: .rounded)).foregroundStyle(Color.primary.opacity(0.9))
         }
     }

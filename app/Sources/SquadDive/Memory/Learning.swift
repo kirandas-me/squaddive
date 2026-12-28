@@ -37,7 +37,24 @@ extension Crew {
         return "Saved (\(used + line.count)/\(Self.memoryLimit) chars)."
     }
 
-    /// replace/remove an exact substring of MEMORY.md (or of the learned rules in SOUL.md).
+    enum EditFailure: Error { case missing, several }
+
+    /// One line changed or taken out: the line that says exactly `old`, or else the only place where `old` is part of one.
+    nonisolated static func edited(_ text: String, old: String, new: String?) -> Result<String, EditFailure> {
+        var lines = text.components(separatedBy: "\n")
+        if let i = lines.firstIndex(where: { let l = $0.trimmingCharacters(in: .whitespaces); return l == old || l == "- " + old }) {
+            guard let new, !new.isEmpty else { lines.remove(at: i); return .success(lines.joined(separator: "\n")) }
+            let bullet = lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("- ") && !new.hasPrefix("- ")
+            lines[i] = (bullet ? "- " : "") + new
+            return .success(lines.joined(separator: "\n"))
+        }
+        guard let r = text.range(of: old) else { return .failure(.missing) }
+        guard text.range(of: old, range: r.upperBound..<text.endIndex) == nil else { return .failure(.several) }
+        let out = text.replacingCharacters(in: r, with: new ?? "")
+        return .success(out.replacingOccurrences(of: "\n- \n", with: "\n").replacingOccurrences(of: "\n\n\n", with: "\n\n"))
+    }
+
+    /// Replaces or removes something in MEMORY.md (or in the learned rules in SOUL.md).
     func editMemory(_ id: String, target: String, op: String, old: String, new: String) -> String {
         let file = target == "rules" ? "SOUL.md" : "MEMORY.md"
         let url = agentFile(id, file)
@@ -46,13 +63,19 @@ extension Crew {
         guard !old.isEmpty, text.contains(old) else {
             return "No exact match for that text in \(file). Use action view to see the current contents."
         }
-        if target == "rules", let r = text.range(of: Self.rulesHeading), text.range(of: old)!.lowerBound < r.upperBound {
-            return "Only the learned rules section can be edited this way."
+        // Of the character file only the learned rules can be edited, up to the next heading.
+        var part = text.startIndex..<text.endIndex
+        if target == "rules" {
+            guard let r = text.range(of: Self.rulesHeading) else { return "No exact match for that text in the learned rules." }
+            part = r.upperBound..<(text.range(of: "\n## ", range: r.upperBound..<text.endIndex)?.lowerBound ?? text.endIndex)
         }
-        backupFile(id, file)
-        text = text.replacingOccurrences(of: old, with: op == "remove" ? "" : new.trimmingCharacters(in: .whitespacesAndNewlines))
-        text = text.replacingOccurrences(of: "\n- \n", with: "\n").replacingOccurrences(of: "\n\n\n", with: "\n\n")
+        switch Self.edited(String(text[part]), old: old, new: op == "remove" ? nil : new.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        case .failure(.missing): return target == "rules" ? "Only the learned rules section can be edited this way." : "No exact match for that text in \(file)."
+        case .failure(.several): return "That text is in more than one place. Give the whole line."
+        case .success(let new): text.replaceSubrange(part, with: new)
+        }
         if target != "rules", text.count > Self.memoryLimit { return "That edit would leave memory over the limit (\(text.count)/\(Self.memoryLimit))." }
+        backupFile(id, file)
         try? text.write(to: url, atomically: true, encoding: .utf8)
         load()
         return "Updated \(file)\(target == "rules" ? "" : " (\(text.count)/\(Self.memoryLimit) chars)")."
@@ -198,11 +221,17 @@ enum Learning {
             let body: [String: Any] = ["model": model, "max_tokens": 2000,
                                        "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": schema]],
                                        "messages": [["role": "user", "content": prompt]]]
-            guard let resp = try? await AnthropicClient().send(body) else { return }
-            let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
-            guard let data = text.data(using: .utf8), let out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+            // A lesson that couldn't be read or paid for now is tried again later, a few times.
+            var lesson: [String: Any]?
+            for attempt in 0..<4 where lesson == nil {
+                if attempt > 0 { try? await Task.sleep(nanoseconds: UInt64(MemoryStore.pause(after: attempt) * 1e9)) }
+                guard await Spend.shared.blocked(agentID: agent.id) == nil, let resp = try? await AnthropicClient().send(body) else { continue }
+                _ = await Spend.shared.record(resp, model: model, agentID: agent.id, kind: "learning")
+                let text = (resp["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
+                lesson = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+            }
+            guard let out = lesson else { return }
             await MainActor.run {
-                Spend.shared.record(resp, model: model, agentID: agent.id, kind: "learning")
                 var learned: [String] = []
                 for r in (out["rules"] as? [String] ?? []).prefix(3) where !WorldState.looksSecret(r) {
                     let res = Crew.shared.addRule(agent.id, r)

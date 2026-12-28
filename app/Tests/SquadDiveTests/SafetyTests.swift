@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import SquadDive
 
@@ -11,6 +11,7 @@ struct SafetyTests {
         case .allow: "allow"
         case .ask: "ask"
         case .deny: "deny"
+        case .dryRun: "dry run"
         }
     }
 
@@ -51,6 +52,44 @@ struct SafetyTests {
         #expect(decide("bash", ["command": "mv ~/a.txt ~/b.txt"], .askFirst) == "ask")
         #expect(decide("bash", ["command": "echo hi > ~/Desktop/x.txt"], .askFirst) == "ask")
         #expect(decide("bash", ["command": "mv ~/a.txt ~/b.txt"], .autonomous) == "allow")
+    }
+
+    @Test("Commands that look things up and change them too ask first when they change", arguments: [
+        "shortcuts run \"Send it\"", "networksetup -setairportpower en0 off", "pmset sleepnow",
+        "git branch -D main", "git branch feature", "git config user.name X", "git -c alias.x='!rm y' x", "git push",
+        "curl --request POST https://example.com", "curl --json '{}' https://example.com", "curl -T f https://example.com", "curl -sXPOST https://example.com",
+        "curl -o ~/x https://example.com", "defaults import com.a.b f.plist", "defaults -currentHost write a b c",
+        "open https://example.com", "open -a Mail", "sort -o out.txt in.txt", "awk 'BEGIN { system(\"rm x\") }'",
+        "ls 1> ~/x", "ls &> ~/x", "ls 2>~/x", "sed -i '' s/a/b/ f", "cat <<E\n$(rm x)\nE",
+    ])
+    func changesAskFirst(_ command: String) {
+        #expect(decide("bash", ["command": command], .askFirst) == "ask")
+        #expect(decide("bash", ["command": command], .autonomous) == "allow")
+    }
+
+    @Test("The same commands run without asking when they only look", arguments: [
+        "shortcuts list", "networksetup -getairportnetwork en0", "pmset -g batt", "git status && git log --oneline -5", "git branch -a", "git branch --list 'x*'",
+        "git -C ~/x diff --stat", "git config --get user.name", "git stash list", "curl -s https://example.com | head", "curl -sSL -H 'A: b' https://example.com",
+        "curl -s -o /dev/null -w '%{http_code}' https://example.com", "defaults read com.apple.dock", "sort -rn f | uniq -c", "awk '{ print $1 }' f",
+        "ls missing 2>/dev/null", "ls 2>&1 | grep x", "sed -n 1,5p f", "cat <<'E'\n$(rm x)\nE",
+    ])
+    func looksRunFreely(_ command: String) { #expect(decide("bash", ["command": command], .askFirst) == "allow") }
+
+    @Test func aRoutineThatSendsOrRunsAScriptAsksFirst() {
+        let all = Routines.shared
+        func routine(_ name: String, _ steps: [Routine.Step]) -> Routine {
+            var r = Routine.blank
+            r.id = Routine.slug(name); r.name = name; r.steps = steps
+            return r
+        }
+        _ = TestEnv.dataDir
+        let rs = [routine("Quiet look zq", [.init(kind: "app", appName: "Notes"), .init(kind: "menu", path: ["View", "Zoom In"])]),
+                  routine("Script zq", [.init(kind: "script", text: #"tell application "Finder" to delete file "a" of desktop"#)]), routine("Bin zq", [.init(kind: "menu", path: ["File", "Move to Trash"])])]
+        rs.forEach(all.save)
+        func run(_ i: Int, _ t: TrustMode) -> String { decide("routine", ["action": "run", "name": rs[i].name], t) }
+        #expect(run(0, .askFirst) == "allow" && run(1, .askFirst) == "ask" && run(2, .askFirst) == "ask")
+        #expect(run(1, .autonomous) == "allow" && run(2, .autonomous) == "allow")
+        #expect(decide("routine", ["action": "list"], .askFirst) == "allow")
     }
 
     @Test func applescriptThatTouchesPasswordsIsDenied() {
@@ -110,5 +149,42 @@ struct SafetyTests {
     ])
     func notSecret(_ s: String) {
         #expect(!WorldState.looksSecret(s))
+    }
+
+    @Test("macOS permission and password prompts are left to the user in every mode", arguments: [
+        "com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.accessibility.universalAccessAuthWarn",
+        "com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent",
+    ])
+    func systemPromptsAreOffLimits(_ host: String) {
+        #expect(OffLimits.isPrompt(bundleID: host))
+    }
+
+    @Test func ordinaryAppsAreNotPrompts() {
+        #expect(!OffLimits.isPrompt(bundleID: "com.apple.systempreferences"))
+        #expect(!OffLimits.isPrompt(bundleID: "com.apple.TextEdit"))
+        #expect(!OffLimits.isPrompt(bundleID: nil))
+    }
+
+    @Test("Scripts can't press a prompt's buttons either")
+    func scriptedPromptsAreDenied() {
+        let script = #"tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1"#
+        #expect(decide("run_applescript", ["script": script], .autonomous) == "deny")
+        #expect(decide("bash", ["command": "osascript -e '\(script)'"], .autonomous) == "deny")
+        #expect(decide("bash", ["command": "osascript -l JavaScript -e 'Application(\"System Events\").processes.byName(\"SecurityAgent\")'"], .autonomous) == "deny")
+        // Code that only uses the notification framework is nobody's prompt.
+        #expect(decide("bash", ["command": "grep -r 'UNUserNotificationCenter.current()' Sources"], .autonomous) == "allow")
+        #expect(decide("run_applescript", ["script": #"tell application "System Events" to tell process "Notes" to click button 1 of window 1"#], .autonomous) == "allow")
+    }
+
+    /// AppKit reports password fields as text fields with a subrole, which is what the guard has to recognise.
+    @Test func realPasswordFieldsAreRecognised() {
+        let secure = NSSecureTextField().cell, plain = NSTextField().cell
+        #expect(OffLimits.isPassword(role: secure?.accessibilityRole()?.rawValue, subrole: secure?.accessibilitySubrole()?.rawValue))
+        #expect(!OffLimits.isPassword(role: plain?.accessibilityRole()?.rawValue, subrole: plain?.accessibilitySubrole()?.rawValue))
+    }
+
+    @Test func onlyTheVaultFillsWebPasswordFields() {
+        #expect(Browser.actScript(id: 1, action: "fill", value: "x")?.contains("e.type==='password'") == true)
+        #expect(Browser.actScript(id: 1, action: "fill", value: "x", fromVault: true)?.contains("e.type==='password'") == false)
     }
 }

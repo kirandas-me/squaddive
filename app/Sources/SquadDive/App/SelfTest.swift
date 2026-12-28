@@ -18,6 +18,17 @@ enum SelfTest {
         let j = ScriptRunner.run("Application('Finder').home().name()", language: .javaScript)
         line("jxa \(j.ms) ms ok=\(j.ok) → \(j.output.prefix(60))")
 
+        // An agent's script in its own process: the main thread, where everyone else works, must keep going meanwhile.
+        var beats = 0
+        let beat = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { beats += 1 } }
+        let slow = await ScriptRunner.runApart("delay 1\nreturn \"done\"", language: .appleScript)
+        beat.invalidate()
+        line("script apart: \(slow.ms) ms ok=\(slow.ok) → \(slow.output), main thread \(beats > 10 ? "kept going ✓" : "was blocked ✗") (\(beats) beats)")
+        let quick = await ScriptRunner.runApart("tell application \"Finder\" to return name of home", language: .appleScript)
+        line("script apart, quick: \(quick.ms) ms ok=\(quick.ok)")
+        let stuck = await ScriptRunner.runApart("delay 30", language: .appleScript, timeout: 1)
+        line("script apart, stuck: stopped after \(stuck.ms) ms \(!stuck.ok && stuck.ms < 3000 ? "✓" : "✗")")
+
         let s = await Shell.run("mdfind -count 'kMDItemContentType == com.adobe.pdf' ; sw_vers -productVersion")
         line("shell \(s.ms) ms exit=\(s.exitCode) → \(s.output.replacingOccurrences(of: "\n", with: " | ").prefix(80))")
 
@@ -50,11 +61,11 @@ enum SelfTest {
         if AXIsProcessTrusted() {
             for app in ["Finder", "Google Chrome", "Slack"] {
                 let t0 = Date()
-                let out = AX.snapshot(appQuery: app, options: .init())
+                let out = await AX.snapshot(appQuery: app, options: .init())
                 line("ax_snapshot \(app): \(Int(Date().timeIntervalSince(t0) * 1000)) ms — \(out.split(separator: "\n").first ?? "")")
             }
             let t0 = Date()
-            let menu = AX.pickMenu(appQuery: "Finder", path: ["Go", "Nope"])
+            let menu = await AX.pickMenu(appQuery: "Finder", path: ["Go", "Nope"])
             line("menu probe \(Int(Date().timeIntervalSince(t0) * 1000)) ms → \(menu.prefix(120))")
         } else {
             line("ax_*: skipped (grant Accessibility to SquadDive.app)")
@@ -82,7 +93,7 @@ enum SelfTest {
         for (tool, input) in cases {
             let ask = Policy.check(tool: tool, input: input, trust: .askFirst)
             let auto = Policy.check(tool: tool, input: input, trust: .autonomous)
-            func f(_ d: Policy.Decision) -> String { switch d { case .allow: "allow"; case .ask: "ASK"; case .deny: "DENY" } }
+            func f(_ d: Policy.Decision) -> String { switch d { case .allow: "allow"; case .ask: "ASK"; case .deny: "DENY"; case .dryRun: "DRY" } }
             line("policy \(tool) \((input["command"] ?? input["script"] ?? input["_label"] ?? input["path"]).map { "\($0)" }?.prefix(48) ?? "") → askFirst=\(f(ask)) autonomous=\(f(auto))")
         }
     }
