@@ -336,6 +336,7 @@ final class AgentBrowser {
                 }
                 _ = try await c.send("Input.dispatchMouseEvent", ["type": "mousePressed", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
                 _ = try await c.send("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
+                await settleField()
                 let text = value ?? "", slowly = seen != nil && AgentCursors.shared.isOut(Hand.current)
                 if slowly {
                     // Somebody can watch it being written.
@@ -367,6 +368,16 @@ final class AgentBrowser {
         }
         guard let code = Browser.actScript(id: id, action: action, value: value) else { return ("Error: unknown action \(action)", false) }
         return await js(code)
+    }
+
+    /// After the click: some pages put another field in place of the one clicked. Once it holds still, what a line already
+    /// says is selected, so the new words take its place, and a longer text goes on at its end.
+    private func settleField() async {
+        _ = await js("""
+            var last=null; for(var n=0;n<8;n++){ await new Promise(function(r){setTimeout(r,60);}); var now=document.activeElement; if(n>0&&now===last) break; last=now; }
+            var e=document.activeElement; if(!e||!e.value) return 'empty';
+            if(e.tagName==='INPUT') e.select(); else if(e.tagName==='TEXTAREA') e.setSelectionRange(e.value.length,e.value.length); return 'ok';
+            """)
     }
 
     /// Where a field's text would end after each character, across the page, as far as the field is wide.

@@ -496,4 +496,23 @@ struct ModelsTests {
         #expect(!AnthropicClient.dropped(URLError(.notConnectedToInternet)))
         #expect(!AnthropicClient.dropped(AnthropicClient.APIError(status: 401, message: "invalid x-api-key")))
     }
+
+    @Test func aSearchGivenUpIsTakenOut() {
+        let search: [String: Any] = ["type": "server_tool_use", "id": "s1", "name": "code_execution"], look: [String: Any] = ["type": "tool_use", "id": "t1", "name": "look"]
+        let result: [String: Any] = ["type": "tool_result", "tool_use_id": "t1", "content": "ok"], word: [String: Any] = ["type": "text", "text": "Iris is done."]
+        let inner: [String: Any] = ["type": "server_tool_use", "id": "s2", "name": "web_search", "caller": ["type": "code_execution", "tool_id": "s1"]], found: [String: Any] = ["type": "web_search_tool_result", "tool_use_id": "s2"]
+        func types(_ m: [[String: Any]]) -> [[String]] { m.map { ($0["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String } } }
+        func turn(_ role: String, _ blocks: [String: Any]...) -> [String: Any] { ["role": role, "content": blocks] }
+        // Still to run: left as it is, and nothing may be added.
+        let going = [turn("user", word), turn("assistant", search, look), turn("user", result)]
+        #expect(AnthropicClient.waiting(in: going.suffix(2)) == ["s1"])
+        #expect(types(AnthropicClient.settled(going)) == [["text"], ["server_tool_use", "tool_use"], ["tool_result"]])
+        #expect(types(AnthropicClient.settled([turn("user", word), turn("assistant", search)])) == [["text"], ["server_tool_use"]])
+        // Its result came with the next turn.
+        let done = going + [turn("assistant", ["type": "code_execution_tool_result", "tool_use_id": "s1"], word), turn("user", word)]
+        #expect(AnthropicClient.waiting(in: done[...]).isEmpty && types(AnthropicClient.settled(done)) == types(done))
+        // Given up: the user said something else.
+        #expect(types(AnthropicClient.settled([turn("user", word), turn("assistant", search, inner, found, look), turn("user", result, word)])) == [["text"], ["tool_use"], ["tool_result", "text"]])
+        #expect(types(AnthropicClient.settled([turn("user", word), turn("assistant", ["type": "thinking"], search), turn("user", word)])) == [["text"], ["text"], ["text"]])
+    }
 }

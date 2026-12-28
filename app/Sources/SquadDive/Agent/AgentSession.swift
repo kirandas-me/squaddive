@@ -1252,7 +1252,8 @@ final class AgentSession: ObservableObject, Identifiable {
                 return r
             }
             messages.append(["role": "user", "content": results])
-            if !inbox.isEmpty { appendUser(drainInbox()) }
+            // While a search or its code is still to run, nothing else may be said: what arrived goes along with the turn after.
+            if !inbox.isEmpty, AnthropicClient.waiting(in: messages.suffix(2)).isEmpty { appendUser(drainInbox()) }
             checkpoint()
             SendOnce.settled(hand: hand.key)
             if Task.isCancelled { return }

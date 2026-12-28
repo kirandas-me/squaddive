@@ -119,6 +119,39 @@ final class AnthropicClient: @unchecked Sendable {
         return r
     }
 
+    /// The server tools (a search, its code) in `messages` that have no result yet. They run with the next request, and until
+    /// then the user's side may hold nothing but the results of the other tools.
+    static func waiting(in messages: ArraySlice<[String: Any]>) -> Set<String> {
+        var open: Set<String> = []
+        for b in messages.flatMap({ $0["content"] as? [[String: Any]] ?? [] }) {
+            if b["type"] as? String == "server_tool_use", let id = b["id"] as? String { open.insert(id) }
+            else if let id = b["tool_use_id"] as? String { open.remove(id) }
+        }
+        return open
+    }
+
+    /// Takes out server tools whose turn was given up before they ran: something else was said after them. With one left in,
+    /// every later request in the thread would be refused.
+    static func settled(_ messages: [[String: Any]]) -> [[String: Any]] {
+        let open = waiting(in: messages[...])
+        guard !open.isEmpty else { return messages }
+        var out = messages
+        for (i, m) in messages.enumerated() where m["role"] as? String == "assistant" && i + 1 < messages.count {
+            guard let blocks = m["content"] as? [[String: Any]] else { continue }
+            let said = messages[(i + 1)...].contains { n in
+                n["role"] as? String == "user" && (n["content"] as? [[String: Any]]).map { $0.contains { $0["type"] as? String != "tool_result" } } ?? true
+            }
+            var gone = Set(blocks.compactMap { $0["id"] as? String }).intersection(open)
+            guard said, !gone.isEmpty else { continue }
+            // What its code had called goes with it.
+            for b in blocks where gone.contains((b["caller"] as? [String: Any])?["tool_id"] as? String ?? "") { if let id = b["id"] as? String { gone.insert(id) } }
+            var kept = blocks.filter { b in !["id", "tool_use_id"].contains { gone.contains(b[$0] as? String ?? "") } }
+            if kept.allSatisfy({ ["thinking", "redacted_thinking"].contains($0["type"] as? String ?? "") }) { kept = [["type": "text", "text": "[Stopped before this was done.]"]] }
+            out[i]["content"] = kept
+        }
+        return out
+    }
+
     /// History written by another provider's model, made valid for Claude: encrypted OpenAI reasoning is dropped, and its
     /// tool calls (which Claude never issued) become plain text, with their results, so nothing is lost.
     static func forClaude(_ messages: [[String: Any]]) -> [[String: Any]] {
@@ -157,7 +190,7 @@ final class AnthropicClient: @unchecked Sendable {
 
     func request(_ body: [String: Any], apiKey: String, stream: Bool) throws -> URLRequest {
         var b = body
-        if let m = b["messages"] as? [[String: Any]] { b["messages"] = Self.withoutPictureErrors(Self.forClaude(m)) }
+        if let m = b["messages"] as? [[String: Any]] { b["messages"] = Self.withoutPictureErrors(Self.settled(Self.forClaude(m))) }
         var betas: [String] = []
         let model = b["model"] as? String ?? ""
         if useFallbacks, !model.contains("haiku") {
