@@ -97,7 +97,7 @@ final class Dashboard: ObservableObject {
         "chart": #"{"series": [numbers], "labels"? [strings], "style": "line"|"bar", "unit"?}"#,
         "kv": #"{"rows": [{"key", "value"}]}"#,
         "counter": #"{"value": n, "goal"?: n, "unit"?: "glasses", "label"?, "reset": "daily"|"never"} — the user taps + / −"#,
-        "progress": #"{"value": 0…1, or how many are done with "of": how many there are, "label"?}"#,
+        "progress": #"{"value": 0…1, or how many are done with "of": how many there are, "label"?}. For something on its way from one place to another, add "from" and "to" (short names), "icon"? (SF Symbol of what travels), and "start" and "end" (ISO 8601) when known: it then moves along its path by the clock, without a value"#,
         "countdown": #"{"target": ISO 8601, "label"?}"#,
         "image": #"{"url" or "path", "caption"?}"#,
         "html": #"{"html": "a self-contained snippet (inline CSS/JS/SVG) — anything custom"}. Write it without <html>, so it sits on the card in the app's own look: no background or frame of its own, var(--ink), var(--ink2), var(--line), var(--fill) and var(--accent) for colors (they follow light and dark; one accent, sparingly), the system font. The tiles' own pieces are there as classes: big (the number that matters, <small> beside it for its unit), note (the quiet line), rows (a list with hairlines), and plain and class=primary buttons. No title of its own, the card has one. In it: squad.onData(d => …) runs with what the widget's source fetched, now and after every refresh (squad.data is the latest); squad.save(anything) keeps what the user did, squad.state has it again next time (localStorage works too). There are 112 points of height in one row and 294 in two; the card takes as many rows as the page needs, so keep it low, side by side rather than stacked, and don't fill the height"#,
@@ -441,6 +441,7 @@ final class Dashboard: ObservableObject {
         case "list", "events", "checklist": return d["items"] is [Any]
         case "kv": return d["rows"] is [Any]
         case "chart": return (d["series"] as? [Any])?.isEmpty == false
+        case "progress" where filled("from") && filled("to") && filled("start") && filled("end"): return true
         case "metric", "counter", "progress": return filled("value") || (d["marks"] as? [Any])?.isEmpty == false || (d["trend"] as? [Any])?.isEmpty == false
         case "markdown", "notes": return filled("text")
         case "html": return filled("html")
@@ -663,10 +664,10 @@ final class Dashboard: ObservableObject {
             out["lat"] = la; out["lon"] = lo; out["resolved"] = place
             out["place"] = [f["name"] as? String, f["country_code"] as? String].compactMap { $0 }.joined(separator: ", ")
         }
-        let url = "https://api.open-meteo.com/v1/forecast?latitude=\(lat!)&longitude=\(lon!)&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m&hourly=precipitation_probability,temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=5"
+        let url = "https://api.open-meteo.com/v1/forecast?latitude=\(lat!)&longitude=\(lon!)&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m&hourly=precipitation_probability,temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=5"
         let (d, _) = try await URLSession.shared.data(from: URL(string: url)!)
         guard let w = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { throw SourceError(errorDescription: "Weather service didn't answer.") }
-        out["current"] = w["current"]; out["daily"] = w["daily"]
+        out["current"] = w["current"]; out["daily"] = w["daily"]; out["offset"] = w["utc_offset_seconds"]
         // Two days are enough for the hours ahead.
         if let h = w["hourly"] as? [String: [Any]] { out["hourly"] = h.mapValues { Array($0.prefix(48)) } }
         return out

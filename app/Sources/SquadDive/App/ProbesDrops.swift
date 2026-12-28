@@ -16,12 +16,15 @@ extension Probes {
         let env = ProcessInfo.processInfo.environment, fm = FileManager.default
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
         let recordOnly = CommandLine.arguments.contains("--record-drops-only")
-        let live = env["SQUADDIVE_DROP_LIVE"] == "1"
+        // SQUADDIVE_FILM=<file.mp4> films one agent and a group at the screen's own size, on SQUADDIVE_DROP_FOLDER, with real answers.
+        let film = env["SQUADDIVE_FILM"].flatMap { f in env["SQUADDIVE_DROP_FOLDER"].map { (URL(fileURLWithPath: f), URL(fileURLWithPath: $0)) } }
+        let live = env["SQUADDIVE_DROP_LIVE"] == "1" || film != nil
         if recordOnly && (env["SQUADDIVE_DATA_DIR"]?.isEmpty != false || env["SQUADDIVE_DROP_FRAMES"]?.isEmpty != false) {
             check(false, "recording needs an isolated data folder and a frame directory")
             return
         }
         Crew.shared.load()
+        if film != nil, Crew.shared.agents.isEmpty { for n in ["Maya", "Atlas", "Iris"] { var a = Crew.shared.add(n); a.model = "claude-sonnet-5-6"; Crew.shared.save(a) }; Crew.shared.load() }
         guard let maya = Crew.shared.agent(named: "maya"), let atlas = Crew.shared.agent(named: "atlas"), let iris = Crew.shared.agent(named: "iris") else {
             check(false, "default crew has Maya, Atlas and Iris"); return
         }
@@ -43,16 +46,17 @@ extension Probes {
         // A sample folder, shown in its own Finder window.
         let root = URL(fileURLWithPath: "/Users/Shared/Deal Room", isDirectory: true)
         guard !fm.fileExists(atPath: root.path) else { check(false, "\(root.path) already exists; move it away first"); return }
-        try? fm.createDirectory(at: root.appendingPathComponent("Signed"), withIntermediateDirectories: true)
+        if let film { try? fm.copyItem(at: film.1, to: root) } else { try? fm.createDirectory(at: root.appendingPathComponent("Signed"), withIntermediateDirectories: true) }
         defer { try? fm.removeItem(at: root) }
+        let contract = film == nil ? "Contract v2.txt" : "Contract v2.docx"
         for (name, text) in [("Contract v2.txt", "Payment terms: net 60.\nRenewal notice: 60 days before the term ends.\n"),
                              ("Order form.txt", "Payment terms: net 30.\nRenewal notice: 30 days before the term ends.\n"),
-                             ("Pricing.csv", "Plan,Seats,Monthly\nTeam,25,40\nBusiness,100,32\n")] {
+                             ("Pricing.csv", "Plan,Seats,Monthly\nTeam,25,40\nBusiness,100,32\n")] where film == nil {
             try? text.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
-        let backdrop = UIDemo.showBackdrop([Color(red: 0.05, green: 0.14, blue: 0.35), Color(red: 0.11, green: 0.34, blue: 0.73), Color(red: 0.41, green: 0.67, blue: 0.96)]); defer { backdrop.close() }
+        let backdrop = UIDemo.showBackdrop(film != nil ? [] : [Color(red: 0.05, green: 0.14, blue: 0.35), Color(red: 0.11, green: 0.34, blue: 0.73), Color(red: 0.41, green: 0.67, blue: 0.96)]); defer { backdrop.close() }
         // Recording: in front of the user's own windows, so none of them is dropped on or named.
-        if env["SQUADDIVE_DROP_FRAMES"]?.isEmpty == false { backdrop.level = .normal; backdrop.orderFrontRegardless() }
+        if film != nil || env["SQUADDIVE_DROP_FRAMES"]?.isEmpty == false { backdrop.level = .normal; backdrop.orderFrontRegardless() }
         let screen = NSScreen.main!, vf = screen.visibleFrame, top = screen.frame.maxY
         let dock = DockController(), bubble = DropBubbleController()
         var hand = NSPoint(x: vf.midX, y: vf.midY), shift = false
@@ -67,7 +71,7 @@ extension Probes {
         defer { dock.hide() }
 
         let dockTop = top - dock.frame.maxY
-        var win = CGRect(x: vf.maxX - 840, y: dockTop + 30, width: 600, height: 300)      // top-left origin
+        var win = film == nil ? CGRect(x: vf.maxX - 840, y: dockTop + 30, width: 600, height: 300) : CGRect(x: vf.maxX - 1060, y: 180, width: 800, height: 340)      // top-left origin
         // An open macOS prompt can't be dropped on, so the sample window goes beside it.
         let prompts = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
             .filter { ["UserNotificationCenter", "SecurityAgent"].contains($0[kCGWindowOwnerName as String] as? String ?? "") }
@@ -84,7 +88,7 @@ extension Probes {
           set current view of w to icon view
           set toolbar visible of w to false
           set arrangement of icon view options of w to arranged by name
-          set icon size of icon view options of w to 64
+          set icon size of icon view options of w to \(film == nil ? 64 : 112)
           return id of w
         end tell
         """, language: .appleScript)
@@ -111,6 +115,14 @@ extension Probes {
         let region = CGRect(x: win.minX - 60, y: dockTop - 20, width: vf.maxX - win.minX + 60, height: dock.frame.height + 40)
         let recorder = env["SQUADDIVE_DROP_FRAMES"].map { dir in Task { await record(region, finderTitle: root.lastPathComponent, to: URL(fileURLWithPath: dir)) } }
         defer { recorder?.cancel() }
+        let camera = Camera(), hud = film.map { _ in HUDController() }
+        if let film {
+            let id = AppWindows.list(pid: NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.processIdentifier ?? 0).first { $0.title == root.lastPathComponent }?.id
+            guard let id else { check(false, "the sample window can be filmed"); return }
+            await camera.start(to: film.0, bundles: ["com.apple.finder"], without: [], only: [id])
+            if let p = camera.problem { check(false, p); return }
+            line(String(format: "at %.2f start", Date().timeIntervalSince1970)); await wait(1)
+        }
 
         /// Where an item's icon is, in global top-left coordinates.
         func icon(_ name: String) -> CGPoint? {
@@ -151,25 +163,30 @@ extension Probes {
 
         line("— Dropping one agent —")
         mark("one", env)
-        if await finder(), let p = icon("Signed") {
+        if film != nil {} else if await finder(), let p = icon("Signed") {
             await drag(maya, to: cocoa(p))
             check(dropped?.target.kind == .folder && same(dropped?.target.path, root.appendingPathComponent("Signed")), "on a folder's icon: that folder (\(dropped?.target.path ?? "nothing"))")
             bubble.close(); await wait(0.5)
         } else { check(false, "found the folder's icon") }
-        if await finder(), let p = icon("Contract v2.txt") {
+        if await finder(), let p = icon(contract) {
             await drag(maya, to: cocoa(p))
-            check(dropped?.target.kind == .file && same(dropped?.target.path, root.appendingPathComponent("Contract v2.txt")), "on a file's icon: that file")
+            check(dropped?.target.kind == .file && same(dropped?.target.path, root.appendingPathComponent(contract)), "on a file's icon: that file")
             check(bubble.isOpen && bubble.agent?.id == maya.id && !bubble.isGroup, "the bubble opens for \(maya.name) and that file")
             await type("What are the payment terms here?"); await wait(1.0)
             if live {
                 bubble.submit()
                 let s = await finished(), answer = Crew.shared.session(for: maya).finalText
                 check(s != nil && answer.contains("60") && (answer.range(of: "30").map { answer.range(of: "60")!.lowerBound < $0.lowerBound } ?? true), "\(maya.name) answers from that file, in \(Int(s ?? 0)) s: \(answer.prefix(160))")
+                if film != nil { line(String(format: "at %.2f answered", Date().timeIntervalSince1970)); await wait(5) }
             }
             bubble.close(); await wait(0.5)
         } else { check(false, "found the file's icon") }
 
         line("— Dropping a group —")
+        if film != nil {
+            Crew.shared.session(for: maya).hudVisible = false; await wait(1)
+            line(String(format: "at %.2f group", Date().timeIntervalSince1970)); await wait(0.8)
+        }
         mark("group", env)
         let basketAt = NSPoint(x: win.maxX - 40, y: top - win.maxY - 90)
         for a in [maya, atlas, iris] {
@@ -185,7 +202,7 @@ extension Probes {
         await wait(0.45); dock.basketDragEnded(); await wait(0.9)
         check(dropped?.who == [maya.name, atlas.name, iris.name] && dropped?.target.kind == .folder && same(dropped?.target.path, root), "dropping the basket in the window puts all three on the folder it shows")
         check(bubble.isGroup && dock.basket.isEmpty, "the bubble is for the group and the basket is empty again")
-        await type("Compare these and flag what conflicts"); await wait(1.2)
+        await type(film == nil ? "Compare these and flag what conflicts" : "Compare the contract with the order form. Check that the prices add up. Draft a note to Jake about whatever conflicts."); await wait(film == nil ? 1.2 : 2.2)
         if live {
             bubble.submit()
             let s = await finished(240), room = GroupChats.shared.rooms.first
@@ -193,7 +210,10 @@ extension Probes {
             check(s != nil && all.contains("60") && all.contains("30"), "the group finds that net 60 and net 30 conflict, in \(Int(s ?? 0)) s")
             for m in posts { line("    \(m.from): \(m.text.replacingOccurrences(of: "\n", with: " ").prefix(220))") }
             if let room {
-                ChatWindowController.shared.showGroup(room.id); await wait(2)
+                if film != nil { line(String(format: "at %.2f done", Date().timeIntervalSince1970)); await wait(3); bubble.close() }
+                ChatWindowController.shared.showGroup(room.id)
+                if film != nil { ChatWindowController.shared.place(NSRect(x: vf.maxX - 1250, y: top - 945, width: 1130, height: 790)); await wait(7) }
+                await wait(2)
                 if let n = ChatWindowController.shared.windowNumber { try? await UIDemo.captureWindow(n, to: Brand.dataDir.appendingPathComponent("group.png")) }
                 ChatWindowController.shared.close()
             }
@@ -201,7 +221,8 @@ extension Probes {
         bubble.close(); await wait(0.5)
         mark("end", env)
         recorder?.cancel()
-        if recordOnly { before?.activate(); return }
+        if film != nil { line(String(format: "at %.2f end", Date().timeIntervalSince1970)); await camera.stop(); _ = hud }
+        if recordOnly || film != nil { before?.activate(); return }
 
         line("— Dropping on an app window and on nothing —")
         let doc = root.appendingPathComponent("Order form.txt")

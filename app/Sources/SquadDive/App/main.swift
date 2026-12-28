@@ -387,7 +387,7 @@ MainActor.assumeIsolated {
     let tour = args.firstIndex(of: "--tour").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
     if tour != nil {
         guard Bundle.main.bundleIdentifier != Brand.bundleID, ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("needs a copy of the app with its own ID, and a scratch SQUADDIVE_DATA_DIR"); exit(2) }
-        Tour.shared.prepare()
+        Tour.shared.prepare(tour!)
         Task { @MainActor in try? await Task.sleep(for: .seconds(4)); await Tour.shared.run(tour!); fflush(stdout); NSApp.terminate(nil) }
         RunLoop.main.run(until: Date().addingTimeInterval(3))
     }

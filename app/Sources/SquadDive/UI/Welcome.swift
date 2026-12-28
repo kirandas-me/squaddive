@@ -41,6 +41,8 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     var home: ((String) -> NSPoint?)?
     /// Opens the window at an agent's chat.
     var open: ((AgentProfile) -> Void)?
+    /// The agent is in its place and asks what to take care of: the answer can be typed right away.
+    var arrived: (() -> Void)?
 
     var step: Step { steps[min(at, steps.count - 1)] }
     var name: String { agent.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -219,6 +221,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
             withAnimation(Motion.allowed ? Motion.home : .easeOut(duration: 0.2)) { leaving = true }
             try? await Task.sleep(for: .seconds(Motion.allowed ? 0.76 : 0.2))
             close()
+            arrived?()
         }
     }
 

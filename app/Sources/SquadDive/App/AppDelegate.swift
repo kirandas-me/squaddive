@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ChatWindowController.shared.onLetGo = { [weak self] in self?.dock.orbDragEnded($0, home: $1) }
         Welcome.shared.home = { ChatWindowController.shared.railCenter($0) }
         Welcome.shared.open = { ChatWindowController.shared.show(agent: $0) }
+        Welcome.shared.arrived = { ChatWindowController.shared.show(); ChatWindowController.shared.wantsFocus.toggle() }
         dock.onBoard = { ChatWindowController.shared.pour(from: "tool.tasks") { $0.go(.tasks) } }
         dock.onChat = { [weak self] agent in
             // Out of the chats button when that was clicked, or out of the agent whose menu it was.

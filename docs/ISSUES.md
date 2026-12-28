@@ -234,7 +234,7 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 
 ## Tested again after fixing
 
-- 545 unit tests in 70 suites pass, and the repo check finds nothing.
+- 551 unit tests in 70 suites pass, and the repo check finds nothing.
 - The built-in checks on the finished app: stop, vault, gateway, audit, connecting, steps, second look, widgets, groups, four at once, proactive,
   wake words, squad voice, files, away, local API, teaching, routines, personality, capture, window keys, the agents' browser, canvas,
   slash commands and the desktop pieces. All pass. The canvas check failed three lines once while two copies ran at the same time, and

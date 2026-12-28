@@ -21,11 +21,11 @@ final class Tour {
     }
 
     private static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
-    private func wait(_ s: Double) async { await Self.wait(s) }
-    private func say(_ s: String) { print(s); fflush(stdout) }
+    func wait(_ s: Double) async { await Self.wait(s) }
+    func say(_ s: String) { print(s); fflush(stdout) }
     @discardableResult
-    private func check(_ ok: Bool, _ what: String) -> Bool { say((ok ? "✓ " : "✗ FAILED ") + what); if !ok { bad += 1 }; return ok }
-    private func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+    func check(_ ok: Bool, _ what: String) -> Bool { say((ok ? "✓ " : "✗ FAILED ") + what); if !ok { bad += 1 }; return ok }
+    func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while !done() { if Date() > end { return false }; await wait(0.1) }
         return true
@@ -33,9 +33,9 @@ final class Tour {
 
     // MARK: Hands
 
-    private struct Found { var label: String; var frame: NSRect; var role: String }
+    struct Found { var label: String; var frame: NSRect; var role: String }
     /// What a screen reader finds in a window, for its place on screen.
-    private func all(in w: NSWindow) -> [Found] {
+    func all(in w: NSWindow) -> [Found] {
         var out: [Found] = [], seen = 0
         func text(_ o: NSObject, _ name: String) -> String? {
             let sel = NSSelectorFromString(name)
@@ -45,7 +45,7 @@ final class Tour {
             guard depth < 80, seen < 8000, let o = e as? NSObject else { return }
             seen += 1
             let label = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue", "accessibilityPlaceholderValue", "accessibilityHelp"].lazy.compactMap { text(o, $0) }.first { !$0.isEmpty } ?? ""
-            let f = (o as? NSAccessibilityElementProtocol)?.accessibilityFrame() ?? (o.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue ?? .zero
+            let f = (o as? NSAccessibilityElementProtocol)?.accessibilityFrame() ?? (o.responds(to: NSSelectorFromString("accessibilityFrame")) ? (o.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue : nil) ?? .zero
             if f.width > 1, f.height > 1 { out.append(Found(label: label, frame: f, role: text(o, "accessibilityRole") ?? "")) }
             let sel = NSSelectorFromString("accessibilityChildren")
             for c in (o.responds(to: sel) ? o.perform(sel)?.takeUnretainedValue() as? [Any] : nil) ?? [] { walk(c, depth + 1) }
@@ -54,14 +54,14 @@ final class Tour {
         return out
     }
     /// Whether some text can be read in the window, above the message field.
-    private func inView(_ text: String) -> Bool {
+    func inView(_ text: String) -> Bool {
         guard let w = window else { return false }
         let seen = NSRect(x: w.frame.minX, y: w.frame.minY + 70, width: w.frame.width, height: w.frame.height - 110)
         return all(in: w).contains { $0.label.contains(text) && seen.contains(NSPoint(x: $0.frame.midX, y: $0.frame.midY)) }
     }
-    private var window: NSWindow? { Welcome.shared.window ?? NSApp.window(withWindowNumber: ChatWindowController.shared.windowNumber ?? 0) }
+    var window: NSWindow? { Welcome.shared.window ?? NSApp.window(withWindowNumber: ChatWindowController.shared.windowNumber ?? 0) }
 
-    private func move(to p: NSPoint) async {
+    func move(to p: NSPoint) async {
         let from = pointer.frame.origin, to = NSPoint(x: p.x - 4, y: p.y - 28), far = hypot(to.x - from.x, to.y - from.y)
         let steps = max(8, Int(min(0.55, 0.2 + far / 2600) * 60))
         for i in 1...steps {
@@ -72,7 +72,7 @@ final class Tour {
         pointer.orderFrontRegardless()
     }
 
-    private func click(at p: NSPoint, in w: NSWindow) async {
+    func click(at p: NSPoint, in w: NSWindow) async {
         await move(to: p); await wait(0.12)
         let at = w.convertPoint(fromScreen: p)
         for (t, up) in [(NSEvent.EventType.leftMouseDown, false), (.leftMouseUp, true)] {
@@ -84,7 +84,7 @@ final class Tour {
 
     /// Clicks what is called `label`: a button first, then anything.
     @discardableResult
-    private func press(_ label: String, within s: Double = 4, part: Bool = false) async -> Bool {
+    func press(_ label: String, within s: Double = 4, part: Bool = false) async -> Bool {
         var hit: (Found, NSWindow)?
         _ = await until(s) {
             guard let w = self.window else { return false }
@@ -102,13 +102,13 @@ final class Tour {
         return true
     }
 
-    private func type(_ text: String, pace: Double = 0.045) async {
+    func type(_ text: String, pace: Double = 0.045) async {
         for ch in text {
             (window?.firstResponder as? NSTextView)?.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0))
             await wait(pace)
         }
     }
-    private func enter() {
+    func enter() {
         guard let w = window else { return }
         for t in [NSEvent.EventType.keyDown, .keyUp] {
             if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
@@ -119,7 +119,8 @@ final class Tour {
     // MARK: The way through
 
     /// Something to stand on before the app starts, so the camera knows this app.
-    func prepare() {
+    func prepare(_ what: String = "") {
+        if what.hasPrefix("film:") { seed() }
         backdrop = UIDemo.showBackdrop()
         pointer.isOpaque = false; pointer.backgroundColor = .clear; pointer.hasShadow = false; pointer.ignoresMouseEvents = true
         pointer.level = .screenSaver
@@ -167,6 +168,7 @@ final class Tour {
         }
 
         if folder == "existing" { await lookAround(); return }
+        if folder.hasPrefix("film:") { await film(String(folder.dropFirst(5))); return }
 
         if !crew.agents.isEmpty, UserDefaults.standard.bool(forKey: "setupDone") {
             // The same user, the next day.

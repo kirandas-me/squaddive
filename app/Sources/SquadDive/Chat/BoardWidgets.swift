@@ -66,7 +66,9 @@ private struct Big: View {
             Text(text).font(.system(size: 29, weight: .medium)).tracking(-1.1).monospacedDigit().foregroundStyle(DS.ink)
             if let small { Text(small).font(.system(size: 15, weight: .medium)).tracking(-0.3).foregroundStyle(DS.ink2) }
         }
-        .lineLimit(1).minimumScaleFactor(0.55).contentTransition(.numericText())
+        .lineLimit(1).minimumScaleFactor(0.55)
+        // The digits roll the way the number went.
+        .contentTransition(.numericText(value: Double(text.filter { $0.isASCII && ($0.isNumber || $0 == "." || $0 == "-") }) ?? 0)).animation(Motion.allowed ? Motion.soft : nil, value: text)
     }
 }
 
@@ -129,13 +131,13 @@ struct BoardBody: View {
         case "chart": ChartBody(d: d, title: widget.title, wide: wide, tint: tint)
         case "kv": KVBody(rows: BoardData.items(d, "rows"))
         case "counter": CounterBody(widget: widget, tint: tint)
-        case "progress": ProgressBody(d: d, tint: tint)
+        case "progress": if Journey(d) != nil { JourneyBody(d: d, tint: tint) } else { ProgressBody(d: d, tint: tint) }
         case "countdown": CountdownBody(target: BoardData.date(d, "target"), label: BoardData.text(d, "label"))
         case "image": ImageBody(d: d)
         case "html":
             // Only a whole page has a paper of its own to round; a snippet may use the last corner.
             HTMLWidget(widget: widget).clipShape(RoundedRectangle(cornerRadius: (BoardData.text(d, "html") ?? "").lowercased().contains("<html") ? 12 : 2, style: .continuous))
-        case "weather": WeatherBody(d: d)
+        case "weather": WeatherBody(d: d, wide: wide)
         case "activity": ActivityBody()
         case "reminders": RemindersBody()
         case "people": PeopleBody()
@@ -450,13 +452,21 @@ private struct ImageBody: View {
 
 private struct WeatherBody: View {
     let d: [String: Any]
+    let wide: Bool
     var body: some View {
         if let w = BoardWeather(d) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(w.temperature).font(.system(size: 29, weight: .medium)).tracking(-1.1).monospacedDigit().foregroundStyle(.white)
                 Text(w.line).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
                 Spacer(minLength: 6)
-                if w.hours.count > 2 { HoursAhead(hours: w.hours, wet: w.rains).frame(height: 42) }
+                // One of the two in a small tile: the hours when rain is coming, or else the sun.
+                TimelineView(.periodic(from: .now, by: 60)) { t in
+                    let sun = BoardSky(d, now: t.date).sun
+                    HStack(alignment: .bottom, spacing: 28) {
+                        if w.hours.count > 2, wide || w.rains || sun == nil { HoursAhead(hours: w.hours, wet: w.rains).frame(height: 42) }
+                        if let sun, wide || !w.rains { SunPath(sun: sun).frame(height: 56) }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else { Nothing(BoardData.text(d, "location") == nil ? "Set a place in Edit" : "Loading") }

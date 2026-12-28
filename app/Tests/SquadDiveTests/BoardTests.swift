@@ -88,6 +88,72 @@ import Testing
         #expect(BoardWeather(["current": ["temperature_2m": -0.6, "weather_code": 0]])?.temperature == "-1°")
     }
 
+    private func here(_ at: String, code: Int = 0) throws -> BoardSky {
+        let data: [String: Any] = ["offset": 3600, "current": ["weather_code": code], "daily": ["sunrise": ["2026-12-27T07:50"], "sunset": ["2026-12-27T17:20"]]]
+        return BoardSky(data, now: try #require(ISO8601DateFormatter().date(from: "2026-12-27T\(at):00Z")))
+    }
+
+    @Test func theSkyFollowsTheClockOfThePlace() throws {
+        // An hour ahead of UTC, so 11:30 is 12:30 there.
+        #expect(try here("11:30").light == .day)
+        #expect(try here("11:30").sun?.now == 750)
+        #expect(try here("11:30", code: 3).light == .grey)
+        #expect(try here("16:10").light == .low)
+        #expect(try here("06:40").light == .low)
+        #expect(try here("22:00").light == .night)
+        #expect(try here("22:00").sun?.up == false)
+        #expect(try here("11:30", code: 63).falls == .rain)
+        #expect(try here("11:30", code: 75).falls == .snow)
+        #expect(try here("11:30").falls == nil)
+    }
+
+    @Test func withoutTheSunTheSkyStillShows() {
+        #expect(BoardSky(sky(now: "2026-01-01T12:45", rain: [0])).sun == nil)
+        #expect(BoardSky([:]).light == .low)
+        // A place where the sun doesn't come up.
+        #expect(BoardSky(["offset": 0, "daily": ["sunrise": ["2026-12-27T00:00"], "sunset": ["2026-12-27T00:00"]]]).sun == nil)
+    }
+
+    @Test func theSunIsHighestInTheMiddle() {
+        #expect(SunPath.part(.init(now: 755, rise: 470, set: 1040)) == 0.5)
+        #expect(SunPath.part(.init(now: 1430, rise: 470, set: 1040)) > 0.96)
+        // Past midnight it starts over.
+        #expect(SunPath.part(.init(now: 60, rise: 470, set: 1040)) < 0.05)
+    }
+
+    // MARK: On its way
+
+    @Test func aFlightMovesByTheClock() throws {
+        let f = ISO8601DateFormatter(), start = try #require(f.date(from: "2026-12-27T10:00:00Z"))
+        let d: [String: Any] = ["from": "LIS", "to": "BER", "start": "2026-12-27T10:00:00Z", "end": "2026-12-27T14:00:00Z", "value": 0.9]
+        let half = try #require(Journey(d, now: start.addingTimeInterval(7200)))
+        #expect(half.part == 0.5 && half.line == "2h left" && !half.done)
+        #expect(Journey(d, now: start.addingTimeInterval(-60))?.part == 0)
+        #expect(Journey(d, now: start.addingTimeInterval(-60))?.line?.hasPrefix("Leaves ") == true)
+        #expect(Journey(d, now: start.addingTimeInterval(20_000))?.line == "Arrived")
+        #expect(Dashboard.shows(["from": "LIS", "to": "BER", "start": "2026-12-27T10:00:00Z", "end": "2026-12-27T14:00:00Z"], kind: "progress"))
+    }
+
+    @Test func aParcelGoesAsFarAsItIs() {
+        #expect(Journey(["from": "Porto", "to": "Home", "value": 0.4, "label": "In transit"])?.part == 0.4)
+        #expect(Journey(["from": "Porto", "to": "Home", "value": 3, "of": 4])?.part == 0.75)
+        #expect(Journey(["from": "Porto", "to": "Home", "value": 7])?.done == true)
+        #expect(Journey(["value": 0.4]) == nil)
+        #expect(!Dashboard.shows(["from": "Porto", "to": "Home"], kind: "progress"))
+        #expect([Journey.left(30), Journey.left(3600), Journey.left(5400), Journey.left(260_000)] == ["1 min", "1h", "1h 30m", "3 days"])
+    }
+
+    // MARK: Drawing
+
+    @Test func linesMoveBetweenTheirNumbers() {
+        let a = Levels([0, 10], lo: 0, hi: 10)
+        #expect(a.at == [0, 1] && Levels([4, 4], lo: 4, hi: 4).at == [0.5, 0.5])
+        #expect(a.height(0.5, stepped: false) == 0.5 && a.height(1, stepped: false) == 1 && a.height(0, stepped: false) == 0)
+        #expect(a.height(0.4, stepped: true) == 0 && a.height(1, stepped: true) == 1)
+        #expect((a + Levels(at: [1, 1, 1])).at == [1, 2, 1] && (a - .zero).at == [0, 1])
+        #expect(Levels.zero.height(0.5, stepped: false) == 0)
+    }
+
     // MARK: Numbers
 
     @Test func numbersReadAsAPersonWritesThem() {
@@ -98,6 +164,7 @@ import Testing
         #expect(BoardNumber.change([560, 620], ["Oct", "Nov"], unit: "$") == "November, $60 more than October")
         #expect(BoardNumber.change([7, 7], ["Oct", "Nov"], unit: nil) == "November, the same as October")
         #expect(BoardNumber.change([7], ["Nov"], unit: nil) == "Nov")
+        #expect(BoardNumber.change([1.0691, 1.0695], ["Oct", "Nov"], unit: nil) == "November, 0.0004 more than October")
         for moments in [["Oct", "Nov"], ["Monday", "Tuesday"], ["Q1", "Q2"], ["09:00", "10:00"], ["M", "T", "W"], ["12 Dec", "Today"], ["Sept", "October"], []] { #expect(BoardNumber.overTime(moments)) }
         for things in [["Northwind", "Harbor Print"], ["Marketing", "Sales", "Mayfield"], ["Rent", "Food"]] { #expect(!BoardNumber.overTime(things)) }
     }

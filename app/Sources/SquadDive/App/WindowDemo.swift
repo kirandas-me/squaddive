@@ -51,6 +51,7 @@ extension UIDemo {
             func wants(_ n: String) -> Bool { only.isEmpty || only.contains { n.contains($0) || $0.contains(n) } }
             if wants("group") { await BoardDemo.group(mode) { await shot(String($0.dropLast(4)), after: 0.1) } }
             if wants("board") { await BoardDemo.board(mode) { await shot(String($0.dropLast(4)), after: 0.01) } }
+            if wants("motion") { await BoardDemo.motion(mode) { await shot(String($0.dropLast(4)), after: 0.01) } }
             if wants("connectors") {
                 let nav = ExtensionsNav.shared
                 MCPHub.shared.sync()

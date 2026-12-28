@@ -243,7 +243,7 @@ struct WidgetFix: View {
     private func ask(_ who: AgentProfile) -> String {
         let brief = "The dashboard widget “\(widget.title)” (id \(widget.id)) can't show real data yet: \(error). Fix it end to end with `dashboard`: repair its source, or give it `needs` when only I can do something. Then refresh it."
         let s = Crew.shared.session(for: who)
-        if s.isBusy { s.steer(brief) } else { s.run(brief, origin: "Dashboard", keepThread: true, display: "Fix “\(widget.title)” on my board") }
+        if s.isBusy { s.steer(brief, display: "Fix “\(widget.title)” on my board") } else { s.run(brief, origin: "Dashboard", keepThread: true, display: "Fix “\(widget.title)” on my board") }
         return "\(who.name) is on it"
     }
 }

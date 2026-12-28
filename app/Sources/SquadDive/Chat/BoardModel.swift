@@ -129,7 +129,7 @@ final class BoardDesk: ObservableObject {
         let s = crew.session(for: crew.chief), a = Ask(agentID: crew.chief.id, text: text), before = Set(Dashboard.shared.widgets.map(\.id))
         asks.insert(a, at: 0)
         let brief = "\(text)\n\n(I asked this on my Dashboard page: put the answer there with the `dashboard` tool, and give it a source so it stays fresh.)"
-        if s.isBusy { s.steer(brief) } else { s.run(brief, origin: "Dashboard", keepThread: true, display: text) }
+        if s.isBusy { s.steer(brief, display: text) } else { s.run(brief, origin: "Dashboard", keepThread: true, display: text) }
         // At once, before the page is drawn again: for a moment it would show the new widget and the place kept for it.
         let watch = Dashboard.shared.$widgets.sink { [weak self] in self?.take(new: $0, since: before, for: a.id) }
         Task {

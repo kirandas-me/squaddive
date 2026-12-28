@@ -82,6 +82,10 @@ app/scripts/probe.sh --scratch --routine-probe    # watch-and-learn against Calc
 `--showcase-probe` films the README's demos: `SQUADDIVE_SCENE` names a JSON file with the agents, windows and spoken lines,
 `SQUADDIVE_FILM` the video, and `SQUADDIVE_BROWSER_PORT` a free port for the agents' browser. Real agents do the work, billed to your key.
 
+`--tour film:board`, `film:agent` and `film:pages` go through the Board, adding an agent, and the README's pictures with real models.
+`--drops-probe` with `SQUADDIVE_FILM=<file.mp4>` and `SQUADDIVE_DROP_FOLDER=<folder>` films one agent and a group on a copy of that folder.
+The films in `docs/media` are animated WebP at the size they were recorded: full color, and sharp where a GIF isn't.
+
 `make bench` gives a model nine real jobs and three agents a shared one, and checks the results with code. It opens small test
 apps of its own, works in the background, and costs from a few cents to about a dollar a model. See [BENCHMARKS](../BENCHMARKS.md).
 `--bench-instant` times the commands that need no model.

@@ -202,6 +202,11 @@ final class ChatWindowController: ObservableObject {
     func show(agent: AgentProfile? = nil, conversation: String? = nil) {
         if let agent { if agentID != agent.id { about = nil }; agentID = agent.id; groupID = nil; side = nil }
         if let conversation { session.open(conversation) }
+        // Whoever asks for an agent sees that agent, and not the page that was open last.
+        if agent != nil || conversation != nil {
+            if over != nil { withAnimation(Motion.sheet) { over = nil } }
+            if route != .chat { route = .chat }
+        }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
