@@ -240,7 +240,7 @@ final class Audit: ObservableObject {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         guard var line = try? enc.encode(e) else { return }
         line.append(0x0A)
-        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(line); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: file) { _ = try? h.seekToEnd(); try? h.write(contentsOf: line); try? h.close() }
         else { try? line.write(to: file) }
     }
 

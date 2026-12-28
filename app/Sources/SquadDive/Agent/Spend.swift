@@ -93,7 +93,7 @@ final class Spend: ObservableObject {
         let line = ["t": ISO8601DateFormatter().string(from: Date()), "agent": agentID, "model": model, "kind": kind,
                     "cost": b.unpriced != nil ? NSNull() : (b.cost * 1_000_000).rounded() / 1_000_000, "in": b.input, "out": b.output, "cr": b.cacheRead, "cw": b.cacheWrite] as [String: Any]
         if let data = try? JSONSerialization.data(withJSONObject: line), let h = try? FileHandle(forWritingTo: log) {
-            h.seekToEndOfFile(); h.write(data + Data("\n".utf8)); try? h.close()
+            _ = try? h.seekToEnd(); try? h.write(contentsOf: data + Data("\n".utf8)); try? h.close()
         } else if let data = try? JSONSerialization.data(withJSONObject: line) {
             try? (data + Data("\n".utf8)).write(to: log)
         }
