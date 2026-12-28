@@ -208,7 +208,7 @@ Press ⌃⌥Z, type `/undo`, or open Activity › Files and use Rewind.
 
 ## Uninstall
 
-1. Quit SquadDive from the menu bar.
+1. Quit SquadDive (⌘Q, or its icon by the clock).
 2. Delete SquadDive from Applications. If you built it, delete `app/build/SquadDive.app` and the repository.
 3. Delete your data: `~/.squaddive`.
 4. Remove saved keys and Vault items: in Keychain Access, search for `com.agentos.shell` and delete the entries.

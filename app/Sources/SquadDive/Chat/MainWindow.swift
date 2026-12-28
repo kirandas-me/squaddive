@@ -329,7 +329,9 @@ final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
     }
 
     private func build() -> NSMenu {
-        let main = NSMenu()
+        let main = NSMenu(), app = NSApp.delegate as? AppDelegate
+        // What also works from other apps.
+        let global: NSEvent.ModifierFlags = [.control, .option]
         func submenu(_ title: String, _ items: [NSMenuItem]) {
             let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let m = NSMenu(title: title)
@@ -345,6 +347,7 @@ final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
             .separator(),
             item("Hide \(Brand.appName)", #selector(NSApplication.hide(_:)), "h", target: NSApp),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], target: NSApp),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:)), target: NSApp),
             .separator(),
             item("Quit \(Brand.appName)", #selector(NSApplication.terminate(_:)), "q", target: NSApp),
         ])
@@ -364,6 +367,8 @@ final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
             NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
             NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
             NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+            .separator(),
+            item("Undo Last Agent Action", #selector(AppDelegate.undoLast), "z", global, target: app),
         ]
         submenu("Edit", edit)
         submenu("View", [
@@ -377,12 +382,31 @@ final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
             item("Memory", #selector(openMemory), "5"),
             item("Activity", #selector(openActivity), "6"),
             .separator(),
-            item("Toggle Canvas", #selector(toggleCanvas), "c", [.command, .option]),
+            item("Show Canvas", #selector(toggleCanvas), "c", [.command, .option]),
+            item("Hide Dock", #selector(AppDelegate.toggleDock), "d", global, target: app),
+        ])
+        submenu("Agents", [
+            item("Ask…", #selector(AppDelegate.openBar), " ", .option, target: app),
+            item("Talk", #selector(AppDelegate.talk), target: app),
+            item("Go Live", #selector(AppDelegate.toggleLive), "l", global, target: app),
+            .separator(),
+            item("Watch and Learn", #selector(AppDelegate.watchAndLearn), "w", global, target: app),
+            item("Record Screen", #selector(AppDelegate.toggleRecording), target: app),
+            .separator(),
+            item("Background Mode", #selector(AppDelegate.toggleBackground), "b", global, target: app),
+            item("Hide from Screen Sharing", #selector(AppDelegate.toggleCapture), "h", global, target: app),
+            .separator(),
+            item("Stop Everything", #selector(AppDelegate.stopEverything), target: app),
         ])
         submenu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", responder: true),
             item("Zoom", #selector(NSWindow.performZoom(_:)), "", responder: true),
+            .separator(),
+            item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), target: NSApp),
         ])
+        NSApp.windowsMenu = main.items.last?.submenu
+        submenu("Help", [item("\(Brand.appName) Website", #selector(openWebsite))])
+        NSApp.helpMenu = main.items.last?.submenu
         return main
     }
 
@@ -391,6 +415,7 @@ final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
         switch i.action {
         case #selector(newChat): return controller?.canStartFresh ?? false
         case #selector(openAgents): return controller?.group == nil
+        case #selector(toggleCanvas): i.title = canvasShows ? "Hide Canvas" : "Show Canvas"; return true
         default: return true
         }
     }
@@ -402,14 +427,18 @@ final class MainMenu: NSObject, NSWindowDelegate, NSMenuItemValidation {
     @objc func openMemory() { controller?.go(.memory) }
     @objc func newAgent() { Welcome.shared.show(.another) }
     @objc func openAgents() { controller?.go(Destination(route: .chat, details: true)) }
-    @objc func openConnectors() { controller?.go(.connectors) }
+    @objc func openConnectors() { controller?.goConnectors() }
     @objc func openBackground() { if controller?.isVisible != true { controller?.show() }; controller?.toggle(.background) }
     @objc func openActivity() { controller?.go(.activity) }
     @objc func openDashboard() { controller?.go(.dashboard) }
     @objc func openSettings() { controller?.go(.settings) }
     @objc func checkForUpdates() { Updater.shared.check() }
+    @objc func openWebsite() { NSWorkspace.shared.open(Brand.website) }
+    /// It is open behind other pages too, where nobody sees it.
+    private var canvasShows: Bool { controller.map { $0.isVisible && $0.route == .chat && $0.canvasVisible } ?? false }
     @objc func toggleCanvas() {
+        let show = !canvasShows
         controller?.go(.chat)
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller?.canvasVisible.toggle() }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { controller?.canvasVisible = show }
     }
 }

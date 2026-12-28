@@ -77,7 +77,7 @@ final class WakeWord: ObservableObject {
     }
 
     func start() {
-        guard enabled else { return }
+        guard enabled, VoiceTeacher.feed == nil else { return }
         // One listener at a time: Live mode hands over when it ends.
         if LiveMode.shared.isListening { LiveMode.shared.wakeAfter = true; return }
         if isListening { return }

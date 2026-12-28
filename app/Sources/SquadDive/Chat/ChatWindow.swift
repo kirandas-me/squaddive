@@ -142,6 +142,11 @@ final class ChatWindowController: ObservableObject {
     }
 
     func go(_ r: MainRoute, settingsTab: SettingsTab? = nil) { go(Destination(route: r, settings: settingsTab)) }
+    /// Coming from elsewhere, Connectors is as it was left. Asked for again while it shows, it goes back from one service to all of them.
+    func goConnectors() {
+        if route == .connectors, over == nil { ExtensionsNav.shared.open(.list) }
+        go(.connectors)
+    }
     func goFiles() { go(Destination(route: .activity, activity: .files)) }
 
     var frame: NSRect? { window?.frame }
@@ -200,6 +205,7 @@ final class ChatWindowController: ObservableObject {
     }
 
     func show(agent: AgentProfile? = nil, conversation: String? = nil) {
+        if Welcome.shared.comesFirst() { return }
         if let agent { if agentID != agent.id { about = nil }; agentID = agent.id; groupID = nil; side = nil }
         if let conversation { session.open(conversation) }
         // Whoever asks for an agent sees that agent, and not the page that was open last.

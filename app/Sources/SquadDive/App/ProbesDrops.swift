@@ -207,7 +207,7 @@ extension Probes {
             bubble.submit()
             let s = await finished(240), room = GroupChats.shared.rooms.first
             let posts = (room?.messages ?? []).filter { $0.kind != .user }, all = posts.map(\.text).joined(separator: " ")
-            check(s != nil && all.contains("60") && all.contains("30"), "the group finds that net 60 and net 30 conflict, in \(Int(s ?? 0)) s")
+            check(s != nil && ["60", "30"].allSatisfy { all.range(of: "net[ -]?\($0)", options: [.regularExpression, .caseInsensitive]) != nil }, "the group finds that net 60 and net 30 conflict, in \(Int(s ?? 0)) s")
             for m in posts { line("    \(m.from): \(m.text.replacingOccurrences(of: "\n", with: " ").prefix(220))") }
             if let room {
                 if film != nil { line(String(format: "at %.2f done", Date().timeIntervalSince1970)); await wait(3); bubble.close() }

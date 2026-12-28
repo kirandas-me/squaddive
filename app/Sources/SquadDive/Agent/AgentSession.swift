@@ -916,13 +916,15 @@ final class AgentSession: ObservableObject, Identifiable {
             }
         }
         guard var key = apiKey else {
-            if LocalModel.available, let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac. You have no tools; say so if the request needs them.") {
+            // The on-device model can't read a file or look anything up, and makes up an answer when it is asked to. It gets small talk only.
+            if attachments.isEmpty, let local = await LocalModel.fastReply(command, name: agent.name, style: Personality.shared.compactStyle, always: true) {
                 if Task.isCancelled { return }
-                completeLocally(command, answer: local, note: "No API key — answered by the on-device model")
+                completeLocally(command, answer: local, note: "No AI model yet: answered by the Mac's own")
                 return
             }
             if Task.isCancelled { return }
-            finalText = "Add an Anthropic or OpenAI API key, or connect another model, in Settings (menu bar ◉ › Settings… › Brain)."
+            finalText = "I need an AI model for that. Add an Anthropic or OpenAI key, or connect another model, in Settings › AI model."
+            addOffer(Offer(title: "Connect an AI model", icon: "link", actions: [.init(label: "Choose one", kind: "open_view", value: "ai model")]))
             setPhase(.failed); return
         }
         let settings = Settings.shared
@@ -1128,8 +1130,8 @@ final class AgentSession: ObservableObject, Identifiable {
                     continue
                 }
                 // Offline: the on-device model answers what it can, so you're never left with nothing.
-                if error is URLError, !acted, LocalModel.available,
-                   let local = try? await LocalModel.respond(command, instructions: "You are a helpful assistant on a Mac that is offline right now. You have no tools. Answer if you can from general knowledge; otherwise say briefly that it needs a connection.") {
+                if error is URLError, !acted, attachments.isEmpty,
+                   let local = await LocalModel.fastReply(command, name: agent.name, style: Personality.shared.compactStyle, always: true) {
                     if Task.isCancelled { return }
                     finalText = local
                     addStep(icon: "wifi.slash", title: "Offline — answered by the on-device model", state: .ok)

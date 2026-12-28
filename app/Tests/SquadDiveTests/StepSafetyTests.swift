@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import SquadDive
@@ -134,6 +135,16 @@ struct StepSafetyTests {
         _ = g.note("left_click", changed: nil); _ = g.note("screenshot", changed: false)
         #expect(g.count == 1)
         #expect(StillGuard.counts([["click": "a"]]) && !StillGuard.counts([["wait": 100]]) && !StillGuard.counts([["click": "Refresh"], ["wait": 2000]]))
+    }
+
+    @Test @MainActor func aWindowThatOnlyStopsBeingActiveHasNotChanged() {
+        let active = StillGuard.Look(cells: [UInt8](repeating: 200, count: StillGuard.columns * StillGuard.rows))
+        let dimmed = StillGuard.Look(cells: [UInt8](repeating: 160, count: StillGuard.columns * StillGuard.rows))
+        let w: CGWindowID = 4_000_000_001
+        #expect(Act.noteChange(w, active, active: true) == nil)
+        #expect(Act.noteChange(w, dimmed, active: false) == nil)
+        #expect(Act.noteChange(w, dimmed, active: false) == false)
+        #expect(Act.noteChange(w, active, active: false) == true)
     }
 
     @Test func aCaretAndThePointerAreNoChange() {

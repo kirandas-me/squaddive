@@ -206,6 +206,13 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 | 197 | Briefings | Somebody who sets SquadDive up in the evening gets an evening briefing in their first minute | Seen | fixed |
 | 198 | Stability | A full disk while a log or memory is written, or another app closing its `--mcp` connection, crashes the app | Seen | fixed |
 | 199 | Typing in the background | An agent that clicks inside existing text only gets the text box, not the place it clicked, so the next words land elsewhere | Seen | fixed |
+| 200 | No model yet | Without a model, an agent asked about attached files answers with a total it made up. The same can happen when the connection drops | Seen | fixed |
+| 201 | First run | Coming back to the setup by the Dock icon opens the window over it, with "Your assistant" in it and nobody there | Seen | fixed |
+| 202 | Menus | The icon by the clock has 17 lines, most of them of no use while another app is in front, and the menu bar lacks them | Seen | fixed |
+| 203 | Connectors | On the page of one service, Connectors in the rail and ⌘3 do nothing | Seen | fixed |
+| 204 | Repeating | An agent that keeps pressing something dead is stopped too late: after 12 seconds its window loses the active look, and that counts as a change | Seen | fixed |
+| 205 | Code | The strip with live windows from the old Board is still in the code, and nothing shows it | Read | removed |
+| 206 | Stability | A test copy crashed once, inside SwiftUI, while macOS asked what is under the pointer | Seen once | open: not seen again, also not in 2.8 million such questions on every page with freed memory scrambled |
 | 200 | Live | "You have control, work goes on when you pause" stays on the voice bar while agents in their own windows work on beside you | Seen | fixed |
 | 201 | Steps | Steps on a web page read like code: `fill ] input(text) "From" value=""` | Seen | fixed |
 
@@ -234,7 +241,8 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 
 ## Tested again after fixing
 
-- 551 unit tests in 70 suites pass, and the repo check finds nothing.
+- 552 unit tests in 70 suites pass, and the repo check finds nothing.
+- Every item of the icon menu, the Dock icon's menu and the menu bar, chosen in light and dark. The download installs, updates and starts.
 - The built-in checks on the finished app: stop, vault, gateway, audit, connecting, steps, second look, widgets, groups, four at once, proactive,
   wake words, squad voice, files, away, local API, teaching, routines, personality, capture, window keys, the agents' browser, canvas,
   slash commands and the desktop pieces. All pass. The canvas check failed three lines once while two copies ran at the same time, and

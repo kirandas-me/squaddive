@@ -19,12 +19,14 @@ extension Probes {
         let dock = DockController()
         dock.snap(to: .bottom); dock.show()
         c.homeOf = { [weak dock] in dock?.orbCenter($0) }
-        let jobs: [(agent: String, bundle: String, app: String, steps: [[String: Any]])] = [
-            ("friday", "com.apple.calculator", "Calculator", [["click": "5"], ["wait": 500], ["click": "add"], ["wait": 500], ["click": "7"], ["wait": 500], ["click": "equals"], ["wait": 900], ["click": "2"]]),
-            ("maya", "com.apple.Dictionary", "Dictionary", [["type": "serendipity", "into": "Search"], ["wait": 900], ["key": "return"], ["wait": 900], ["scroll": "down"]]),
-            ("iris", "com.apple.FontBook", "Font Book", [["click": "search field"], ["wait": 400], ["type": "Helvetica"], ["wait": 900], ["key": "cmd+a"]]),
-        ]
+        // Only in apps that weren't open: what is in them otherwise is the user's.
         let before = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let jobs: [(agent: String, bundle: String, app: String, steps: [[String: Any]])] = [
+            (Crew.shared.chief.name, "com.apple.calculator", "Calculator", [["click": "5"], ["wait": 500], ["click": "add"], ["wait": 500], ["click": "7"], ["wait": 500], ["click": "equals"], ["wait": 900], ["click": "2"]]),
+            ("maya", "com.apple.Dictionary", "Dictionary", [["type": "serendipity", "into": "Search"], ["wait": 900], ["key": "return"], ["wait": 900], ["scroll": "down"]]),
+            ("iris", "com.apple.FontBook", "Font Book", [["key": "cmd+f"], ["wait": 400], ["type": "Helvetica"], ["wait": 900], ["key": "cmd+a"]]),
+        ].filter { !before.contains($0.1) }
+        guard !jobs.isEmpty else { print("· its apps are open: close them first"); return }
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = false
         for j in jobs { if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: j.bundle) { _ = try? await NSWorkspace.shared.openApplication(at: u, configuration: cfg) } }
         try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -77,7 +79,6 @@ extension Probes {
         for t in tasks { print("   " + (await t.value)) }
         try? await Task.sleep(nanoseconds: 600_000_000)
         try? await Task.sleep(nanoseconds: 1_200_000_000)
-        if onDashboard { check(LiveEyes.shared.pictures.count == 3 || !ChatWindowController.shared.isOnScreen, "the dashboard has a live picture of each window (\(LiveEyes.shared.pictures.count))") }
         if let frames, let n = ChatWindowController.shared.windowNumber { try? await UIDemo.captureWindow(n, to: frames.appendingPathComponent("stage.png")) }
         if onDashboard {
             // A window beside SquadDive's keeps its cursor; only one that would sit on top of SquadDive's must hide.
@@ -85,13 +86,13 @@ extension Probes {
             let frame = (own as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .null
             check(!frame.isNull && c.cursors.values.allSatisfy { $0.model.hidden || !frame.contains($0.pos) }, "no cursors float over SquadDive's own window")
         }
-        else { check(most == 3, "three agents, three cursors at once (\(most): \(seen.sorted().joined(separator: ", ")))") }
+        else { check(most == jobs.count, "\(jobs.count) agents, as many cursors at once (\(most): \(seen.sorted().joined(separator: ", ")))") }
         if let d = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.Dictionary" }) {
             let field: AXUIElement? = AX.attr(AXUIElementCreateApplication(d.processIdentifier), kAXFocusedUIElementAttribute)
             let v: String = field.flatMap { AX.attr($0, kAXValueAttribute) } ?? "nothing"
             check(v == "serendipity", "typed text went in exactly once (\(v))")
         }
-        check(apps.isSuperset(of: ["Calculator", "Dictionary", "Font Book"]), "each knows the app it is in (\(apps.sorted().joined(separator: ", ")))")
+        check(apps.isSuperset(of: jobs.map(\.app)), "each knows the app it is in (\(apps.sorted().joined(separator: ", ")))")
         for (_, cur) in c.cursors.sorted(by: { $0.value.hand.name < $1.value.hand.name }) {
             let place = c.places[cur.hand.key]
             print("   \(cur.hand.name): \(place?.appName ?? "?") at \(cur.pos) · covered \(cur.model.covered) · hidden \(cur.model.hidden)")
@@ -112,7 +113,6 @@ extension Probes {
         // A shortcut with nowhere to point makes no cursor up.
         AgentCursors.shared.act(Hand(key: "x", agentID: "iris", name: "Iris", color: "#FF9F45"), .menu("File › Save"), at: nil, pid: front, label: "")
         check(c.cursors.isEmpty, "a menu pick with no pointer or caret shows no cursor")
-        check(LiveEyes.shared.pictures.isEmpty, "pictures are dropped when the work ends")
         watcher.cancel(); ChatWindowController.shared.close()
         dock.hide()
         if ProcessInfo.processInfo.environment["SQUADDIVE_PROBE_FOREGROUND"] == "1" { wasFront?.activate() }
