@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Pictures of the board, the group chat and the connectors page with sample content, for `--demo-gallery` in a scratch folder.
-/// Names: board, group.
+/// Names: board, group, motion.
 @MainActor
 enum BoardDemo {
     private static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -26,6 +26,46 @@ enum BoardDemo {
         dash.widgets.forEach { dash.remove($0.id) }
         kept.forEach { dash.add($0) }
         desk.clear()
+    }
+
+    /// The board drawing itself, and then every number on it changing, for looking at how widgets move.
+    static func motion(_ mode: String, shot: (String) async -> Void) async {
+        let dash = Dashboard.shared, chat = ChatWindowController.shared, kept = dash.widgets, lead = Crew.shared.chief.id
+        kept.forEach { dash.remove($0.id) }
+        chat.go(.chat); await wait(0.9)
+        let iso = ISO8601DateFormatter(), now = Date(), hours = (0..<8).map { String(format: "2026-01-01T%02d:00", 12 + $0) }
+        // A place where it is `hour` now.
+        func sky(_ id: String, _ title: String, hour: Double, code: Int, degrees: Double, rain: [Int], cols: Int = 1) -> DashWidget {
+            let utc = now.timeIntervalSince1970.truncatingRemainder(dividingBy: 86_400)
+            return widget(id, title, "weather", lead, ["location": title, "offset": hour * 3600 - utc, "current": ["temperature_2m": degrees, "apparent_temperature": degrees, "weather_code": code, "time": "2026-01-01T12:15"],
+                                                       "daily": ["sunrise": ["2026-01-01T07:52"], "sunset": ["2026-01-01T17:24"]],
+                                                       "hourly": ["time": hours, "precipitation_probability": rain, "temperature_2m": [18, 19, 19, 18, 16, 15, 14, 14]]], cols: cols)
+        }
+        let dry = Array(repeating: 0, count: 8)
+        [widget("flight", "Flight to Berlin", "progress", lead, ["from": "LIS", "to": "BER", "icon": "airplane", "start": iso.string(from: now.addingTimeInterval(-5400)), "end": iso.string(from: now.addingTimeInterval(6900))], cols: 2),
+         sky("rain", "Lisbon", hour: 14, code: 63, degrees: 18, rain: [88, 96, 72, 58, 44, 20, 8, 6]),
+         sky("sun", "Seville", hour: 14.5, code: 0, degrees: 22, rain: dry),
+         widget("signups", "Signups", "metric", "maya", ["value": 212, "delta": "18% more than last week", "style": "bar", "trend": [20, 31, 26, 38, 34, 44, 52]]),
+         widget("cloud", "Cloud bill", "chart", "atlas", ["series": [420, 455, 430, 510, 560, 620], "labels": ["Jun", "Jul", "Aug", "Sep", "Oct", "Nov"], "unit": "$"], cols: 2),
+         sky("night", "Oslo", hour: 22, code: 0, degrees: -4, rain: dry),
+         widget("launch", "Launch", "progress", "maya", ["value": 8, "of": 9, "label": "Ready by Monday"]),
+         widget("fare", "Lisbon to New York", "metric", lead, ["value": 482, "unit": "$", "delta": "The same as Monday", "trend": [470, 482, 482, 470, 482, 482]]),
+         widget("parcel", "Parcel", "progress", "iris", ["from": "Porto", "to": "Home", "icon": "shippingbox.fill", "value": 0.4, "label": "In transit"]),
+         sky("snow", "Tromsø", hour: 11, code: 73, degrees: -7, rain: dry)].forEach { dash.add($0, fetch: false) }
+        chat.go(.dashboard); await wait(0.45)
+        await shot("\(mode)-motion-drawing.png")
+        await wait(2.6)
+        await shot("\(mode)-motion.png")
+        await wait(0.8)
+        dash.patchData("signups", ["value": 264, "delta": "31% more than last week", "trend": [31, 26, 38, 34, 44, 52, 71]]); await wait(0.9)
+        dash.patchData("cloud", ["series": [455, 430, 510, 560, 620, 540], "labels": ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]]); await wait(0.9)
+        dash.patchData("fare", ["value": 418, "delta": "Down $64 since Monday", "trend": [482, 482, 470, 470, 445, 418]]); await wait(0.9)
+        dash.patchData("parcel", ["value": 1, "label": "Delivered"]); await wait(0.5)
+        dash.patchData("launch", ["value": 9, "label": "Everything is ready"]); await wait(1.8)
+        await shot("\(mode)-motion-changed.png")
+        await wait(1.2)
+        dash.widgets.forEach { dash.remove($0.id) }
+        kept.forEach { dash.add($0) }
     }
 
     /// The connectors page, in a window of its own until the main window has a place for it.

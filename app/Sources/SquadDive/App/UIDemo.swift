@@ -12,7 +12,7 @@ enum UIDemo {
         Spend.shared.samplesOnly = true
         let dir = Brand.dataDir.appendingPathComponent("ui-shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        Extensions.shared.reload(); Crew.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
+        Extensions.shared.reload(); Crew.shared.load(); Dashboard.shared.load(); Routines.shared.load(); UndoJournal.shared.start(); MemoryStore.shared.start()
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         func winShot(_ n: Int?, _ name: String) async {
             guard let n else { print("no window for \(name)"); return }

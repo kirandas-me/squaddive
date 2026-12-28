@@ -198,7 +198,7 @@ struct DashboardPage: View {
         best-maintained connectors and put them in front of me with offer_options (install / sign_in buttons). Once I've signed in, \
         verify each one works with a real call.
         """
-        if s.isBusy { s.steer(brief) } else { s.run(brief, origin: "Dashboard", keepThread: true, display: "Connect my accounts") }
+        if s.isBusy { s.steer(brief, display: "Connect my accounts") } else { s.run(brief, origin: "Dashboard", keepThread: true, display: "Connect my accounts") }
     }
 
     /// A line that clears itself.

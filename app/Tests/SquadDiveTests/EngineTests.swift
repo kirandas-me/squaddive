@@ -72,7 +72,8 @@ struct EngineTests {
             model.toolTurns = 5; model.delay = 0.3
             start(s, "Sort the shelf")
             #expect(await until { !model.requests.isEmpty })
-            s.steer("Only the red ones")
+            s.steer("Only the red ones, on the shelf page", display: "Only the red ones")
+            #expect(s.transcript.last?.text == "Only the red ones")
             s.deliver("<subagent_result>The list is ready.</subagent_result>", display: "Helper", conversationID: s.conversationID)
             s.cancel()
             #expect(s.phase == .failed && !s.hasPendingMessages)
@@ -80,7 +81,7 @@ struct EngineTests {
             start(s, "Carry on")
             #expect(await until { s.phase == .done })
             let sent = try #require(model.requests.last).all
-            for words in ["Sort the shelf", "Only the red ones", "The list is ready.", "Carry on"] { #expect(sent.contains(words)) }
+            for words in ["Sort the shelf", "Only the red ones, on the shelf page", "The list is ready.", "Carry on"] { #expect(sent.contains(words)) }
         }
     }
 

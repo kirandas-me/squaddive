@@ -3,7 +3,7 @@ import SwiftUI
 // The tiles on the board: a widget, one that is being made, and one that could be there.
 
 struct BoardSurface: ViewModifier {
-    enum Look { case plain, sky, need }
+    enum Look: Equatable { case plain, sky(BoardSky), need; var isSky: Bool { if case .sky = self { return true }; return false } }
     var look: Look = .plain
     var hover = false
     @Environment(\.displayScale) private var scale
@@ -19,9 +19,9 @@ struct BoardSurface: ViewModifier {
                     switch look {
                     case .plain: EmptyView()
                     case .need: Self.shape.fill(LinearGradient(colors: [RailFace.needs.opacity(0.16), RailFace.needs.opacity(0.04)], startPoint: UnitPoint(x: 0, y: 0.3), endPoint: UnitPoint(x: 1, y: 0.7))).transition(.opacity)
-                    case .sky:
-                        Self.shape.fill(LinearGradient(stops: [.init(color: Color(red: 0.153, green: 0.271, blue: 0.498), location: 0), .init(color: Color(red: 0.333, green: 0.380, blue: 0.627), location: 0.58),
-                                                               .init(color: Color(red: 0.545, green: 0.392, blue: 0.533), location: 1)], startPoint: UnitPoint(x: 0.4, y: 0), endPoint: UnitPoint(x: 0.6, y: 1)))
+                    case .sky(let sky):
+                        Self.shape.fill(LinearGradient(stops: zip(sky.colours, [0, 0.58, 1]).map { .init(color: $0, location: $1) }, startPoint: UnitPoint(x: 0.4, y: 0), endPoint: UnitPoint(x: 0.6, y: 1)))
+                        SkyMotion(sky: sky).clipShape(Self.shape)
                     }
                 }
                 .shadow(color: .black.opacity(hover ? 0.10 : 0.03), radius: hover ? 14 : 1, y: hover ? 10 : 1)
@@ -65,7 +65,7 @@ struct BoardTile: View {
     private var working: Bool { dash.refreshing.contains(widget.id) || dash.programming.contains(widget.id) }
     private var acting: String? { desk.acting[widget.id] }
     private var needs: Bool { blocked != nil || widget.needsYou && acting == nil }
-    private var look: BoardSurface.Look { needs ? .need : widget.kind == "weather" && !widget.blank ? .sky : .plain }
+    private var look: BoardSurface.Look { needs ? .need : widget.kind == "weather" && !widget.blank ? .sky(BoardSky(widget.dataObject)) : .plain }
     private var tint: Color { DS.accent }
 
     var body: some View {
@@ -90,7 +90,7 @@ struct BoardTile: View {
     // MARK: Header
 
     private var header: some View {
-        let ink = look == .sky ? Color.white.opacity(0.9) : DS.ink2
+        let ink = look.isSky ? Color.white.opacity(0.9) : DS.ink2
         return HStack(spacing: 6) {
             Text(widget.heading).font(.system(size: 12.5, weight: .medium)).foregroundStyle(ink).lineLimit(1)
             if let e = widget.need?.line ?? widget.error, blocked == nil, !working {
@@ -99,7 +99,7 @@ struct BoardTile: View {
                     .popover(isPresented: $showFix, arrowEdge: .bottom) { WidgetFix(widget: widget, error: e).padding(16).frame(width: 320) }
             }
             Spacer(minLength: 0)
-            if dash.refreshing.contains(widget.id), widget.source?.type != "agent" { JobRing(tint: look == .sky ? .white : tint, size: 13).transition(.opacity) }
+            if dash.refreshing.contains(widget.id), widget.source?.type != "agent" { JobRing(tint: look.isSky ? .white : tint, size: 13).transition(.opacity) }
             Menu { menuItems } label: { Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(ink).frame(width: 22, height: 22).contentShape(Rectangle()) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().opacity(hover ? 1 : 0).help("Options")
             if !widget.keepers.isEmpty {

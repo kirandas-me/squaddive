@@ -209,10 +209,10 @@ final class AgentSession: ObservableObject, Identifiable {
     /// `moment`: what the user had in front of them when they said it; "this" in a steer is about that, not about the start.
     /// `byUser`: false when another agent or a guest says it, who has no say in what the user is being asked.
     /// `asGoal`: from here on the run goes on until this is done.
-    func steer(_ text: String, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, byUser: Bool = true, asGoal: Bool = false) {
-        guard isBusy else { run(text, asGoal: asGoal, attachments: attachments, keepThread: true, moment: moment, about: about); return }
+    func steer(_ text: String, attachments: [String] = [], moment: Task<ScreenMoment, Never>? = nil, about: String? = nil, byUser: Bool = true, asGoal: Bool = false, display: String? = nil) {
+        guard isBusy else { run(text, asGoal: asGoal, attachments: attachments, keepThread: true, display: display, moment: moment, about: about); return }
         if byUser, attachments.isEmpty, teaches(text, viaVoice: false) { return }
-        transcript.append(ChatItem(role: .user, text: text, attachments: attachments, from: "you"))
+        transcript.append(ChatItem(role: .user, text: display ?? text, attachments: attachments, from: "you"))
         askedAt = isSubtask ? .distantPast : Date()
         var t = "<user_steer>\n\(text)\n</user_steer>"
         if asGoal { t += "\n" + takeGoal(text) }
@@ -223,7 +223,7 @@ final class AgentSession: ObservableObject, Identifiable {
             talkSeen = Date()
             talk.append(SharedTalk.shared.note(text, to: [agent.id], conversations: [conversationID], about: about))
         }
-        addStep(icon: "arrow.turn.down.right", title: "Steer · \(text.prefix(60))", state: .ok)
+        addStep(icon: "arrow.turn.down.right", title: "Steer · \((display ?? text).prefix(60))", state: .ok)
         // The words are in line at once; what was on the screen joins them when it has been read.
         let slot = UUID()
         inbox.append((slot, t))
