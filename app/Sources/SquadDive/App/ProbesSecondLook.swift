@@ -39,10 +39,12 @@ extension Probes {
 
         s.run("make two files", keepThread: true); await settle()
         check(s.transcript.last?.text == "I had made only one file. The second is there now.", "what was left out is put right and said, in the same chat")
+        check(!s.asked.contains("<"), "and what only the agent reads isn't shown (“\(s.asked)”)")
         check(checks() == 1, "the correction isn't checked again")
         let said = s.transcript.count
         s.run("tidy the names", keepThread: true); await settle()
         check(s.transcript.count == said + 2 && s.transcript.last?.text == "Done.", "a second look with nothing to correct leaves no trace")
+        check(s.asked == "tidy the names" && s.finalText == "Done.", "the command bar shows what was asked and answered (“\(s.asked)”, “\(s.finalText)”)")
         let before = checks()
         s.run("which files are there", keepThread: true); await settle()
         check(checks() == before, "a run that only looked isn't checked")

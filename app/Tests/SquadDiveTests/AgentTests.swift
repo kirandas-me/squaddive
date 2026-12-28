@@ -310,6 +310,8 @@ struct SpokenAndScriptTests {
         #expect(LiveMode.silence(before: "Hello", endedAt: t, since: .distantPast) > LiveMode.sameBreath)
         let s = LiveMode.continued("All by clicking and typing in the apps, no", with: "scripts.")
         #expect(s.hasPrefix("…All by clicking and typing in the apps, no scripts.") && s.contains("not a new one"))
+        // The note is for the agent; the user reads their own words.
+        #expect(LiveMode.withoutNote(s) == "…All by clicking and typing in the apps, no scripts." && LiveMode.withoutNote("Plain (words)") == "Plain (words)")
     }
 
     @Test func findsTheAppsAScriptControls() {

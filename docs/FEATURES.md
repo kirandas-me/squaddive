@@ -18,6 +18,7 @@ Maya and Atlas, are examples.
 | Undo the last agent action | ⌃⌥Z |
 | Tasks | ⌃⌥T |
 | Show or hide the dock on the desktop | ⌃⌥D |
+| Shrink the dock to one small circle, and open it again | The small button at its end, then the circle |
 | Hide SquadDive from screen sharing | ⌃⌥H |
 | Background mode (no pop-ups) | ⌃⌥B |
 

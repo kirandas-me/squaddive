@@ -208,6 +208,17 @@ extension Probes {
         check(hit("I installed SquadDive this morning") == nil, "the name inside a sentence doesn't trigger")
         check(hit("hey iris") != nil && hit("hey ted") == nil, "short names need an exact match")
 
+        // The microphone it was made with is gone, and another one is there: it has to hear that one.
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, VoiceEngine.hasUsableInput(), let deaf = VoiceEngine.deviceWithoutInput() {
+            let w = WakeWord.shared, was = w.engine
+            w.stop()
+            VoiceEngine.bind(was, to: deaf)
+            check(VoiceEngine.tapFormat(was.inputNode) == nil, "an engine on a device without a microphone finds none, though the Mac has one")
+            w.start()
+            check(w.isListening, "called by name, agents hear the microphone there is now (\(w.detail.isEmpty ? "\(w.state)" : w.detail))")
+            w.stop()
+        } else { print("  – no microphone to check with") }
+
         // End to end through the real model.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("squaddive-wake-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

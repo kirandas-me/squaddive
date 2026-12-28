@@ -106,6 +106,7 @@ final class VoiceTeacher: ObservableObject {
         if LiveMode.shared.isOn { LiveMode.shared.stop() }   // one listener at a time
         WakeWord.shared.pause(); micWasOpen = true
         tap.onUtterance = { u in Task { @MainActor [weak self] in self?.heard(u.samples, rate: u.rate) } }
+        engine = AVAudioEngine()   // the last one may have been made before the microphone was plugged in
         guard openMicrophone() else { return }
         listening = true
         ticker = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in Task { @MainActor in self?.beat() } }

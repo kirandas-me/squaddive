@@ -84,7 +84,12 @@ final class AgentSession: ObservableObject, Identifiable {
     @Published var liveText: String = ""          // streamed answer text
     @Published var finalText: String = ""
     @Published var approval: Approval?
-    @Published var lastCommand: String = ""
+    @Published var lastCommand: String = "" { didSet { shown = nil } }
+    /// What stands for the last request where the user reads it, when the agent got more than that to read.
+    private var shown: String?
+    var asked: String {
+        shown ?? (lastCommand.hasPrefix(SecondLook.mark) ? "Second look" : lastCommand.hasPrefix(SecondLook.later) ? "Follow-up" : lastCommand)
+    }
     @Published var costUSD: Double = 0
     @Published var goal: Goal?
     @Published var origin: String = ""            // e.g. "loop: daily inbox"
@@ -449,7 +454,7 @@ final class AgentSession: ObservableObject, Identifiable {
         costBefore = costUSD
         resumingRun = resuming
         self.attachments = attachments
-        if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: resuming?.command ?? command) }
+        if title.isEmpty { title = (origin.isEmpty ? "" : "\(origin) · ") + ConversationStore.title(from: resuming?.command ?? display.map { $0.hasPrefix("⏰ ") ? String($0.dropFirst(2)) : $0 } ?? command) }
         transcript.append(ChatItem(role: .user, text: resuming != nil ? "↻ Resume after restart" : (display ?? command), attachments: attachments, from: from))
         recordTurn = true
         self.viaVoice = viaVoice
@@ -459,6 +464,7 @@ final class AgentSession: ObservableObject, Identifiable {
         self.origin = origin
         askedAt = isSubtask || !origin.isEmpty || resuming != nil ? .distantPast : Date()
         lastCommand = resuming?.command ?? command
+        shown = resuming == nil ? display.map { $0.hasPrefix("⏰ ") ? String($0.dropFirst(2)) : $0 } : nil
         CrewLink.shared.began(self, task: display ?? lastCommand)
         steps.removeAll(); finalText = ""; note = ""; liveText = ""; held = ""; offers = []; liveSpoke = false; answers = []; closing = ""; stopped = false
         unsent = command
@@ -479,8 +485,8 @@ final class AgentSession: ObservableObject, Identifiable {
         let gid = "u-" + UUID().uuidString.prefix(8).lowercased()
         undoGroupID = gid; canUndo = false
         tools.undoGroup = gid
-        UndoJournal.shared.begin(gid, agent: agent.name, title: lastCommand)
-        audit("start", title: lastCommand)
+        UndoJournal.shared.begin(gid, agent: agent.name, title: asked)
+        audit("start", title: asked)
         // Live runs happen while the user watches; one cut off by a quit or crash isn't picked up again later.
         if !isSubtask, liveProfile == nil {
             RunLedger.shared.begin(.init(id: gid, agentID: agent.id, conversationID: conversationID, command: lastCommand,
@@ -508,17 +514,22 @@ final class AgentSession: ObservableObject, Identifiable {
         return await outcome()
     }
 
+    /// What an agent answers when there is nothing the user needs to hear. A word between it and the app.
+    nonisolated static let silent = "[SILENT]"
+
     /// The agent returns to this chat by itself, once whatever it is doing is over.
     @discardableResult
     func comeBack(_ text: String, display: String) async -> String {
         let asked = Date()
         while isBusy { _ = await withCheckedContinuation { c in completions.append(c) } }
         if Crew.shared.stoppedAt > asked { return "Stopped." }
-        let before = costUSD
+        let before = costUSD, was = (command: lastCommand, shown: shown, answer: finalText, steps: steps)
         cameBack = true
         run(text, origin: isMain ? "Wake" : home, keepThread: true, display: "⏰ " + display)
         let reply = await outcome()
         cameBack = false
+        // Nothing to say: what stood there before stands there again.
+        if reply.contains(Self.silent), !isBusy { lastCommand = was.command; shown = was.shown; finalText = was.answer; steps = was.steps }
         Heartbeat.shared.charge(max(0, costUSD - before))
         await Gateway.shared.pass(reply, from: self)
         return reply
