@@ -52,7 +52,7 @@ enum UpdateInstaller {
         init(_ text: String) { errorDescription = text }
     }
 
-    static let repo = "kiran-firedrill/squaddive"
+    static let repo = "kirandas-me/squaddive"
     static let dmg = "SquadDive.dmg", sums = "SHA256SUMS"
     static let page = URL(string: "https://github.com/\(repo)/releases/latest")!
 

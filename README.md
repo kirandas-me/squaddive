@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/kiran-firedrill/squaddive/actions/workflows/ci.yml"><img src="https://github.com/kiran-firedrill/squaddive/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kirandas-me/squaddive/actions/workflows/ci.yml"><img src="https://github.com/kirandas-me/squaddive/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Swift-6-black?logo=swift&logoColor=white" alt="Swift 6">
@@ -68,13 +68,13 @@ Good first requests:
 macOS 14 or later on Apple silicon.
 
 <p>
-  <a href="https://github.com/kiran-firedrill/squaddive/releases/latest/download/SquadDive.dmg"><img src="https://img.shields.io/badge/Download-SquadDive%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download SquadDive for macOS (DMG)"></a>
+  <a href="https://github.com/kirandas-me/squaddive/releases/latest/download/SquadDive.dmg"><img src="https://img.shields.io/badge/Download-SquadDive%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download SquadDive for macOS (DMG)"></a>
 </p>
 
 Or one line in Terminal. It checks the download's SHA-256 before it installs anything, and needs no sudo:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kiran-firedrill/squaddive/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kirandas-me/squaddive/main/install.sh | sh
 ```
 
 **First open of the DMG.** SquadDive isn't signed with an Apple Developer ID yet, so macOS blocks the first open:
@@ -86,7 +86,7 @@ Once is enough, and the one-line installer skips it. After an update, macOS may 
 the app is signed with a Developer ID.
 
 **Official downloads.** SquadDive is published only on this repository's
-[Releases page](https://github.com/kiran-firedrill/squaddive/releases) and through `install.sh`. There is no other download site
+[Releases page](https://github.com/kirandas-me/squaddive/releases) and through `install.sh`. There is no other download site
 and no Homebrew package yet.
 
 <details>
@@ -101,7 +101,7 @@ shasum -a 256 --ignore-missing -c SHA256SUMS
 With the [GitHub CLI](https://cli.github.com), check that GitHub built it from this repository:
 
 ```bash
-gh attestation verify SquadDive.dmg --repo kiran-firedrill/squaddive
+gh attestation verify SquadDive.dmg --repo kirandas-me/squaddive
 ```
 
 `SquadDive.spdx.json` lists what is inside.
@@ -121,7 +121,7 @@ A coding agent can install SquadDive for you, but only you can grant the Mac per
 agent's terminal. The agent runs:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kiran-firedrill/squaddive/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kirandas-me/squaddive/main/install.sh | sh
 ```
 
 You go through setup in the window that opens. After that the agent can check what's missing, with a next step for each problem:
@@ -138,7 +138,7 @@ You go through setup in the window that opens. After that the agent can check wh
 You need the Command Line Tools (`xcode-select --install`), not Xcode.
 
 ```bash
-git clone https://github.com/kiran-firedrill/squaddive.git squaddive && cd squaddive
+git clone https://github.com/kirandas-me/squaddive.git squaddive && cd squaddive
 make app                      # builds app/build/SquadDive.app, about 3 minutes the first time
 make run                      # opens it
 ```

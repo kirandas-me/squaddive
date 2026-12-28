@@ -50,9 +50,9 @@ struct UpdateTests {
             #expect(UpdateInstaller.testServer(bad) == nil, "\(bad ?? "nil")")
         }
         let local = try #require(UpdateInstaller.testServer("http://127.0.0.1:9000"))
-        #expect(UpdateInstaller.fileURL("SquadDive.dmg", tag: "v1", server: local).absoluteString == "http://127.0.0.1:9000/kiran-firedrill/squaddive/releases/download/v1/SquadDive.dmg")
-        #expect(UpdateInstaller.latestURL(nil).absoluteString == "https://api.github.com/repos/kiran-firedrill/squaddive/releases/latest")
-        #expect(UpdateInstaller.fileURL("SHA256SUMS", tag: "v0.2.0", server: nil).absoluteString == "https://github.com/kiran-firedrill/squaddive/releases/download/v0.2.0/SHA256SUMS")
+        #expect(UpdateInstaller.fileURL("SquadDive.dmg", tag: "v1", server: local).absoluteString == "http://127.0.0.1:9000/kirandas-me/squaddive/releases/download/v1/SquadDive.dmg")
+        #expect(UpdateInstaller.latestURL(nil).absoluteString == "https://api.github.com/repos/kirandas-me/squaddive/releases/latest")
+        #expect(UpdateInstaller.fileURL("SHA256SUMS", tag: "v0.2.0", server: nil).absoluteString == "https://github.com/kirandas-me/squaddive/releases/download/v0.2.0/SHA256SUMS")
     }
 
     @Test func theChecksumIsTheOneForTheDiskImage() {
