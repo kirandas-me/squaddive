@@ -217,6 +217,9 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 | 208 | Command bar | After an agent looked something up by itself and had nothing to say, the bar shows what only the agent reads ("<follow_up>…", "[SILENT]") | User | fixed |
 | 209 | Live | A request spoken in two breaths shows the note for the agent under the user's words | User | fixed, also in chats from before |
 | 210 | Chat | A job done without a word says "1 step" | User | fixed: it says "Done", and the steps stay under "How I did it" |
+| 211 | Live | "We leave on the 12th. Maya, find flights. Luna, check prices.": the opening sentence kept the rest from being divided, and Maya got it all | Filming | fixed: a sentence before the first name goes to everyone named after it |
+| 212 | Browser | Typing into a field that already says something put the words in the middle of it, scrambled where the page swaps the field on a click | Filming | fixed: the field settles first, then the new words take the place of the old |
+| 213 | Agents | A teammate's "done" (or a word from you) that arrived while a search was still to run ended the run with "API 400", and the thread stayed broken | Filming | fixed: it waits for the turn after, and a search given up halfway is taken out of the thread |
 | 200 | Live | "You have control, work goes on when you pause" stays on the voice bar while agents in their own windows work on beside you | Seen | fixed |
 | 201 | Steps | Steps on a web page read like code: `fill ] input(text) "From" value=""` | Seen | fixed |
 

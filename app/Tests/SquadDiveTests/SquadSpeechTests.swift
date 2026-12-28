@@ -128,6 +128,13 @@ import Testing
         #expect(parts("Ask Maya to find the figures and Atlas to draw the chart") == [.init(who: ["maya"], text: "find the figures"), .init(who: ["atlas"], text: "draw the chart")])
         #expect(parts("For the launch: Maya, write the post. Atlas, draw the banner.")?.map(\.text) == ["For the launch: write the post", "For the launch: draw the banner"])
         #expect(parts("Maya and Iris, read the reports. Atlas, prepare the slides.")?.map(\.who) == [["maya", "iris"], ["atlas"]])
+        // A sentence before the first name is for all of them.
+        #expect(parts("We leave for Lisbon on May 12th. Maya, find flights, Atlas, book a table for two.")
+            == [.init(who: ["maya"], text: "We leave for Lisbon on May 12th. Find flights"), .init(who: ["atlas"], text: "We leave for Lisbon on May 12th. Book a table for two")])
+        #expect(parts("Our big pitch is on January 12th, in San Francisco, Maya, find flights, Atlas, book a table for two.")?.map(\.text)
+            == ["Our big pitch is on January 12th, in San Francisco. Find flights", "Our big pitch is on January 12th, in San Francisco. Book a table for two"])
+        #expect(parts("Send the report to Sam. Maya, find the figures. Atlas, draw the chart.") == nil)
+        #expect(parts("I like what Iris did. Maya, find the figures. Atlas, draw the chart.") == nil)
     }
 
     /// As the speech model writes it: commas for full stops, names in small letters, a sentence put together from two.

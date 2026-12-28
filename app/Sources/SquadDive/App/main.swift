@@ -189,6 +189,16 @@ MainActor.assumeIsolated {
             // Another agent's page stays open when this one shows and hides the browser, and an address keeps its last part.
             let other = Hand(key: "probe-other", agentID: "other", name: "Other", color: "#fff")
             await Hand.$current.withValue(other) { print("other opens:", await b.tabs(action: "open", index: nil, url: "https://example.com/?q=a b#part")) }
+            // Typing takes the place of what a line said, also where the page swaps the field for another one on a click.
+            await Hand.$current.withValue(other) {
+                _ = await b.js("document.body.innerHTML='<input id=a value=Edmonton><input id=c value=Edmonton><input id=d><textarea id=t>One.</textarea>'; var a=document.getElementById('a'); a.onclick=function(){ setTimeout(function(){ var n=document.createElement('input'); n.id='b'; n.value=a.value; a.after(n); n.focus(); }, 40); }; return 'ok'")
+                _ = await b.read(maxChars: 400)
+                for (id, text) in [("a", "Toronto"), ("c", "Toronto"), ("d", "Toronto"), ("t", " Two.")] {
+                    let n = Int(await b.js("return document.getElementById('\(id)').getAttribute('data-squaddive-id')").0) ?? 0
+                    _ = await b.act(id: n, action: "type", value: text)
+                }
+                print("typed:", await b.js("return ['b','c','d','t'].map(function(i){return document.getElementById(i).value}).join('|')"), "(Toronto|Toronto|Toronto|One. Two.)")
+            }
             if args.contains("--press") { await Probes.pressInBrowser(b, other) }
             if args.contains("--show") {
                 print("show:", await b.tabs(action: "show", index: nil, url: nil), "headless:", b.headless)

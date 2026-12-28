@@ -510,12 +510,18 @@ struct SquadSpeech {
             }
         }
 
-        // Before the first name there may be what all of it is about ("For the launch: …"), but no work.
-        var opening = ""
+        // Before the first name there may be what all of it is about ("For the launch: …", "We leave on Friday. …"), but no work.
+        var opening = "", sentence = false
         if first.at > r.i {
             opening = r.slice(r.i, first.at)
             let about = ["for", "about", "on", "regarding", "in"].contains(r.word)
-            guard !Self.verbs.contains(r.word), about || whole.words[first.at].before.contains(":") else { return nil }
+            let before = whole.words[first.at].before
+            // A sentence of its own that asks nothing and speaks of no agent. Speech writes a comma for its full stop.
+            let told = before.contains { ".!,\n".contains($0) } && first.at - r.i > 3 && Self.tellers.contains(r.word)
+                && !(r.i..<first.at).contains { member(whole, $0) != nil }
+            guard !Self.verbs.contains(r.word), about || told || before.contains(":") else { return nil }
+            sentence = told && !about
+            opening += sentence ? ". " : ": "
         }
         var out: [Part] = []
         for (n, s) in starts.enumerated() {
@@ -538,7 +544,7 @@ struct SquadSpeech {
             if after.isEmpty, leansOnEarlier(whole, s.from, end, first: n == 0) { return nil }
             // A last sentence about all of it belongs to no one in particular.
             if n == starts.count - 1, text.range(of: #"(?i)[.!;]\s.*\b(both|all|everything|together|results|each)\b"#, options: .regularExpression) != nil { return nil }
-            out.append(Part(who: s.who, text: opening.isEmpty ? text : "\(opening): \(text)", after: after))
+            out.append(Part(who: s.who, text: opening + (sentence ? text.prefix(1).uppercased() + text.dropFirst() : text), after: after))
         }
         // Waiting works one agent at a time, and never in a circle.
         guard out.allSatisfy({ $0.after.isEmpty || $0.who.count == 1 }), out.contains(where: { $0.after.isEmpty }) else { return nil }
@@ -616,6 +622,8 @@ struct SquadSpeech {
     private static let askers: Set<String> = ["what", "what's", "who", "who's", "whose", "how", "how's", "why", "when", "where", "where's", "which", "is", "are", "was", "were", "did", "does",
                                               "do", "has", "am", "should", "isn't", "didn't", "don't"]
 
+    /// How a sentence begins that tells something rather than asking for it.
+    private static let tellers: Set<String> = ["we", "we're", "we've", "we'll", "i", "i'm", "i've", "i'll", "our", "my", "the", "there's", "there", "it's", "today", "tomorrow", "next", "this"]
     /// Said of an agent, but not work for it.
     private static let holds: Set<String> = ["stop", "wait", "cancel", "pause", "hold", "quit"]
     /// More often asked of a person.
