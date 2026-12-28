@@ -111,3 +111,13 @@ struct WindowTests {
         #expect(b - a >= 200)
     }
 }
+
+@MainActor @Suite struct TypingTests {
+    @Test func halfASentenceKeepsItsPlace() {
+        let now = Date()
+        #expect(Typing.isBusy(text: "Chart what each", since: now.addingTimeInterval(-2), now: now))
+        #expect(!Typing.isBusy(text: "", since: now, now: now))
+        #expect(!Typing.isBusy(text: nil, since: now, now: now))
+        #expect(!Typing.isBusy(text: "left behind", since: now.addingTimeInterval(-60), now: now))
+    }
+}

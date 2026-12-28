@@ -226,7 +226,12 @@ final class Tour {
         // The board.
         await press("Board"); await wait(1.4)
         await press("keep an eye on?", part: true); await wait(0.3)
-        await type("Chart what each supplier cost us in November, from the Suppliers folder", pace: 0.03); await wait(0.4)
+        await type("Chart what each supplier cost us", pace: 0.03)
+        // Something else is ready to be shown in the middle of the sentence.
+        let other = Brand.dataDir.appendingPathComponent("ready.md"); try? "# Ready".write(to: other, atomically: true, encoding: .utf8)
+        CanvasModel.shared.open(other.path)
+        await type(" in November, from the Suppliers folder", pace: 0.03); await wait(0.4)
+        check(chat.route == .dashboard, "the page stays while the user types")
         let before = Dashboard.shared.widgets.count
         enter()
         check(await until(75) { Dashboard.shared.widgets.count > before }, "an agent makes a widget from the files")

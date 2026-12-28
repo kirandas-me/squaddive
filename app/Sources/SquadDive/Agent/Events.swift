@@ -141,11 +141,12 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        let id = info["nudge"] as? String, from = info["agent"] as? String
+        let id = info["nudge"] as? String, from = info["agent"] as? String, file = info["file"] as? String
         let action = response.actionIdentifier
         await MainActor.run {
             guard let id else {
                 guard action != UNNotificationDismissActionIdentifier else { return }
+                if let file { ChatWindowController.shared.go(.chat); CanvasModel.shared.open(file); return }
                 // To whoever sent it.
                 if let a = Crew.shared.agents.first(where: { $0.id == from }) { ChatWindowController.shared.show(agent: a) } else { ChatWindowController.shared.show() }
                 return
@@ -406,14 +407,17 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
 
     private func briefingIfDue() async {
         guard briefingsOn, Settings.shared.hasAnyKey else { return }
-        let cal = Calendar.current, now = Date()
+        let cal = Calendar.current, now = Date(), d = UserDefaults.standard
+        // Nobody who has only just begun gets one for earlier today.
+        let since = d.object(forKey: "briefing.since") as? Date ?? now
+        if d.object(forKey: "briefing.since") == nil { d.set(now, forKey: "briefing.since") }
         for (kind, at) in [("morning", morningAt), ("evening", eveningAt)] {
             let hm = at.split(separator: ":").compactMap { Int($0) }
             guard hm.count == 2, let due = cal.date(bySettingHour: hm[0], minute: hm[1], second: 0, of: now) else { continue }
             let doneKey = "briefing.done.\(kind)"
             if let done = UserDefaults.standard.object(forKey: doneKey) as? Date, cal.isDateInToday(done) { continue }
             // Due, and not more than 4 hours late (a Mac that was asleep at 8 still gets it at 9:30, not at 23:00).
-            guard now >= due, now.timeIntervalSince(due) < 4 * 3600 else { continue }
+            guard now >= due, due >= since, now.timeIntervalSince(due) < 4 * 3600 else { continue }
             if let t = again[kind], t > now { continue }
             if Self.waits(kind, late: now.timeIntervalSince(due), away: Presence.isAway(idleAfter: 600),
                           phone: AwayMode.shared.enabled && AwayMode.shared.target != nil) { continue }
@@ -461,7 +465,13 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         if let fwd = forwardWhenAway, await fwd("\(kind.capitalized) briefing", String(text.prefix(3500))) { return (text, true) }
         Activity.shared.post(title: "\(kind.capitalized) briefing", body: String(summary.prefix(300)))
         if speakBriefings, !Presence.isAway(idleAfter: 120) { Speaker.shared.tell(Speaker.speakable(summary), as: chief) }
-        CanvasModel.shared.open(file.path, reveal: BackgroundMode.mayInterrupt(nil))
+        // It comes by itself, so it is announced and waits to be opened.
+        if Brand.isTheApp {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            let c = UNMutableNotificationContent()
+            c.title = "\(kind.capitalized) briefing"; c.body = String(Speaker.speakable(summary).prefix(300)); c.userInfo = ["file": file.path]
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "briefing.\(kind)", content: c, trigger: nil))
+        }
         return (text, true)
     }
 

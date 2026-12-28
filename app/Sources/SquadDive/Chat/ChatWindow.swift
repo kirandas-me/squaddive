@@ -154,6 +154,8 @@ final class ChatWindowController: ObservableObject {
     init() {
         CanvasModel.shared.onShow = { [weak self] reveal in
             guard let self else { return }
+            // In a small window the canvas would even take the place of what they are typing in.
+            guard !Typing.shared.isNow else { return self.showCanvasLater() }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self.canvasVisible = true }
             // The canvas lives beside the chat: switch there and bring the window forward so the result is in
             // front of the user — unless background mode is on or this came from a background run.
@@ -163,6 +165,16 @@ final class ChatWindowController: ObservableObject {
             let onFiles = self.route == .activity && self.activityTab == .files
             if self.route != .chat && !onFiles { withAnimation(.easeOut(duration: 0.15)) { self.route = .chat } }
             self.show()
+        }
+    }
+
+    private var canvasWaits: Task<Void, Never>?
+    /// Beside the chat, without going there, once the user has finished what they are typing.
+    private func showCanvasLater() {
+        canvasWaits?.cancel()
+        canvasWaits = Task { [weak self] in
+            while Typing.shared.isNow { try? await Task.sleep(for: .seconds(1)); if Task.isCancelled { return } }
+            withAnimation(Motion.sheet) { self?.canvasVisible = true }
         }
     }
 

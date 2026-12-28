@@ -508,6 +508,9 @@ extension Tools {
             let why = BackgroundMode.shared.isOn ? "Background mode is on" : "This is a background run"
             return Outcome(content: "\(why), so I didn't bring SquadDive forward. Tell the user it's ready under \(name).", summary: "Stayed in the background")
         }
+        guard !Typing.shared.isNow else {
+            return Outcome(content: "The user is typing in SquadDive, so I left their page as it is. Tell them it's ready under \(name).", summary: "Didn't interrupt")
+        }
         if place.route == .chat, let who = input["agent"] as? String, let a = Crew.shared.agent(named: who) { c.agentID = a.id }
         if view == "canvas" { c.canvasVisible = true }
         c.go(place)

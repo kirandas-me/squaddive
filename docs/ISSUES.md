@@ -202,6 +202,8 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 | 193 | App | SquadDive doesn't open at login, and the Mac can sleep or slow it down while agents keep watch | Seen | fixed |
 | 194 | Second look | A typed line break reads as a space, so correct work is called wrong and done over | Seen | fixed |
 | 195 | Server mode | With `--serve`, scheduled tasks, reminders and the heartbeat never run | Seen | fixed |
+| 196 | Window | When a briefing or a finished file comes in while you type on another page, the page changes and the rest of the sentence goes to another agent | Seen | fixed |
+| 197 | Briefings | Somebody who sets SquadDive up in the evening gets an evening briefing in their first minute | Seen | fixed |
 
 ## Wanted: widgets that can be anything
 
@@ -228,7 +230,7 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 
 ## Tested again after fixing
 
-- 539 unit tests in 67 suites pass, and the repo check finds nothing.
+- 540 unit tests in 68 suites pass, and the repo check finds nothing.
 - The built-in checks on the finished app: stop, vault, gateway, audit, connecting, steps, second look, widgets, groups, four at once, proactive,
   wake words, squad voice, files, away, local API, teaching, routines, personality, capture, window keys, the agents' browser, canvas,
   slash commands and the desktop pieces. All pass. The canvas check failed three lines once while two copies ran at the same time, and
@@ -243,3 +245,4 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 - Heartbeat, with a real agent and a real file: put on the list, looked at by itself, silent while nothing changed, then noticed, done,
   told and taken off the list. A loop of every minute ended by itself after its two rounds.
 - Opening at login is checked in the installed app only: copies made for tests may not do it.
+- The whole way of a new user, with real clicks, keys and agents: first run, first question, a second agent, a widget from files, a group.

@@ -112,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SleepWatch.shared.start()
         SleepWatch.shared.onWake.append { Heartbeat.shared.tick() }
         AlwaysOn.shared.start()
+        Typing.shared.start()
         if !Welcome.isDue { StartAtLogin.shared.settle() }
         // Personal layer: dashboard widgets, reminders/alarms, people, and the proactive heartbeat.
         People.shared.load()
