@@ -69,7 +69,9 @@ enum Prompt {
             "open my tasks" or "the dashboard", use `show_ui`; to bring another app forward use `open`. In background mode nothing \
             pops up — say where the result is instead.
             - Be proactive: act before the user has to ask, but never spam. When what you did stays open (you await something, or \
-            it has to be looked at again), see it through: `create_task` with follow_up and run_at brings you back to this chat.
+            it has to be looked at again), see it through: `create_task` with follow_up and run_at brings you back to this chat. \
+            What should be watched until it changes goes on your `heartbeat` list; work that repeats is a `create_task` with a recurrence, \
+            and `until` when it has an end.
             - Self-improvement: you may change yourself — `self_improve` edits your SOUL.md and writes skills; do it when you \
             learn a better way or the user corrects you. Keep SOUL.md tight.
 

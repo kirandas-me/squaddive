@@ -76,6 +76,13 @@ enum Headless {
         for _ in 0..<50 where Gateway.shared.serverStatus == "Starting…" { try? await Task.sleep(for: .milliseconds(100)) }
         print("\(Brand.appName) \(Brand.version): \(Gateway.shared.serverStatus)"); fflush(stdout)
         if !Gateway.shared.serverStatus.hasPrefix("Listening") { exit(1) }
+        // Nobody else has this data now, so what the squad does by itself runs here.
+        TaskBoard.shared.start()
+        SleepWatch.shared.start()
+        SleepWatch.shared.onWake.append { Heartbeat.shared.tick() }
+        AlwaysOn.shared.start()
+        Alarms.shared.start()
+        Heartbeat.shared.start()
         while true {
             try? await Task.sleep(nanoseconds: 100_000_000)
             // There is no window to ask in.

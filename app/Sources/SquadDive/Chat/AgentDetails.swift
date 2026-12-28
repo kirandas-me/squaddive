@@ -10,6 +10,8 @@ struct AgentDetails: View {
     @ObservedObject private var hub = SubagentHub.shared
     @ObservedObject private var speaker = Speaker.shared
     @ObservedObject private var settings = Settings.shared
+    @ObservedObject private var pulses = Pulses.shared
+    @ObservedObject private var beat = Heartbeat.shared
     @State private var name = ""
     @State private var all = false
     @State private var removing = false
@@ -33,8 +35,9 @@ struct AgentDetails: View {
                         if rules.count > 5 { Button { withAnimation(Motion.row) { all.toggle() } } label: { SetRow(all ? "Show fewer" : "Show all \(rules.count)", symbol: all ? "chevron.up" : "chevron.down") }.buttonStyle(.plain) }
                     }
                 }
-                if !own.isEmpty {
-                    section("On its own") {
+                if !plugin {
+                    let watched = pulses.items(a.id)
+                    section("On its own", hint: watched.isEmpty && own.isEmpty ? "Ask \(a.name) to keep an eye on something, or to do something again and again." : "") {
                         ForEach(own) { t in
                             SetRow(t.title, value: Background.when(t).replacingOccurrences(of: " at ", with: ", "))
                                 .contextMenu {
@@ -42,6 +45,10 @@ struct AgentDetails: View {
                                     Button("Stop doing this", role: .destructive) { tasks.remove(t.id) }
                                 }
                         }
+                        ForEach(watched, id: \.self) { w in
+                            SetRow(Pulse.name(of: w)).help(w).contextMenu { Button("Stop watching this", role: .destructive) { pulses.set(a.id, pulses.items(a.id).filter { $0 != w }) } }
+                        }
+                        DropRow(title: "Heartbeat", value: heartbeat) { heartbeatMenu(watched) }
                     }
                 }
                 section("Voice", hint: "Each person teaches \(a.name) their own voice and words.") {
@@ -109,6 +116,29 @@ struct AgentDetails: View {
             Text(t).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DS.ink).padding(.leading, 4).accessibilityAddTraits(.isHeader)
             SetCard(fill: DS.well, content: rows)
             if !hint.isEmpty { Text(hint).font(.system(size: 12)).foregroundStyle(DS.ink2).lineSpacing(2).fixedSize(horizontal: false, vertical: true).padding(.leading, 4) }
+        }
+    }
+
+    // MARK: Heartbeat
+
+    private static func pace(_ m: Int) -> String { m == 0 ? "Off" : m < 60 ? "Every \(m) min" : m == 60 ? "Every hour" : m % 60 == 0 ? "Every \(m / 60) hours" : "Every \(m) min" }
+
+    private var heartbeat: String {
+        !beat.enabled ? "Off for everyone" : pulses.looking.contains(a.id) ? "Looking now" : Self.pace(pulses.pulse(a.id).minutes(beat.minutes))
+    }
+
+    @ViewBuilder private func heartbeatMenu(_ watched: [String]) -> some View {
+        if beat.enabled {
+            Picker("Heartbeat", selection: Binding(get: { pulses.pulse(a.id).every ?? -1 }, set: { v in pulses.change(a.id) { $0.every = v < 0 ? nil : v } })) {
+                Text("Same as everyone (\(Self.pace(beat.minutes).lowercased()))").tag(-1)
+                ForEach([5, 15, 30, 60, 120, 240, 0], id: \.self) { Text(Self.pace($0)).tag($0) }
+                if let e = pulses.pulse(a.id).every, ![5, 15, 30, 60, 120, 240, 0].contains(e) { Text(Self.pace(e)).tag(e) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+            Divider()
+            Button("Look now") { let me = a; Task { await pulses.look(me) } }.disabled(watched.isEmpty || !beat.mayAct || pulses.looking.contains(a.id))
+        } else {
+            Button("Turn on in Settings") { controller.go(.settings) }
         }
     }
 

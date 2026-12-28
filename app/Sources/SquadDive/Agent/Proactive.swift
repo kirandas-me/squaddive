@@ -23,7 +23,7 @@ final class Heartbeat: ObservableObject {
 
     init() {
         enabled = d.object(forKey: "heartbeat") as? Bool ?? true
-        minutes = d.object(forKey: "heartbeatMinutes") as? Int ?? 60
+        minutes = d.object(forKey: "heartbeatMinutes") as? Int ?? 30
         model = d.string(forKey: "heartbeatModel") ?? "cheap"
         quiet = d.array(forKey: "heartbeatQuiet") as? [Int] ?? [23, 7]
         limit = d.object(forKey: "heartbeatLimit") as? Double ?? 1
@@ -94,6 +94,7 @@ final class Heartbeat: ObservableObject {
             return
         }
         guard !isQuietHour else { return }
+        for a in Pulses.shared.due().prefix(2) { Task { await Pulses.shared.look(a) } }
         if let last = lastBeat, Date().timeIntervalSince(last) < Double(max(10, minutes)) * 60 { return }
         Task { await beat(quietly: true) }
     }

@@ -280,7 +280,7 @@ enum Act {
         var name = found?.label ?? ""
         if name.isEmpty, let target { name = target is [Any] ? label(of: target, appName: run.appName) : target as? String ?? "" }
         let on = name.isEmpty ? target.map { "\($0)" } ?? "" : "“\(name.prefix(40))”"
-        let short = { (t: String) in "“\(t.replacingOccurrences(of: "\n", with: " ").prefix(60))”" }
+        let short = { (t: String) in "“\(t.trimmingCharacters(in: .newlines).replacingOccurrences(of: "\n", with: " ").prefix(60))”" }
         // The cursor's note leaves out what would be typed, like all of its notes.
         let what: String, note: String
         if let v = verbs.first(where: { s[$0.0] != nil }) { (what, note) = ("\(v.1) \(on)", name.isEmpty ? v.2 : "\(v.2) \(on)") }

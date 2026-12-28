@@ -26,7 +26,8 @@ enum SecondLook {
             let room = s.state == .failed ? 500 : i >= all.count - 8 ? 400 : 120
             let out = (s.output ?? "").replacingOccurrences(of: "\n", with: " ").prefix(room)
             // What the agent put in, or the reader can't tell what was written where.
-            let put = (s.input ?? "").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\\n", with: " ").prefix(i >= all.count - 12 ? 900 : 200)
+            // A break in the input’s own layout says nothing; one that was typed or written is part of what was done.
+            let put = (s.input ?? "").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\\n", with: "⏎").prefix(i >= all.count - 12 ? 900 : 200)
             return "- [\(s.state)] \(s.title)" + (put.isEmpty ? "" : " ← \(put)") + (out.isEmpty ? "" : " → \(out)")
         }.joined(separator: "\n")
     }
@@ -57,6 +58,8 @@ enum SecondLook {
         follow_up: what has to be looked at again later, because the outcome isn't settled yet and the user would want to hear \
         of it or have the next step taken. Leave it empty when the matter is closed, when the user will see it for themselves \
         or when it is already planned. hours: how long from now it is worth looking.
+
+        In what was done, ⏎ is a line break.
 
         <request>\(request.prefix(4000))</request>
         <done>

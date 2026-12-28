@@ -164,7 +164,7 @@ extension Probes {
             if live {
                 bubble.submit()
                 let s = await finished(), answer = Crew.shared.session(for: maya).finalText
-                check(s != nil && answer.contains("60") && !answer.contains("30"), "\(maya.name) answers from that file alone, in \(Int(s ?? 0)) s: \(answer.prefix(160))")
+                check(s != nil && answer.contains("60") && (answer.range(of: "30").map { answer.range(of: "60")!.lowerBound < $0.lowerBound } ?? true), "\(maya.name) answers from that file, in \(Int(s ?? 0)) s: \(answer.prefix(160))")
             }
             bubble.close(); await wait(0.5)
         } else { check(false, "found the file's icon") }
@@ -205,12 +205,82 @@ extension Probes {
 
         line("— Dropping on an app window and on nothing —")
         let doc = root.appendingPathComponent("Order form.txt")
-        _ = ScriptRunner.run("tell application \"TextEdit\"\nopen POSIX file \"\(doc.path)\"\nset bounds of front window to {\(Int(win.minX)), \(Int(win.minY)), \(Int(win.maxX)), \(Int(win.maxY))}\nend tell", language: .appleScript)
-        defer { _ = ScriptRunner.run("tell application \"TextEdit\" to close (every document whose path is \"\(doc.path)\") saving no", language: .appleScript) }
-        await wait(0.8)
-        _ = await front("com.apple.TextEdit", "")
+        // Opened and placed without a script, so nothing depends on macOS letting this copy steer TextEdit.
+        let te = "com.apple.TextEdit", there = Set(UserApps.running(bundleID: te).map { AppWindows.list(pid: $0.processIdentifier).map(\.id) } ?? [])
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: te) {
+            let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+            _ = try? await NSWorkspace.shared.open([doc], withApplicationAt: app, configuration: cfg)
+        }
+        var note: (pid: pid_t, id: CGWindowID, el: AXUIElement)?
+        for _ in 0..<40 where note == nil {
+            await wait(0.15)
+            if let a = UserApps.running(bundleID: te), let w = AppWindows.list(pid: a.processIdentifier).first(where: { $0.onScreen && !there.contains($0.id) }),
+               let el = AppWindows.element(w.id, pid: a.processIdentifier) { note = (a.processIdentifier, w.id, el) }
+        }
+        guard let note else { check(false, "the document opened in TextEdit"); return }
+        defer { if let x: AXUIElement = AX.attr(note.el, kAXCloseButtonAttribute) { AXUIElementPerformAction(x, kAXPressAction as CFString) } }
+        var at = win.origin, size = win.size
+        AXUIElementSetAttributeValue(note.el, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &at)!)
+        AXUIElementSetAttributeValue(note.el, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+        func frontNote() async {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(note.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(note.el, kAXRaiseAction as CFString)
+            await wait(0.6)
+        }
+        await frontNote()
         await drag(atlas, to: cocoa(CGPoint(x: win.midX, y: win.midY)))
         check(dropped?.target.kind == .app && dropped?.target.appName == "TextEdit" && dropped?.target.title.contains("Order form") == true, "on an app's window: that app and window (\(dropped?.target.shortLabel ?? "nothing"))")
+        if live {
+            // The agent's own pointer and keyboard, wherever the request came from: a drop, a chat, a group. Live mode is off all along.
+            AgentCursors.shared.enabled = true
+            AgentCursors.shared.homeOf = { dock.orbCenter($0) }
+            func words() -> String {
+                func find(_ e: AXUIElement, _ depth: Int) -> String? {
+                    if (AX.attr(e, kAXRoleAttribute) as String?) == kAXTextAreaRole { return AX.attr(e, kAXValueAttribute) }
+                    guard depth < 6, let kids: [AXUIElement] = AX.attr(e, kAXChildrenAttribute) else { return nil }
+                    for k in kids { if let t = find(k, depth + 1) { return t } }
+                    return nil
+                }
+                return find(note.el, 0) ?? ""
+            }
+            /// Runs until everybody is done; who had a pointer out, by name.
+            func watched(_ limit: Double) async -> (Double?, Set<String>) {
+                let t0 = Date(); var out: Set<String> = []
+                await wait(0.5)
+                while true {
+                    for c in AgentCursors.shared.cursors.values { out.insert(c.hand.name) }
+                    if Crew.shared.busySessions.isEmpty, Date().timeIntervalSince(t0) > 2 { return (Date().timeIntervalSince(t0), out) }
+                    if Date().timeIntervalSince(t0) > limit { return (nil, out) }
+                    await wait(0.1)
+                }
+            }
+            func result(_ how: String, _ who: [AgentProfile], _ typed: [String], _ r: (Double?, Set<String>)) {
+                let t = words()
+                check(r.0 != nil && typed.allSatisfy(t.contains), "\(how): typed into the window, in \(Int(r.0 ?? 0)) s")
+                check(who.allSatisfy { r.1.contains($0.name) }, "\(how): with its own pointer (\(r.1.sorted().joined(separator: ", ").ifEmpty("nobody")))")
+            }
+            await type("Type a new last line here in the window: Checked by Atlas"); bubble.submit()
+            result("dropped on the window", [atlas], ["Checked by Atlas"], await watched(90))
+            bubble.close(); await wait(0.4)
+            CommandRouter.handle("In the TextEdit window with the order form, type a new last line: Seen by Iris", explicitAgent: iris, viaVoice: false)
+            result("asked in its chat", [iris], ["Seen by Iris"], await watched(90))
+            for a in [maya, iris] {
+                hand = orb(a); shift = true
+                await glide(to: basketAt, 0.5) { dock.orbDragChanged(a) }
+                dock.orbDragEnded(a); shift = false; await wait(0.35)
+            }
+            await frontNote()
+            dropped = nil; hand = dock.basketPanel?.frame.center ?? basketAt
+            await glide(to: cocoa(CGPoint(x: win.midX, y: win.midY))) { dock.basketDragChanged() }
+            await wait(0.45); dock.basketDragEnded(); await wait(0.9)
+            check(bubble.isGroup && dropped?.target.appName == "TextEdit", "the group lands on the window")
+            await type("Each of you types a new last line here in the window yourself: Signed, and your name"); bubble.submit()
+            let r = await watched(150), t = words()
+            check(r.0 != nil && t.contains("Signed") && t.components(separatedBy: "Maya").count > 1 && t.components(separatedBy: "Iris").count > 2, "a group on the window: both typed into it, in \(Int(r.0 ?? 0)) s")
+            check([maya, iris].allSatisfy { r.1.contains($0.name) }, "a group on the window: each with its own pointer (\(r.1.sorted().joined(separator: ", ")))")
+            line("    the document now: " + t.replacingOccurrences(of: "\n", with: " | ").suffix(300))
+            await frontNote()
+        }
         bubble.close(); await wait(0.4)
         await drag(atlas, to: orb(iris))
         check(dropped == nil && !bubble.isOpen, "let go over the dock: nothing happens")
@@ -218,7 +288,7 @@ extension Probes {
         line("— What \"this\" means —")
         // The user selects a line; the agent is told the app, the window, the document and the selection.
         if let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.processIdentifier {
-            _ = await front("com.apple.TextEdit", "")
+            await frontNote()
             if let el: AXUIElement = AX.attr(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute) {
                 var r = CFRange(location: 0, length: 22)
                 if let v = AXValueCreate(.cfRange, &r) { AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, v) }

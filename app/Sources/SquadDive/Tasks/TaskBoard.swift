@@ -68,6 +68,8 @@ struct TaskItem: Identifiable, Codable, Equatable {
     /// Optional shell pre-check for scheduled runs. Its output is handed to the agent; if it exits non-zero or its
     /// last line is `{"wakeAgent": false}`, the run is skipped without calling the model (cheap monitoring).
     var checkScript: String? = nil
+    /// A repeating task goes on until this is so; its agent says when. Nil goes on until it is stopped.
+    var until: String? = nil
     /// Set by an agent for itself: when it is due, the agent comes back to the talk it belongs to, and then it is gone from here.
     var followUp: Bool? = nil
     /// The talk a follow-up belongs to; nil in the agent's own chat.
@@ -391,6 +393,7 @@ final class TaskBoard: ObservableObject {
             if let prev = t.history.first {
                 brief += "\n\n<previous_run at=\"\(TaskItem.short(prev.at))\">\n\(prev.result.prefix(1500))\n</previous_run>"
             }
+            if let u = t.until { brief += "\n\nThis repeats until: \(u)\nFind out whether that is so. Once it is, say so in your reply and end it with [DONE]: then it stops repeating." }
             brief += "\nIf nothing changed or there is nothing worth telling the user, reply exactly [SILENT]."
         } else {
             brief += "\n\nDo it completely, then report the outcome in 1–3 sentences."
@@ -489,7 +492,12 @@ final class TaskBoard: ObservableObject {
         t.history.insert(.init(at: Date(), ok: ok, result: result, costUSD: session.costUSD,
                                undoGroup: session.canUndo ? session.undoGroupID : nil), at: 0)
         if t.history.count > 20 { t.history.removeLast(t.history.count - 20) }
-        t.lastResult = result
+        // The end it was repeated for has come.
+        if ok, t.until != nil, t.recurrence != nil, result.contains("[DONE]") {
+            t.recurrence = nil; t.runAt = nil; t.nextRun = nil
+            t.history[0].result = result.replacingOccurrences(of: "[DONE]", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        t.lastResult = t.history[0].result
         t.thread = nil; t.resumes = nil
         t.updatedAt = Date()
         settle(&t, ok ? .done : .failed)

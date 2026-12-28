@@ -157,9 +157,15 @@ Esc closes the voice pill without sending anything.
 - **Tasks** (⌃⌥T): one list to assign work, schedule it, or make it recur. Agents add to it too.
 - **Goals and automation:** `/goal` works until an independent check agrees it's done; `/every` and `/daily` loops stay
   quiet when nothing changed and can use zero-cost pre-check scripts.
-- **Check-ins:** about once an hour, outside quiet hours, your agents look at what's coming up and follow up on their own. This is on by
-  default. A free check on your Mac comes first; a closer look uses a cheap model, up to $1 a day. Turn it off with "Agents follow up
-  on their own" in Settings, or change how often and the limit in Settings › Advanced › Check-ins and briefings.
+- **Heartbeat:** ask an agent to keep an eye on something and it goes on that agent's own list. Every 30 minutes, outside quiet hours,
+  a cheap model looks the list over and touches nothing. When something needs doing, the agent wakes in its own chat, does it and
+  tells you. When nothing does, you hear nothing. Agents also look at what's coming up. It's on by default, up to $1 a day. Turn it
+  off with "Agents follow up on their own" in Settings, set one agent's pace on its page, or change the limit in Settings ›
+  Advanced › Check-ins and briefings. The list is a plain file, `HEARTBEAT.md`, in the agent's folder.
+- **Loops that end:** a repeating task can go on until something is true, and then stops by itself.
+- **Always on while it's open:** SquadDive opens when you log in, and on power the Mac doesn't go to sleep by itself while it runs. On
+  battery it stays awake only while an agent works. The screen still turns off, and closing the lid still puts a Mac to sleep. Both
+  are switches in Settings.
 - **Briefings and reminders:** a morning and an evening briefing, meeting prep, and reminders that can run an agent when they fire.
 - **Away mode:** when you step away, your agents keep working and reach you on your phone.
 

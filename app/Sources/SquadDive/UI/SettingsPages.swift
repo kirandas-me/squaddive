@@ -68,6 +68,8 @@ private struct SettingsHome: View {
     @ObservedObject private var access = AccessModel.shared
     @ObservedObject private var beat = Heartbeat.shared
     @ObservedObject private var privacy = ScreenPrivacy.shared
+    @ObservedObject private var login = StartAtLogin.shared
+    @ObservedObject private var on = AlwaysOn.shared
 
     var body: some View {
         SetCard { GoRow(title: "About you", value: about.short.ifEmpty("Add your name")) { model.tab = .about } }
@@ -89,6 +91,19 @@ private struct SettingsHome: View {
             }
             .font(.system(size: 12)).foregroundStyle(DS.ink2).padding(.leading, 4)
         }
+        VStack(alignment: .leading, spacing: 8) {
+            SetCard {
+                SetRow(title: "Open when I log in") { Toggle("Open when I log in", isOn: Binding(get: { login.isOn }, set: { login.set($0) })).toggleStyle(SquadSwitch(alone: true)) }
+                SetRow(title: "Keep the Mac awake for agents") { Toggle("Keep the Mac awake for agents", isOn: $on.stayAwake).toggleStyle(SquadSwitch(alone: true)) }
+            }
+            HStack(spacing: 0) {
+                if login.problem.isEmpty { Text("While \(Brand.appName) is open and the Mac is plugged in. On battery, only while an agent works.") }
+                else { Text(login.problem + " "); Button("Open System Settings.") { login.openSystemSettings() }.buttonStyle(.plain).underline() }
+            }
+            .font(.system(size: 12)).foregroundStyle(DS.ink2).padding(.leading, 4)
+        }
+        .onAppear { login.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login.refresh() }
         SetCard {
             SetRow(title: "Appearance") { PillTabs(selection: $settings.appearance, options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], flat: true) }
             SetRow(title: "Keep the rail on the desktop") { Toggle("Keep the rail on the desktop", isOn: Binding(get: { privacy.dockVisible }, set: { privacy.setDockVisible($0) })).toggleStyle(SquadSwitch(alone: true)) }
@@ -241,7 +256,7 @@ private struct FollowUpSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Regular check-ins: \(Brand.appName) looks at what's coming up and goes over what it did, and acts without being asked. A free check on this Mac comes first; a closer look is a model call", isOn: $beat.enabled)
+            Toggle("Heartbeat: agents look over what they keep an eye on, what's coming up and what they did, and act without being asked", isOn: $beat.enabled)
             Stepper("Spend at most \(Heartbeat.money(beat.limit)) a day on this", value: $beat.limit, in: 0.5...20, step: 0.5)
             HStack(spacing: 12) {
                 Picker("Every", selection: $beat.minutes) {

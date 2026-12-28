@@ -197,6 +197,11 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 | 188 | Widgets | Agents give widgets colors of their own, jagged lines of 48 steps and long lines under the number | Seen | fixed |
 | 189 | Widgets | A page an agent made leaves half of its tile empty | Seen | fixed |
 | 190 | Widgets | A chart whose values hardly move is a flat block | Seen | fixed |
+| 191 | Heartbeat | Only the lead agent looks at things on its own, once an hour; the others never do, and nobody has a list of what to watch | Seen | fixed |
+| 192 | Loops | A repeating task goes on for ever: it can't be told what ends it | Seen | fixed |
+| 193 | App | SquadDive doesn't open at login, and the Mac can sleep or slow it down while agents keep watch | Seen | fixed |
+| 194 | Second look | A typed line break reads as a space, so correct work is called wrong and done over | Seen | fixed |
+| 195 | Server mode | With `--serve`, scheduled tasks, reminders and the heartbeat never run | Seen | fixed |
 
 ## Wanted: widgets that can be anything
 
@@ -223,7 +228,7 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 
 ## Tested again after fixing
 
-- 532 unit tests in 66 suites pass, and the repo check finds nothing.
+- 539 unit tests in 67 suites pass, and the repo check finds nothing.
 - The built-in checks on the finished app: stop, vault, gateway, audit, connecting, steps, second look, widgets, groups, four at once, proactive,
   wake words, squad voice, files, away, local API, teaching, routines, personality, capture, window keys, the agents' browser, canvas,
   slash commands and the desktop pieces. All pass. The canvas check failed three lines once while two copies ran at the same time, and
@@ -233,3 +238,8 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 - Real agents, 14 widget requests (weather, prices, rates, news, a timer, a bill splitter, the moon, a service to connect): all on the Board, in light and dark.
 - Not run: working alongside an open Calculator, because the user had it open. Not tested, because it needs a person: a real
   microphone and speakers, real sign-ins, Telegram and iMessage, two displays, sleep and wake, a Gemini key, VoiceOver itself.
+- Drops, with real agents and the app's own drag code: a file, a folder, an app window, a ⇧ group on a folder and on a window. The agents
+  typed into the window with their own pointers, also when asked in a plain chat, with Live off. The user's pointer never moved.
+- Heartbeat, with a real agent and a real file: put on the list, looked at by itself, silent while nothing changed, then noticed, done,
+  told and taken off the list. A loop of every minute ended by itself after its two rounds.
+- Opening at login is checked in the installed app only: copies made for tests may not do it.

@@ -126,7 +126,7 @@ enum Tools {
         // The user's personal layer: dashboard, reminders, people, self-improvement. Not for outside contacts (guests).
         if !ctx.agent.id.hasPrefix("guest-") {
             defs += dashboardDefinitions
-            defs += [remindersDefinition, peopleDefinition, selfImproveDefinition]
+            defs += [remindersDefinition, peopleDefinition, selfImproveDefinition, heartbeatDefinition]
         }
         defs += offerDefinitions
         defs += automationDefinitions()
@@ -189,7 +189,7 @@ enum Tools {
             let allowed = Set(allow.map { $0.lowercased() })
             defs = defs.filter { d in
                 let n = d["name"] as? String ?? ""
-                return n == "load_skill" || n == "team" || n == "crew" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "notify" || n == "show_ui" || n == "files" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
+                return n == "load_skill" || n == "team" || n == "crew" || n == "remember" || n == "memory" || n == "vault" || n == "recall" || n == "kg_upsert" || n == "self_improve" || n == "heartbeat" || n == "notify" || n == "show_ui" || n == "files" || n == "offer_options" || n == "connect_account" || allowed.contains(n.lowercased()) || allowed.contains(family(of: n))
             }
         }
         let wantsComputer = ctx.agent.tools.map { Set($0).contains("computer") } ?? true
@@ -396,13 +396,14 @@ enum Tools {
 
         case "vault": return await runVault(input, ctx: ctx)
         case "send_message": return await runMessaging(input, ctx: ctx)
-        case "dashboard", "notify", "reminders", "people", "self_improve":
+        case "dashboard", "notify", "reminders", "people", "self_improve", "heartbeat":
             if ctx.agent.id.hasPrefix("guest-") { return Outcome(content: "Not available here.", isError: true, summary: "Refused") }
             switch name {
             case "dashboard": return await runDashboard(input, ctx: ctx)
             case "reminders": return runRemindersAction(input, agent: ctx.agent)
             case "people": return await runPeople(input, ctx: ctx)
             case "self_improve": return runSelfImprove(input, ctx: ctx)
+            case "heartbeat": return runHeartbeat(input, ctx: ctx)
             default:
                 notify(title: input["title"] as? String ?? Brand.appName, body: input["body"] as? String ?? "", speak: input["speak"] as? Bool ?? false, from: ctx.agent)
                 return Outcome(content: "Notified the user.", summary: "Notified · \(input["title"] as? String ?? "")")

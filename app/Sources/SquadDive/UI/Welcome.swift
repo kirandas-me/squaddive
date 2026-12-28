@@ -205,6 +205,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     private func finish() {
         guard !going, let a = made ?? Crew.shared.agents.first(where: \.isChief) else { cancel(); return }
         Self.d.set(true, forKey: "setupDone")
+        StartAtLogin.shared.settle()
         dockAside?(false)
         // Over the window that opens now, so the face is seen on its way to its place there.
         window?.level = .floating
