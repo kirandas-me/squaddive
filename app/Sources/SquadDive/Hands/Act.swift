@@ -690,7 +690,7 @@ enum Act {
                AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
                 WindowKeys.writes(in: run.window, el)
                 AgentCursor.show(.click, at: p, pid: pid, label: title)
-                run.notes.append("focused “\(name.prefix(40))”"); return nil
+                run.notes.append(await caret(in: el, at: p) ?? "focused “\(name.prefix(40))”"); return nil
             }
         }
         let (down, up): (CGEventType, CGEventType) = switch button {
@@ -711,6 +711,53 @@ enum Act {
                 }
             }
         }
+    }
+
+    /// A click in text puts the cursor where it lands. Focusing a field alone leaves the cursor where it was, and what is typed
+    /// next would go there. Returns where it is now, for the agent to check, or nil when there is no text yet.
+    private static func caret(in el: AXUIElement, at p: CGPoint) async -> String? {
+        guard let text = AX.attr(el, kAXValueAttribute) as String?, !text.isEmpty else { return nil }
+        let ns = text as NSString
+        func ask(_ name: String, _ v: AXValue) -> AXValue? {
+            var out: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(el, name as CFString, v, &out) == .success, let out, CFGetTypeID(out) == AXValueGetTypeID() else { return nil }
+            return (out as! AXValue)
+        }
+        var at = p, hit = CFRange(), box = CGRect.zero
+        guard let place = AXValueCreate(.cgPoint, &at), let r = ask(kAXRangeForPositionParameterizedAttribute, place), AXValueGetValue(r, .cfRange, &hit),
+              hit.location >= 0, hit.location <= ns.length else { return "focused the text, but its cursor may not be where you clicked: check, or move it with keys" }
+        func bounds(_ at: Int) -> CGRect {
+            var one = CFRange(location: at, length: 1), b = CGRect.zero
+            if let q = AXValueCreate(.cfRange, &one), let v = ask(kAXBoundsForRangeParameterizedAttribute, q) { AXValueGetValue(v, .cgRect, &b) }
+            return b
+        }
+        // Below the last line the answer is often 0, or nothing useful. For whoever clicks there it is the end.
+        let last = bounds(ns.length - 1), below = last.height > 0 && p.y > last.maxY
+        if !below, hit.length > 0 { box = bounds(hit.location) }
+        let spot = below ? ns.length : caret(char: hit, box: box, click: p, in: ns)
+        var want = CFRange(location: spot, length: 0)
+        guard let v = AXValueCreate(.cfRange, &want), AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, v) == .success else {
+            return "focused the text, but its cursor may not be where you clicked: check, or move it with keys"
+        }
+        // The app puts it there in its own time, and keys sent before that would go to the old place.
+        for _ in 0..<10 where selection(el) != NSRange(location: spot, length: 0) { try? await Task.sleep(nanoseconds: 20_000_000) }
+        return "put the cursor " + whereabouts(spot, in: ns)
+    }
+
+    /// The place between two characters that a click on one of them means: before it, or after it from its middle on.
+    /// A click past the end of a line stays on that line.
+    nonisolated static func caret(char: CFRange, box: CGRect, click: CGPoint, in text: NSString) -> Int {
+        guard char.length > 0, char.location < text.length, box.width > 0, click.x > box.midX else { return min(char.location, text.length) }
+        let c = text.character(at: char.location)
+        return c == 10 || c == 13 || c == 0x2028 || c == 0x2029 ? char.location : min(char.location + char.length, text.length)
+    }
+
+    nonisolated static func whereabouts(_ at: Int, in text: NSString) -> String {
+        let line = text.lineRange(for: NSRange(location: at, length: 0))
+        let before = text.substring(with: NSRange(location: line.location, length: at - line.location)).suffix(24)
+        let after = text.substring(with: NSRange(location: at, length: NSMaxRange(line) - at)).trimmingCharacters(in: .newlines).prefix(24)
+        if before.isEmpty, after.isEmpty { return "on an empty line" }
+        return before.isEmpty ? "at the start of the line, before “\(after)”" : after.isEmpty ? "at the end of the line, after “\(before)”" : "between “\(before)” and “\(after)”"
     }
 
     /// Apps in which a press on a document did nothing visible while they were in the background.

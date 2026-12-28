@@ -221,7 +221,7 @@ final class CrewLink {
             guard wait else {
                 let what = wasBusy ? "It joins what \(a.name) is working on" : "\(a.name) has started on it"
                 return Tools.Outcome(content: "Sent. \(what); their reply will come back to you as a <crew_update>.\(note)",
-                                     isError: false, summary: "Crew · told \(a.name)")
+                                     isError: false, summary: "Told \(a.name)")
             }
             waitingOn[me.id] = a.id
             defer { waitingOn[me.id] = nil }
@@ -232,16 +232,16 @@ final class CrewLink {
             while s.isBusy, Date() < deadline, !Task.isCancelled { try? await Task.sleep(nanoseconds: 300_000_000) }
             if s.isBusy {
                 return Tools.Outcome(content: "\(a.name) is still working after \(Int(timeout)) s; their reply will come back to you as a <crew_update>.",
-                                     isError: false, summary: "Crew · \(a.name) still working")
+                                     isError: false, summary: "\(a.name) is still working")
             }
             replyTo[a.id]?.removeAll { $0.agentID == me.id }
             Expectations.shared.settle { $0.kind == "reply" && $0.from == a.id && $0.seat.agentID == me.id }
             return Tools.Outcome(content: "<crew_reply from=\"\(a.name)\">\n\(s.finalText.prefix(20_000))\n</crew_reply>",
-                                 isError: false, summary: "Crew · \(a.name) replied")
+                                 isError: false, summary: "\(a.name) replied")
         default:
             let l = lines(excluding: me.id)
             return Tools.Outcome(content: l.isEmpty ? "Nobody else in the crew is working or has finished anything in the last 15 minutes." : l.joined(separator: "\n"),
-                                 isError: false, summary: "Crew · status")
+                                 isError: false, summary: "Checked on the others")
         }
     }
 

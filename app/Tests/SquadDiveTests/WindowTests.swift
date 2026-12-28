@@ -121,3 +121,40 @@ struct WindowTests {
         #expect(!Typing.isBusy(text: "left behind", since: now.addingTimeInterval(-60), now: now))
     }
 }
+
+@Suite struct BrowserWordsTests {
+    @Test func stepsOnAPageReadLikeWords() {
+        #expect(Browser.did("click", "Go") == "Clicked Go")
+        #expect(Browser.did("fill", "From") == "Filled in From")
+        #expect(Browser.did("scroll_to", "US dollar") == "Scrolled to US dollar")
+        #expect(Browser.did("click", "") == "Clicked something on the page")
+        #expect(Browser.site("https://www.openstreetmap.org/directions?from=a") == "openstreetmap.org")
+        #expect(Browser.site("not an address") == "not an address")
+    }
+    @Test @MainActor func aTeammateIsNamedInTheStep() {
+        #expect(AgentSession.pendingTitle("crew", ["action": "tell", "agent": "Maya"]) == "Telling Maya…")
+        #expect(AgentSession.pendingTitle("crew", ["action": "tell", "agent": "Maya", "wait": true]) == "Asking Maya…")
+        #expect(AgentSession.pendingTitle("crew", ["action": "status"]) == "Checking on the others…")
+        #expect(AgentSession.pendingTitle("browser_navigate", ["url": "https://www.ecb.europa.eu/x"]) == "Opening ecb.europa.eu…")
+    }
+}
+
+@Suite struct CaretTests {
+    let text = "We make time for it. See you soon!\nThe Toronto team\n" as NSString
+    @Test func aClickLandsBeforeOrAfterTheCharacterUnderIt() {
+        let s = CFRange(location: 21, length: 1), box = CGRect(x: 100, y: 0, width: 8, height: 16)
+        #expect(Act.caret(char: s, box: box, click: CGPoint(x: 101, y: 8), in: text) == 21)
+        #expect(Act.caret(char: s, box: box, click: CGPoint(x: 107, y: 8), in: text) == 22)
+    }
+    @Test func aClickPastTheEndStaysOnItsLine() {
+        let end = CFRange(location: 34, length: 1)
+        #expect(Act.caret(char: end, box: CGRect(x: 200, y: 0, width: 4, height: 16), click: CGPoint(x: 400, y: 8), in: text) == 34)
+        #expect(Act.caret(char: CFRange(location: text.length, length: 0), box: .zero, click: .zero, in: text) == text.length)
+    }
+    @Test func theAgentIsToldWhereTheCursorIs() {
+        #expect(Act.whereabouts(21, in: text) == "between “We make time for it. ” and “See you soon!”")
+        #expect(Act.whereabouts(34, in: text) == "at the end of the line, after “me for it. See you soon!”")
+        #expect(Act.whereabouts(35, in: text) == "at the start of the line, before “The Toronto team”")
+        #expect(Act.whereabouts(text.length, in: text) == "on an empty line")
+    }
+}

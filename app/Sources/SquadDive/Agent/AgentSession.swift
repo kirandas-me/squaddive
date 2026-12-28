@@ -1992,6 +1992,11 @@ final class AgentSession: ObservableObject, Identifiable {
         case "act": return "Working in \((input["app"] as? String).flatMap { $0 == "screen" ? nil : $0 } ?? "the screen")…"
         case "point_at": return "Pointing at \((input["target"] as? String).map { "“\($0.prefix(50))”" } ?? "it")…"
         case "see_window": return "Looking at \(input["app"] as? String ?? "a window")…"
+        case "browser_navigate": return "Opening \(Browser.site(input["url"] as? String ?? ""))…"
+        case "browser_read": return "Reading the page…"
+        case "browser_screenshot": return "Looking at the page…"
+        case "browser_act": return "Working on the page…"
+        case "crew": return input["action"] as? String == "status" ? "Checking on the others…" : (input["wait"] as? Bool == true ? "Asking " : "Telling ") + "\(input["agent"] as? String ?? "a teammate")…"
         case "wait_for", "subagents": return waitingTitle(tool, input, for: working) ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
         default: return tool.replacingOccurrences(of: "_", with: " ").capitalized
         }

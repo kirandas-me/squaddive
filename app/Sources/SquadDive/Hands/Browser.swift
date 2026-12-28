@@ -358,6 +358,18 @@ enum Browser {
     }
 
     /// The element's name from the last read, without its "] button:" prefix.
+    /// What was done on a page, for the activity feed: "Clicked Go", "Filled in From".
+    nonisolated static func did(_ action: String, _ label: String) -> String {
+        let done = ["click": "Clicked", "fill": "Filled in", "type": "Typed in", "select": "Chose in", "check": "Ticked", "uncheck": "Unticked", "focus": "Went to", "press_enter": "Pressed Return in", "submit": "Sent", "scroll_to": "Scrolled to", "locate": "Found"][action] ?? action.capitalized
+        return label.isEmpty ? "\(done) something on the page" : "\(done) \(label.prefix(40))"
+    }
+
+    /// The site of an address, as people say it: "openstreetmap.org".
+    nonisolated static func site(_ url: String) -> String {
+        guard let h = URL(string: url)?.host() else { return String(url.prefix(60)) }
+        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+    }
+
     static func cursorLabel(_ id: Int) -> String {
         guard var s = lastLabels[id] else { return "" }
         if let q = s.firstIndex(of: "\"") { s = String(s[s.index(after: q)...]); return s.components(separatedBy: "\"").first ?? s }
@@ -411,16 +423,16 @@ extension Tools {
             let url = input["url"] as? String ?? ""
             let (out, ok) = input["new_tab"] as? Bool == true ? await Browser.tabs(t, action: "open", index: nil, url: url) : await Browser.navigate(t, url: url)
             if ok { await Browser.waitForLoad(t) }
-            return Outcome(content: out, isError: !ok, summary: "\(t.name) → \(url.prefix(60))")
+            return Outcome(content: out, isError: !ok, summary: "\(ok ? "Opened" : "Couldn't open") \(Browser.site(url)) in \(t.name)")
         case "browser_read":
             let (out, ok) = await Browser.read(t, maxChars: min(input["max_chars"] as? Int ?? 12_000, 60_000))
             let title = out.components(separatedBy: "\n").first?.replacingOccurrences(of: "TITLE: ", with: "") ?? ""
-            return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.elementCount(out)) elements")
+            return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read \(title.isEmpty ? "the page" : String(title.prefix(50)))")
         case "browser_act":
             let id = input["id"] as? Int ?? -1
             let (out, ok) = await Browser.act(t, id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
             try? await Task.sleep(nanoseconds: 300_000_000)
-            return Outcome(content: out, isError: !ok, summary: "\(input["action"] as? String ?? "") \(Browser.lastLabels[id]?.prefix(40) ?? "[\(id)]")")
+            return Outcome(content: out, isError: !ok, summary: Browser.did(input["action"] as? String ?? "click", Browser.cursorLabel(id)))
         case "browser_js":
             let was = HeldTabs.get(t.bundleID)?.url
             var (out, ok) = await Browser.js(t, Browser.withoutPasswords(input["code"] as? String ?? "", awaits: false))
@@ -442,22 +454,22 @@ extension Tools {
         case "browser_navigate":
             let url = input["url"] as? String ?? ""
             let (out, ok) = input["new_tab"] as? Bool == true ? await b.tabs(action: "open", index: nil, url: url) : await b.navigate(url)
-            return Outcome(content: out, isError: !ok, summary: "Agent browser → \(url.prefix(60))")
+            return Outcome(content: out, isError: !ok, summary: "\(ok ? "Opened" : "Couldn't open") \(Browser.site(url))")
         case "browser_read":
             let (out, ok) = await b.read(maxChars: min(input["max_chars"] as? Int ?? 12_000, 60_000))
             let title = out.components(separatedBy: "\n").first?.replacingOccurrences(of: "TITLE: ", with: "") ?? ""
-            return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read page · \(title.prefix(50)) · \(Browser.elementCount(out)) elements")
+            return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read \(title.isEmpty ? "the page" : String(title.prefix(50)))")
         case "browser_act":
             let id = input["id"] as? Int ?? -1
             let (out, ok) = await b.act(id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
-            return Outcome(content: out, isError: !ok, summary: "\(input["action"] as? String ?? "") \(Browser.lastLabels[id]?.prefix(40) ?? "[\(id)]")")
+            return Outcome(content: out, isError: !ok, summary: Browser.did(input["action"] as? String ?? "click", Browser.cursorLabel(id)))
         case "browser_js":
             let (out, ok) = await b.js(Browser.withoutPasswords(input["code"] as? String ?? "", awaits: true))
             return Outcome(content: out.count > 30_000 ? String(out.prefix(30_000)) + "…(truncated)" : out, isError: !ok, summary: "JS in agent browser")
         case "browser_screenshot":
             let (data, err) = await b.screenshot(fullPage: input["full_page"] as? Bool == true)
             guard let data else { return Outcome(content: "Screenshot failed: \(err)", isError: true, summary: "Screenshot failed") }
-            return Outcome(content: [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data]]], summary: "Agent browser screenshot")
+            return Outcome(content: [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data]]], summary: "Looked at the page")
         case "browser_pdf":
             let (out, ok) = await b.pdf(to: input["path"] as? String)
             if ok { _ = CanvasModel.shared.open(out) }

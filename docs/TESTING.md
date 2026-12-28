@@ -52,6 +52,7 @@ calls.
 | `make cursors-probe` | Three agents work in Calculator, Dictionary and Font Book at once: each has its own cursor in the right window, your pointer and front app don't change, and the dashboard shows all three live |
 | `make windows-probe` | Two agents share Chrome in windows that cover each other while the probe plays a user who moves, resizes, closes and browses away in them: clicks and keys land in the right window or not at all. Opens scratch pages in your Chrome and closes them again |
 | `make drops-probe` | Drags agents from the dock onto a real Finder folder, file and window, gathers a group in the basket and drops it, then checks what an agent is told about the screen ("this"). Opens and closes its own sample windows |
+| `app/scripts/probe.sh --scratch --caret-probe` | Clicks inside text in a TextEdit window behind yours and checks that what is typed next goes to the place clicked. Free, on a scratch document of its own |
 | `app/scripts/probe.sh --scratch --squad-voice-probe` | Recorded speech goes through Live mode: fill the basket, drop agents on "this folder" and on a named one, split a sentence between three agents, "do the same for the other one". A stand-in model on this Mac answers; nothing is played and the microphone stays off. Opens and closes one Finder window |
 | `app/scripts/probe.sh --scratch --parallel-probe` | Starts four agents in the same moment against the stand-in model and times when each one's first request leaves and how long the main thread is held. It measures scheduling, not models |
 | `app/scripts/probe.sh --scratch --steps-probe` | Drives small test windows of its own: dry run leaves no trace, sends happen once, and presses that change nothing are stopped. `SQUADDIVE_PROBE_FOREGROUND=1` adds stolen focus and the pointing marks, once you've been idle for a few seconds |
@@ -77,6 +78,9 @@ work in real apps. They **call the model and cost money**, so run only the one y
 app/scripts/probe.sh --scratch --team-probe       # group chats with real agents
 app/scripts/probe.sh --scratch --routine-probe    # watch-and-learn against Calculator
 ```
+
+`--showcase-probe` films the README's demos: `SQUADDIVE_SCENE` names a JSON file with the agents, windows and spoken lines,
+`SQUADDIVE_FILM` the video, and `SQUADDIVE_BROWSER_PORT` a free port for the agents' browser. Real agents do the work, billed to your key.
 
 `make bench` gives a model nine real jobs and three agents a shared one, and checks the results with code. It opens small test
 apps of its own, works in the background, and costs from a few cents to about a dollar a model. See [BENCHMARKS](../BENCHMARKS.md).

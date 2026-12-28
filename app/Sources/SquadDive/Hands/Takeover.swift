@@ -66,33 +66,26 @@ final class Takeover {
         if e.type == .mouseMoved { lastMove = lastUserInput } else if e.type != .keyDown { lastPress = lastUserInput }
         if e.type == .keyDown || elsewhere && e.type != .mouseMoved { lastWork = lastUserInput }
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type) || e.type == .keyDown && !e.modifierFlags.isDisjoint(with: [.command, .control]) { lastSwitch = lastUserInput }
-        if LiveMode.shared.isOn, anyDriving, !LiveMode.shared.userHasControl {
-            LiveMode.shared.userHasControl = true
-            clearWhenIdle()
-        }
     }
 
-    /// "You have control" goes away once you've let go.
-    private func clearWhenIdle() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self else { return }
-            if self.userActive { self.clearWhenIdle() } else { LiveMode.shared.userHasControl = false }
-        }
+    /// How many actions wait for the user to let go. "You have control" is on the voice bar only then: agents who work in
+    /// their own windows meanwhile don't wait for anybody.
+    private var waiting = 0 {
+        didSet { let on = LiveMode.shared.isOn && waiting > 0; if LiveMode.shared.userHasControl != on { LiveMode.shared.userHasControl = on } }
     }
 
     private var somethingRunning: Bool { LiveMode.shared.isOn || Crew.shared.anythingToStop }
-    private var anyDriving: Bool { Crew.shared.sessions.contains { $0.phase == .acting } }
 
     /// Called before an action that drives the screen: waits while you're using the mouse or keyboard.
     /// Returns how long it waited.
     func yield() async -> TimeInterval {
         let t0 = Date()
         guard userActive else { return 0 }
-        if LiveMode.shared.isOn { LiveMode.shared.userHasControl = true; clearWhenIdle() }
+        waiting += 1
+        defer { waiting -= 1 }
         while userActive, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 80_000_000)
         }
-        LiveMode.shared.userHasControl = false
         return Date().timeIntervalSince(t0)
     }
 
@@ -131,6 +124,8 @@ final class Takeover {
     /// invitation. Returns false when they keep at it for longer than `limit`.
     func letGo(for pause: TimeInterval = 2.5, limit: TimeInterval = 10) async -> Bool {
         let t0 = Date()
+        waiting += 1
+        defer { waiting -= 1 }
         while Date().timeIntervalSince(lastUserInput) < pause {
             if Task.isCancelled || Date().timeIntervalSince(t0) > limit { return false }
             try? await Task.sleep(nanoseconds: 100_000_000)

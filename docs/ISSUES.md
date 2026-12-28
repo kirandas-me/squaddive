@@ -205,6 +205,9 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 | 196 | Window | When a briefing or a finished file comes in while you type on another page, the page changes and the rest of the sentence goes to another agent | Seen | fixed |
 | 197 | Briefings | Somebody who sets SquadDive up in the evening gets an evening briefing in their first minute | Seen | fixed |
 | 198 | Stability | A full disk while a log or memory is written, or another app closing its `--mcp` connection, crashes the app | Seen | fixed |
+| 199 | Typing in the background | An agent that clicks inside existing text only gets the text box, not the place it clicked, so the next words land elsewhere | Seen | fixed |
+| 200 | Live | "You have control, work goes on when you pause" stays on the voice bar while agents in their own windows work on beside you | Seen | fixed |
+| 201 | Steps | Steps on a web page read like code: `fill ] input(text) "From" value=""` | Seen | fixed |
 
 ## Wanted: widgets that can be anything
 
@@ -231,7 +234,7 @@ Status: open, fixed (with how it was checked), or won't fix (with why).
 
 ## Tested again after fixing
 
-- 540 unit tests in 68 suites pass, and the repo check finds nothing.
+- 545 unit tests in 70 suites pass, and the repo check finds nothing.
 - The built-in checks on the finished app: stop, vault, gateway, audit, connecting, steps, second look, widgets, groups, four at once, proactive,
   wake words, squad voice, files, away, local API, teaching, routines, personality, capture, window keys, the agents' browser, canvas,
   slash commands and the desktop pieces. All pass. The canvas check failed three lines once while two copies ran at the same time, and

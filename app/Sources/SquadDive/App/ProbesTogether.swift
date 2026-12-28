@@ -249,11 +249,11 @@ extension Probes {
     }
 
     /// The user in the film: a letter typed at a steady pace into the app in front, and a hand on the mouse now and then.
-    @MainActor private enum Typist {
+    @MainActor enum Typist {
         struct State { var lost = false, strayed = 0.0, lent = 0 }
         static var now = State(), ended = Date.distantPast
         static let heading = "Letter\n".count
-        static let letter = "Hi Sam,\n\nIt was good to see you last week. We walked through the new office again yesterday, and the light in the afternoon is even better than we remembered.\n\n"
+        static var letter = "Hi Sam,\n\nIt was good to see you last week. We walked through the new office again yesterday, and the light in the afternoon is even better than we remembered.\n\n"
             + "The big table goes by the south windows. Could you come by on Monday and help us hang the pictures? Bring your level, ours has gone missing again.\n\nSee you soon"
         static func text(in e: AXUIElement, _ depth: Int = 0) -> String? {
             if (AX.attr(e, kAXRoleAttribute) as String?) == kAXTextAreaRole { return AX.attr(e, kAXValueAttribute) as String? }
@@ -262,7 +262,8 @@ extension Probes {
     }
 
     /// Starts typing in that TextEdit window. It stops for good as soon as another app is in front for longer than an agent borrows it.
-    @MainActor private static func typist(_ window: CGWindowID?) async -> Task<Void, Never>? {
+    @MainActor static func typist(_ window: CGWindowID?, letter: String? = nil) async -> Task<Void, Never>? {
+        if let letter { Typist.letter = letter }
         func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
         guard let window, let app = UserApps.running(bundleID: "com.apple.TextEdit"), let w = AppWindows.element(window, pid: app.processIdentifier) else { return nil }
         let pid = app.processIdentifier
@@ -286,7 +287,8 @@ extension Probes {
                 }
             }
             defer { Typist.ended = Date() }
-            await glide(CGPoint(x: 640, y: 330))
+            let page = AppWindows.frame(of: window) ?? CGRect(x: 110, y: 60, width: 720, height: 555)
+            await glide(CGPoint(x: page.minX + page.width * 0.72, y: page.minY + page.height * 0.5))
             // To the end of what is there.
             for down in [true, false] { let e = CGEvent(keyboardEventSource: source, virtualKey: 125, keyDown: down); e?.flags = .maskCommand; e?.post(tap: .cghidEventTap) }
             await wait(0.3)
@@ -307,13 +309,13 @@ extension Probes {
                     if ch != "\n" { var u = Array(String(ch).utf16); e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u) }
                     e?.post(tap: .cghidEventTap)
                 }
-                if ch == "." || ch == "?" { await wait(0.25); await glide(CGPoint(x: 560 + Double(i * 37 % 190), y: 300 + Double(i * 53 % 230))); await wait(0.25) } else { await wait(ch == " " ? 0.1 : 0.075) }
+                if ch == "." || ch == "?" { await wait(0.25); await glide(CGPoint(x: page.minX + page.width * (0.6 + Double(i * 37 % 100) / 330), y: page.minY + page.height * (0.45 + Double(i * 53 % 100) / 230))); await wait(0.25) } else { await wait(ch == " " ? 0.1 : 0.075) }
             }
         }
     }
 
     /// Closes a window this check opened, and lets go of what was written in it.
-    @MainActor private static func shut(_ bundle: String, _ id: CGWindowID) async {
+    @MainActor static func shut(_ bundle: String, _ id: CGWindowID) async {
         guard let a = UserApps.running(bundleID: bundle), let w = AppWindows.element(id, pid: a.processIdentifier), let x: AXUIElement = AX.attr(w, kAXCloseButtonAttribute) else { return }
         _ = await AX.pressing(x)
         for _ in 0..<12 {
@@ -355,7 +357,7 @@ extension Probes {
     @MainActor final class Camera: NSObject, SCStreamDelegate {
         private var stream: SCStream?, output: Any?
         /// The configuration doesn't keep it alive by itself.
-        private let ground = CGColor(red: 0.10, green: 0.11, blue: 0.14, alpha: 1)
+        var ground = CGColor(red: 0.10, green: 0.11, blue: 0.14, alpha: 1)
         var problem: String?
         /// Whether the Mac's own pointer is in the picture.
         var pointer = false

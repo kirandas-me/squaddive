@@ -164,6 +164,59 @@ extension Probes {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    /// `--caret-probe`: clicks inside text in a TextEdit window that isn't in front, and checks that what is typed next goes there.
+    /// Free, on a scratch document of its own. The user's app stays in front and their pointer still.
+    @MainActor static func caret() async {
+        guard AXIsProcessTrusted() else { check(false, "Accessibility is allowed"); return }
+        let text = "Hi Dana,\n\nWe make time for it. See you soon!\n\nThe Toronto team"
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("squaddive-caret-\(UUID().uuidString.prefix(6)).txt")
+        try? text.write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let ws = NSWorkspace.shared, front = ws.frontmostApplication, pointer = Input.cursor
+        guard let te = ws.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return }
+        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = false
+        guard let app = try? await ws.open([file], withApplicationAt: te, configuration: cfg) else { check(false, "the document opened"); return }
+        var win: AXUIElement?, area: AXUIElement?
+        for _ in 0..<40 where area == nil {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            win = (AX.attr(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) as [AXUIElement]? ?? []).first { (AX.attr($0, kAXTitleAttribute) as String?) == file.lastPathComponent }
+            var rest = win.map { [$0] } ?? []
+            while let e = rest.popLast(), area == nil {
+                if (AX.attr(e, kAXRoleAttribute) as String?) == "AXTextArea" { area = e }
+                rest += AX.attr(e, kAXChildrenAttribute) as [AXUIElement]? ?? []
+            }
+        }
+        guard let win, let area else { check(false, "the document's window is there"); return }
+        front?.activate(); try? await Task.sleep(nanoseconds: 500_000_000)
+        func box(_ at: Int) -> CGRect {
+            var r = CFRange(location: at, length: 1), out: CFTypeRef?, b = CGRect.zero
+            AXUIElementCopyParameterizedAttributeValue(area, kAXBoundsForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &r)!, &out)
+            if let out { AXValueGetValue(out as! AXValue, .cgRect, &b) }
+            return b
+        }
+        func say(_ click: CGPoint, _ words: String, _ want: String, _ name: String) async {
+            let out = await Tools.run("act", ["app": "TextEdit", "window": file.lastPathComponent, "steps": [["click": click], ["type": words]], "look": false], ctx: ToolContext(agent: Crew.shared.chief, isSubtask: true))
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let now = AX.attr(area, kAXValueAttribute) as String? ?? ""
+            check(now == want, name + (now == want ? "" : ": “\(now)”"))
+            line("   \((out.content as? String ?? "").prefix(230))")
+        }
+        let see = (text as NSString).range(of: "See").location
+        var want = text.replacingOccurrences(of: "it. See", with: "it. It may snow. See")
+        var b = box(see)
+        await say(CGPoint(x: b.minX + 1, y: b.midY), "It may snow. ", want, "a click in the middle of a line types there")
+        b = box(0)
+        want = want.replacingOccurrences(of: "Dana,", with: "Dana, hello")
+        await say(CGPoint(x: b.minX + 260, y: b.midY), " hello", want, "a click past the end of a line types at its end")
+        b = box((want as NSString).length - 1)
+        want += "!"
+        await say(CGPoint(x: b.maxX + 80, y: b.midY + 60), "!", want, "a click below the text types at the very end")
+        check(ws.frontmostApplication?.processIdentifier == front?.processIdentifier, "the user's app stayed in front")
+        check(hypot(Input.cursor.x - pointer.x, Input.cursor.y - pointer.y) < 2, "the user's pointer never moved")
+        if let close: AXUIElement = AX.attr(win, kAXCloseButtonAttribute) { AXUIElementPerformAction(close, kAXPressAction as CFString) }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+    }
+
     /// Closes the probe's own note.txt window in TextEdit (it autosaves to the probe's temporary file), and only that.
     @MainActor private static func closeProbeNote() async {
         guard let te = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.TextEdit" }) else { return }

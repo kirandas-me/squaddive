@@ -275,7 +275,7 @@ enum Tools {
             o.window = (input["window"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             o.maxNodes = min(input["max_nodes"] as? Int ?? 350, 1500)
             let out = await AX.snapshot(appQuery: input["app"] as? String, options: o)
-            return Outcome(content: out, isError: out.hasPrefix("Error"), summary: "Read UI · " + (out.split(separator: "\n").first.map(String.init) ?? ""))
+            return Outcome(content: out, isError: out.hasPrefix("Error"), summary: out.hasPrefix("Error") ? String(out.prefix(120)) : "Read \(out.components(separatedBy: " — ").first.map { String($0.prefix(50)) } ?? "the window")")
 
         case "ax_act":
             let id = input["id"] as? Int ?? -1
