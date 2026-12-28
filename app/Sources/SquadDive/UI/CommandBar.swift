@@ -279,15 +279,15 @@ struct RecentRunView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !session.lastCommand.isEmpty {
-                Text("“\(session.lastCommand)”")
+            if !session.asked.isEmpty {
+                Text("“\(session.asked)”")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(DS.ink2)
                     .lineLimit(1)
             }
             ForEach(session.steps.suffix(6)) { step in StepRow(step: step) }
             if !session.finalText.isEmpty {
-                Text(session.finalText)
+                Text(session.finalText.contains(AgentSession.silent) ? "Nothing new." : session.finalText)
                     .font(.system(size: 13.5, weight: .regular))
                     .foregroundStyle(DS.ink)
                     .textSelection(.enabled)

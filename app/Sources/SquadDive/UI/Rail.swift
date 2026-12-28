@@ -92,6 +92,42 @@ struct RailDrop: View {
     }
 }
 
+/// The whole dock as one small circle: SquadDive's mark, lit while somebody works.
+struct RailBadge: View {
+    var working = false
+    var needsYou = false
+    var hover = false
+    var body: some View {
+        SquadDiveMarkView(size: 21, flat: DS.ink)
+            .frame(width: 44, height: 44)
+            .clearGlass(Circle())
+            .overlay(BorderBeam(shape: Circle(), intensity: working ? 1 : 0))
+            .overlay(alignment: .topTrailing) {
+                if needsYou { Circle().fill(RailFace.needs).frame(width: 9, height: 9).padding(2).transition(.scale(scale: 0.4).combined(with: .opacity)) }
+            }
+            .scaleEffect(hover ? 1.08 : 1)
+            .animation(Motion.hover, value: hover)
+            .animation(.easeInOut(duration: 0.3), value: working)
+            .animation(Motion.bump, value: needsYou)
+            .contentShape(Circle())
+    }
+}
+
+/// The small button at the dock's end that shrinks it.
+struct RailFold: View {
+    var vertical = true
+    var hover = false
+    var body: some View {
+        LineIcon(.fold, size: 13).foregroundStyle(hover ? DS.ink : RailTool.ink)
+            .rotationEffect(.degrees(vertical ? 0 : 90))
+            .frame(width: 28, height: 28)
+            .clearGlass(Circle())
+            .scaleEffect(hover ? 1.1 : 1)
+            .animation(Motion.hover, value: hover)
+            .contentShape(Circle())
+    }
+}
+
 /// The capsule itself. Light runs round it while somebody on it works.
 struct RailCapsule: ViewModifier {
     var working = false

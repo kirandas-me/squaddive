@@ -37,7 +37,7 @@ final class Background {
         let t = TaskBoard.shared.live.first { $0.value === s }.flatMap { TaskBoard.shared.task($0.key)?.title }
         // One opened from what was saved has only its title, "Morning report · Collect the numbers".
         if t == nil, s.lastCommand.isEmpty { return (s.title.hasPrefix(s.origin + " · ") ? String(s.title.dropFirst(s.origin.count + 3)) : s.title).firstUppercased }
-        return (t ?? ConversationStore.title(from: s.lastCommand)).firstUppercased
+        return (t ?? ConversationStore.title(from: s.asked)).firstUppercased
     }
 
     /// The widget a run fills in, from where it came from ("Dashboard · Sales"). Its brief is between the board and the agent.

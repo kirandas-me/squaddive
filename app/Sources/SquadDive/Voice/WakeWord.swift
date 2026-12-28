@@ -30,7 +30,7 @@ final class WakeWord: ObservableObject {
     /// Problems already shown, by microphone: once is enough for something that listens all day.
     private var told: Set<String> = []
 
-    private var engine = AVAudioEngine()
+    private(set) var engine = AVAudioEngine()
     private var watchdog: Timer?
     private var configObserver: NSObjectProtocol?
     private var paused = false
@@ -102,6 +102,7 @@ final class WakeWord: ObservableObject {
             Task { @MainActor in WakeWord.shared.checkHealth() }
         }
         WakeTap.shared.rewatch()
+        freshEngine()
         guard startEngine() else { return }
         state = .listening
         Self.log.info("wake: listening on \(VoiceEngine.defaultInputName() ?? "default input", privacy: .public)")
@@ -131,7 +132,7 @@ final class WakeWord: ObservableObject {
     func followUpOpened() { if state == .listening { state = .heard("") } }
 
     private func unavailable(_ why: String) {
-        Self.log.error("wake: unavailable — \(why, privacy: .public)")
+        if state != .unavailable(why) { Self.log.error("wake: unavailable — \(why, privacy: .public)") }
         state = .unavailable(why)
     }
 
@@ -176,11 +177,17 @@ final class WakeWord: ObservableObject {
         if let o = configObserver { NotificationCenter.default.removeObserver(o); configObserver = nil }
     }
 
+    /// An engine keeps the microphone it was made with, also one that was unplugged or was just being switched. Asked again it
+    /// still says there is none, so every start gets a new one.
+    private func freshEngine() {
+        teardownEngine()
+        engine = AVAudioEngine()
+    }
+
     private func restartEngine() {
         guard state != .off else { return }
         let listened = isListening
-        teardownEngine()
-        engine = AVAudioEngine()   // a fresh engine picks up the new default input cleanly
+        freshEngine()
         if startEngine() { if !isHeard { state = .listening } }
         else if listened, case .unavailable(let why) = state { tell(why) }
     }
@@ -188,7 +195,11 @@ final class WakeWord: ObservableObject {
     private func checkHealth() {
         guard state != .off, !paused else { return }
         if case .unavailable = state {
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, VoiceEngine.hasUsableInput() { state = .off; start() }
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, VoiceEngine.hasUsableInput() {
+                let was = state
+                state = .off; start()
+                if isListening { Self.log.notice("wake: listening again") } else if case .off = state { state = was }
+            }
             return
         }
         statTicks += 1
@@ -336,7 +347,7 @@ final class WakeWord: ObservableObject {
         // the user is in a conversation anyway.
         let by = verdict == .none && hit.key.hasPrefix("call:") ? String(hit.key.dropFirst(5)) : nil
         guard await VoiceID.shared.check(samples, rate: rate, taught: by.flatMap { VoiceID.shared.whoTaught($0).isEmpty ? nil : $0 }) else {
-            Self.log.info("wake: wake phrase, but not a voice that may use it — ignored")
+            Self.log.notice("wake: called, but not by a voice that may (\(VoiceID.shared.lastScore ?? 0), needs \(VoiceID.threshold))")
             return
         }
         let agent = table[hit.key]

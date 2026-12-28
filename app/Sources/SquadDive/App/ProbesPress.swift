@@ -203,6 +203,26 @@ enum PressProbe {
         BackgroundMode.shared.set(false); s.phase = .idle; s.hudVisible = false
 
         let dock = DockController(); dock.snap(to: .left); dock.show(); await wait(0.8)
+        func snap(_ name: String) async {
+            guard let folder = ProcessInfo.processInfo.environment["SQUADDIVE_PRESS_AFTER"] else { return }
+            try? await UIDemo.captureWindow(dock.panel.windowNumber, to: URL(fileURLWithPath: folder).appendingPathComponent("dock-\(name).png"))
+        }
+        for side in [DockController.Edge.left, .bottom, .floating] {
+            dock.snap(to: side); await wait(0.6)
+            let open = dock.frame
+            await snap("\(side)-full")
+            guard let b = things(in: dock.panel).first(where: { $0.label == "Shrink" }) else { expect(false, "the dock has a button to shrink it"); break }
+            _ = await Self.press(b); await wait(0.6)
+            let one = things(in: dock.panel).filter(isButton)
+            expect(dock.small && one.map(\.label) == [Brand.appName] && max(dock.frame.width, dock.frame.height) < 90 && open.insetBy(dx: -2, dy: -2).contains(dock.frame), "\(side): Shrink leaves one small circle where the dock was (\(Int(dock.frame.width))×\(Int(dock.frame.height)))")
+            expect(dock.spout(a.id) != nil && dock.orbCenter(a.id).map(dock.frame.contains) == true, "what an agent opens comes out of the circle")
+            await snap("\(side)-small")
+            if side == .left { for (p, name) in [(AgentSession.Phase.acting, "working"), (.awaitingApproval, "needs-you"), (.idle, "")] { s.phase = p; s.onPhaseChange?(p); await wait(0.6); if !name.isEmpty { await snap(name) } } }
+            guard let c = one.first else { break }
+            _ = await Self.press(c); await wait(0.7)
+            expect(!dock.small && things(in: dock.panel).filter(isButton).count > 5 && abs(dock.frame.midX - open.midX) < 3 && abs(dock.frame.midY - open.midY) < 3, "\(side): a click on it opens the dock again")
+        }
+        dock.snap(to: .left); await wait(0.6)
         guard let f = NSScreen.screens.first(where: { $0.frame.intersects(dock.frame) })?.frame else { return }
         if dock.frame.contains(NSEvent.mouseLocation) { say("   – the pointer is on the dock, so it won't hide") }
         dock.autoHide = true; await wait(2.2); expect(dock.collapsed && dock.frame.maxX <= f.minX + 8, "the dock hides without having been pointed at (\(Int(dock.frame.maxX - f.minX)))")

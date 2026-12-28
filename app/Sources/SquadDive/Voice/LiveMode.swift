@@ -386,7 +386,7 @@ final class LiveMode: ObservableObject {
         timing.steer = session.isBusy
         if session.isBusy {
             if gap < Self.sameBreath { lastHeard = before + " " + text }
-            session.steer(gap < Self.sameBreath ? Self.continued(before, with: text) : text, moment: moment)
+            session.steer(gap < Self.sameBreath ? Self.continued(before, with: text) : text, moment: moment, display: text)
         } else {
             session.run(text, context: Self.context, viaVoice: true, keepThread: true, moment: moment)
         }
@@ -421,7 +421,12 @@ final class LiveMode: ObservableObject {
     /// ("…by hand, no" · "scripts").
     nonisolated static func continued(_ before: String, with text: String) -> String {
         let tail = before.split(separator: " ").suffix(12).joined(separator: " ")
-        return "…\(tail) \(text)\n(They only paused for breath: this is the end of the request they just made, not a new one.)"
+        return "…\(tail) \(text)\n\(breath)"
+    }
+    nonisolated private static let breath = "(They only paused for breath: this is the end of the request they just made, not a new one.)"
+    /// Chats kept from before the note was only for the agent still have it in them.
+    nonisolated static func withoutNote(_ text: String) -> String {
+        text.hasSuffix(breath) ? text.dropLast(breath.count).trimmingCharacters(in: .whitespacesAndNewlines) : text
     }
 
     /// Phrases that end Live mode.

@@ -134,6 +134,8 @@ final class VoiceEngine: ObservableObject {
         let def = Self.defaultInputDevice()
         if engineInput != def { engine = AVAudioEngine(); engineInput = def }
         preferBuiltInMicIfBluetooth()
+        // The same microphone, but an engine from before it was unplugged or switched: a new one hears it.
+        if Self.tapFormat(engine.inputNode) == nil { engine = AVAudioEngine(); preferBuiltInMicIfBluetooth() }
         let input = engine.inputNode
         guard let fmt = Self.tapFormat(input) else { throw problem("No microphone found — connect or select one in System Settings › Sound › Input.") }
         sampleRate = fmt.sampleRate
@@ -347,6 +349,20 @@ final class VoiceEngine: ObservableObject {
         let hw = input.inputFormat(forBus: 0), out = input.outputFormat(forBus: 0)
         guard hw.sampleRate > 0, hw.channelCount > 0, out.sampleRate > 0, out.channelCount > 0 else { return nil }
         return out.sampleRate == hw.sampleRate ? out : nil
+    }
+
+    /// For the checks: something that only plays, and an engine tied to it.
+    static func deviceWithoutInput() -> AudioDeviceID? {
+        allDevices().first { id in
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+            var size: UInt32 = 0
+            return AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr && size == 0
+        }
+    }
+    static func bind(_ engine: AVAudioEngine, to device: AudioDeviceID) {
+        var id = device
+        guard let unit = engine.inputNode.audioUnit else { return }
+        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
     }
 
     static func defaultInputName() -> String? { defaultInputDevice().flatMap(name) }

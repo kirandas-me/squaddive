@@ -20,8 +20,31 @@ struct DockView: View {
     private var rooms: [GroupChat] { Array(groups.rooms.filter { $0.members.count > 1 }.prefix(max(0, min(3, controller.faces - crew.agents.count)))) }
 
     var body: some View {
+        Group { if controller.small { circle } else { full } }
+            .scaleEffect(controller.folding ? (controller.small ? 0.6 : 0.3) : 1, anchor: controller.small ? .center : controller.fold)
+            .padding(18)
+            .opacity(controller.unseen || controller.folding ? 0 : 1).contentShape(Rectangle())
+            .onHover { h in controller.hoverChanged(h) }
+            .contextMenu { menu }
+            .fixedSize()
+            .reportSize { controller.contentSizeChanged($0) }
+            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: controller.vertical)
+            .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private var working: Bool { !crew.busySessions.isEmpty || rooms.contains(where: \.busy) }
+
+    /// All of it as one small circle. It says who works, and when somebody needs you.
+    private var circle: some View {
+        let waiting = crew.sessions.first { $0.phase == .awaitingApproval }, busy = crew.busySessions.count
+        return RailBadge(working: working, needsYou: waiting != nil, hover: controller.pointed == DockController.circle)
+            .modifier(DockItem(id: DockController.circle, title: Brand.appName, detail: waiting.map { DockLine.of($0.agent) } ?? (busy > 0 ? "\(busy) working" : "Open the dock"),
+                               controller: controller) { controller.shrink(false) })
+            .gesture(move)
+    }
+
+    @ViewBuilder private var full: some View {
         let rooms = rooms, count = crew.agents.count + rooms.count
-        let working = !crew.busySessions.isEmpty || rooms.contains(where: \.busy)
         let pieces = line(8), squad = line(4), tools = line(0)
         pieces {
             drop("board", .board, "Board", "What your agents keep an eye on") { (controller.onDashboard ?? controller.onBoard)?() }
@@ -49,16 +72,12 @@ struct DockView: View {
             }
             .railCapsule(vertical: controller.vertical)
             .gesture(move)
+
+            RailFold(vertical: controller.vertical, hover: controller.pointed == "tool.shrink")
+                .modifier(DockItem(id: "tool.shrink", title: "Shrink", detail: "To one small circle", controller: controller) { controller.shrink(true) })
+                .gesture(move)
         }
-        .padding(18)
-        .opacity(controller.unseen ? 0 : 1).contentShape(Rectangle())
-        .onHover { h in controller.hoverChanged(h) }
-        .contextMenu { menu }
-        .fixedSize()
-        .reportSize { controller.contentSizeChanged($0) }
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: controller.vertical)
         .animation(Motion.bump, value: crew.agents.map(\.id) + rooms.map(\.id))
-        .environment(\.layoutDirection, .leftToRight)
     }
 
     private func teachToggle() {
@@ -105,6 +124,7 @@ struct DockView: View {
         }
         Toggle("Hide at the Edge", isOn: $controller.autoHide)
         Toggle("Hide from Screen Sharing (⌃⌥H)", isOn: Binding(get: { ScreenPrivacy.shared.hideFromCapture }, set: { ScreenPrivacy.shared.setHideFromCapture($0) }))
+        Button(controller.small ? "Open the Dock" : "Shrink to a Circle") { controller.shrink(!controller.small) }
         Button("Hide Dock (⌃⌥D)") { controller.hide() }
     }
 }
@@ -222,7 +242,7 @@ enum DockLine {
     @MainActor static func of(_ a: AgentProfile) -> String {
         let busy = Crew.shared.sessions.filter { $0.agent.id == a.id && $0.isBusy }
         return text(waiting: busy.first { $0.phase == .awaitingApproval }.map { $0.approval?.title ?? "" }, jobs: busy.count,
-                    doing: busy.first?.steps.last { $0.state == .running }?.title ?? busy.first?.lastCommand ?? "")
+                    doing: busy.first?.steps.last { $0.state == .running }?.title ?? busy.first?.asked ?? "")
     }
 
     private static func short(_ s: String) -> String {

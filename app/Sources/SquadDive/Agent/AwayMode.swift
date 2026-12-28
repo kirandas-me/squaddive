@@ -105,7 +105,7 @@ final class AwayMode: ObservableObject {
             if let prev, prev != s.phase, s.phase == .done || s.phase == .failed, startedAtMac.contains(s.id) {
                 startedAtMac.remove(s.id)
                 let result = Speaker.speakable(s.finalText).prefix(1500)
-                await send("\(s.phase == .done ? "✅" : "⚠️") \(s.agent.name) finished: \(s.lastCommand.prefix(80))\n\n\(result)")
+                await send("\(s.phase == .done ? "✅" : "⚠️") \(s.agent.name) finished: \(s.asked.prefix(80))\n\n\(result)")
             }
         }
         // Approvals answered at the Mac (or that ended) are no longer pending.

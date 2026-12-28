@@ -389,7 +389,7 @@ struct MessageRow: View {
         case .user:
             if let n = SquadNote.received(item, by: agent) { SquadNotes(notes: [n]) }
             else if let quiet { DayLabel(text: quiet) }
-            else { MyBubble(text: item.text, attachments: item.attachments) }
+            else { MyBubble(text: LiveMode.withoutNote(item.text), attachments: item.attachments) }
         case .notice: DayLabel(text: item.text)
         case .assistant: answer
         }
@@ -409,8 +409,8 @@ struct MessageRow: View {
                 AgentAvatar(agent: agent, phase: phase, size: 30)
                 VStack(alignment: .leading, spacing: 11) {
                     if steps { TurnView(steps: item.steps.enumerated().map { TraceStep($1, index: $0) }, text: "", live: true).transition(.blurFade) }
-                    if item.text.isEmpty, !steps, notes.isEmpty, !item.steps.isEmpty { Text(item.steps.count == 1 ? "1 step" : "\(item.steps.count) steps").font(.system(size: 13.5)).foregroundStyle(DS.ink2) }
-                    if !item.text.isEmpty { MarkdownView(text: item.text, fontSize: 13.5, leading: Leading.spare(13.5)).padding(.vertical, Leading.spare(13.5) / 2).foregroundStyle(item.failed ? DS.red : DS.ink) }
+                    if item.text.isEmpty, !steps, notes.isEmpty, !item.steps.isEmpty { Text("Done").font(.system(size: 13.5)).foregroundStyle(DS.ink) }
+                    if !item.text.isEmpty { MarkdownView(text: item.text.contains(AgentSession.silent) ? "Nothing new." : item.text, fontSize: 13.5, leading: Leading.spare(13.5)).padding(.vertical, Leading.spare(13.5) / 2).foregroundStyle(item.failed ? DS.red : DS.ink) }
                     let paths = PathFinder.paths(in: item.text)
                     if !paths.isEmpty { AttachmentChips(paths: paths, label: "Open") }
                     if let g = item.undoGroup { UndoRun(group: g) }
@@ -474,7 +474,7 @@ struct JobsNow: View {
     var helpers: [SubagentHub.Child]
     var body: some View {
         JobBoard {
-            if let session { SessionJob(session: session, title: session.goal?.objective ?? ConversationStore.title(from: session.lastCommand).firstUppercased, started: Date().addingTimeInterval(-session.elapsed)) { session.cancel() } }
+            if let session { SessionJob(session: session, title: session.goal?.objective ?? ConversationStore.title(from: session.asked).firstUppercased, started: Date().addingTimeInterval(-session.elapsed)) { session.cancel() } }
             ForEach(helpers, id: \.id) { c in SessionJob(session: c.session, title: c.name.firstUppercased, started: c.started, tint: session?.agent.tint) { SubagentHub.shared.stop(c) }.transition(.riseUp) }
         }
         .frame(maxWidth: 600)

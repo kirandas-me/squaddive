@@ -23,6 +23,10 @@ final class DockController: ObservableObject {
     @Published var collapsed = false                 // auto-hidden into the edge
     /// Tucked away where another display goes on past the edge, so there is nowhere to slide to and only a strip takes the pointer.
     @Published private(set) var unseen = false
+    /// Shrunk to one small circle, until it is clicked.
+    @Published private(set) var small: Bool
+    /// On its way between the two: everything on it draws together where the circle is.
+    @Published private(set) var folding = false
     @Published var draggingAgent: AgentProfile?
     @Published var hoveredTarget: DropTarget?
 
@@ -83,6 +87,7 @@ final class DockController: ObservableObject {
         autoHide = d.object(forKey: "dock.autoHide") as? Bool ?? false
         anchor = CGPoint(x: d.double(forKey: "dock.anchorX"), y: d.object(forKey: "dock.anchorY") as? Double ?? 0.5)
         display = d.string(forKey: "dock.display")
+        small = d.bool(forKey: "dock.small")
         if edge == .left || edge == .right { vertical = true } else if edge != .floating { vertical = false }
         panel = PanelFactory.make(HUDPanel.self, root: DockView(controller: self), size: NSSize(width: 100, height: 460))
         panel.level = .statusBar
@@ -134,6 +139,28 @@ final class DockController: ObservableObject {
         guard aside else { return }
         hint.show(hiding ? "Dock off" : "Dock on: it shows when the window is away", down: false, near: NSEvent.mouseLocation)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in if self?.draggingAgent == nil { self?.hint.hide() } }
+    }
+
+    /// Shrinks it to one circle where it stands, or opens it again.
+    func shrink(_ on: Bool) {
+        guard small != on, !folding else { return }
+        hideTip()
+        pointed = nil
+        Self.save(["dock.small": on])
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(.easeIn(duration: still ? 0 : 0.15)) { folding = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (still ? 0 : 0.15)) { [weak self] in
+            guard let self else { return }
+            self.small = on
+            // The panel takes its new size first, so nothing is cut off while it opens.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { withAnimation(still ? nil : .spring(response: 0.36, dampingFraction: 0.74)) { self.folding = false } }
+        }
+    }
+
+    /// Where the circle is on the full dock, and so where it opens from.
+    var fold: UnitPoint {
+        if edge == .floating { return vertical ? .top : .leading }
+        return vertical ? UnitPoint(x: 0.5, y: 1 - anchor.y) : UnitPoint(x: anchor.x, y: 0.5)
     }
 
     // MARK: Layout
@@ -203,8 +230,8 @@ final class DockController: ObservableObject {
     var faces: Int {
         guard let vf = screen?.visibleFrame else { return 2 }
         let long: CGFloat = vertical ? vf.height : vf.width, tools: CGFloat = vertical ? 114 : 132
-        // Around the faces: the shadow's room, two drops, the gaps between the pieces, and the capsules' ends.
-        let around: CGFloat = 36 + 92 + 24 + 32
+        // Around the faces: the shadow's room, two drops and the small button, the gaps between the pieces, and the capsules' ends.
+        let around: CGFloat = 36 + 92 + 28 + 32 + 32
         return max(2, Int((long - around - tools) / 58))
     }
 
@@ -301,9 +328,12 @@ final class DockController: ObservableObject {
     var orbFrames: [String: CGRect] = [:]
 
     func orbCenter(_ agentID: String) -> NSPoint? {
-        guard panel.isVisible, !(autoHide && collapsed), let r = orbFrames[agentID], r.width > 0 else { return nil }
+        guard panel.isVisible, !(autoHide && collapsed), let r = orbFrames[small ? Self.circle : agentID], r.width > 0 else { return nil }
         return NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.maxY - r.midY)
     }
+
+    /// The small dock's one circle, which everything pours from and flies home to.
+    static let circle = "tool.dock"
 
     /// The button clicked last, so what it opens comes out of that button.
     var pressed: (id: String, at: Date)?
@@ -311,7 +341,7 @@ final class DockController: ObservableObject {
     /// Where glass pours from and back to: an agent, or a button as "tool.<name>". A dock tucked into the edge pours from the edge.
     func spout(_ id: String) -> NSRect? {
         // The board's drop stands for what used to have buttons of their own.
-        let id = orbFrames[id] == nil && ["tool.tasks", "tool.chats"].contains(id) ? "tool.board" : id
+        let id = small ? Self.circle : orbFrames[id] == nil && ["tool.tasks", "tool.chats"].contains(id) ? "tool.board" : id
         guard panel.isVisible, let r = orbFrames[id], r.width > 0 else { return nil }
         var c = NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.maxY - r.midY)
         if autoHide, collapsed {

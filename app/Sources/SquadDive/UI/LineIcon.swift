@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The app's own line icons: 16 by 16, a 1.5 stroke with round ends.
 struct LineIcon: View {
-    enum Name { case pin, board, send, doc, close, down, right, check, plus, talk, wave, live, learn, connectors, tasks, settings, search, folder, chart, copy, click, type }
+    enum Name { case pin, fold, board, send, doc, close, down, right, check, plus, talk, wave, live, learn, connectors, tasks, settings, search, folder, chart, copy, click, type }
     let name: Name
     var size: CGFloat = 17
     var weight: CGFloat = 1.5
@@ -32,6 +32,7 @@ struct LineIcon: View {
     private static func drawing(_ n: Name) -> [String] {
         switch n {
         case .pin: return ["M8 14.300S3.3 10 3.3 6.500a4.7 4.7 0 0 1 9.4 0C12.7 10 8 14.3 8 14.300z", "O8 6.5 1.6"]
+        case .fold: return ["m4.5 2.500 3.500 3.500 3.500-3.500M4.5 13.500 8 10l3.500 3.500"]
         case .board: return ["R2 2 5 7 1.5", "R9 2 5 4 1.5", "R9 8 5 6 1.5", "R2 11 5 3 1.5"]
         case .send: return ["M8 13V3.500M4 7.300l4-4 4 4"]
         case .doc: return ["M4 2h5l3 3v9H4zM9 2v3h3"]
