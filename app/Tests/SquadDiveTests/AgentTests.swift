@@ -327,4 +327,11 @@ struct SpokenAndScriptTests {
         #expect(!late.ok && late.output.contains("120 s") && late.output.contains("permission"))
         #expect(!ScriptRunner.parse(Data(), ms: 900, timeout: 120).ok)
     }
+
+    /// Here the program asked to run the script is the test runner, which quits without reading it:
+    /// more than a pipe holds, so the write meets a closed pipe. That must come back as an error, not end this process.
+    @Test func aScriptWhoseRunnerQuitIsAnError() async {
+        let r = await ScriptRunner.runApart(String(repeating: "-- nothing\n", count: 30_000) + "return 1", language: .appleScript, timeout: 20)
+        #expect(!r.ok)
+    }
 }

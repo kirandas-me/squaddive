@@ -228,8 +228,11 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
             if let w = window, let to = home?(a.id) { goal = CGPoint(x: to.x - w.frame.minX, y: w.frame.maxY - to.y) }
             withAnimation(Motion.allowed ? Motion.home : .easeOut(duration: 0.2)) { leaving = true }
             try? await Task.sleep(for: .seconds(Motion.allowed ? 0.76 : 0.2))
+            let first = kind == .first
             close()
             arrived?()
+            // What the squad can do, once the first agent is in its place.
+            if first { try? await Task.sleep(for: .seconds(0.6)); Showing.shared.offer() }
         }
     }
 

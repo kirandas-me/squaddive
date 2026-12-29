@@ -86,6 +86,8 @@ final class MCPClient: @unchecked Sendable {
         }
         try p.run()
         process = p
+        // Writing to a server that has quit fails with an error; it must not end this process with SIGPIPE.
+        _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         stdin = inPipe.fileHandleForWriting
     }
 

@@ -145,7 +145,11 @@ private struct AboutSettings: View {
             }
             Hint(about.problem ?? "The more your agents know, the better they suggest. Saved on this Mac, and seen only by the AI you choose.").padding(.leading, 4)
         }
-        Button("Go through setup again") { Welcome.shared.show(.again) }.buttonStyle(QuietText()).padding(.leading, -5)
+        HStack(spacing: 14) {
+            Button("Go through setup again") { Welcome.shared.show(.again) }.buttonStyle(QuietText())
+            if Showing.folder != nil { Button("See how it works") { Showing.shared.show() }.buttonStyle(QuietText()) }
+        }
+        .padding(.leading, -5)
     }
 }
 
