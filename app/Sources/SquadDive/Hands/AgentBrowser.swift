@@ -51,10 +51,10 @@ final class AgentBrowser {
 
     /// Starts the agent browser if needed. `visible` relaunches it with a window (e.g. so the user can sign in).
     func ensureRunning(visible: Bool? = nil) async throws {
-        while let c = changing { _ = try? await c.value }
-        let t = Task { try await bringUp(visible: visible) }
+        // Everybody waits for the one before. Looking again until nobody was left never gave the app a turn when two came at once.
+        let before = changing
+        let t = Task { _ = try? await before?.value; try await bringUp(visible: visible) }
         changing = t
-        defer { changing = nil }
         try await t.value
     }
 
@@ -317,50 +317,89 @@ final class AgentBrowser {
 
     /// Acts on an element from the last read. Clicks and typing use real input events (trusted by pages).
     func act(id: Int, action: String, value: String?) async -> (String, Bool) {
+        if action == "click_at" { return await clickAt(value ?? "") }
         if action == "click" || action == "type" || action == "locate" {
-            let (rect, ok) = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(action == "locate" ? "" : "e.scrollIntoView({block:'center'});") var r=e.getBoundingClientRect(); if(\(action == "type")) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);")
-            guard ok, let pt = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], pt.count == 4 else { return (rect, false) }
+            // In a tab of its own the page goes to the element. In a shared one it stays put while the element is in sight.
+            let go = action == "locate" ? "" : "var q=e.getBoundingClientRect(); if(!\(isShared)||q.top<0||q.left<0||q.bottom>innerHeight||q.right>innerWidth) e.scrollIntoView({block:'center'});"
+            let place = "var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(!e) return 'JS error: element [\(id)] not found — call browser_read again'; \(go) var r=e.getBoundingClientRect(); if(\(action == "type" && !isShared)) e.focus(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2, innerWidth, innerHeight]);"
+            func find() async -> ([Double]?, String) {
+                let (rect, ok) = await js(place)
+                guard ok, let v = (try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [Double], v.count == 4 else { return (nil, rect) }
+                return (v, rect)
+            }
+            var (at, said) = await find()
+            guard var pt = at else { return (said, false) }
             let seen = await lead(action == "locate" ? .point : action == "type" ? .type : .click, to: CGPoint(x: pt[0], y: pt[1]),
                                   viewport: CGSize(width: pt[2], height: pt[3]), label: action == "locate" ? value ?? "" : Browser.cursorLabel(id))
             if action == "locate" { return ("found", true) }
             do {
                 let c = try await current()
+                let tab = currentTarget ?? ""
                 if action == "click" {
-                    for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
-                        var p: [String: Any] = ["type": type, "x": pt[0], "y": pt[1], "button": "left"]
-                        if type != "mouseMoved" { p["clickCount"] = 1 }
-                        _ = try await c.send("Input.dispatchMouseEvent", p)
+                    try await inTurn(tab) {
+                        if isShared { _ = await js(Self.leaving); (at, said) = await find(); pt = at ?? pt }
+                        for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                            var p: [String: Any] = ["type": type, "x": pt[0], "y": pt[1], "button": "left"]
+                            if type != "mouseMoved" { p["clickCount"] = 1 }
+                            _ = try await c.send("Input.dispatchMouseEvent", p)
+                        }
                     }
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     return ("clicked", true)
                 }
-                _ = try await c.send("Input.dispatchMouseEvent", ["type": "mousePressed", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
-                _ = try await c.send("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
-                await settleField()
+                let me = HeldWindows.hand
+                // Somebody else may be writing in this very field: their text is finished first.
+                var pressed = false
+                for _ in 0..<120 where !pressed && !Task.isCancelled {
+                    try await inTurn(tab) {
+                        if isShared {
+                            guard await js(Self.isTaken(id, by: me)).0 != "taken" else { return }
+                            _ = await js(Self.leaving); (at, said) = await find(); pt = at ?? pt
+                        }
+                        _ = try await c.send("Input.dispatchMouseEvent", ["type": "mousePressed", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
+                        _ = try await c.send("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": pt[0], "y": pt[1], "button": "left", "clickCount": 1])
+                        await settleField(for: me)
+                        pressed = true
+                    }
+                    if !pressed { try? await Task.sleep(nanoseconds: 100_000_000) }
+                }
+                guard pressed else { return ("Error: another agent is still writing in this field, so nothing was typed.", false) }
                 let text = value ?? "", slowly = seen != nil && AgentCursors.shared.isOut(Hand.current)
+                var lost = false
+                func put(_ s: String) async throws {
+                    try await inTurn(tab) {
+                        if isShared, await js(Self.back(to: me)).0 != "ok" { lost = true; return }
+                        _ = try await c.send("Input.insertText", ["text": s])
+                    }
+                }
                 if slowly {
                     // Somebody can watch it being written.
                     let hand = Hand.current, gap = OwnHands.gap(text.count) * 1.6
                     OwnHands.writes(hand, true); defer { OwnHands.writes(hand, false) }
                     let ends = await textEnds(id, text)
                     for (i, ch) in text.enumerated() {
-                        _ = try await c.send("Input.insertText", ["text": String(ch)])
+                        try await put(String(ch))
+                        if lost { break }
                         // The cursor goes along with the words.
                         if i % 3 == 2 || i == text.count - 1, ends.indices.contains(i), let seen, let pid = shownPID {
                             AgentCursor.show(.type, at: CGPoint(x: seen.x - pt[0] + ends[i], y: seen.y), pid: pid, label: Browser.cursorLabel(id), by: hand)
                         }
                         try? await Task.sleep(nanoseconds: UInt64(gap * 1e9))
                     }
-                } else { _ = try await c.send("Input.insertText", ["text": text]) }
-                return ("typed", true)
+                } else { try await put(text) }
+                _ = await js(Self.finished(me))
+                return lost ? ("Error: the field went away while typing, so the text may be incomplete. Read the page again.", false) : ("typed", true)
             } catch { return (error.localizedDescription, false) }
         }
         if action == "press_enter" {
-            _ = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(e) e.focus(); return 'ok';")
             do {
                 let c = try await current()
-                for type in ["keyDown", "keyUp"] {
-                    _ = try await c.send("Input.dispatchKeyEvent", ["type": type, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": type == "keyDown" ? "\r" : ""])
+                try await inTurn(currentTarget ?? "") {
+                    if isShared { _ = await js(Self.leaving) }
+                    _ = await js("var e=document.querySelector('[data-squaddive-id=\"\(id)\"]'); if(e) e.focus(); return 'ok';")
+                    for type in ["keyDown", "keyUp"] {
+                        _ = try await c.send("Input.dispatchKeyEvent", ["type": type, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": type == "keyDown" ? "\r" : ""])
+                    }
                 }
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 return ("pressed enter", true)
@@ -370,12 +409,91 @@ final class AgentBrowser {
         return await js(code)
     }
 
+    /// A place on the page that is no element of its own: a square of a board, a spot on a map or a drawing.
+    private func clickAt(_ value: String) async -> (String, Bool) {
+        guard let p = Self.place(value) else { return ("Error: click_at needs value \"x,y\".", false) }
+        let (size, ok) = await js("return [innerWidth, innerHeight]")
+        guard ok, let v = (try? JSONSerialization.jsonObject(with: Data(size.utf8))) as? [Double], v.count == 2 else { return (size, false) }
+        guard p.x >= 0, p.y >= 0, p.x < v[0], p.y < v[1] else { return ("Error: \(value) is outside the page in view, which is \(Int(v[0])) by \(Int(v[1])).", false) }
+        _ = await lead(.click, to: p, viewport: CGSize(width: v[0], height: v[1]), label: "")
+        do {
+            let c = try await current()
+            try await inTurn(currentTarget ?? "") {
+                if isShared { _ = await js(Self.leaving) }
+                for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                    var m: [String: Any] = ["type": type, "x": p.x, "y": p.y, "button": "left"]
+                    if type != "mouseMoved" { m["clickCount"] = 1 }
+                    _ = try await c.send("Input.dispatchMouseEvent", m)
+                }
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            return ("clicked at \(value)", true)
+        } catch { return (error.localizedDescription, false) }
+    }
+
+    nonisolated static func place(_ value: String) -> CGPoint? {
+        let v = value.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        return v.count == 2 && v.allSatisfy(\.isFinite) ? CGPoint(x: v[0], y: v[1]) : nil
+    }
+
+    // MARK: Two agents in one tab
+
+    /// Whether another agent works in this agent's tab too.
+    private var isShared: Bool {
+        let hand = HeldWindows.hand
+        guard let mine = targets[hand]?.id else { return false }
+        return targets.contains { $0.key != hand && $0.value.id == mine && Date().timeIntervalSince($0.value.used) < 1800 }
+    }
+
+    /// A page has one place where keys go. What depends on it goes in turn, by tab: a press together with the field it opens,
+    /// and each character together with its field. That is short enough for two agents to write at the same time.
+    private var turns: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private func inTurn(_ tab: String, _ body: () async throws -> Void) async rethrows {
+        if turns[tab] == nil { turns[tab] = [] } else { await withCheckedContinuation { turns[tab]?.append($0) } }
+        defer {
+            if turns[tab]?.isEmpty == false { turns[tab]?.removeFirst().resume() } else { turns[tab] = nil }
+        }
+        try await body()
+    }
+
+    // Each agent's field is kept in the page: `e` the field, `on` while it is written in, `r` the place in a text that isn't a plain field.
+    private nonisolated static func quoted(_ s: String) -> String { "'" + s.filter { $0.isLetter || $0.isNumber || $0 == "-" } + "'" }
+
+    /// Before the keys go elsewhere: where the one who has them was.
+    nonisolated static let leaving = """
+    var k=window.__squaddiveKeys||{},a=document.activeElement,s=getSelection();
+    for(var o in k) if(k[o].on&&k[o].e===a&&a.isContentEditable&&s.rangeCount) k[o].r=s.getRangeAt(0).cloneRange();
+    return 'ok';
+    """
+    /// The keys go back to this agent's field, at the place it had got to.
+    nonisolated static func back(to hand: String) -> String {
+        """
+        var k=window.__squaddiveKeys||{},m=k[\(quoted(hand))],a=document.activeElement,s=getSelection();
+        if(!m||!m.e||!m.e.isConnected) return 'gone';
+        if(a===m.e) return 'ok';
+        for(var o in k) if(k[o].on&&k[o].e===a&&a.isContentEditable&&s.rangeCount) k[o].r=s.getRangeAt(0).cloneRange();
+        var from=null,to=null; try{from=m.e.selectionStart;to=m.e.selectionEnd;}catch(x){}
+        m.e.focus({preventScroll:true});
+        if(from!=null){try{m.e.setSelectionRange(from,to);}catch(x){}} else if(m.r){s.removeAllRanges();s.addRange(m.r);}
+        return document.activeElement===m.e?'ok':'gone';
+        """
+    }
+    nonisolated static func isTaken(_ id: Int, by hand: String) -> String {
+        """
+        var k=window.__squaddiveKeys||{},e=document.querySelector('[data-squaddive-id="\(id)"]');
+        for(var o in k) if(o!==\(quoted(hand))&&k[o].on&&k[o].e&&k[o].e.isConnected&&e&&(k[o].e===e||e.contains(k[o].e))) return 'taken';
+        return 'free';
+        """
+    }
+    nonisolated static func finished(_ hand: String) -> String { "var m=(window.__squaddiveKeys||{})[\(quoted(hand))]; if(m) m.on=false; return 'ok';" }
+
     /// After the click: some pages put another field in place of the one clicked. Once it holds still, what a line already
     /// says is selected, so the new words take its place, and a longer text goes on at its end.
-    private func settleField() async {
+    private func settleField(for hand: String) async {
         _ = await js("""
             var last=null; for(var n=0;n<8;n++){ await new Promise(function(r){setTimeout(r,60);}); var now=document.activeElement; if(n>0&&now===last) break; last=now; }
-            var e=document.activeElement; if(!e||!e.value) return 'empty';
+            var e=document.activeElement; (window.__squaddiveKeys=window.__squaddiveKeys||{})[\(Self.quoted(hand))]={e:e,on:true};
+            if(!e||!e.value) return 'empty';
             if(e.tagName==='INPUT') e.select(); else if(e.tagName==='TEXTAREA') e.setSelectionRange(e.value.length,e.value.length); return 'ok';
             """)
     }

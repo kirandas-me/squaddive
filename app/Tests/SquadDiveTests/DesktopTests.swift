@@ -93,6 +93,11 @@ struct DockPlaceTests {
 
 @Suite("Desktop")
 struct DesktopTests {
+    @Test func aPlaceOnAPageIsTwoNumbers() {
+        #expect(AgentBrowser.place("120, 48.5") == CGPoint(x: 120, y: 48.5))
+        #expect(AgentBrowser.place("120") == nil && AgentBrowser.place("a,b") == nil && AgentBrowser.place("1,2,3") == nil && AgentBrowser.place("nan,2") == nil)
+    }
+
     @Test func onlyTheBrowserOnOurPortAndProfileIsOurs() {
         let ours = ["/Applications/Chrome", "--remote-debugging-port=9333", "--user-data-dir=/a/b", "--headless=new"]
         #expect(AgentBrowser.isOwn(ours, port: 9333, profile: "/a/b") && AgentBrowser.isHidden(ours))
