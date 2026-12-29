@@ -6,10 +6,16 @@ import OSAKit
 /// and bundle id, so looking Chrome up by either can land on it, and AppleScript always does.
 @MainActor
 enum UserApps {
-    static var running: [NSRunningApplication] { NSWorkspace.shared.runningApplications.filter { !isAgentBrowser($0) } }
+    static var running: [NSRunningApplication] { NSWorkspace.shared.runningApplications.filter { !isAgentBrowser($0) && !isSetAside($0) } }
 
     static func running(bundleID: String) -> NSRunningApplication? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first { !isAgentBrowser($0) }
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first { !isAgentBrowser($0) && !isSetAside($0) }
+    }
+
+    /// A film opens a copy of an app for itself, by bundle identifier. While it is here, the user's own copy is left alone.
+    static var filmCopies: [String: pid_t] = [:]
+    private static func isSetAside(_ app: NSRunningApplication) -> Bool {
+        app.bundleIdentifier.flatMap { filmCopies[$0] }.map { $0 != app.processIdentifier } ?? false
     }
 
     /// Opening an app whose only running copy is the hidden browser has to start the user's own.

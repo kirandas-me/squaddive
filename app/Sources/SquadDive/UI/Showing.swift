@@ -49,12 +49,14 @@ struct TourDeck: Equatable {
     static let standard = TourDeck(pages: [
         TourPage(film: "talk", line: [.words("Click"), .button(.live), .words("Live on the dock, or hold"), .key("right ⌥")],
                  then: "Then say their names and what you need.", wide: 1600.0 / 938, spot: UnitPoint(x: 0.941, y: 0.568)),
-        TourPage(film: "drop", line: [.words("Drag an agent off the dock onto a file, folder or window")],
+        TourPage(film: "drop", line: [.words("Drag an agent off the dock onto a file, folder, window or app")],
                  then: "Then say or type what to do there.", wide: 1280.0 / 850),
         TourPage(film: "group", line: [.words("Hold"), .key("⇧"), .words("and drag agents off the dock to group them")],
-                 then: "Then drop the group on a file, folder or window.", wide: 1280.0 / 850, held: 0...2.3),
+                 then: "Then drop the group on a file, folder, window or app.", wide: 1280.0 / 850, held: 0...2.3),
         TourPage(film: "board", line: [.words("Click"), .button(.board), .words("Board, the first button on the dock")],
                  then: "Then ask for any widget, and an agent builds it.", wide: 1360.0 / 1000, spot: UnitPoint(x: 0.062, y: 0.087)),
+        TourPage(film: "learn", line: [.words("Click"), .button(.learn), .words("Watch and learn on the dock, or press"), .key("⌃⌥W")],
+                 then: "Then do the task once and name it. Any agent can do it from then on.", wide: 1280.0 / 850, spot: UnitPoint(x: 0.038, y: 0.619)),
     ])
 }
 

@@ -145,19 +145,19 @@ Each agent has a pointer and a keyboard of its own for the window it works in. Y
   <img src="docs/media/keep-working.webp" alt="An illustration made from pictures of real apps, with sample content: two agents working in their own windows while you write code in yours" width="960">
 </p>
 
-### Drop an agent on a file
+### Drop an agent on anything
 
-Grab an agent from the dock and let go over a file, a folder, a window or a browser tab. That's its job now: no path to type,
-nothing to upload, no explaining which one you mean.
+Grab an agent from the dock and let go over a file, a folder, any window or any app: a document, a spreadsheet, a page in your
+browser. That's its job now: no path to type, nothing to upload, no explaining which one you mean.
 
 <p align="center">
-  <img src="docs/media/drop-on-a-file.webp" alt="An agent dropped on a file" width="880">
+  <img src="docs/media/drop-on-anything.webp" alt="An agent dropped on a file, then on a web page" width="880">
 </p>
 
-### Drop a group on a folder
+### Or drop a whole group
 
-Hold **⇧** while you drag and agents gather in a small tray. Drop the tray on a folder, say what you need, and each one takes a
-part. They check each other and come back with one answer.
+Hold **⇧** while you drag and agents gather in a small tray. Drop the tray on a file, a folder, any window or any app, say what
+you need, and each one takes a part. They check each other and come back with one answer.
 
 <p align="center">
   <img src="docs/media/group-on-a-folder.webp" alt="A group of agents dropped on a folder" width="880">
@@ -175,6 +175,15 @@ themselves fresh, and if one needs an account or a key, the button for that is o
   <img src="docs/media/board.webp" alt="The Board" width="880">
 </p>
 
+### Show it once
+
+Press **Watch and learn** on the dock, or **⌃⌥W**, and do the task the way you always do. Name it when you're done. From then on
+any agent can do it for you, as many times as it takes.
+
+<p align="center">
+  <img src="docs/media/watch-and-learn.webp" alt="A task done once by hand, then done by an agent" width="880">
+</p>
+
 ### Add an agent
 
 Press **+**, give them a name, and tell them what to look after. That's all it takes. Personality, model, voice and permissions are
@@ -190,7 +199,7 @@ Agents know what you're looking at: the app and window in front, the document or
 So you can talk the way you would to someone sitting next to you.
 
 <p align="center">
-  <img src="docs/media/say-this.webp" alt="An illustration made from pictures of real apps, with sample content: pointing at a file, a web page and a spreadsheet and asking about each as this" width="960">
+  <img src="docs/media/say-this.webp" alt="An illustration made from pictures of real apps, with sample content: pointing at a file, a web page and a spreadsheet, and asking about each or for something done with it as this" width="960">
 </p>
 
 ## How it works
@@ -272,7 +281,7 @@ The safety model, the voice pipeline and a map of the code are in [docs/ARCHITEC
 - **In your browser,** or in a separate Chrome of their own for research and long jobs.
 - **Files and documents.** Agents read and write spreadsheets, Word documents and PDFs. A canvas next to the chat shows the result.
 - **Code.** A shell, scripts they write themselves, and the Claude Code and Codex CLIs as workers for big jobs.
-- **Routines.** SquadDive watches a repetitive task once and saves it as a routine that replays in seconds, with no model calls.
+- **Watch and learn.** SquadDive watches a repetitive task once and saves it as a routine that any agent can run. It replays in seconds, with no model calls.
 - **Show me how.** Ask an agent to point instead of doing: its cursor circles the right place and waits for your click.
 
 ### On their own
@@ -416,7 +425,7 @@ couldn't find it there.
 | What you pay | Your own API use, your ChatGPT plan, or nothing with a local model | ChatGPT Pro or Business Premium | A paid plan | Your own API use |
 | Several agents at once | Yes, each with its own cursor and window | Not stated | Yes, each on its own cloud computer | [One acts at a time](https://github.com/walidboulanouar/freefall/blob/main/docs/release-notes/v0.3.0.md) |
 | Agent group chat | Give a group one task and follow their conversation | Not stated | Not stated | Not stated |
-| Drop agents and groups on a file, folder or window | Yes | Not stated | Not stated | Not stated |
+| Drop agents and groups on a file, folder, window or app | Yes | Not stated | Not stated | Not stated |
 | Speech recognition | On your Mac, cloud optional | Not stated | Not stated | Cloud by default, on-device optional |
 | Undo file changes | Yes, a whole run at a time | Not stated | Not stated | Not stated |
 | Runs on | macOS 14+, Apple silicon | macOS 26+, Windows | macOS, iOS, Slack, Teams | macOS 14+, Apple silicon; Windows and Linux in preview |
