@@ -434,7 +434,7 @@ extension Tools {
             return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read \(title.isEmpty ? "the page" : String(title.prefix(50)))")
         case "browser_act":
             let id = input["id"] as? Int ?? -1
-            let (out, ok) = await Browser.act(t, id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
+            let (out, ok) = await clicking(input, id) { await Browser.act(t, id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String) }
             try? await Task.sleep(nanoseconds: 300_000_000)
             return Outcome(content: out, isError: !ok, summary: Browser.did(input["action"] as? String ?? "click", Browser.cursorLabel(id)))
         case "browser_js":
@@ -445,6 +445,15 @@ extension Tools {
         default:
             return nil
         }
+    }
+
+    /// A page's own Copy button copies for the agent.
+    @MainActor
+    private static func clicking(_ input: [String: Any], _ id: Int, _ body: () async -> (String, Bool)) async -> (String, Bool) {
+        guard ["click", "click_at"].contains(input["action"] as? String ?? "click") else { return await body() }
+        let m = id > 0 ? AgentClipboard.move(named: Browser.cursorLabel(id)) : nil
+        if m == nil { AgentClipboard.pressed() }
+        return await AgentClipboard.through(m, body).0
     }
 
     @MainActor
@@ -465,7 +474,7 @@ extension Tools {
             return Outcome(content: ok ? Browser.untrusted(out) : out, isError: !ok, summary: "Read \(title.isEmpty ? "the page" : String(title.prefix(50)))")
         case "browser_act":
             let id = input["id"] as? Int ?? -1
-            let (out, ok) = await b.act(id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String)
+            let (out, ok) = await clicking(input, id) { await b.act(id: id, action: input["action"] as? String ?? "click", value: input["value"] as? String) }
             return Outcome(content: out, isError: !ok, summary: Browser.did(input["action"] as? String ?? "click", Browser.cursorLabel(id)))
         case "browser_js":
             let (out, ok) = await b.js(Browser.withoutPasswords(input["code"] as? String ?? "", awaits: true))

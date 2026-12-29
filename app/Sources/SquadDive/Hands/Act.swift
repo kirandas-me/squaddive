@@ -555,7 +555,9 @@ enum Act {
             if !run.background, let e = await KeyboardGuard.check() { return "\(e), so \(i == 0 ? "nothing was pressed" : "it stopped after \(i) of \(times) presses")" }
             defer { if !run.background { KeyboardGuard.pressed(combo) } }
             if times == 1, let e = await openWithKeys(combo, run) { return e.isEmpty ? nil : e }
-            guard Input.press(combo: combo, toPid: run.pid) else {
+            let (ok, copied) = await AgentClipboard.press(combo, toPid: run.pid)
+            if !copied { run.notes.append("nothing was copied: check what is selected") }
+            guard ok else {
                 // A lone character the key table doesn't name is typed as itself.
                 if combo.count == 1 { if let e = await typeText(combo, run) { return e }; continue }
                 return "unknown key '\(combo)'"
@@ -670,7 +672,10 @@ enum Act {
         guard let pid = run.pid else {
             if let e = OffLimits.pointError(at: p) { return e }
             KeyboardGuard.clicked(at: p)
-            Input.click(at: p, button: button, count: count, flags: flags, label: label); return nil
+            let m = button == .left ? AgentClipboard.move(named: label) : nil
+            _ = await AgentClipboard.through(m) { Input.click(at: p, button: button, count: count, flags: flags, label: label) }
+            if m == nil { AgentClipboard.pressed() }
+            return nil
         }
         let shown: HandAction = button == .right ? .rightClick : count > 1 ? .doubleClick : .click
         run.doubted = false
@@ -681,7 +686,10 @@ enum Act {
             let role: String = AX.attr(el, kAXRoleAttribute) ?? ""
             let name = [AX.attr(el, kAXTitleAttribute) as String?, AX.attr(el, kAXDescriptionAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? role
             let title = name == role ? label : name
-            let took = button == .right ? await AX.trying(el, kAXShowMenuAction) : button == .left && ElementFinder.pressable.contains(role) ? await AX.trying(el) : .no
+            let m = button == .left ? AgentClipboard.move(named: title) : nil
+            let took = button == .right ? await AX.trying(el, kAXShowMenuAction)
+                : button == .left && ElementFinder.pressable.contains(role) ? await AgentClipboard.through(m) { await AX.trying(el) }.0 : .no
+            if m == nil, took != .no { AgentClipboard.pressed() }
             if took != .no {
                 AgentCursor.show(button == .right ? .rightClick : .click, at: p, pid: pid, label: title)
                 run.notes.append((button == .right ? "opened the menu of" : "pressed") + " “\(name.prefix(40))”" + (took == .unsure ? " but \(AX.unsure)" : "")); return nil
@@ -704,11 +712,15 @@ enum Act {
         return await withKeyboard(run) {
             let wid = hit(p, run)
             return await landing(at: p, run) {
-                post(.mouseMoved, at: p, button: button, flags: flags, pid: pid, window: wid)
-                for i in 1...max(1, count) {
-                    post(down, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
-                    post(up, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+                let m = button == .left ? AgentClipboard.move(named: label) : nil
+                _ = await AgentClipboard.through(m) {
+                    post(.mouseMoved, at: p, button: button, flags: flags, pid: pid, window: wid)
+                    for i in 1...max(1, count) {
+                        post(down, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+                        post(up, at: p, button: button, clicks: i, flags: flags, pid: pid, window: wid)
+                    }
                 }
+                if m == nil { AgentClipboard.pressed() }
             }
         }
     }

@@ -305,7 +305,9 @@ enum AX {
         let err: AXError
         switch action {
         case "press":
-            switch await trying(el) {
+            let m = AgentClipboard.move(named: [attr(el, kAXTitleAttribute) as String?, attr(el, kAXDescriptionAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? "")
+            if m == nil { AgentClipboard.pressed() }
+            switch await AgentClipboard.through(m, { await trying(el) }).0 {
             case .yes: err = .success
             case .unsure: return "Pressed, but \(unsure)."
             case .no: err = .actionUnsupported
@@ -364,21 +366,21 @@ enum AX {
             guard let app = NSRunningApplication(processIdentifier: pid) else { return "Error: the app quit." }
             if app.isActive {
                 guard hasKeyboard(el, pid: pid) else { return "Error: another window of the app has the keyboard, so the keys weren't pressed." }
-                return Input.press(combo: combo) ? "OK" : "Error: unknown key combo '\(combo)'."
+                return await AgentClipboard.press(combo).ok ? "OK" : "Error: unknown key combo '\(combo)'."
             }
             var had = false, ok = false
             if let win: AXUIElement = attr(el, kAXWindowAttribute), let id = AppWindows.id(of: win), await WindowKeys.wake(app, id) {
                 await makeMain(el)
                 _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 try? await Task.sleep(nanoseconds: 40_000_000)
-                if hasKeyboard(el, pid: pid) { return Input.press(combo: combo, toPid: pid) ? "OK" : "Error: unknown key combo '\(combo)'." }
+                if hasKeyboard(el, pid: pid) { return await AgentClipboard.press(combo, toPid: pid).ok ? "OK" : "Error: unknown key combo '\(combo)'." }
             }
             await Front.borrow(app) {
                 await makeMain(el)
                 _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 had = app.isActive && hasKeyboard(el, pid: pid)
-                if had { ok = Input.press(combo: combo, toPid: pid); try? await Task.sleep(nanoseconds: 80_000_000) }
+                if had { ok = await AgentClipboard.press(combo, toPid: pid).ok; try? await Task.sleep(nanoseconds: 80_000_000) }
             }
             guard had else { return "Error: couldn't give this window the keyboard, so the keys weren't pressed." }
             return ok ? "OK (brought \(app.localizedName ?? "the app") forward for a moment)" : "Error: unknown key combo '\(combo)'."
@@ -472,8 +474,11 @@ enum AX {
             if i == path.count - 1 {
                 let enabled: Bool = attr(match, kAXEnabledAttribute) ?? true
                 if !enabled { return "Error: menu item '\(wanted)' is disabled right now." }
-                let e = AXUIElementPerformAction(match, kAXPressAction as CFString)
-                return e == .success ? "OK" : "Error: could not press menu item (\(e.rawValue))."
+                // Copy, Cut and Paste by their shortcut too, whatever language the app is in.
+                let char: String? = attr(match, "AXMenuItemCmdChar"), mods: Int = attr(match, "AXMenuItemCmdModifiers") ?? 0
+                let m = AgentClipboard.move(named: wanted) ?? char.flatMap { mods == 0 ? AgentClipboard.move(of: "cmd+\($0)") : nil }
+                let (e, copied) = await AgentClipboard.through(m) { AXUIElementPerformAction(match, kAXPressAction as CFString) }
+                return e == .success ? copied ? "OK" : "OK, but nothing was copied: check what is selected" : "Error: could not press menu item (\(e.rawValue))."
             }
             current = match
         }
