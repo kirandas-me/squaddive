@@ -102,6 +102,8 @@ enum ScriptRunner {
         func ms() -> Int { Int(Date().timeIntervalSince(t0) * 1000) }
         let leash = Leash()
         do { try leash.run(p) } catch { return Result(ok: false, output: "Couldn't start the script: \(error.localizedDescription)", ms: ms()) }
+        // A runner that has already quit makes the write below fail; it must not end this process with SIGPIPE.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let late = DispatchWorkItem { p.endAll() }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: late)
         let data = await withTaskCancellationHandler {
