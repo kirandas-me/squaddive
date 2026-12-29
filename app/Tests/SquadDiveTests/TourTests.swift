@@ -5,7 +5,7 @@ import Testing
 @Suite("The tour") struct TourTests {
     @Test func pagesComeInOrderAndTheLastOneEndsIt() {
         var d = TourDeck.standard
-        #expect(d.pages.map(\.film) == ["talk", "drop", "group", "board"])
+        #expect(d.pages.map(\.film) == ["talk", "drop", "group", "board", "learn"])
         #expect(d.at == 0 && !d.isLast)
         for i in 1..<d.pages.count { #expect(d.next() && d.at == i) }
         #expect(d.isLast)
@@ -45,6 +45,18 @@ import Testing
         let p = TourDeck.standard.pages[0]
         #expect(p.line.contains(.button(.live)) && p.line.contains(.key("right ⌥")))
         #expect(p.spot != nil)
+    }
+
+    @Test func learningSaysWhereToClickAndWhichKeys() {
+        let p = TourDeck.standard.pages[4]
+        #expect(p.line.contains(.button(.learn)) && p.line.contains(.key("⌃⌥W")))
+        #expect(p.spot != nil)
+    }
+
+    @Test func droppingNamesWindowsAndAppsToo() {
+        let d = TourDeck.standard.pages
+        #expect(d[1].line.contains(.words("Drag an agent off the dock onto a file, folder, window or app")))
+        #expect(d[2].then.contains("window or app"))
     }
 
     @Test func aRecordingIsShownWholeInItsOwnShape() {

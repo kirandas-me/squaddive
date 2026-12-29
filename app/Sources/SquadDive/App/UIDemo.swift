@@ -693,7 +693,7 @@ enum UIDemo {
         }
         for mode in ["dark", "light"] {
             NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
-            for (i, second) in [2.0, 1.0, 1.2, 0.9].enumerated() {
+            for (i, second) in [2.0, 1.0, 1.2, 0.9, 1.0].enumerated() {
                 await t.pose(i, at: second)
                 try? await Task.sleep(for: .seconds(0.9))
                 guard let n = t.window?.windowNumber else { continue }

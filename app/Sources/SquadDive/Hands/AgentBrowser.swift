@@ -388,6 +388,11 @@ final class AgentBrowser {
     }
 
     /// PNG screenshot of the viewport (or the full page), base64.
+    /// For a picture of a page in the colours it has in light or in dark, whatever the Mac is set to.
+    func showColours(_ scheme: String) async {
+        _ = try? await (try? await current())?.send("Emulation.setEmulatedMedia", ["features": [["name": "prefers-color-scheme", "value": scheme]]])
+    }
+
     func screenshot(fullPage: Bool) async -> (String?, String) {
         do {
             let c = try await current()

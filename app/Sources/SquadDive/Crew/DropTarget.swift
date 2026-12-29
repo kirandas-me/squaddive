@@ -142,16 +142,20 @@ enum TargetDetector {
     }
 
     /// The page a window shows, by the window's own id. Safari doesn't say.
+    /// A browser can be running twice, the agents' own beside the user's: the window is looked for in each.
     private static func address(of w: DropTarget) -> String? {
-        guard AXIsProcessTrusted(), let pid = NSRunningApplication.runningApplications(withBundleIdentifier: w.bundleID).first?.processIdentifier else { return nil }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-        var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success,
-              let win = (v as? [AXUIElement])?.first(where: { AppWindows.id(of: $0) == w.windowID }) else { return nil }
-        var d: CFTypeRef?
-        AXUIElementCopyAttributeValue(win, kAXDocumentAttribute as CFString, &d)
-        return (d as? String).flatMap { $0.isEmpty ? nil : $0 }
+        guard AXIsProcessTrusted() else { return nil }
+        for pid in NSRunningApplication.runningApplications(withBundleIdentifier: w.bundleID).map(\.processIdentifier) {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            var v: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success,
+                  let win = (v as? [AXUIElement])?.first(where: { AppWindows.id(of: $0) == w.windowID }) else { continue }
+            var d: CFTypeRef?
+            AXUIElementCopyAttributeValue(win, kAXDocumentAttribute as CFString, &d)
+            return (d as? String).flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return nil
     }
 
     /// `item` asks Finder for the icon under the point.

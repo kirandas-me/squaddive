@@ -84,6 +84,10 @@ app/scripts/probe.sh --scratch --routine-probe    # watch-and-learn against Calc
 
 `--tour film:board`, `film:agent` and `film:pages` go through the Board, adding an agent, and the README's pictures with real models.
 `--drops-probe` with `SQUADDIVE_FILM=<file.mp4>` and `SQUADDIVE_DROP_FOLDER=<folder>` films one agent and a group on a copy of that folder.
+`--learn-film` films Watch and learn with a real model: one expense is typed into a sample spreadsheet in a copy of Numbers the film opens for itself, the task is named, and an agent dropped on a folder of sample receipts logs them with what was learned. `SQUADDIVE_FILM_TRY=1` replays the routine twice with no model.
+`--web-film` films an agent dropped on a page in the agents' own Chrome (`SQUADDIVE_BROWSER_PORT`), asked to save what the page lists as a spreadsheet.
+`--this-run` says one sentence with “this” in it while the pointer is on a page in the agents' own Chrome, and prints what “this” was and the agent's answer. `SQUADDIVE_THIS_LOOK=light` only saves the page's picture.
+These three move the real pointer and type on the real keyboard, need a scratch `SQUADDIVE_DATA_DIR`, and stop if another app comes to the front.
 The films in `docs/media` are animated WebP at the size they were recorded: full color, and sharp where a GIF isn't.
 
 `--press-probe <pages>` presses every button on those pages, one by one, and says what each did. `--press-probe menus` uses every item of
