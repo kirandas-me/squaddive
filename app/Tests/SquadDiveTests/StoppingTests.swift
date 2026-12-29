@@ -72,11 +72,13 @@ import Testing
     }
 
     @Test @MainActor func aWaitEndsWithTheRun() async {
-        let run = Act.Run(app: nil, appName: nil, window: nil), t0 = Date()
+        let run = Act.Run(app: nil, appName: nil, window: nil)
         let t = Task { @MainActor in await Act.perform(["wait": 9000], run) }
-        try? await Task.sleep(nanoseconds: 80_000_000); t.cancel()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        // Timed from the stop: on a busy machine the test process can take seconds to get going, and that is not the wait's doing.
+        let stopped = Date(); t.cancel()
         _ = await t.value
-        #expect(Date().timeIntervalSince(t0) < 5)
+        #expect(Date().timeIntervalSince(stopped) < 5)
     }
 }
 
