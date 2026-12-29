@@ -30,7 +30,7 @@ Open-source AI agents for macOS.</p>
 </p>
 
 <p align="center">
-  <img src="docs/media/four-agents-four-windows.webp" alt="Four agents working in four windows at the same time" width="960">
+  <img src="docs/media/in-parallel.webp" alt="An illustration made from pictures of real apps, with sample content: four agents working in four windows at the same time" width="960">
 </p>
 
 Tell your Mac what you need. Create a team of AI agents that work in parallel across your apps, each with its own labeled
@@ -142,7 +142,7 @@ troubleshooting are in **[docs/SETUP.md](docs/SETUP.md)**.
 Each agent has a pointer and a keyboard of its own for the window it works in. Yours stay yours.
 
 <p align="center">
-  <img src="docs/media/work-alongside.webp" alt="Two agents working in their own windows while you type in yours" width="960">
+  <img src="docs/media/keep-working.webp" alt="An illustration made from pictures of real apps, with sample content: two agents working in their own windows while you write code in yours" width="960">
 </p>
 
 ### Drop an agent on a file
@@ -188,6 +188,10 @@ there when you want them.
 
 Agents know what you're looking at: the app and window in front, the document or page that's open, and the text you've selected.
 So you can talk the way you would to someone sitting next to you.
+
+<p align="center">
+  <img src="docs/media/say-this.webp" alt="An illustration made from pictures of real apps, with sample content: pointing at a file, a web page and a spreadsheet and asking about each as this" width="960">
+</p>
 
 ## How it works
 
