@@ -30,12 +30,7 @@ Open-source AI agents for macOS.</p>
 </p>
 
 <p align="center">
-  <img src="docs/media/four-agents-four-windows.webp" alt="Four windows side by side, one for each agent, with the spoken request above them. Fred writes an email in TextEdit, Atlas fills in a revenue forecast in Numbers, Iris makes a pitch deck in Keynote and Maya searches for flights in Chrome, with labeled cursors working at the same time." width="960"><br>
-  <sub><b>One spoken request, four agents, four windows, at the same time.</b> They get ready for a meeting in San Francisco: Maya finds
-  the flights in Chrome, Atlas fills in the revenue forecast in Numbers, Iris makes the pitch deck in Keynote and Fred writes the email in
-  TextEdit. A real run in Live mode at 2× speed. The voice is a macOS <code>say</code> clip, the figures are made up, the empty documents
-  and the page were open and lined up, and the agents were set to click and type. Status bubbles are hidden, and about eight seconds are
-  cut, in which Google Flights showed an error until Maya reloaded it.</sub>
+  <img src="docs/media/four-agents-four-windows.webp" alt="Four agents working in four windows at the same time" width="960">
 </p>
 
 Tell your Mac what you need. Create a team of AI agents that work in parallel across your apps, each with its own labeled
@@ -54,14 +49,6 @@ your own key, your ChatGPT plan, or a local model in Ollama or LM Studio. One is
 1. **Install it.** [Download the DMG](#install) or run the one-line installer.
 2. **Meet your first agent.** You choose the name. Then pick a model, and turn on the two Mac permissions SquadDive asks for.
 3. **Ask for something.** Press **⌥Space** and type, or hold **Right ⌥** and say it. Press **+** whenever you want another agent.
-
-Good first requests:
-
-- *"Sort my Downloads folder by type, and tell me what you moved."* Then press **⌃⌥Z** and watch it all go back.
-- *"Every weekday at 9, tell me what's on my calendar and which emails need a reply."*
-- *"Find every deadline in these PDFs and flag the ones that conflict."* Select the files and drop them on an agent.
-- *"Maya, find three hotels near the venue. Atlas, put the prices in a spreadsheet."* Two agents, one sentence.
-- *"Watch me do this once."* Do the task yourself, and it becomes a routine SquadDive replays without model calls.
 
 ## Install
 
@@ -150,16 +137,12 @@ troubleshooting are in **[docs/SETUP.md](docs/SETUP.md)**.
 
 ## See the squad work
 
-Every film here is a real run with real answers. The captions say what was sped up and what was prepared.
-
 ### You keep working while they do
 
 Each agent has a pointer and a keyboard of its own for the window it works in. Yours stay yours.
 
 <p align="center">
-  <img src="docs/media/work-alongside.webp" alt="Three windows side by side. A trip report is being typed in TextEdit while Atlas enters six receipts in Numbers with a cursor of their own, and Maya finds the euro rate on the European Central Bank's page in Chrome." width="960"><br>
-  <sub>You type your trip report. Maya looks up the euro rate at the European Central Bank, and Atlas enters your receipts in Numbers and
-  converts them with it. 2.6× speed; a script types the report, the receipts are samples, and the voice is a <code>say</code> clip.</sub>
+  <img src="docs/media/work-alongside.webp" alt="Two agents working in their own windows while you type in yours" width="960">
 </p>
 
 ### Drop an agent on a file
@@ -168,8 +151,7 @@ Grab an agent from the dock and let go over a file, a folder, a window or a brow
 nothing to upload, no explaining which one you mean.
 
 <p align="center">
-  <img src="docs/media/drop-on-a-file.webp" alt="Maya is dragged from the dock onto a contract in Finder and asked about the payment terms. The answer names the clause and points out that the order form in the same folder says something else." width="880"><br>
-  <sub>“What are the payment terms here?” Maya answers with the clause, and adds that the order form next to it doesn't agree. Real speed with the waits cut, sample files.</sub>
+  <img src="docs/media/drop-on-a-file.webp" alt="An agent dropped on a file" width="880">
 </p>
 
 ### Drop a group on a folder
@@ -178,12 +160,10 @@ Hold **⇧** while you drag and agents gather in a small tray. Drop the tray on 
 part. They check each other and come back with one answer.
 
 <p align="center">
-  <img src="docs/media/group-on-a-folder.webp" alt="Three agents are gathered in a tray and dropped onto a Finder folder. Each takes one part of the request: comparing the contract with the order form, checking the prices, and drafting a note. A new file appears in the folder, and the group chat opens with a table of three conflicts and the drafted note." width="880"><br>
-  <sub>Maya compares the contract with the order form, Atlas checks that the prices add up, and Iris drafts a note about the three
-  conflicts they find. The note is saved in the folder, not sent. 1.6× speed with the waits cut, sample files.</sub>
+  <img src="docs/media/group-on-a-folder.webp" alt="A group of agents dropped on a folder" width="880">
 </p>
 
-You can do the same out loud: *"Put Maya and Atlas in the basket"*, then *"drop them on this folder and find the totals"*.
+You can do the same out loud.
 
 ### Ask for a widget, and an agent makes it
 
@@ -192,10 +172,7 @@ right form, or writes a widget of its own when none fits. Ready-made widgets are
 themselves fresh, and if one needs an account or a key, the button for that is on the widget.
 
 <p align="center">
-  <img src="docs/media/board.webp" alt="The Board with eight widgets: reminders, a signups chart, service status, Show HN posts, a flight, a launch countdown, a water counter and a to-do list. A request to track Anthropic stock is typed in. A tile with a moving orb appears and becomes a price with a 30-day chart. Then Weather is picked from the menu beside the greeting, and a Lisbon weather tile is added." width="880"><br>
-  <sub>“Track Anthropic stock (ANT): price, today's change and a 30-day chart.” Nova writes a widget that reads Yahoo Finance, and
-  Weather comes from the ready-made menu. Two recordings joined: the typing is at 1.8× speed and the 16 seconds Nova worked are cut.
-  The other widgets were on the Board already; signups, reminders, the flight and the launch date are examples.</sub>
+  <img src="docs/media/board.webp" alt="The Board" width="880">
 </p>
 
 ### Add an agent
@@ -204,18 +181,13 @@ Press **+**, give them a name, and tell them what to look after. That's all it t
 there when you want them.
 
 <p align="center">
-  <img src="docs/media/new-agent.webp" alt="A new agent is named Theo. The letter T forms from pixels, and Theo appears in the rail and asks what to take care of. Asked about supplier spending in November, Theo answers with a total and a table, and remembers the job for next time. Then Theo's details open: heartbeat, voice, model and permissions." width="880"><br>
-  <sub>Theo joins, reads a folder of invoices, answers, and remembers what to look after. 1.4× speed with the waits cut, sample files.</sub>
+  <img src="docs/media/new-agent.webp" alt="Adding an agent" width="880">
 </p>
 
 ### Or just say "this"
 
 Agents know what you're looking at: the app and window in front, the document or page that's open, and the text you've selected.
 So you can talk the way you would to someone sitting next to you.
-
-- Select a clause and ask *"what does this mean?"*
-- With a page open: *"save the table on this page as a spreadsheet."*
-- After a drop, *"rename that to match the others"* means the file you dropped it on.
 
 ## How it works
 
@@ -235,8 +207,8 @@ Everything runs in one native app: no server, no daemon. A request goes like thi
 
 1. **You ask.** By voice, in the command bar, in a chat, by dropping an agent somewhere, or from your phone. Your words travel with
    what's on your screen at that moment, so "this" means something.
-2. **It finds its agent.** "Maya, …" goes to Maya. "Maya, … . Atlas, …" starts both. A group splits the work first. This part is
-   code, not a model, so it takes no time.
+2. **It finds its agent.** A name at the start of a sentence sends that sentence to that agent, and several names start several
+   agents. A group splits the work first. This part is code, not a model, so it takes no time.
 3. **The agent works.** Each tool starts the moment the model has finished writing its input, so work begins before the reply ends.
 4. **Every step passes the gate.** Rules in code decide whether a step runs, needs your OK or is refused. The model has no say in it.
 5. **It's written down.** Changed files go to the undo journal, actions to the audit log and costs to the spend ledger. A run that is
@@ -250,10 +222,10 @@ the screen.
 ```mermaid
 flowchart LR
     Y[You] -->|your pointer and keyboard| W0[The window you're in]
-    A1[Maya] -->|own cursor and keys| W1[Chrome]
-    A2[Atlas] -->|own cursor and keys| W2[Numbers]
-    A3[Iris] -->|own cursor and keys| W3[Keynote]
-    A4[Fred] -->|own cursor and keys| W4[TextEdit]
+    A1[Agent 1] -->|own cursor and keys| W1[Chrome]
+    A2[Agent 2] -->|own cursor and keys| W2[Numbers]
+    A3[Agent 3] -->|own cursor and keys| W3[Keynote]
+    A4[Agent 4] -->|own cursor and keys| W4[TextEdit]
 ```
 
 - **One window per agent.** Each agent holds on to its window and browser tab, by the ID the system gives it. Cover it, move it or
@@ -286,8 +258,8 @@ The safety model, the voice pipeline and a map of the code are in [docs/ARCHITEC
 
 - **As many agents as you like.** You name each one. Each has its own instructions, memory, model, voice and permissions.
 - **Group chats.** Give a group one task and follow their conversation. They split it, check each other, and one gives you the answer.
-- **Parts for each, in one sentence.** "Maya, add up the invoices. Atlas, draw a chart from Maya's numbers." Atlas waits for Maya.
-- **They know what you told the others.** "Iris, do the same for the other one" works.
+- **Parts for each, in one sentence.** Name an agent before each part. One can wait for another's result.
+- **They know what you told the others,** so you can refer to it without repeating it.
 - **Helpers.** An agent can start temporary helpers for parts of a job and put the results together.
 
 ### Work on your Mac
@@ -331,20 +303,20 @@ SquadDive opens when you log in, so this works all day. It needs your Mac to be 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/media/tasks.png" alt="The Tasks page: invoices due every weekday at 9, a supplier summary every Friday at 4, and two reminders."></td>
-    <td width="50%"><img src="docs/media/memory.png" alt="The Memory page in dark mode: a map that connects people, companies, a visit and preferences."></td>
+    <td width="50%"><img src="docs/media/tasks.png" alt="The Tasks page"></td>
+    <td width="50%"><img src="docs/media/memory.png" alt="The Memory page"></td>
   </tr>
   <tr>
-    <td align="center">Tasks, set up with one sentence</td>
-    <td align="center">Memory, after one message</td>
+    <td align="center">Tasks</td>
+    <td align="center">Memory</td>
   </tr>
   <tr>
-    <td><img src="docs/media/connectors.png" alt="The Connectors page: Google, Notion, Slack, Linear, GitHub, Figma, Jira, Canva, HubSpot, Stripe, Granola and Airtable, with a search over 77 services."></td>
-    <td><img src="docs/media/group-chat.png" alt="A group chat: Iris and Maya report three conflicts between a contract and an order form, with the drafted note beside the chat."></td>
+    <td><img src="docs/media/connectors.png" alt="The Connectors page"></td>
+    <td><img src="docs/media/group-chat.png" alt="A group chat"></td>
   </tr>
   <tr>
     <td align="center">Connectors</td>
-    <td align="center">A group chat, with the file they made</td>
+    <td align="center">Group chat</td>
   </tr>
 </table>
 
