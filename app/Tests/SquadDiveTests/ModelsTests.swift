@@ -145,7 +145,7 @@ struct ModelsTests {
     }
 
     /// Answers every request on a local port with one fixed stream.
-    private func serve(_ reply: String) async throws -> (listener: NWListener, port: UInt16) {
+    static func serve(_ reply: String) async throws -> (listener: NWListener, port: UInt16) {
         let l = try NWListener(using: .tcp, on: .any)
         l.newConnectionHandler = { c in
             c.start(queue: .global())
@@ -156,28 +156,6 @@ struct ModelsTests {
         l.start(queue: .global())
         for _ in 0..<200 where l.port == nil || l.port == .any { try await Task.sleep(nanoseconds: 10_000_000) }
         return (l, try #require(l.port?.rawValue))
-    }
-
-    /// A server with a small context drops the start of the prompt without a word. The agent's instructions are gone then, so its
-    /// tool calls must not run.
-    @Test @MainActor func aCutPromptStopsBeforeAnyToolRuns() async throws {
-        let (listener, port) = try await serve(Self.sse.replacingOccurrences(of: "\n", with: "\n\n"))   // says it read 209 tokens
-        defer { listener.cancel(); ModelCatalog.shared.update(.custom) { $0 = nil } }
-        ModelCatalog.shared.store(.custom, [Model(id: "cut")], base: "http://127.0.0.1:\(port)")
-        func ask(_ system: String) async throws -> (tools: Int, error: Client.APIError?) {
-            var tools = 0
-            do {
-                _ = try await Client().stream(["model": "custom/cut", "max_tokens": 100, "system": system, "messages": [["role": "user", "content": "Go"]]], key: "") {
-                    switch $0 { case .blockDone, .toolInputDelta: tools += 1; default: break }
-                }
-                return (tools, nil)
-            } catch let e as Client.APIError { return (tools, e) }
-        }
-        let cut = try await ask(String(repeating: "rule ", count: 10_000))
-        #expect(cut.tools == 0 && cut.error?.status == Client.APIError.plain && cut.error?.message.contains("nothing was done") == true)
-        // A prompt it read in full runs its calls as usual.
-        let whole = try await ask("Be brief.")
-        #expect(whole.tools == 4 && whole.error == nil)
     }
 
     // MARK: Request
@@ -514,5 +492,31 @@ struct ModelsTests {
         // Given up: the user said something else.
         #expect(types(AnthropicClient.settled([turn("user", word), turn("assistant", search, inner, found, look), turn("user", result, word)])) == [["text"], ["tool_use"], ["tool_result", "text"]])
         #expect(types(AnthropicClient.settled([turn("user", word), turn("assistant", ["type": "thinking"], search), turn("user", word)])) == [["text"], ["text"], ["text"]])
+    }
+}
+
+/// With the engine tests, which connect their stand-in model in the one place a custom model is kept: there they take turns. In a
+/// suite of its own this ran beside them, and emptied that place under a run that was using it.
+extension EngineTests {
+    /// A server with a small context drops the start of the prompt without a word. The agent's instructions are gone then, so its
+    /// tool calls must not run.
+    @Test func aCutPromptStopsBeforeAnyToolRuns() async throws {
+        let (listener, port) = try await ModelsTests.serve(ModelsTests.sse.replacingOccurrences(of: "\n", with: "\n\n"))   // says it read 209 tokens
+        defer { listener.cancel(); ModelCatalog.shared.update(.custom) { $0 = nil } }
+        ModelCatalog.shared.store(.custom, [ModelCatalog.Model(id: "cut")], base: "http://127.0.0.1:\(port)")
+        func ask(_ system: String) async throws -> (tools: Int, error: CompatibleClient.APIError?) {
+            var tools = 0
+            do {
+                _ = try await CompatibleClient().stream(["model": "custom/cut", "max_tokens": 100, "system": system, "messages": [["role": "user", "content": "Go"]]], key: "") {
+                    switch $0 { case .blockDone, .toolInputDelta: tools += 1; default: break }
+                }
+                return (tools, nil)
+            } catch let e as CompatibleClient.APIError { return (tools, e) }
+        }
+        let cut = try await ask(String(repeating: "rule ", count: 10_000))
+        #expect(cut.tools == 0 && cut.error?.status == CompatibleClient.APIError.plain && cut.error?.message.contains("nothing was done") == true)
+        // A prompt it read in full runs its calls as usual.
+        let whole = try await ask("Be brief.")
+        #expect(whole.tools == 4 && whole.error == nil)
     }
 }
