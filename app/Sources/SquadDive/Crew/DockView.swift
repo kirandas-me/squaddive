@@ -126,6 +126,7 @@ struct DockView: View {
         Toggle("Hide from Screen Sharing (⌃⌥H)", isOn: Binding(get: { ScreenPrivacy.shared.hideFromCapture }, set: { ScreenPrivacy.shared.setHideFromCapture($0) }))
         Button(controller.small ? "Open the Dock" : "Shrink to a Circle") { controller.shrink(!controller.small) }
         Button("Hide Dock (⌃⌥D)") { controller.hide() }
+        if Showing.folder != nil { Divider(); Button("How It Works") { Showing.shared.show() } }
     }
 }
 

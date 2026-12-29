@@ -666,6 +666,43 @@ enum UIDemo {
         w.window?.close()
     }
 
+    /// `SquadDive --demo-tour`: every page of the tour in light and dark, or with `SQUADDIVE_DEMO_FRAMES` each page from start to end.
+    static func tour() async {
+        let dir = Brand.dataDir.appendingPathComponent("ui-shots/tour", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let t = Showing.shared
+        guard Showing.folder != nil else { print("no recordings in this build"); return }
+        // Every page from start to end as pictures of this one window, fifteen a second, for putting together as a film.
+        if let frames = ProcessInfo.processInfo.environment["SQUADDIVE_DEMO_FRAMES"] {
+            let out = URL(fileURLWithPath: frames, isDirectory: true)
+            try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            NSApp.appearance = NSAppearance(named: ProcessInfo.processInfo.environment["SQUADDIVE_DEMO_LIGHT"] != nil ? .aqua : .darkAqua)
+            var n = 0
+            for i in t.deck.pages.indices {
+                await t.pose(i, at: 0)
+                for second in stride(from: 0, to: max(t.length, 0.1), by: 1.0 / 15) {
+                    await t.pose(i, at: second)
+                    try? await Task.sleep(for: .seconds(0.08))
+                    guard let w = t.window?.windowNumber else { continue }
+                    try? await captureWindow(w, to: out.appendingPathComponent(String(format: "%04d.png", n)))
+                    n += 1
+                }
+            }
+            t.window?.close()
+            return
+        }
+        for mode in ["dark", "light"] {
+            NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            for (i, second) in [2.0, 1.0, 1.2, 0.9].enumerated() {
+                await t.pose(i, at: second)
+                try? await Task.sleep(for: .seconds(0.9))
+                guard let n = t.window?.windowNumber else { continue }
+                do { try await captureWindow(n, to: dir.appendingPathComponent("\(mode)-\(i + 1).png")); print("saved \(mode)-\(i + 1)") } catch { print("\(mode)-\(i + 1): \(error.localizedDescription)") }
+            }
+        }
+        t.window?.close()
+    }
+
     static func trust() async {
         Spend.shared.samplesOnly = true
         guard ProcessInfo.processInfo.environment["SQUADDIVE_DATA_DIR"] != nil else { print("needs SQUADDIVE_DATA_DIR"); return }

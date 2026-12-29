@@ -343,6 +343,11 @@ MainActor.assumeIsolated {
         Task { @MainActor in await UIDemo.filming { await UIDemo.window() }; exit(0) }
         app.run()
     }
+    if args.contains("--demo-tour") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await UIDemo.tour(); exit(0) }
+        app.run()
+    }
     if args.contains("--demo-welcome") {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in await UIDemo.filming { await UIDemo.welcome() }; exit(0) }
