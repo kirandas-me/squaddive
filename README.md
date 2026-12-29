@@ -159,7 +159,7 @@ Each agent has a pointer and a keyboard of its own for the window it works in. Y
 <p align="center">
   <img src="docs/media/work-alongside.webp" alt="Three windows side by side. A trip report is being typed in TextEdit while Atlas enters six receipts in Numbers with a cursor of their own, and Maya finds the euro rate on the European Central Bank's page in Chrome." width="960"><br>
   <sub>You type your trip report. Maya looks up the euro rate at the European Central Bank, and Atlas enters your receipts in Numbers and
-  converts them with it. 1.75× speed; a script types the report, the receipts are samples, and the voice is a <code>say</code> clip.</sub>
+  converts them with it. 2.6× speed; a script types the report, the receipts are samples, and the voice is a <code>say</code> clip.</sub>
 </p>
 
 ### Drop an agent on a file
@@ -169,7 +169,7 @@ nothing to upload, no explaining which one you mean.
 
 <p align="center">
   <img src="docs/media/drop-on-a-file.webp" alt="Maya is dragged from the dock onto a contract in Finder and asked about the payment terms. The answer names the clause and points out that the order form in the same folder says something else." width="880"><br>
-  <sub>“What are the payment terms here?” Maya answers with the clause, and adds that the order form next to it doesn't agree. 1.25× speed, sample files.</sub>
+  <sub>“What are the payment terms here?” Maya answers with the clause, and adds that the order form next to it doesn't agree. Real speed with the waits cut, sample files.</sub>
 </p>
 
 ### Drop a group on a folder
@@ -180,29 +180,22 @@ part. They check each other and come back with one answer.
 <p align="center">
   <img src="docs/media/group-on-a-folder.webp" alt="Three agents are gathered in a tray and dropped onto a Finder folder. Each takes one part of the request: comparing the contract with the order form, checking the prices, and drafting a note. A new file appears in the folder, and the group chat opens with a table of three conflicts and the drafted note." width="880"><br>
   <sub>Maya compares the contract with the order form, Atlas checks that the prices add up, and Iris drafts a note about the three
-  conflicts they find. The note is saved in the folder, not sent. 2× speed, sample files.</sub>
+  conflicts they find. The note is saved in the folder, not sent. 1.6× speed with the waits cut, sample files.</sub>
 </p>
 
 You can do the same out loud: *"Put Maya and Atlas in the basket"*, then *"drop them on this folder and find the totals"*.
 
-### A dashboard that's alive
-
-The Board shows what you care about. The plane moves along its route, it rains where it's raining, and the sun stands where it is
-right now. Widgets keep themselves fresh, and while agents work you see each one's window here, live.
-
-<p align="center">
-  <img src="docs/media/dashboard.webp" alt="The Board with ten widgets: weather in Sydney with the sun on its path, rain in Singapore, a to-do list, a ring counting glasses of water, Hacker News stories, a plane on its way from Lisbon to Berlin, three clock faces, a rocket launch countdown, night in Lisbon and a euro to dollar chart. Glasses of water are added, then the Board turns dark." width="880"><br>
-  <sub>Weather, stories, exchange rate and launch time are live data. The flight is an example. Real speed.</sub>
-</p>
-
 ### Ask for a widget, and an agent makes it
 
-Say what you want to keep an eye on. An agent finds the source, wires it up and picks the right form, or writes a widget of its own
-when none fits. If it needs an account or a key, the button for that is on the widget.
+The Board shows what you care about. Say what you want to keep an eye on: an agent finds the source, wires it up and picks the
+right form, or writes a widget of its own when none fits. Ready-made widgets are one click away, beside the greeting. Widgets keep
+themselves fresh, and if one needs an account or a key, the button for that is on the widget.
 
 <p align="center">
-  <img src="docs/media/ask-for-widgets.webp" alt="Requests are typed into the Board one after another: a euro chart, a countdown to the next rocket launch, a flight, clock faces for three cities, Hacker News, a water counter, a to-do list and the weather in two cities. Tiles with a moving orb appear at once and turn into finished widgets." width="880"><br>
-  <sub>Eight requests in a row, nine widgets, one agent. It took just under a minute and cost 41 cents. The three clock faces are a widget it wrote itself. 2.75× speed.</sub>
+  <img src="docs/media/board.webp" alt="The Board with eight widgets: reminders, a signups chart, service status, Show HN posts, a flight, a launch countdown, a water counter and a to-do list. A request to track Anthropic stock is typed in. A tile with a moving orb appears and becomes a price with a 30-day chart. Then Weather is picked from the menu beside the greeting, and a Lisbon weather tile is added." width="880"><br>
+  <sub>“Track Anthropic stock (ANT): price, today's change and a 30-day chart.” Nova writes a widget that reads Yahoo Finance, and
+  Weather comes from the ready-made menu. Two recordings joined: the typing is at 1.8× speed and the 16 seconds Nova worked are cut.
+  The other widgets were on the Board already; signups, reminders, the flight and the launch date are examples.</sub>
 </p>
 
 ### Add an agent
@@ -212,7 +205,7 @@ there when you want them.
 
 <p align="center">
   <img src="docs/media/new-agent.webp" alt="A new agent is named Theo. The letter T forms from pixels, and Theo appears in the rail and asks what to take care of. Asked about supplier spending in November, Theo answers with a total and a table, and remembers the job for next time. Then Theo's details open: heartbeat, voice, model and permissions." width="880"><br>
-  <sub>Theo joins, reads a folder of invoices, answers, and remembers what to look after. 1.5× speed, sample files.</sub>
+  <sub>Theo joins, reads a folder of invoices, answers, and remembers what to look after. 1.4× speed with the waits cut, sample files.</sub>
 </p>
 
 ### Or just say "this"
