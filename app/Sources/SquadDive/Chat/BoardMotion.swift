@@ -128,12 +128,24 @@ private struct Arc: View, Animatable {
     var tint: Color
     var animatableData: Double { get { part } set { part = newValue } }
 
+    /// Where the traveller is on the curve, and which way it is heading. Kept out of the view and spelled out in small typed
+    /// steps: written as one expression, older Swift compilers give up on it.
+    private static func spot(from a: CGPoint, over top: CGPoint, to b: CGPoint, at t: CGFloat) -> (at: CGPoint, lean: Double) {
+        let s: CGFloat = 1 - t
+        let first: CGFloat = s * s, middle: CGFloat = 2 * s * t, last: CGFloat = t * t
+        let x: CGFloat = first * a.x + middle * top.x + last * b.x
+        let y: CGFloat = first * a.y + middle * top.y + last * b.y
+        let dx: CGFloat = s * (top.x - a.x) + t * (b.x - top.x)
+        let dy: CGFloat = s * (top.y - a.y) + t * (b.y - top.y)
+        return (CGPoint(x: x, y: y), Double(atan2(dy, dx)))
+    }
+
     var body: some View {
         GeometryReader { g in
             let a = CGPoint(x: 12, y: g.size.height - 8), b = CGPoint(x: g.size.width - 12, y: g.size.height - 8), top = CGPoint(x: g.size.width / 2, y: 24 - g.size.height)
-            let t = min(1, max(0, part)), s = 1 - t
-            let at = CGPoint(x: s * s * a.x + 2 * s * t * top.x + t * t * b.x, y: s * s * a.y + 2 * s * t * top.y + t * t * b.y)
-            let lean = atan2(s * (top.y - a.y) + t * (b.y - top.y), s * (top.x - a.x) + t * (b.x - top.x))
+            let t = CGFloat(min(1, max(0, part)))
+            let spot = Arc.spot(from: a, over: top, to: b, at: t)
+            let at = spot.at, lean = spot.lean
             // The way so far is the first part of the same curve.
             let bend = CGPoint(x: a.x + (top.x - a.x) * t, y: a.y + (top.y - a.y) * t)
             Path { $0.move(to: a); $0.addQuadCurve(to: b, control: top) }.stroke(DS.ink3.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0.5, 5]))

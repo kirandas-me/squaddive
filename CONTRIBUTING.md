@@ -55,8 +55,8 @@ comment saying what it is for.
 4. For UI changes, run `make screenshots` and include before and after images in the pull request.
 5. Describe what changed and how you checked it. Say which end-to-end probes you ran, if any.
 
-`main` only takes pull requests, and each one has to pass the `checks`, `test` and `app` jobs before it merges. The rules are in
-[.github/rulesets/main.json](.github/rulesets/main.json).
+`main` only takes pull requests. Each one has to pass the `checks`, `test` and `app` jobs and be approved by a maintainer before it
+merges, and a new push needs a new approval. The rules are in [.github/rulesets/main.json](.github/rulesets/main.json).
 
 Never commit `.env`, keys, tokens, personal data, or screenshots that show your own files, names or screen.
 
