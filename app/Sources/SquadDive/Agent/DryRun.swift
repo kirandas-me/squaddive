@@ -22,7 +22,7 @@ enum DryRun {
     ]
     /// Tools that both look and change things: the actions that only look, and the action a call without one means.
     private static let mixed: [String: (reads: Set<String>, usual: String)] = [
-        "clipboard": (["read"], ""), "memory": (["view"], "view"), "vault": (["list"], "list"), "send_message": (["contacts"], ""),
+        "clipboard": (["read", "read_user"], ""), "memory": (["view"], "view"), "vault": (["list"], "list"), "send_message": (["contacts"], ""),
         "dashboard": (["list", "kinds", "recipes"], "list"), "reminders": (["list"], "list"), "people": (["list", "get"], "list"),
         "self_improve": (["read", "history"], "read"), "heartbeat": (["list"], "list"), "routine": (["list", "show"], "list"), "rewind": (["timeline"], "timeline"),
         "screen_capture": (["status"], ""), "browser_tabs": (["list"], "list"), "extensions": (["list", "search"], "list"),

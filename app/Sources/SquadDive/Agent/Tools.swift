@@ -84,8 +84,9 @@ enum Tools {
                  "Open or activate something: an app name (\"Notes\"), a URL (default browser), or a file/folder path. Optionally `with_app`. Waits until a launched app is ready and brings it to the front.",
                  ["target": ["type": "string"], "with_app": ["type": "string"]],
                  required: ["target"]),
-            tool("clipboard", "Read or write the clipboard as text.",
-                 ["action": ["type": "string", "enum": ["read", "write"]], "text": ["type": "string"]], required: ["action"]),
+            tool("clipboard",
+                 "Your own clipboard, apart from the user's: copying and pasting in apps (cmd+c, cmd+x, cmd+v, their menu commands) uses it too. Until you copy something, you paste what the user copied. `read` and `write` are for yours, as text; `read_user` is what the user copied; `give_user` puts `text`, or else all you hold, on the user's clipboard, for when they want it there.",
+                 ["action": ["type": "string", "enum": ["read", "write", "read_user", "give_user"]], "text": ["type": "string"]], required: ["action"]),
             tool("show_in_canvas",
                  "Open a file (PDF, image, video, audio, Markdown, code, Office/iWork document) or a URL in the canvas beside the chat so the user can see it. Use it to present results: the CSV you made, a report, a chart, a page.",
                  ["target": ["type": "string", "description": "file path or URL"], "title": ["type": "string"]], required: ["target"]),
@@ -251,7 +252,7 @@ enum Tools {
         switch name {
         case "bash":
             var out = Outcome(content: "", summary: "")
-            await Front.keep(Front.named(in: input["command"] as? String ?? "", shell: true)) { out = await runBash(input, ctx: ctx) }
+            await Front.keep(Front.named(in: input["command"] as? String ?? "", shell: true)) { out = await AgentClipboard.script(input["command"] as? String ?? "") { await runBash(input, ctx: ctx) } }
             return out
         case "str_replace_based_edit_tool":
             if let refused = GroupChats.shared.editGuard(input, ctx: ctx) { return refused }
@@ -264,7 +265,7 @@ enum Tools {
             let lang: ScriptRunner.Language = (input["language"] as? String) == "javascript" ? .javaScript : .appleScript
             let script = input["script"] as? String ?? ""
             var r = ScriptRunner.Result(ok: false, output: "", ms: 0)
-            await Front.keep(Front.named(in: script, shell: false)) { r = await ScriptRunner.runApart(script, language: lang) }
+            await Front.keep(Front.named(in: script, shell: false)) { r = await AgentClipboard.script(script) { await ScriptRunner.runApart(script, language: lang) } }
             let first = (input["script"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
             return Outcome(content: r.output.isEmpty ? "OK" : r.output, isError: !r.ok, summary: "\(lang == .javaScript ? "JXA" : "AppleScript") · \(first.prefix(60)) · \(r.ms) ms")
 
@@ -322,12 +323,25 @@ enum Tools {
             return out
 
         case "clipboard":
-            if (input["action"] as? String) == "write" {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(input["text"] as? String ?? "", forType: .string)
-                return Outcome(content: "OK", summary: "Copied to clipboard")
+            let text = input["text"] as? String
+            switch input["action"] as? String {
+            case "write":
+                AgentClipboard.hold(.init(text: text ?? ""))
+                return Outcome(content: "OK", summary: "Copied to its clipboard")
+            case "give_user":
+                guard let clip = text.map(AgentClipboard.Clip.init(text:)) ?? AgentClipboard.mine else {
+                    return Outcome(content: "Error: you hold nothing. Copy something first, or give text.", isError: true, summary: "Your clipboard")
+                }
+                await AgentClipboard.give(clip)
+                return Outcome(content: "OK, it's on the user's clipboard", summary: "Copied to your clipboard")
+            case let action:
+                let own = action == "read_user" ? nil : AgentClipboard.mine
+                let clip: AgentClipboard.Clip? = if let own { own } else { await AgentClipboard.users() }
+                guard let clip, !clip.items.isEmpty, !clip.isHidden else { return Outcome(content: "(clipboard empty or concealed)", summary: "Read clipboard") }
+                let said = clip.text.map(WorldState.safe) ?? "(no text; it holds \(clip.kinds))"
+                return Outcome(content: own == nil && action != "read_user" ? "You hold nothing. The user's clipboard: \(said)" : said,
+                               summary: own == nil ? "Read your clipboard" : "Read its clipboard")
             }
-            return Outcome(content: WorldState.safeClipboard() ?? "(clipboard empty or concealed)", summary: "Read clipboard")
 
         case "show_in_canvas":
             let r = CanvasModel.shared.open(input["target"] as? String ?? "", title: input["title"] as? String, reveal: BackgroundMode.mayInterrupt(ctx.session))

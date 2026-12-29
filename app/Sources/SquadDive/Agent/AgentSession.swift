@@ -482,6 +482,7 @@ final class AgentSession: ObservableObject, Identifiable {
         rehearsing = resuming?.dryRun == true || trust == .dryRun
         still = StillGuard()
         KeyboardGuard.begin(hand: hand.key)
+        AgentClipboard.begin(hand: hand.key)
         let gid = "u-" + UUID().uuidString.prefix(8).lowercased()
         undoGroupID = gid; canUndo = false
         tools.undoGroup = gid
@@ -568,6 +569,7 @@ final class AgentSession: ObservableObject, Identifiable {
             undoGroupID = "u-" + UUID().uuidString.prefix(8).lowercased(); canUndo = false
             still = StillGuard()
             KeyboardGuard.begin(hand: hand.key)
+            AgentClipboard.begin(hand: hand.key)
             CrewLink.shared.began(self, task: title)
             audit("start", title: title)
         }

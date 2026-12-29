@@ -455,7 +455,11 @@ final class Routines: ObservableObject {
                 }
                 guard await bringForward(a) else { return fail(i, behind(s)) }
                 if let lastTarget { await AX.makeMain(lastTarget); AXUIElementSetAttributeValue(lastTarget, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
-                guard Input.press(combo: combo) else { return fail(i, "Unknown key \(combo).") }
+                // What a routine copies and never pastes, or reads with a script, is meant for the user's clipboard.
+                let rest = r.steps.dropFirst(i + 1).first { $0.kind == "script" || $0.kind == "key" && AgentClipboard.move(of: $0.text ?? "") != nil }
+                let forUser = AgentClipboard.move(of: combo) == .copy && !(rest?.kind == "key" && AgentClipboard.move(of: rest?.text ?? "") == .paste)
+                if forUser { AgentClipboard.drop() }
+                guard forUser ? Input.press(combo: combo) : await AgentClipboard.press(combo).ok else { return fail(i, "Unknown key \(combo).") }
                 log.append("✓ \(i + 1). Pressed \(combo)"); usedScreen += 1; HandsStats.shared.record(background: false)
             case "menu":
                 let r = await whole { await AX.pickMenu(appQuery: s.app ?? s.appName, path: s.path ?? []) }

@@ -93,12 +93,16 @@ final class WorldState {
     /// Clipboard text, unless it is (or looks like) a secret. Password managers mark copies as concealed/transient;
     /// we also pattern-match common key and token formats so they never reach the model.
     static func safeClipboard() -> String? {
+        // While an agent copies or pastes, the user's is the one it borrowed the place of.
+        if let theirs = AgentClipboard.theirs { return theirs.isHidden ? nil : theirs.text.map(safe) }
         let pb = NSPasteboard.general
-        let types = Set((pb.types ?? []).map(\.rawValue))
-        if types.contains("org.nspasteboard.ConcealedType") || types.contains("org.nspasteboard.TransientType") { return nil }
+        guard AgentClipboard.hidden.isDisjoint(with: (pb.types ?? []).map(\.rawValue)) else { return nil }
         guard let clip = pb.string(forType: .string), !clip.isEmpty else { return nil }
-        if looksSecret(clip) { return "[redacted: clipboard looks like a password, key or token]" }
-        return clip
+        return safe(clip)
+    }
+
+    nonisolated static func safe(_ clip: String) -> String {
+        looksSecret(clip) ? "[redacted: clipboard looks like a password, key or token]" : clip
     }
 
     nonisolated static func looksSecret(_ s: String) -> Bool {

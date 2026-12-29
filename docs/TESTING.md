@@ -89,6 +89,8 @@ app/scripts/probe.sh --scratch --routine-probe    # watch-and-learn against Calc
 `--this-run` says one sentence with “this” in it while the pointer is on a page in the agents' own Chrome, and prints what “this” was and the agent's answer. `SQUADDIVE_THIS_LOOK=light` only saves the page's picture.
 `--same-tab` puts two agents in one tab of the agents' own Chrome. `SQUADDIVE_SAME=check` has both type at once and reads back every field, without a model;
 `invoice` and `chess` are real runs, and `SQUADDIVE_FILM` records them. It needs a scratch `SQUADDIVE_DATA_DIR` and a free `SQUADDIVE_BROWSER_PORT`.
+`--clipboard` has two agents copy and paste at the same moment in TextEdit and on a page, without a model, and compares a fingerprint of your clipboard
+before and after. It needs the same two, and TextEdit closed.
 `--learn-film`, `--web-film` and `--this-run` move the real pointer and type on the real keyboard, need a scratch `SQUADDIVE_DATA_DIR`, and stop if another app comes to the front.
 The films in `docs/media` are animated WebP at the size they were recorded: full color, and sharp where a GIF isn't.
 

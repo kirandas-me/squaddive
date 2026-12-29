@@ -96,7 +96,7 @@ extension Tools {
             var ok = true
             for i in 0..<times where ok && !Task.isCancelled {
                 if let e = await KeyboardGuard.check() { return stolen("\(e), so \(i == 0 ? "nothing was pressed" : "it stopped after \(i) of \(times) presses")") }
-                ok = Input.press(combo: combo)
+                ok = await AgentClipboard.press(combo).ok
                 KeyboardGuard.pressed(combo)
             }
             return Outcome(content: ok ? "OK" : "Error: unknown key '\(combo)'", isError: !ok, summary: "Key \(combo)")
@@ -112,7 +112,7 @@ extension Tools {
                 if Task.isCancelled { break }
                 if let e = await KeyboardGuard.check() { return stolen("\(e), so \(done == 0 ? "nothing was pressed" : "it stopped after \(done) of \(keys.count) keys")") }
                 if k.count == 1, Input.keyCode(k) == nil { Input.type(k) }
-                else if !Input.press(combo: k) {
+                else if !(await AgentClipboard.press(k).ok) {
                     return Outcome(content: "Error: unknown key '\(k)' after \(done) presses", isError: true, summary: "Keys · stopped at \(k)")
                 }
                 KeyboardGuard.pressed(k)

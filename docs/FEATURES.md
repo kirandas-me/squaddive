@@ -43,6 +43,9 @@ the agent really points, drags, scrolls or types, fades when another window cove
 the work is done. Your own pointer stays yours. What an agent types is never shown in the label. Turn cursors off in
 Settings › Advanced › On screen.
 
+Each agent has its own clipboard too. What it copies stays with it, and yours is put back after every copy or paste. Ask for
+something on your clipboard and it goes there. Until an agent copies something itself, it pastes what you copied.
+
 ### In the SquadDive window
 
 | | |

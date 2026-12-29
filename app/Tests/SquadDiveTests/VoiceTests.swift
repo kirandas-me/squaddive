@@ -84,7 +84,10 @@ struct VoiceTests {
             return l.microphone
         }
         // Each recording is followed by 1.5 s of zeros.
-        #expect(try await reading(0, seconds: 1.8) == .silence)
+        var quiet = try await reading(0, seconds: 1.8)
+        // It plays in real time. On a Mac that stalls for seconds nothing arrives in between, which reads as no audio at all.
+        for _ in 0..<2 where quiet == .nothing { quiet = try await reading(0, seconds: 1.8) }
+        #expect(quiet == .silence)
         #expect(try await reading(0.01, seconds: 0.3) == .hearing)
     }
 }
