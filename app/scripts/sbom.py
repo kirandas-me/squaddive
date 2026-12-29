@@ -15,7 +15,7 @@ import re
 import sys
 
 APP = pathlib.Path(__file__).resolve().parent.parent
-REPO = "https://github.com/kiran-firedrill/squaddive"
+REPO = "https://github.com/kirandas-me/squaddive"
 # SwiftPM doesn't record licenses. A new package says NOASSERTION until it is added here and in THIRD_PARTY_NOTICES.md.
 LICENSES = {"fluidaudio": "Apache-2.0", "NemoTextProcessing": "Apache-2.0"}
 # Vendored folders don't say where they came from, so that is written down here.

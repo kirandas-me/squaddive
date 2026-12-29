@@ -1,14 +1,14 @@
 #!/bin/sh
 # Installs SquadDive on a Mac:
 #
-#   curl -fsSL https://raw.githubusercontent.com/kiran-firedrill/squaddive/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/kirandas-me/squaddive/main/install.sh | sh
 #
 # It downloads the latest release from GitHub, checks it against that release's SHA256SUMS, and copies SquadDive.app into
 # Applications. No sudo. Run it again to update; your settings and agents' memory (~/.squaddive) are left alone.
 # SQUADDIVE_INSTALL_DIR picks another folder.
 set -eu
 
-BASE="${SQUADDIVE_INSTALL_FROM:-https://github.com/kiran-firedrill/squaddive/releases/latest/download}"
+BASE="${SQUADDIVE_INSTALL_FROM:-https://github.com/kirandas-me/squaddive/releases/latest/download}"
 DIR="${SQUADDIVE_INSTALL_DIR:-/Applications}"
 
 fail() { printf 'error: %s\n' "$1" >&2; exit 1; }
