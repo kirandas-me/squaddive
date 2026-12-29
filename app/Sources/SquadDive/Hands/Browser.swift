@@ -15,6 +15,8 @@ enum Browser {
     /// Element labels from the last `read`, used by the policy gate to recognise risky clicks.
     static var lastLabels: [Int: String] = [:]
     private static var nextID = 1
+    /// An element keeps its number for as long as this app runs, so one agent's read leaves the numbers another works with.
+    private static let run = String(ProcessInfo.processInfo.processIdentifier)
 
     static func target(_ hint: String?) -> Target? {
         let running = UserApps.running.filter { PrivateApps.refusal($0) == nil }
@@ -246,7 +248,9 @@ enum Browser {
         var sel='a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true],summary';
         var els=Array.prototype.slice.call(document.querySelectorAll(sel)).filter(vis).slice(0,220);
         var lines=[];
-        els.forEach(function(e,i){var id=i+\(from);e.setAttribute('data-squaddive-id',id);
+        els.forEach(function(e,i){var id=i+\(from),had=e.getAttribute('data-squaddive-id');
+          if(had&&e.getAttribute('data-squaddive-run')==='\(run)')id=+had;
+          else{e.setAttribute('data-squaddive-id',id);e.setAttribute('data-squaddive-run','\(run)');}
           var tag=e.tagName.toLowerCase();var type=e.getAttribute('type')||'';
           var secret=pw(e);
           var label=(e.innerText||(secret?'':e.value)||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||e.getAttribute('name')||'').replace(/\\s+/g,' ').trim().slice(0,80);
@@ -389,8 +393,8 @@ extension Tools {
                  ["url": ["type": "string"], "new_tab": ["type": "boolean"], "tab": tab, "browser": which], required: ["url"]),
             tool("browser_read", "Read your tab: title, URL, readable text and a numbered list of visible links, buttons, inputs and selects. Use the numbers with browser_act.",
                  ["max_chars": ["type": "integer", "description": "text budget, default 12000"], "tab": tab, "browser": which]),
-            tool("browser_act", "Act on an element number from the latest browser_read: click, fill (set value), type (real keystrokes, agent browser), select (option text), check, uncheck, focus, press_enter, submit, scroll_to.",
-                 ["id": ["type": "integer"], "action": ["type": "string", "enum": ["click", "fill", "type", "select", "check", "uncheck", "focus", "press_enter", "submit", "scroll_to"]],
+            tool("browser_act", "Act on an element number from the latest browser_read: click, fill (set value), type (real keystrokes, agent browser), select (option text), check, uncheck, focus, press_enter, submit, scroll_to. For a place on the page that has no number, click_at (agent browser) with value \"x,y\", in the page's own pixels from the top left of what is in view; id is then 0.",
+                 ["id": ["type": "integer"], "action": ["type": "string", "enum": ["click", "fill", "type", "select", "check", "uncheck", "focus", "press_enter", "submit", "scroll_to", "click_at"]],
                   "value": ["type": "string"], "browser": which], required: ["id", "action"]),
             tool("browser_js", "Run JavaScript in your tab and return its result (use `return`; await works in the agent browser). Ideal for extracting structured data (tables, lists, JSON) at once.",
                  ["code": ["type": "string"], "tab": tab, "browser": which], required: ["code"]),

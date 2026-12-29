@@ -156,6 +156,7 @@ enum Policy {
             let action = input["action"] as? String ?? ""
             let label = (input["_label"] as? String ?? "").lowercased()
             if action == "submit" || action == "press_enter" { return .ask("Submit a form in the browser") }
+            if action == "click_at" { return .ask("Click a place on the page in the browser") }   // what is there isn't known
             if action == "click", isRisky(label) { return .ask("Click \(input["_label"] as? String ?? "") in the browser") }
             return .allow
 
