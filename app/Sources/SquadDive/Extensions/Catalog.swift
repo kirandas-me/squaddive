@@ -105,13 +105,18 @@ final class Catalog: ObservableObject {
 
     /// Copies a download aside, checks it there, and only then moves it to where it loads from. What an agent installs
     /// doesn't get that far when the check finds something dangerous: it's kept in ~/.squaddive/quarantine to look at.
-    func place(_ from: URL, at dest: URL, byAgent: Bool) -> (String?, [String]) {
+    func place(_ from: URL, at dest: URL, byAgent: Bool, own: Bool = false) -> (String?, [String]) {
         let fm = FileManager.default, staged = cacheDir.appendingPathComponent("in-\(UUID().uuidString.prefix(8))")
         defer { try? fm.removeItem(at: staged) }
         do {
             try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
             try fm.copyItem(at: from, to: staged)
             try? fm.removeItem(at: staged.appendingPathComponent(".git"))
+            // An agent could have written it a moment ago, and the programs a plugin brings run outside the agent's sandbox.
+            if own, let file = try? Data(contentsOf: staged.appendingPathComponent(".mcp.json")), let json = try? JSONSerialization.jsonObject(with: file) as? [String: Any],
+               ((json["mcpServers"] as? [String: Any]) ?? json).values.contains(where: { ($0 as? [String: Any])?["command"] != nil }) {
+                return ("Not installed: this plugin brings a program that would run outside your sandbox. The user can install it themselves from the Extensions page.", [])
+            }
             let warnings = Self.vet(staged), dangers = Self.dangers(warnings)
             guard byAgent, !dangers.isEmpty else {
                 try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -135,7 +140,7 @@ final class Catalog: ObservableObject {
             return dir
         }
         let branch = (ref?.isEmpty == false) ? "--branch \(Tools.quote(ref!)) " : ""
-        let r = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 -q \(branch)-- \(Tools.quote(url)) \(Tools.quote(dir.path))", timeout: 300)
+        let r = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 -q \(branch)-- \(Tools.quote(url)) \(Tools.quote(dir.path))", timeout: 300, sandbox: url.hasPrefix("http") ? .guarded : .off)
         return r.exitCode == 0 ? dir : nil
     }
 
@@ -469,7 +474,7 @@ extension Tools {
         case ("mcp", "install"):
             if let src = input["source"] as? String, !src.isEmpty {
                 var c = Extensions.ServerConfig(name: Catalog.folderName(name) ?? "server")
-                if src.hasPrefix("http") { c.url = src } else { let p = src.split(separator: " ").map(String.init); c.command = p.first; c.args = Array(p.dropFirst()) }
+                if src.hasPrefix("http") { c.url = src } else { let p = src.split(separator: " ").map(String.init); c.command = p.first; c.args = Array(p.dropFirst()); let l = Sandbox.level(for: ctx.agent); c.sandbox = l == .off ? nil : l.rawValue }
                 if let there = ext.servers.first(where: { $0.url == c.url && $0.command == c.command && $0.args == c.args }) {
                     return Outcome(content: "That server is already added as \(there.name).", summary: "Already added · \(there.name)")
                 }

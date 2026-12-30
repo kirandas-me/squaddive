@@ -228,11 +228,11 @@ private struct AutonomySettings: View {
             Hint(settings.trust == .dryRun
                  ? "Every agent looks, reads and plans, and its cursor shows what it would click, but nothing is clicked, typed, sent or changed. An agent can also have this on its own, in its details."
                  : settings.trust == .askFirst
-                 ? "Sending, deleting, purchase-like clicks, state-changing shell commands and edits outside your home folder wait for ⌥↩. Everything else runs instantly."
+                 ? "Sending, deleting, purchase-like clicks, commands and scripts that may change something, and edits outside your home folder wait for ⌥↩. Everything else runs instantly."
                  : "Everything runs instantly. Still blocked: sudo, reading the Keychain, and disabling system security. Passwords go through the Vault.")
-            Picker("Shell sandbox", selection: $settings.sandbox) { ForEach(Sandbox.Level.allCases) { Text($0.label).tag($0) } }
-                .pill("Shell sandbox")
-            Hint("Enforced by macOS (Seatbelt) on every command an agent runs and everything it starts. Guarded blocks reading Keychains, cookies and saved browser logins, and writing login items, ~/.ssh or agents' SOUL.md. Each agent can override this.")
+            Picker("Sandbox", selection: $settings.sandbox) { ForEach(Sandbox.Level.allCases) { Text($0.label).tag($0) } }
+                .pill("Sandbox")
+            Hint("Holds every command and script an agent runs, approved or not. Guarded closes Keychains, cookies, saved logins and ~/.ssh, and protects login items. Git over SSH has no key there, so agents use HTTPS. Each agent can have its own.")
             Toggle("Allow screenshots + mouse control as a fallback", isOn: $settings.allowScreenshots)
             Toggle("Web search and web fetch (hosted by the model's provider)", isOn: $settings.webSearch)
             Toggle("Resume interrupted work after a restart", isOn: $settings.resumeInterrupted)

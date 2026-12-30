@@ -53,7 +53,7 @@ struct PrivateAppsTests {
     @Test func everyShellRunnerRefuses() async {
         let r = await Shell.run("open -b com.apple.keychainaccess.none; screencapture -h")
         #expect(r.exitCode == -1 && r.output.hasPrefix("Not run"))
-        #expect(await TaskBoard.runCheck("screencapture -h").0.hasPrefix("check not run"))
+        #expect(await TaskBoard.runCheck("screencapture -h", sandbox: .guarded).0.hasPrefix("check not run"))
         #expect(await Shell.run("echo fine").output.contains("fine"))
     }
 
@@ -122,7 +122,7 @@ struct PrivateAppsTests {
     }
 
     @Test func shellSandboxKeepsPrivateAppsOut() throws {
-        let p = try #require(Sandbox.profile(.guarded, cwd: "/tmp"))
+        let p = try #require(Sandbox.$home.withValue("/Users/nobody") { Sandbox.profile(.guarded, cwd: "/tmp") })
         #expect(p.contains("private-apps.json") && p.contains("/usr/sbin/screencapture"))
         #expect(p.contains(#"(appleevent-destination "com.apple.Passwords")"#))
     }

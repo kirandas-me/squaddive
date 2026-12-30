@@ -135,6 +135,8 @@ final class UndoJournal: ObservableObject {
                 guard f.count >= 2, let k = UndoOp.Kind(rawValue: f[0]) else { continue }
                 var op = UndoOp(kind: k, path: f[1])
                 if f.count > 2, !f[2].isEmpty { if k == .modified { op.backup = f[2] } else { op.from = f[2] } }
+                // Commands can write this log too, and putting files back happens outside their sandbox.
+                guard ![op.path, op.from, op.backup].contains(where: { $0.map { Sandbox.guards($0) || Sandbox.coversKeys($0) || $0.hasSuffix("/SOUL.md") } ?? false }) else { continue }
                 groups[i].ops.append(op)
             }
             try? FileManager.default.removeItem(at: log)
@@ -189,6 +191,7 @@ final class UndoJournal: ObservableObject {
             var ok = false
             defer { if ok { groups[i].ops[k].done = true } else { held.insert(op.path); if let f = op.from { held.insert(f) } } }
             if held.contains(op.path), op.kind == .created || op.kind == .modified || op.kind == .checkpoint { if !newer.contains(name), !failed.contains(name) { newer.append(name) }; continue }
+            if op.kind != .field, op.kind != .inverse, [op.path, op.from, op.backup].contains(where: { $0.map { Sandbox.guards($0) || Sandbox.coversKeys($0) } ?? false }) { failed.append(name); continue }
             do {
                 switch op.kind {
                 case .created:
@@ -290,6 +293,7 @@ final class UndoJournal: ObservableObject {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return "Not a folder: \(folder)" }
         let home = NSHomeDirectory()
+        if path != home, path != "/", Sandbox.coversKeys(path) { return Sandbox.keysError }
         guard path != home, path != "/", !path.hasPrefix("/System"), path.hasPrefix("/") else { return "Won't snapshot \(path) — pick a specific folder." }
         // Keep it quick: very large trees (dependency folders, whole drives) are better left to backups.
         var count = 0

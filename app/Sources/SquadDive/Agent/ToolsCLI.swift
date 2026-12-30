@@ -45,7 +45,10 @@ extension Tools {
         if !env.isEmpty || !Vault.shared.entries.isEmpty { out = Vault.shared.redact(out) }
         var body = out.isEmpty ? "(no output)" : out
         if level != .off, r.exitCode != 0, out.contains("Operation not permitted") || out.contains("deny(") {
-            body += "\n[SquadDive sandbox (\(level.rawValue)) blocked part of this command. Credential stores, login items and ~/.ssh are protected\(level == .strict ? "; writes are limited to the working folder and there is no internet" : ""). Use the vault for secrets.]"
+            body += "\n[SquadDive sandbox (\(level.rawValue)) blocked part of this command. Credential stores and ~/.ssh can't be read or written, so ssh and git over SSH have no key here (HTTPS works); login items can't be written\(level == .strict ? "; writes are limited to the working folder, and there is no internet or scripting of other apps" : ""). Don't look for a way around it. Use the vault for secrets.]"
+        }
+        if level != .off, r.exitCode != 0, out.contains("LSOpen") || out.contains("(-54)") {
+            body += "\n[Commands can't open apps, files or links from inside the sandbox. Use the `open` tool.]"
         }
         if r.timedOut { body = "[timed out after 600s — use start_job for long-running commands]\n" + body }
         if r.exitCode != 0 { body += "\n[exit \(r.exitCode)]" }
@@ -73,7 +76,9 @@ extension Tools {
         let p = Process()
         let (env, denied) = Vault.shared.shellEnv(for: cmd, agent: ctx.agent)
         if !denied.isEmpty { return Outcome(content: "Not started: vault items unavailable — \(denied.joined(separator: "; ")).", isError: true, summary: "Vault item unavailable") }
-        let (exe, args) = Sandbox.command(UndoJournal.shared.shellPrelude(ctx.undoGroup) + cmd, level: Sandbox.level(for: ctx.agent), cwd: cwd)
+        guard let (exe, args) = Sandbox.command(UndoJournal.shared.shellPrelude(ctx.undoGroup) + cmd, level: Sandbox.level(for: ctx.agent), cwd: cwd) else {
+            return Outcome(content: Sandbox.unavailable, isError: true, summary: "Sandbox unavailable")
+        }
         p.executableURL = exe
         p.arguments = args
         p.currentDirectoryURL = URL(fileURLWithPath: cwd)
@@ -118,6 +123,11 @@ extension Tools {
         let fm = FileManager.default
 
         func err(_ m: String) -> Outcome { Outcome(content: "Error: \(m)", isError: true, summary: "Edit \(short) failed") }
+        // The gate sees the path as it was given; only here is it known which folder it starts from.
+        if Sandbox.holdsKeys(path) { return err(Sandbox.keysError) }
+        if command != "view", Sandbox.level(for: ctx.agent) != .off, Sandbox.guards(path) {
+            return err("this file is protected: it decides what agents may do, starts something by itself or holds credentials. Leave the change to the user, in Settings if it is one of \(Brand.appName)'s")
+        }
 
         switch command {
         case "view":
@@ -180,7 +190,8 @@ extension Tools {
     /// Copies a file into ~/.squaddive/backups/<timestamp>/ before it is changed, so every edit can be undone.
     @discardableResult
     static func backup(_ url: URL) -> String? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        // Agents can read the copies.
+        guard FileManager.default.fileExists(atPath: url.path), !Sandbox.holdsKeys(url.path) else { return nil }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-") + "-" + UUID().uuidString.prefix(4)
         let dest = Brand.dataDir.appendingPathComponent("backups/\(stamp)").appendingPathComponent(url.path)
         try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)

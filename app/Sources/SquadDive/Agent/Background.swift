@@ -224,7 +224,7 @@ final class Waiters {
     private(set) var active: [Waiter] = []
 
     /// Returns a message when the condition holds, nil while it does not yet.
-    static func check(kind: String, target: String, condition: String, session: AgentSession?) async -> String? {
+    static func check(kind: String, target: String, condition: String, session: AgentSession?, agent: AgentProfile? = nil) async -> String? {
         switch kind {
         case "time":
             guard let at = timeTarget(target) else { return unreadable(target) }
@@ -237,6 +237,7 @@ final class Waiters {
             return "Job \(j.id) exited (\(j.process.terminationStatus)) after \(Int(Date().timeIntervalSince(j.started)))s: \(j.command.prefix(100))\n\(tail)"
         case "file":
             let path = (target as NSString).expandingTildeInPath
+            if Sandbox.holdsKeys(path) { return "Not watched: \(Sandbox.keysError)." }
             guard FileManager.default.fileExists(atPath: path) else { return nil }
             if !condition.isEmpty {
                 guard let s = try? String(contentsOfFile: path, encoding: .utf8), s.contains(condition) else { return nil }
@@ -254,7 +255,9 @@ final class Waiters {
             let r = await Shell.run("pgrep -f \(Tools.quote(target)) >/dev/null", timeout: 10)
             return r.exitCode == 0 ? nil : "No process matching '\(target)' is running any more."
         case "command":
-            let r = await Shell.run(target, timeout: 60)
+            let who = session?.agent ?? agent
+            let r = await Shell.run(target, timeout: 60, sandbox: who.map { Sandbox.level(for: $0) } ?? .strict)
+            if r.output == Sandbox.unavailable { return r.output }
             return r.exitCode == 0 ? "Check passed: \(target)\n\(r.output.suffix(1500))" : nil
         case "webhook":
             let parts = condition.components(separatedBy: "\u{1}")
@@ -281,6 +284,12 @@ final class Waiters {
     }
 
     static func unreadable(_ time: String) -> String { "Couldn't read the time \"\(time)\". Give seconds from now, a time of day, or a date and time." }
+
+    /// Whose wait it is, once its session has gone. Nobody for a contact in another app: their checks stay as closed as can be.
+    fileprivate static func owner(_ seat: Seat?) -> AgentProfile? {
+        guard let seat, !seat.place.hasPrefix("to:") else { return nil }
+        return Crew.shared.agents.first { $0.id == seat.agentID }
+    }
 
     func add(kind: String, target: String, condition: String, session: AgentSession, timeout: TimeInterval) -> Waiter {
         let condition = kind == "webhook" ? "\(Date().timeIntervalSince1970)\u{1}" + condition : condition
@@ -314,7 +323,7 @@ final class Waiters {
                     if s <= 0 { message = "Time reached (\(target))."; break }
                     try? await Task.sleep(nanoseconds: UInt64(min(s, 30) * 1e9)); continue
                 }
-                if let m = await Self.check(kind: kind, target: target, condition: condition, session: w.session) { message = m; break }
+                if let m = await Self.check(kind: kind, target: target, condition: condition, session: w.session, agent: Self.owner(w.seat)) { message = m; break }
                 // Out of time: what is finished comes along, and the rest reports by itself.
                 if Date() >= w.deadline, kind == "subagents" { message = await hub.wait(hub.owed(target, to: w.session, in: w.conversationID), timeout: 0).ifEmpty("Timed out waiting for replies.") }
                 else if Date() >= w.deadline { message = "Timed out after \(Int(w.deadline.timeIntervalSince(w.created)))s waiting for \(kind) \(target)." }
@@ -462,7 +471,7 @@ extension Tools {
                 while !Task.isCancelled {
                     if let end, Date() >= end { return Outcome(content: "Time reached.", summary: "Waited until \(target)") }
                     if kind == "subagents" { _ = hub.owed(target, to: ctx.session, in: ctx.session?.conversationID ?? "", hold: hold) }
-                    if end == nil, let m = await Waiters.check(kind: kind, target: target, condition: cond, session: ctx.session) {
+                    if end == nil, let m = await Waiters.check(kind: kind, target: target, condition: cond, session: ctx.session, agent: ctx.agent) {
                         return Outcome(content: m, summary: "Wait done · \(kind)")
                     }
                     if Date() >= deadline { return Outcome(content: "Still waiting after the block timeout. Use mode=background to be woken later.", isError: true, summary: "Wait timed out") }

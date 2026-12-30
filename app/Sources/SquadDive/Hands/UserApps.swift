@@ -76,6 +76,12 @@ enum ScriptRouting {
         guard let original = ScriptRouting.original else { return OSErr(errAEEventNotHandled) }
         func pass(_ e: UnsafePointer<AppleEvent>) -> OSErr { original(e, reply, mode, priority, timeout, idle, filter, ScriptRouting.originalRef) }
         guard let event else { return OSErr(errAEEventNotHandled) }
+        let keys = MainActor.assumeIsolated { () -> Bool in
+            guard ScriptRouting.asksForKeys(event) else { return false }
+            ScriptRouting.refused = Sandbox.keysError
+            return true
+        }
+        if keys { return OSErr(errAEEventNotPermitted) }
         let target = MainActor.assumeIsolated { ScriptRouting.redirect(event) }
         switch target {
         case nil: return pass(event)
@@ -87,6 +93,23 @@ enum ScriptRouting {
             AEPutAttributePtr(&copy, AEKeyword(keyAddressAttr), typeKernelProcessID, &pid, MemoryLayout<pid_t>.size)
             return pass(&copy)
         }
+    }
+
+    /// Whether a script asks another app for the user's SSH keys. The app isn't in the script's sandbox, so it would get them.
+    private static func asksForKeys(_ event: UnsafePointer<AppleEvent>) -> Bool {
+        var copy = AppleEvent()
+        guard AEDuplicateDesc(event, &copy) == noErr else { return false }
+        return holdsKeys(NSAppleEventDescriptor(aeDescNoCopy: &copy))
+    }
+
+    /// Looks through everything an event carries: file references, text that is a path, and names of folders as Finder
+    /// has them (`file "key" of folder ".ssh" of home`).
+    static func holdsKeys(_ d: NSAppleEventDescriptor, depth: Int = 0) -> Bool {
+        guard depth < 24 else { return true }
+        if let url = d.fileURLValue, Sandbox.holdsKeys(url.path) { return true }
+        if d.numberOfItems == 0 || d.descriptorType == typeUnicodeText { return d.stringValue.map { $0.lowercased() == ".ssh" || $0.contains { "/:".contains($0) } && Sandbox.holdsKeys($0) } ?? false }
+        let parts = d.coerce(toDescriptorType: typeAERecord) ?? d
+        return parts.numberOfItems > 0 && (1...parts.numberOfItems).contains { parts.atIndex($0).map { holdsKeys($0, depth: depth + 1) } ?? false }
     }
 
     /// nil: leave the event alone. 0: don't send it (a private app, or the user's own copy isn't running). Otherwise the process to send it to.

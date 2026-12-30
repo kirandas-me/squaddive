@@ -9,14 +9,14 @@ enum Shell {
                     env: [String: String] = [:], sandbox: Sandbox.Level = .off) async -> Result {
         // Widgets, watches and hooks run scripts too, not only the shell tool.
         if let why = PrivateApps.refusal(script: command) { return Result(exitCode: -1, output: "Not run: \(why).", ms: 0, timedOut: false) }
+        let dir = cwd ?? NSHomeDirectory()
+        guard let (exe, args) = Sandbox.command(command, level: sandbox, cwd: dir) else { return Result(exitCode: -1, output: Sandbox.unavailable, ms: 0, timedOut: false) }
         let leash = Leash()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { cont in
                 DispatchQueue.global(qos: .userInitiated).async {
                     let t0 = Date()
                     let p = Process()
-                    let dir = cwd ?? NSHomeDirectory()
-                    let (exe, args) = Sandbox.command(command, level: sandbox, cwd: dir)
                     p.executableURL = exe
                     p.arguments = args
                     p.currentDirectoryURL = URL(fileURLWithPath: dir)

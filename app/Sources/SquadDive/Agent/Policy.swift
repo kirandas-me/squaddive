@@ -48,6 +48,16 @@ enum Policy {
 
     @MainActor
     private static func gate(tool: String, input: [String: Any], trust: TrustMode) -> Decision {
+        // SquadDive opens and reads these for the agent, outside any sandbox. Commands and scripts have the sandbox itself.
+        if Sandbox.namesKeys(input) { return .deny("Blocked: \(Sandbox.keysError).") }
+        // A command to wait on or to watch is run again and again, so it is judged like any other command.
+        if tool == "wait_for" && input["kind"] as? String == "command" || tool == "proactive" && input["action"] as? String == "watch_add" {
+            switch gate(tool: "bash", input: ["command": input[tool == "wait_for" ? "target" : "command"] as? String ?? ""], trust: trust) {
+            case .allow: return .allow
+            case .deny(let why): return .deny(why)
+            default: return .ask("Run a command again and again until something changes")
+            }
+        }
         // A task's pre-check script later runs unattended, so it is gated now like a shell command (and always shown).
         if tool == "create_task" || tool == "update_task", let script = input["check_script"] as? String, !script.isEmpty {
             switch gate(tool: "bash", input: ["command": script], trust: trust) {
@@ -88,6 +98,7 @@ enum Policy {
                 case "key": direct = ("key", ["text": text])
                 case "menu": direct = ("menu", ["path": s.path ?? []])
                 case "script": direct = ("run_applescript", ["script": text])
+                case "open": direct = ("open", ["target": text])
                 default: continue
                 }
                 switch gate(tool: direct.0, input: direct.1, trust: trust) {
@@ -99,6 +110,7 @@ enum Policy {
             guard let first = asks.first else { return .allow }
             return .ask("Run “\(r.name)”: \(first)" + (asks.count > 1 ? " and \(asks.count - 1) more like it" : ""))
         case "extensions":
+            if input["kind"] as? String == "mcp", let run = input["source"] as? String, !run.hasPrefix("http"), case .deny(let why) = gate(tool: "bash", input: ["command": run], trust: .autonomous) { return .deny(why) }
             guard trust != .autonomous, input["action"] as? String == "install" else { return .allow }
             let name = input["name"] as? String ?? "", from = input["source"] as? String ?? ""
             // Connecting a known service asks the person by itself, in the browser.
@@ -130,19 +142,23 @@ enum Policy {
             return shellIsReadOnly(cmd) ? .allow : .ask("Run shell command")
 
         case "run_applescript":
-            let s = (input["script"] as? String ?? "").lowercased()
+            let script = input["script"] as? String ?? "", s = script.lowercased()
+            let language: ScriptRunner.Language = input["language"] as? String == "javascript" ? .javaScript : .appleScript
             if s.contains("administrator privileges") || s.contains("keychain") || s.contains("password") {
                 return .deny("Blocked: scripts that request admin rights or touch passwords must be run by you.")
             }
             if s.range(of: scriptedPrompt, options: [.regularExpression, .caseInsensitive]) != nil {
                 return .deny("Blocked: only you can answer macOS permission prompts.")
             }
-            if trust == .autonomous { return .allow }
-            if s.contains("do shell script") { return .ask("Run AppleScript with shell command") }
-            if riskyWords.contains(where: { s.range(of: "\\b\($0)\\b", options: .regularExpression) != nil }) {
-                return .ask("Run AppleScript that may send, delete or change things")
+            // A command inside a script is held to what the same command is held to by itself.
+            let shell = ScriptReads.runsCommands(s)
+            if shell, ScriptReads.strings(in: script, language).contains(where: { text in hardDenyShell.contains { text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil } }) {
+                return .deny("Blocked: this script touches credentials or system security. Run it yourself if you really mean it.")
             }
-            return .allow
+            if trust == .autonomous || ScriptReads.onlyReads(script, language) { return .allow }
+            let kind = language == .javaScript ? "a JavaScript for Automation script" : "an AppleScript"
+            if shell { return .ask("Run \(kind) with a shell command in it") }
+            return .ask(isRisky(s) ? "Run \(kind) that may send, delete or change things" : "Run \(kind)")
 
         case "ax_act":
             if trust == .autonomous { return .allow }
@@ -207,9 +223,9 @@ enum Policy {
 
         case "str_replace_based_edit_tool":
             let cmd = input["command"] as? String ?? "view"
-            let path = ((input["path"] as? String ?? "") as NSString).expandingTildeInPath
+            let path = (((input["path"] as? String ?? "") as NSString).expandingTildeInPath as NSString).standardizingPath
             let home = NSHomeDirectory()
-            let sensitive = ["/.ssh", "/Library/Keychains", "/.gnupg", "/.aws/credentials", "/.netrc"]
+            let sensitive = ["/Library/Keychains", "/.gnupg", "/.aws/credentials", "/.netrc"]
             if sensitive.contains(where: { path.hasPrefix(home + $0) }) { return .deny("Blocked: that file holds credentials.") }
             if cmd == "view" || trust == .autonomous { return .allow }
             return path.hasPrefix(home + "/") ? .allow : .ask("Edit a file outside your home folder")

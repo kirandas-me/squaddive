@@ -7,4 +7,7 @@
   <key>com.apple.security.device.camera</key><true/>
   <key>com.apple.security.personal-information.addressbook</key><true/>
   <key>com.apple.security.personal-information.location</key><true/>
+  <!-- Agents' scripts run in a Seatbelt sandbox (Hands/Sandbox.swift), and macOS refuses Apple events from a sandboxed
+       program that doesn't carry this. The sandbox itself still says which apps, and macOS still asks the user. -->
+  <key>com.apple.security.temporary-exception.apple-events</key><array><string>*</string></array>
 </dict></plist>

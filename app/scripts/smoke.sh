@@ -46,6 +46,9 @@ check_app() {
   echo "Checking $APP"
   codesign --verify --deep --strict "$APP" || fail "the signature is broken"
   ok "signature ($(codesign -dvv "$APP" 2>&1 | sed -n -e 's/^Signature=adhoc$/ad hoc/p' -e 's/^Authority=//p' | head -1))"
+  # Without it macOS refuses every script of an agent that works in another app, because those run in a sandbox.
+  codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'temporary-exception.apple-events' || fail "agents' scripts couldn't work in other apps"
+  ok "scripts can work in apps"
   [ "$(plist CFBundleShortVersionString)" = "$want" ] || fail "the app says version $(plist CFBundleShortVersionString), build-app.sh says $want"
   [ "$(plist CFBundleVersion)" -gt 0 ] 2>/dev/null || fail "the build number isn't a number: $(plist CFBundleVersion)"
   ok "version $want, build $(plist CFBundleVersion)"
@@ -80,6 +83,13 @@ check_app() {
   ends_within 60 || fail "an action that runs while it is written didn't finish"
   [ "$CODE" = 0 ] || { cat "$TMP/stream.log" >&2; fail "the app crashed on an action that runs while it is written (code $CODE)"; }
   ok "actions run while they are written"
+
+  # A sandbox rule that this macOS doesn't know would stop every command and script of an agent.
+  "$BIN" --sandbox-probe > "$TMP/sandbox.log" 2>&1 &
+  PID=$!
+  ends_within 90 || fail "the sandbox check didn't finish"
+  grep -qx 'sandbox holds' "$TMP/sandbox.log" || { cat "$TMP/sandbox.log" >&2; fail "the sandbox doesn't hold, or stops ordinary work"; }
+  ok "the sandbox holds, and ordinary work goes on"
 
   if grep -rq '"--doctor"' "$ROOT/app/Sources"; then
     "$BIN" --doctor --json > "$TMP/doctor.json" 2> "$TMP/err" &

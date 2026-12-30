@@ -406,7 +406,7 @@ final class TaskBoard: ObservableObject {
             } else if !script.isEmpty, session.trust == .dryRun, !DryRun.shellReadsOnly(script) {
                 brief += "\n\n(The pre-check script was not run: this is a dry run.)"
             } else if !script.isEmpty {
-                let (out, wake) = await Self.runCheck(script)
+                let (out, wake) = await Self.runCheck(script, sandbox: Sandbox.level(for: session.agent))
                 guard self.checks[id] != nil else { return }   // stopped, and written down as that
                 if Task.isCancelled || Crew.shared.stoppedAt > asked { self.stop(id); return }
                 self.checks[id] = nil
@@ -442,13 +442,14 @@ final class TaskBoard: ObservableObject {
     func stopChecks() { for t in checks.values { t.cancel() } }
 
     /// Runs a task's pre-check script (zsh, 60 s limit). Returns its output and whether the agent should run.
-    nonisolated static func runCheck(_ script: String) async -> (String, Bool) {
+    nonisolated static func runCheck(_ script: String, sandbox: Sandbox.Level) async -> (String, Bool) {
         if let why = PrivateApps.refusal(script: script) { return ("check not run: \(why)", true) }
+        guard let (exe, args) = Sandbox.command(script, level: sandbox, cwd: NSHomeDirectory()) else { return ("check not run: \(Sandbox.unavailable)", true) }
         let p = Process(), leash = Leash()
         return await withTaskCancellationHandler { await withCheckedContinuation { cont in
             DispatchQueue.global().async {
-                p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-                p.arguments = ["-lc", script]
+                p.executableURL = exe
+                p.arguments = args
                 let pipe = Pipe()
                 p.standardOutput = pipe; p.standardError = pipe
                 let ended = p.ended()

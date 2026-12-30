@@ -139,7 +139,7 @@ final class Settings: ObservableObject {
     @Published var model: String { didSet { d.set(model, forKey: "model") } }
     @Published var effort: String { didSet { d.set(effort, forKey: "effort") } }
     @Published var trust: TrustMode { didSet { d.set(trust.rawValue, forKey: "trust") } }
-    /// Seatbelt sandbox for agent shell commands (per-agent override in the agent's settings).
+    /// Seatbelt sandbox for agents' commands and scripts (per-agent override in the agent's settings).
     @Published var sandbox: Sandbox.Level { didSet { d.set(sandbox.rawValue, forKey: "sandbox") } }
     @Published var allowScreenshots: Bool { didSet { d.set(allowScreenshots, forKey: "allowScreenshots") } }
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
@@ -188,12 +188,19 @@ final class Settings: ObservableObject {
         return voice ?? Voice.standard
     }
 
+    /// A setting as it was made in SquadDive (or when it was started). macOS would also look among the settings all apps share,
+    /// which any command can write.
+    private static func own(_ key: String) -> String? {
+        let d = UserDefaults.standard
+        return (d.volatileDomain(forName: UserDefaults.argumentDomain)[key] ?? Bundle.main.bundleIdentifier.flatMap { d.persistentDomain(forName: $0) }?[key]) as? String
+    }
+
     private init() {
         model = d.string(forKey: "model") ?? "claude-opus-5-6"
         effort = d.string(forKey: "effort") ?? "low"
         // Full autonomy by default; the hard-deny list, the sandbox and the vault still apply.
-        trust = TrustMode(rawValue: d.string(forKey: "trust") ?? "") ?? .autonomous
-        sandbox = Sandbox.Level(rawValue: d.string(forKey: "sandbox") ?? "") ?? .guarded
+        trust = TrustMode(rawValue: Self.own("trust") ?? "") ?? .autonomous
+        sandbox = Sandbox.Level(rawValue: Self.own("sandbox") ?? "") ?? .guarded
         allowScreenshots = d.object(forKey: "allowScreenshots") as? Bool ?? true
         speakReplies = d.object(forKey: "speakReplies") as? Bool ?? true
         hearingEngine = HearingEngine(rawValue: d.string(forKey: "hearingEngine") ?? "") ?? .parakeet

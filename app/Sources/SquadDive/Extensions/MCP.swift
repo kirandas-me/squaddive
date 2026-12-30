@@ -61,9 +61,11 @@ final class MCPClient: @unchecked Sendable {
         // Run through a login shell so npx/uvx/node from the user's PATH resolve like they do in Terminal.
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let line = "exec " + ([cmd] + config.args).map(q).joined(separator: " ")
+        let level = config.sandbox.map { Sandbox.Level(rawValue: $0) ?? .strict } ?? .off
+        guard let (exe, args) = Sandbox.command(line, level: level, cwd: NSHomeDirectory()) else { throw MCPError(Sandbox.unavailable) }
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", line]
+        p.executableURL = exe
+        p.arguments = args
         var env = ProcessInfo.processInfo.environment
         for (k, v) in config.live(config.env) { env[k] = v }
         // A key the person pasted stays in the Keychain and is only handed to the server when it starts.

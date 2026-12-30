@@ -9,7 +9,7 @@ cd "$ROOT"
 source "$ROOT/scripts/sdk.sh"
 CONFIG="${1:-release}"
 # The version people see. `make dmg` and `make release` read it from the built app.
-VERSION="0.1.3"
+VERSION="0.1.4"
 # SQUADDIVE_DIST=1 builds the app other people download: nothing in it points at this folder or this Mac's user name.
 DIST="${SQUADDIVE_DIST:-}"
 BUILD=(-c "$CONFIG")
@@ -85,10 +85,10 @@ PROJECT_DIR="$(cd "$ROOT/.." && pwd)"
 
 SIGN_ID="${SQUADDIVE_SIGN_ID:--}"
 # The helper first, with its own entitlements: only it may load the speech library it downloads, never the app.
-SIGN=(--force --sign "$SIGN_ID" --identifier com.agentos.shell)
+SIGN=(--force --sign "$SIGN_ID" --identifier com.agentos.shell --entitlements "$ROOT/scripts/SquadDive.entitlements")
 HELPER=(--force --sign "$SIGN_ID" --identifier com.agentos.shell.speech)
 if [[ "$SIGN_ID" == "Developer ID Application:"* || -n "${SQUADDIVE_HARDENED:-}" ]]; then
-  SIGN+=(--options runtime --entitlements "$ROOT/scripts/SquadDive.entitlements")
+  SIGN+=(--options runtime)
   HELPER+=(--options runtime --entitlements "$ROOT/scripts/SpeechHelper.entitlements")
   [[ "$SIGN_ID" == - ]] || { SIGN+=(--timestamp); HELPER+=(--timestamp); }
 fi

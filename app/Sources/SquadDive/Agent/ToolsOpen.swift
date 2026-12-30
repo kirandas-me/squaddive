@@ -4,13 +4,14 @@ extension Tools {
     @MainActor static var launchedAppURL: URL?
 
     @MainActor
-    static func openTarget(_ target: String, withApp: String?, behind: Bool = false) -> Outcome {
+    static func openTarget(_ target: String, withApp: String?, behind: Bool = false, level: Sandbox.Level) -> Outcome {
         let ws = NSWorkspace.shared
         let expanded = (target as NSString).expandingTildeInPath
-        let appURL: URL? = withApp.flatMap { name in
-            ws.urlForApplication(withBundleIdentifier: name) ?? findApp(named: name)
-        }
+        let appURL = withApp.flatMap(Self.appURL)
         if let why = PrivateApps.refusal(app: appURL) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
+        func refused(_ why: String) -> Outcome { Outcome(content: "Error: \(why).", isError: true, summary: "Not opened") }
+        if Sandbox.holdsKeys(target) { return refused(Sandbox.keysError) }
+        if let why = Launch.refusal(target, with: appURL, level: level) { return refused(why) }
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = !behind
 
         if let url = URL(string: target), let scheme = url.scheme, scheme.count > 1, !target.hasPrefix("/") {
@@ -28,12 +29,15 @@ extension Tools {
         }
         if let url = ws.urlForApplication(withBundleIdentifier: target) ?? findApp(named: target) {
             if let why = PrivateApps.refusal(app: url) { return Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
+            if let why = Launch.refusal(app: url, level: level) { return refused(why) }
             ws.openApplication(at: url, configuration: UserApps.opening(url, activates: !behind))
             launchedAppURL = url
             return Outcome(content: "Launched \(url.deletingPathExtension().lastPathComponent)", summary: "Launch \(url.deletingPathExtension().lastPathComponent)")
         }
         return Outcome(content: "Error: couldn't find an app, file or URL named '\(target)'.", isError: true, summary: "Open \(target) failed")
     }
+
+    static func appURL(_ name: String) -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) ?? findApp(named: name) }
 
     static func findApp(named name: String) -> URL? {
         let n = name.hasSuffix(".app") ? name : name + ".app"

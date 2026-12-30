@@ -311,9 +311,10 @@ final class Routines: ObservableObject {
     }
 
     /// `careful`: the user wants to be asked before risky clicks, so a spot where something else is now isn't clicked blindly.
-    func run(_ r: Routine, inputs: [String: String] = [:], careful: Bool = false) async -> RunResult {
+    func run(_ r: Routine, inputs: [String: String] = [:], careful: Bool = false, sandbox: Sandbox.Level? = nil) async -> RunResult {
         guard AXIsProcessTrusted() else { return .init(ok: false, log: ["\(Brand.appName) needs the \(ControlPermission.name()) permission to run routines."], failedAt: 0, usedScreen: 0, background: 0) }
         running = r.id
+        let sandbox = sandbox ?? Settings.shared.sandbox
         defer { running = nil; progress = nil }
         let userFront = NSWorkspace.shared.frontmostApplication
         var log: [String] = [], usedScreen = 0, bg = 0
@@ -359,6 +360,7 @@ final class Routines: ObservableObject {
                 guard let b = s.app else { continue }
                 var a = app(b)
                 if a == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
+                    if let why = Launch.refusal(app: url, level: sandbox) { return fail(i, "Not opened: \(why).") }
                     a = try? await NSWorkspace.shared.openApplication(at: url, configuration: UserApps.opening(url, activates: false))
                     for _ in 0..<30 where (AXFinder.windows(pid: a?.processIdentifier ?? 0, prefer: nil)).isEmpty && !Task.isCancelled { try? await Task.sleep(nanoseconds: 250_000_000) }
                 }
@@ -373,6 +375,7 @@ final class Routines: ObservableObject {
                 log.append("✓ \(i + 1). \(s.summary)"); bg += 1
             case "open":
                 guard let t = s.text.map(fill) else { continue }
+                if let why = Sandbox.holdsKeys(t) ? Sandbox.keysError : Launch.refusal(t, with: nil, level: sandbox) { return fail(i, "Not opened: \(why).") }
                 let u = t.hasPrefix("/") || t.hasPrefix("~") ? URL(fileURLWithPath: (t as NSString).expandingTildeInPath) : URL(string: t)
                 guard let u else { return fail(i, "Not a URL or path: \(t)") }
                 let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = false
@@ -466,7 +469,7 @@ final class Routines: ObservableObject {
                 guard r.hasPrefix("OK") else { return fail(i, r) }
                 log.append("✓ \(i + 1). \(s.summary)"); bg += 1; HandsStats.shared.record(background: true)
             case "script":
-                let res = await ScriptRunner.runApart(fill(s.text ?? ""), language: .appleScript)
+                let res = await ScriptRunner.runApart(fill(s.text ?? ""), language: .appleScript, level: sandbox)
                 guard res.ok else { return fail(i, "Script failed: \(res.output.prefix(200))") }
                 log.append("✓ \(i + 1). Script\(res.output.isEmpty ? "" : " → \(res.output.prefix(80))")"); bg += 1
             case "wait":
@@ -482,10 +485,10 @@ final class Routines: ObservableObject {
 
     /// Runs a routine and records the outcome on it.
     @discardableResult
-    func runAndRecord(_ id: String, inputs: [String: String] = [:], careful: Bool = false) async -> RunResult {
+    func runAndRecord(_ id: String, inputs: [String: String] = [:], careful: Bool = false, sandbox: Sandbox.Level? = nil) async -> RunResult {
         guard let r = all.first(where: { $0.id == id }) else { return .init(ok: false, log: ["No routine \(id)."], failedAt: nil, usedScreen: 0, background: 0) }
         let t0 = Date()
-        let res = await run(r, inputs: inputs, careful: careful)
+        let res = await run(r, inputs: inputs, careful: careful, sandbox: sandbox)
         note(id, res.ok ? "Done in \(String(format: "%.1f", Date().timeIntervalSince(t0)))s, \(res.background) of \(res.background + res.usedScreen) steps in the background"
             : "Stopped at step \((res.failedAt ?? 0) + 1): \(res.log.last ?? "")")
         return res
@@ -523,7 +526,7 @@ final class Routines: ObservableObject {
         ]
     }
 
-    func runTool(_ input: [String: Any], trust: TrustMode = .autonomous) async -> Tools.Outcome {
+    func runTool(_ input: [String: Any], trust: TrustMode = .autonomous, sandbox: Sandbox.Level? = nil) async -> Tools.Outcome {
         let action = input["action"] as? String ?? "list"
         let name = input["name"] as? String ?? ""
         func out(_ s: String, _ summary: String, error: Bool = false) -> Tools.Outcome { Tools.Outcome(content: s, isError: error, summary: summary) }
@@ -544,7 +547,7 @@ final class Routines: ObservableObject {
         case "run":
             guard let r = find(name) else { return out("No routine matches “\(name)”.", "Routine not found", error: true) }
             let vals = (input["inputs"] as? [String: Any] ?? [:]).mapValues { "\($0)" }
-            let res = await runAndRecord(r.id, inputs: vals, careful: trust != .autonomous)
+            let res = await runAndRecord(r.id, inputs: vals, careful: trust != .autonomous, sandbox: sandbox)
             let head = res.ok ? "Ran “\(r.name)”: \(res.background) step(s) in the background, \(res.usedScreen) needed the screen."
                 : "“\(r.name)” stopped at step \((res.failedAt ?? 0) + 1). Finish the task another way, then fix the step with update_step."
             return out(head + "\n" + res.log.joined(separator: "\n"), res.ok ? "Ran \(r.name)" : "Routine stopped", error: !res.ok)

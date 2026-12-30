@@ -33,7 +33,8 @@ Agent tests run against a temporary data folder (`SQUADDIVE_DATA_DIR`), never `~
 (`SQUADDIVE_KEYCHAIN=memory`), never in your Keychain.
 
 `scripts/test.sh` is a thin wrapper around `swift test`. With only the Command Line Tools installed, it adds the framework
-paths Swift Testing needs; with Xcode, it is the same as `swift test`.
+paths Swift Testing needs; with Xcode, it is the same as `swift test`. It also gives the tests a made-up home folder
+(`SQUADDIVE_TEST_HOME`, debug builds only), so they never look at your SSH keys.
 
 **Writing a test.** Put pure logic (parsing, policy decisions, routing) in a unit test. Anything that touches the UI,
 permissions or other apps belongs in a probe instead. Use `@MainActor` on suites that touch main-actor types, and
