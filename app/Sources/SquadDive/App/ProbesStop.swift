@@ -1,6 +1,20 @@
 import AppKit
 
 extension Probes {
+    /// `--stream-probe`: many `act` calls on the screen that run while they are still being written, with steps that only wait.
+    /// Free, and needs no permission. `smoke.sh` runs it on every finished download: what went wrong here only went wrong in an
+    /// optimized build.
+    @MainActor static func stream() async {
+        Crew.shared.load()
+        let s = Crew.shared.session(for: Crew.shared.chief)
+        var done = 0
+        for n in 0..<40 {
+            let r = await s.replayActStream(#"{"app":"screen","steps":[{"wait":5},{"wait":5},{"wait":\#(n + 1)}],"look":false}"#, chunk: 3 + n % 9)
+            if r["is_error"] == nil { done += 1 } else if n - done == 0 { line("  refused: \(String(describing: r["content"] ?? "").prefix(300))") }
+        }
+        check(done == 40, "\(done) of 40 calls ran while they were written")
+    }
+
     /// `--stop-probe`: Stop in the middle of a command, with more in line, with helpers, in a group, and everything at once, against
     /// the stand-in model. Free: no model, no key. Run with a scratch SQUADDIVE_DATA_DIR.
     static func stopping() async {

@@ -249,8 +249,11 @@ enum AgentClipboard {
     /// Goes on when a run is cancelled too: the user's clipboard has to go back.
     private static func until(_ limit: Double, _ met: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(limit)
-        while Date() < end {
+        var looks = 0
+        // Time that passed while the Mac stood still doesn't count: the app had no chance to answer either.
+        while Date() < end || looks < 20 {
             if met() { return true }
+            looks += 1
             await withCheckedContinuation { c in DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) { c.resume() } }
         }
         return met()

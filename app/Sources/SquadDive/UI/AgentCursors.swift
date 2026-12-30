@@ -13,6 +13,10 @@ struct Hand: Sendable, Equatable {
 
     @TaskLocal static var current: Hand?
 
+    /// Does something short as this hand. It stays a function of its own: folded into async code, the optimizer frees the task's
+    /// memory in the wrong order, and the app ends with "freed pointer was not the last allocation".
+    @inline(never) @MainActor static func with<T>(_ hand: Hand, _ body: () -> T) -> T { $current.withValue(hand) { body() } }
+
     var isOutside: Bool { agentID.hasPrefix(AgentProfile.outsidePrefix) }
 }
 

@@ -7,6 +7,8 @@ import AppKit
 enum Front {
     /// When the user last asked for what is running now. Nobody waits for work that wasn't asked for just now.
     @TaskLocal static var asked: Date?
+    /// A function of its own for the same reason as `Hand.with`.
+    @inline(never) static func since<T>(_ asked: Date?, _ body: () -> T) -> T { $asked.withValue(asked) { body() } }
 
     /// The user went on working after asking, so what opens stays behind what they are in. While they only wait for it,
     /// it comes to the front.
