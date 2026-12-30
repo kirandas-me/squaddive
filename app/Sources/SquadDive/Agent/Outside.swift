@@ -159,7 +159,7 @@ final class Outside {
         if let window { input["window"] = window }
         var r = await act(input, caller: caller)
         guard r.ok, let s = clients[caller.key]?.session else { return r }
-        let list = Hand.$current.withValue(s.hand) { Self.elements(app: app, picture: r.image) }
+        let list = Hand.with(s.hand) { Self.elements(app: app, picture: r.image) }
         if !list.isEmpty { r.text += "\n\n" + Vault.shared.redact(list) }
         return r
     }

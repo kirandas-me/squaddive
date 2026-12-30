@@ -1514,9 +1514,9 @@ final class AgentSession: ObservableObject, Identifiable {
                     guard !SendOnce.inDoubt(hand: self.hand.key), !self.still.stuck else { a.halted = true; continue }
                     // Steps only run early once it's known where they go: an app named after them waits for the tool run.
                     guard a.parser.appKnown, let r = Act.makeRun(appName: a.parser.app, window: a.parser.window) else { a.halted = true; continue }
-                    guard !Hand.$current.withValue(self.hand, operation: { Act.unclearWindow(r) }) else { a.halted = true; continue }
+                    guard !Hand.with(self.hand, { Act.unclearWindow(r) }) else { a.halted = true; continue }
                     // The mouse and keyboard are the user's while they work: the tool run sorts out whose turn it is.
-                    guard r.background || !Front.$asked.withValue(self.askedAt, operation: { Front.isTheirs }) else { a.halted = true; continue }
+                    guard r.background || !Front.since(self.askedAt, { Front.isTheirs }) else { a.halted = true; continue }
                     a.run = r
                     r.dry = self.trust == .dryRun
                     if !r.background, !r.dry {
@@ -1532,7 +1532,7 @@ final class AgentSession: ObservableObject, Identifiable {
                 }
                 guard let r = a.run, r.failed == nil, !r.stopped else { continue }
                 // Each step passes the same safety gate as a whole call; one that needs the user's OK waits for the tool run.
-                switch Hand.$current.withValue(self.hand, operation: { Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: self.trust) }) {
+                switch Hand.with(self.hand, { Policy.check(tool: "act", input: ["steps": [step], "app": a.parser.app ?? ""], trust: self.trust) }) {
                 case .allow: break
                 case .dryRun: r.dry = true
                 case .ask, .deny: a.halted = true; continue
@@ -1636,13 +1636,13 @@ final class AgentSession: ObservableObject, Identifiable {
 
         // Our own notes to the tools start with an underscore; the model doesn't get to write them.
         let given = (use["input"] as? [String: Any] ?? [:]).filter { !Self.ownKeys.contains($0.key) }
-        var input = Hand.$current.withValue(hand) { Tools.annotate(name, given) }
+        var input = Hand.with(hand) { Tools.annotate(name, given) }
         let streamed = name == "act" ? exec.acts[id] : nil
         // The run is handed over by id: tool inputs must stay plain JSON (they're logged, audited and serialized).
         if let r = streamed?.run { Act.streamed[id] = r; input["_actRun"] = id; input["_startAt"] = r.done }
         let trust = self.trust
         var dry = streamed?.run?.dry == true
-        switch Hand.$current.withValue(hand, operation: { Policy.check(tool: name, input: input, trust: trust) }) {
+        switch Hand.with(hand, { Policy.check(tool: name, input: input, trust: trust) }) {
         case .deny(let why):
             Act.streamed[id] = nil
             addStep(icon: "hand.raised.fill", title: why, state: .blocked)
@@ -1692,7 +1692,7 @@ final class AgentSession: ObservableObject, Identifiable {
             return fail(still.refuse())
         }
         // Sent just before a restart cut the run off: the first time it comes up again it is held back.
-        if !dry, let s = Hand.$current.withValue(hand, operation: { SendOnce.repeated(key: callKey) }) {
+        if !dry, let s = Hand.with(hand, { SendOnce.repeated(key: callKey) }) {
             addStep(icon: "arrow.triangle.2.circlepath", title: "Held back: this already went out", state: .blocked)
             return fail("Not run: this same call went out just before the restart (you \(s.what)). Check whether it went through. If it didn't, give the call again.")
         }
@@ -1712,7 +1712,7 @@ final class AgentSession: ObservableObject, Identifiable {
         }
         // You outrank the agent: while you're using the mouse or keyboard, screen actions wait for you to let go.
         // Working at the same time as you, an agent has its own way in: inside an app, by name.
-        let alongside = drives && Front.$asked.withValue(askedAt) { Front.isTheirs }
+        let alongside = drives && Front.since(askedAt) { Front.isTheirs }
         if alongside {
             updateStep(stepIndex, title: "You have control — continuing when you pause", state: .running, ms: 0)
             guard await Takeover.shared.letGo() else {
@@ -1730,7 +1730,7 @@ final class AgentSession: ObservableObject, Identifiable {
         let t0 = Date()
         exec.started.insert(id)
         // Only what the ask-first mode would ask about: things that go out or can't be taken back.
-        let sending: Sent? = Hand.$current.withValue(hand) {
+        let sending: Sent? = Hand.with(hand) {
             guard name != "act", !dry, case .ask = Policy.check(tool: name, input: input, trust: .askFirst) else { return nil }
             return SendOnce.begin(tool: name, key: callKey, what: DryRun.wouldHave(name, input))
         }
@@ -1751,7 +1751,7 @@ final class AgentSession: ObservableObject, Identifiable {
         // Stopped while it ran: the run is over, and the next one may have begun. What was done is still on record.
         if Task.isCancelled { afterStop(gid, name, use, out, since: t0, opsBefore: opsBefore, watched: watch?.stop() ?? []); return fail("Stopped.") }
         if out.isError, let sending { SendOnce.undo(sending) }
-        if name != "act", !Self.screenTools.contains(name), !DryRun.readsOnly(name, input) { Hand.$current.withValue(hand) { KeyboardGuard.loosen() } }
+        if name != "act", !Self.screenTools.contains(name), !DryRun.readsOnly(name, input) { Hand.with(hand) { KeyboardGuard.loosen() } }
         if !out.isError, Tools.computerToolsetMembers.contains(name), !["screenshot", "zoom", "cursor_position", "wait"].contains(name) {
             HandsStats.shared.record(background: false)
         }

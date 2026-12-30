@@ -74,6 +74,13 @@ check_app() {
   [ "$CODE" = 0 ] || fail "the app quit with code $CODE"
   ok "starts, answers, stays up and quits"
 
+  # An agent's steps run while the model is still writing them. The optimizer once broke that in a way no test build shows.
+  "$BIN" --stream-probe > "$TMP/stream.log" 2>&1 &
+  PID=$!
+  ends_within 60 || fail "an action that runs while it is written didn't finish"
+  [ "$CODE" = 0 ] || { cat "$TMP/stream.log" >&2; fail "the app crashed on an action that runs while it is written (code $CODE)"; }
+  ok "actions run while they are written"
+
   if grep -rq '"--doctor"' "$ROOT/app/Sources"; then
     "$BIN" --doctor --json > "$TMP/doctor.json" 2> "$TMP/err" &
     PID=$!
