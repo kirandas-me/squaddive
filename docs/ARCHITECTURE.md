@@ -34,7 +34,7 @@ The original design notes, with measurements and the history of decisions, are i
    checker decides whether the goal is really done.
 3. **Tools.** Each agent gets a tool set based on its capabilities: the shell, the accessibility tree, AppleScript, `act`
    (a run of mouse and keyboard steps), the browser, files, memory, tasks, MCP tools, the crew itself, and more.
-4. **Safety.** Every tool call goes through `Policy` before it runs. Shell commands then run inside a Seatbelt sandbox.
+4. **Safety.** Every tool call goes through `Policy` before it runs. Commands and scripts then run inside a Seatbelt sandbox.
 5. **Bookkeeping.** File changes go to the undo journal, actions to the audit log, costs to the spend ledger, and in-progress
    runs to the run ledger so they can resume after a crash or reboot.
 
@@ -95,6 +95,7 @@ The guard rails are code, not prompts, and the model never decides whether its o
   - *Ask* (only for agents in ask-first mode): irreversible or outward actions such as sending, deleting, paying, submitting,
     or shell writes outside safe places. Shell commands are parsed: command substitutions, pipes into `xargs`, wrappers
     like `env` and `command`, and redirects are all checked, so a write can't hide inside a read-only-looking command.
+    AppleScript and JXA ask unless every word in them is known to only look (`Agent/ScriptReads.swift`).
   - Everything else runs.
   - *Dry run* (`Agent/DryRun.swift`): only what is known to read runs. Every other call answers with what it would have done.
 - **`Hands/OffLimits.swift`: left to the user.** Clicks and keys never go to the windows macOS shows for permission and
@@ -107,9 +108,23 @@ The guard rails are code, not prompts, and the model never decides whether its o
   actions change nothing is told so and then stopped.
 - **`Agent/Trust.swift`: approvals you can judge.** An approval card shows what an action will really do: the files a
   command would delete or overwrite, the diff of an edit, and where on screen a click lands.
-- **`Hands/Sandbox.swift`: Seatbelt.** Agent shell commands run under `sandbox-exec`. The *guarded* level blocks reading
-  the Keychain, browser cookies, Messages and the Vault index, and writing LaunchAgents or `~/.ssh`. The *strict* level also
-  confines writes to the working folder, temp and `~/.squaddive`, and blocks the network.
+- **`Hands/Sandbox.swift`: Seatbelt.** What agents write and run goes through `sandbox-exec`: shell commands, jobs, task checks,
+  watches, waits, dashboard scripts, and AppleScript and JXA (`Hands/ScriptRunner.swift`). Child processes inherit it. The *guarded*
+  level blocks reading and writing the Keychain, browser cookies, Messages, the Vault index and `~/.ssh` (also where it links
+  to), and writing LaunchAgents. The *strict* level also confines writes to the working folder, temp and `~/.squaddive`, blocks
+  the network, and stops scripts from controlling other apps. The protections come last in the profile, so nothing allowed before
+  them counts. An approval doesn't change the level, and when a level can't be enforced nothing runs.
+  - macOS refuses Apple events from a sandboxed program unless it is signed with `temporary-exception.apple-events`, so the app is
+    (`scripts/SquadDive.entitlements`). It changes nothing for a program that isn't sandboxed.
+  - Opening something from inside the sandbox would run it outside, so that is blocked, and so is scripting a terminal. The `open`
+    tool opens apps, files and links instead, but no command files, and no apps from outside the Applications folders.
+  - What SquadDive does itself for an agent (editing, opening, waiting on a file, undo copies) asks `Sandbox.holdsKeys` first.
+  - Commands can't change what holds them: SquadDive's settings, `agent.json`, `SOUL.md`, `mcp.json` and the plugins folder are
+    read-only to them, and undo doesn't put anything back there or in a login-items folder.
+  - A connector program that an agent adds runs in that agent's sandbox (`sandbox` in `mcp.json`). A plugin an agent made itself
+    can't bring one. Connectors the user adds aren't sandboxed.
+  - AppleScript events to other apps are checked for paths into `~/.ssh` as they are sent. JXA has no such hook: only paths written
+    out in the script are noticed.
 - **`Agent/Vault.swift`: secrets without exposure.** Values live only in the Keychain. Agents fill them into fields or pass
   them to commands as `$VAULT_NAME`; the value never enters the model's context. Clipboard text that looks like a secret is
   redacted (`Hands/WorldState.swift`).

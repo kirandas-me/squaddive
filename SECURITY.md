@@ -16,7 +16,7 @@ few days, keep you updated, and credit you when the fix ships unless you'd rathe
 Anything that gets past SquadDive's guard rails, for example:
 
 - An action that should be denied or should ask first, but runs (`app/Sources/SquadDive/Agent/Policy.swift`).
-- A shell command escaping the Seatbelt sandbox (`app/Sources/SquadDive/Hands/Sandbox.swift`).
+- A command or script escaping the Seatbelt sandbox (`app/Sources/SquadDive/Hands/Sandbox.swift`).
 - A way for an agent, a model or a web page to read Vault values, API keys or Keychain items.
 - Prompt injection through content an agent reads (a web page, an email, a file, a message on a channel) that makes it
   act against the user without the gate catching it.

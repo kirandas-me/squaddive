@@ -1519,6 +1519,7 @@ final class AgentSession: ObservableObject, Identifiable {
                     guard r.background || !Front.since(self.askedAt, { Front.isTheirs }) else { a.halted = true; continue }
                     a.run = r
                     r.dry = self.trust == .dryRun
+                    r.sandbox = Sandbox.level(for: self.agent)
                     if !r.background, !r.dry {
                         if !self.isSubtask, !self.userAppForward {
                             self.userAppForward = true

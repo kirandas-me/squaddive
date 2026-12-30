@@ -12,4 +12,6 @@ if [[ "$DEV" == *CommandLineTools* ]]; then
   L="$DEV/Library/Developer/usr/lib"
   EXTRA=(-Xswiftc -F -Xswiftc "$F" -Xlinker -F -Xlinker "$F" -Xlinker -rpath -Xlinker "$F" -Xlinker -rpath -Xlinker "$L")
 fi
+# Tests don't look into the real home folder's credentials: the sandbox guards a made-up one.
+export SQUADDIVE_TEST_HOME="$(mktemp -d "${${TMPDIR:-/tmp}%/}/squaddive-test-home.XXXXXX")"
 exec swift test "${EXTRA[@]}" "$@"

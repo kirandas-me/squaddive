@@ -46,6 +46,8 @@ final class Extensions: ObservableObject {
         var email: String? = nil
         /// What agents may do with single tools: "allow", "ask" or "off". Tools not listed follow the trust setting.
         var rules: [String: String] = [:]
+        /// The sandbox a program an agent added runs in. Nil for the ones the person added.
+        var sandbox: String? = nil
         /// Settings and headers whose values belong in the Keychain instead of the file.
         var secrets: Set<String> = []
         var isRemote: Bool { url != nil }
@@ -237,14 +239,14 @@ final class Extensions: ObservableObject {
         if FileManager.default.fileExists(atPath: dest.path) { return ("A plugin named \(name) is already installed.", []) }
         let result: (String?, [String])
         if FileManager.default.fileExists(atPath: local) {
-            result = Catalog.shared.place(URL(fileURLWithPath: local), at: dest, byAgent: byAgent)
+            result = Catalog.shared.place(URL(fileURLWithPath: local), at: dest, byAgent: byAgent, own: byAgent)
         } else {
             let tmp = Catalog.shared.cacheDir.appendingPathComponent("tmp-\(UUID().uuidString.prefix(6))")
             defer { try? FileManager.default.removeItem(at: tmp) }
             try? FileManager.default.createDirectory(at: Catalog.shared.cacheDir, withIntermediateDirectories: true)
-            let r = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 -- \(Tools.quote(src)) \(Tools.quote(tmp.path))", timeout: 120)
+            let r = await Shell.run("GIT_TERMINAL_PROMPT=0 git clone --depth 1 -- \(Tools.quote(src)) \(Tools.quote(tmp.path))", timeout: 120, sandbox: byAgent ? .guarded : .off)
             if r.exitCode != 0 { return ("git clone failed: \(r.output.suffix(300))", []) }
-            result = Catalog.shared.place(tmp, at: dest, byAgent: byAgent)
+            result = Catalog.shared.place(tmp, at: dest, byAgent: byAgent, own: byAgent && !src.lowercased().hasPrefix("http"))
         }
         if result.0 == nil { reload(); Crew.shared.load(); MCPHub.shared.sync() }
         return result
@@ -307,6 +309,7 @@ final class Extensions: ObservableObject {
                 cfg.account = c["account"] as? String
                 cfg.email = c["email"] as? String
                 cfg.rules = c["tools"] as? [String: String] ?? [:]
+                cfg.sandbox = c["sandbox"] as? String
                 cfg.secrets = Set((Array(cfg.env) + Array(cfg.headers)).filter { $0.value == ServerConfig.kept }.map(\.key))
             }
             return (cfg.command != nil || cfg.url != nil) ? cfg : nil
@@ -324,6 +327,7 @@ final class Extensions: ObservableObject {
             c["connector"] = s.connector
             c["account"] = s.account
             c["email"] = s.email
+            c["sandbox"] = s.sandbox
             if !s.rules.isEmpty { c["tools"] = s.rules }
             dict[s.name] = c
         }

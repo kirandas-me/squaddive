@@ -4,7 +4,7 @@ import CoreServices
 import SwiftUI
 
 /// What SquadDive can reach on this Mac, read live from the system: privacy permissions, which apps it may script,
-/// Full Disk Access, the shell sandbox, connected accounts, and the folders agents have actually worked in.
+/// Full Disk Access, the sandbox, connected accounts, and the folders agents have actually worked in.
 @MainActor
 final class AccessModel: ObservableObject {
     static let shared = AccessModel()
@@ -281,7 +281,7 @@ struct AccessMapView: View {
     }
 
     private var sandboxCard: some View {
-        card("Shell sandbox", symbol: "shield.lefthalf.filled") {
+        card("Sandbox", symbol: "shield.lefthalf.filled") {
             VStack(alignment: .leading, spacing: 10) {
                 PillTabs(selection: $settings.sandbox, options: Sandbox.Level.allCases.map { ($0, $0.rawValue.capitalized) })
                 Text(settings.sandbox.label).font(.system(size: 11.5)).foregroundStyle(DS.ink2)
@@ -292,7 +292,7 @@ struct AccessMapView: View {
                         HStack { Text(a.name).font(.system(size: 12)); Spacer(); Text((a.sandbox ?? "").capitalized).font(.system(size: 11.5)).foregroundStyle(DS.ink2) }
                     }
                 }
-                if !Sandbox.available { Text("sandbox-exec isn't available on this Mac.").font(.system(size: 11)).foregroundStyle(Color(nsColor: .systemOrange)) }
+                if !Sandbox.available { Text("This Mac can't enforce the sandbox, so agents' commands and scripts don't run.").font(.system(size: 11)).foregroundStyle(Color(nsColor: .systemOrange)) }
                 Divider().opacity(0.4)
                 HStack(spacing: 6) {
                     Image(systemName: "hand.raised.fingers.spread").foregroundStyle(DS.ink2)
@@ -311,7 +311,7 @@ struct AccessMapView: View {
                            ok: !services.isEmpty, symbol: "point.3.connected.trianglepath.dotted")
                 accountRow("Vault", detail: vault.entries.isEmpty ? "No stored secrets" : "\(vault.entries.count) secret\(vault.entries.count == 1 ? "" : "s"), given to agents by name only",
                            ok: true, symbol: "key.fill")
-                Text("Credential stores (Keychains, SSH keys) are blocked to agent shells unless the sandbox is off.")
+                Text("Keychains and SSH keys can't be read or changed by agents' commands and scripts unless the sandbox is off.")
                     .font(.system(size: 11)).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }

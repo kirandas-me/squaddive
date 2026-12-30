@@ -59,7 +59,7 @@ enum Tools {
                  ["id": ["type": "string"], "tail_lines": ["type": "integer", "description": "default 80"]], required: ["id"]),
             tool("stop_job", "Stop a background job.", ["id": ["type": "string"]], required: ["id"]),
             tool("run_applescript",
-                 "Run AppleScript or JXA (fast; stopped after 2 minutes). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Use it rather than osascript in bash, and address windows and tabs by id or name rather than \"front\": the user may switch at any moment. Returns the script's result as text.",
+                 "Run AppleScript or JXA (fast; stopped after 2 minutes). Best for scriptable apps: Mail, Calendar, Reminders, Notes, Finder, Safari, Chrome, Music, Messages, System Events (UI scripting, keystrokes, window positions). Use it rather than osascript in bash, and address windows and tabs by id or name rather than \"front\": the user may switch at any moment. Scripts run in the same sandbox as bash; to open an app, file or link, use `open`. Returns the script's result as text.",
                  ["script": ["type": "string"], "language": ["type": "string", "enum": ["applescript", "javascript"]]],
                  required: ["script"]),
             tool("ax_snapshot",
@@ -265,7 +265,7 @@ enum Tools {
             let lang: ScriptRunner.Language = (input["language"] as? String) == "javascript" ? .javaScript : .appleScript
             let script = input["script"] as? String ?? ""
             var r = ScriptRunner.Result(ok: false, output: "", ms: 0)
-            await Front.keep(Front.named(in: script, shell: false)) { r = await AgentClipboard.script(script) { await ScriptRunner.runApart(script, language: lang) } }
+            await Front.keep(Front.named(in: script, shell: false)) { r = await AgentClipboard.script(script) { await ScriptRunner.runApart(script, language: lang, level: Sandbox.level(for: ctx.agent), cwd: ctx.cwd) } }
             let first = (input["script"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
             return Outcome(content: r.output.isEmpty ? "OK" : r.output, isError: !r.ok, summary: "\(lang == .javaScript ? "JXA" : "AppleScript") · \(first.prefix(60)) · \(r.ms) ms")
 
@@ -305,7 +305,7 @@ enum Tools {
             let behind = Front.isTheirs
             var out = Outcome(content: "", summary: "Open")
             // Some apps come forward when they open something, whatever they were asked.
-            await Front.keep(for: 6, { !Front.isMe($0) }) { out = openTarget(input["target"] as? String ?? "", withApp: input["with_app"] as? String, behind: behind) }
+            await Front.keep(for: 6, { !Front.isMe($0) }) { out = openTarget(input["target"] as? String ?? "", withApp: input["with_app"] as? String, behind: behind, level: Sandbox.level(for: ctx.agent)) }
             if !out.isError, let launched = launchedAppURL {
                 // Launching is asynchronous: wait until the app is running and has a window so the next step can use it.
                 let deadline = Date().addingTimeInterval(6)
@@ -367,7 +367,7 @@ enum Tools {
         case "learn_by_watching":
             return await Demonstration.shared.runTool(input)
         case "routine":
-            return await Routines.shared.runTool(input, trust: ctx.session?.trust ?? .autonomous)
+            return await Routines.shared.runTool(input, trust: ctx.session?.trust ?? .autonomous, sandbox: Sandbox.level(for: ctx.agent))
         case "see_window":
             return await BackgroundHands.seeWindow(input)
         case "rewind":

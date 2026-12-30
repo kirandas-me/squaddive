@@ -28,7 +28,7 @@ struct AgentProfile: Identifiable, Codable, Equatable, Hashable {
     /// Speaking voice (identifier for AVSpeech / neural voice) and tone instructions.
     var voice: String? = nil
     var tone: String? = nil
-    /// Shell sandbox level for this agent (nil = the global setting).
+    /// Sandbox level for this agent (nil = the global setting).
     var sandbox: String? = nil
     /// What the user calls it by out loud: its name, "Hey" and its name, or words of their own (nil = "Hey" and its name).
     var call: String? = nil

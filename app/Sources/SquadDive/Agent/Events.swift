@@ -352,11 +352,16 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         return false
     }
 
+    /// A watch runs with the protections of the agent it belongs to.
+    private static func level(_ agent: String?) -> Sandbox.Level {
+        (Crew.shared.agents.first { $0.id == agent } ?? Crew.shared.agents.first(where: \.isChief)).map { Sandbox.level(for: $0) } ?? Settings.shared.sandbox
+    }
+
     private func runWatches() async {
         for id in watches.map(\.id) {
             guard let w = watches.first(where: { $0.id == id }), w.fired == nil || w.repeats else { continue }
             if let l = w.lastCheck, Date().timeIntervalSince(l) < Double(max(1, w.minutes)) * 60 - 5 { continue }
-            let r = await Shell.run(w.command, timeout: 30)
+            let r = await Shell.run(w.command, timeout: 30, sandbox: Self.level(w.agent))
             let value = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
             // Watches come and go while a command runs, so this one is looked up again.
             guard let i = watches.firstIndex(where: { $0.id == id }), watches[i].fired == w.fired else { continue }
@@ -497,7 +502,7 @@ final class Proactive: NSObject, ObservableObject, UNUserNotificationCenterDeleg
             guard let cmd = input["command"] as? String, let cond = input["condition"] as? String else { return Tools.Outcome(content: "Error: command and condition are required.", isError: true, summary: "Watch refused") }
             var w = Watch(name: input["name"] as? String ?? String(cmd.prefix(40)), command: cmd, condition: cond, minutes: max(1, num("minutes") ?? 15),
                           then: input["then"] as? String, repeats: input["repeats"] as? Bool ?? false, agent: agent)
-            let r = await Shell.run(cmd, timeout: 30)
+            let r = await Shell.run(cmd, timeout: 30, sandbox: Self.level(agent))
             let v = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
             guard r.exitCode == 0, !v.isEmpty else { return Tools.Outcome(content: "Error: the command failed or printed nothing — fix it first:\n\(v.prefix(500))", isError: true, summary: "Watch · command failed") }
             w.lastValue = String(v.prefix(500)); w.lastCheck = Date()

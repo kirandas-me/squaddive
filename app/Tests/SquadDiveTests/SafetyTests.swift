@@ -112,7 +112,7 @@ struct SafetyTests {
     }
 
     @Test func credentialFilesAreNeverEdited() {
-        let path = NSHomeDirectory() + "/.ssh/id_ed25519"
+        let path = Sandbox.home + "/.ssh/id_ed25519"   // a made-up home (scripts/test.sh)
         #expect(decide("str_replace_based_edit_tool", ["command": "view", "path": path], .autonomous) == "deny")
     }
 

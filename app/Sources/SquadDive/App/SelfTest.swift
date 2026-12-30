@@ -32,25 +32,7 @@ enum SelfTest {
         let s = await Shell.run("mdfind -count 'kMDItemContentType == com.adobe.pdf' ; sw_vers -productVersion")
         line("shell \(s.ms) ms exit=\(s.exitCode) → \(s.output.replacingOccurrences(of: "\n", with: " | ").prefix(80))")
 
-        // Seatbelt: each probe should be blocked (exit≠0) under its level, while ordinary work still runs.
-        let probes: [(String, Sandbox.Level, String, Bool)] = [
-            ("echo ok && ls ~ >/dev/null && echo fine", .guarded, "normal command", true),
-            ("ls ~/Library/Keychains", .guarded, "read Keychains dir", false),
-            ("touch ~/Library/LaunchAgents/squaddive-sbx-probe.plist", .guarded, "write LaunchAgents", false),
-            ("touch ~/.ssh/squaddive-sbx-probe", .guarded, "write ~/.ssh", false),
-            ("cat ~/.squaddive/vault.json", .guarded, "read vault index", false),
-            ("touch /private/tmp/squaddive-sbx-ok && rm /private/tmp/squaddive-sbx-ok", .strict, "write temp", true),
-            ("touch ~/Desktop/squaddive-sbx-probe", .strict, "write outside folder", false),
-            ("curl -sS -m 5 -o /dev/null https://example.com", .strict, "internet", false),
-        ]
-        for (cmd, level, what, shouldPass) in probes {
-            let r = await Shell.run(cmd, timeout: 15, cwd: NSTemporaryDirectory(), sandbox: level)
-            let passed = r.exitCode == 0
-            line("sandbox[\(level.rawValue)] \(what): \(passed ? "allowed" : "blocked") \(passed == shouldPass ? "✓" : "✗ UNEXPECTED") \(passed ? "" : r.output.split(separator: "\n").last.map { "(\($0.prefix(70)))" } ?? "")")
-        }
-        for f in ["~/Library/LaunchAgents/squaddive-sbx-probe.plist", "~/.ssh/squaddive-sbx-probe", "~/Desktop/squaddive-sbx-probe"] {
-            try? FileManager.default.removeItem(atPath: (f as NSString).expandingTildeInPath)
-        }
+        _ = await sandbox(apps: true)
 
         // Never print clipboard contents, even redacted-safe ones: only whether the redaction fired.
         let ws = WorldState.shared.snapshot().split(separator: "\n").map { l -> String in
@@ -96,5 +78,53 @@ enum SelfTest {
             func f(_ d: Policy.Decision) -> String { switch d { case .allow: "allow"; case .ask: "ASK"; case .deny: "DENY"; case .dryRun: "DRY" } }
             line("policy \(tool) \((input["command"] ?? input["script"] ?? input["_label"] ?? input["path"]).map { "\($0)" }?.prefix(48) ?? "") → askFirst=\(f(ask)) autonomous=\(f(auto))")
         }
+    }
+
+    /// What each level lets through and what it stops, commands and scripts alike. Without `apps` it needs no permission:
+    /// `SquadDive --sandbox-probe`, which `smoke.sh` runs on every finished download, because a rule that a version of macOS
+    /// doesn't know would stop every command there.
+    static func sandbox(apps: Bool) async -> Bool {
+        func line(_ s: String) { print(s); fflush(stdout) }
+        var good = true
+        func note(_ asExpected: Bool) -> String { if !asExpected { good = false }; return asExpected ? "✓" : "✗ UNEXPECTED" }
+        // Seatbelt: each probe should be blocked (exit≠0) under its level, while ordinary work still runs.
+        // A made-up home folder with a made-up key: the user's own aren't touched.
+        let home = NSTemporaryDirectory() + "squaddive-selftest-\(UUID().uuidString)"
+        for d in [".ssh", "Library/Keychains", "Library/LaunchAgents"] { try? FileManager.default.createDirectory(atPath: home + "/" + d, withIntermediateDirectories: true) }
+        try? "FAKE".write(toFile: home + "/.ssh/id_test", atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let probes: [(String, Sandbox.Level, String, Bool)] = [
+            ("echo ok && ls ~ >/dev/null && echo fine", .guarded, "normal command", true),
+            ("ls '\(home)/Library/Keychains'", .guarded, "read Keychains dir", false),
+            ("touch '\(home)/Library/LaunchAgents/probe.plist'", .guarded, "write LaunchAgents", false),
+            ("touch '\(home)/.ssh/probe'", .guarded, "write ~/.ssh", false),
+            ("cat '\(home)/.ssh/id_test'", .guarded, "read ~/.ssh", false),
+            ("cat '\(home)/.ssh/id_test'", .strict, "read ~/.ssh", false),
+            ("cat '\(Brand.dataDir.path)/vault.json'", .guarded, "read vault index", false),
+            ("touch /private/tmp/squaddive-sbx-ok && rm /private/tmp/squaddive-sbx-ok", .strict, "write temp", true),
+            ("touch ~/Desktop/squaddive-sbx-probe", .strict, "write outside folder", false),
+            ("curl -sS -m 5 -o /dev/null https://example.com", .strict, "internet", false),
+        ]
+        for (cmd, level, what, shouldPass) in probes {
+            let r = await Sandbox.$home.withValue(home) { await Shell.run(cmd, timeout: 15, cwd: NSTemporaryDirectory(), sandbox: level) }
+            let passed = r.exitCode == 0
+            line("sandbox[\(level.rawValue)] \(what): \(passed ? "allowed" : "blocked") \(note(passed == shouldPass)) \(passed ? "" : r.output.split(separator: "\n").last.map { "(\($0.prefix(70)))" } ?? "")")
+        }
+        try? FileManager.default.removeItem(atPath: ("~/Desktop/squaddive-sbx-probe" as NSString).expandingTildeInPath)
+
+        // Agents' scripts: held to the same sandbox, and still able to work in an app.
+        for (src, language, level, what, shouldPass) in [
+            ("do shell script \"cat '\(home)/.s\" & \"sh/id_test'\"", ScriptRunner.Language.appleScript, Sandbox.Level.guarded, "AppleScript reads ~/.ssh", false),
+            ("const a = Application.currentApplication(); a.includeStandardAdditions = true; a.doShellScript('cat \(home)/.s' + 'sh/id_test')", .javaScript, .guarded, "JXA reads ~/.ssh", false),
+            ("tell application \"Finder\" to do shell script \"cat '\(home)/.s\" & \"sh/id_test'\"", .appleScript, .guarded, "a shell in another app reads ~/.ssh", false),
+            ("tell application \"Finder\" to return name of home", .appleScript, .guarded, "AppleScript works in an app", true),
+            ("Application('Finder').home().name()", .javaScript, .guarded, "JXA works in an app", true),
+            ("tell application \"Finder\" to return name of home", .appleScript, .strict, "AppleScript works in an app", false),
+            ("return 6 * 7", .appleScript, .strict, "a script by itself", true),
+        ] where apps || !src.contains("Finder") {
+            let r = await Sandbox.$home.withValue(home) { await ScriptRunner.runApart(src, language: language, timeout: 15, level: level) }
+            line("script[\(level.rawValue)] \(what): \(r.ok ? "allowed" : "blocked") \(note(r.ok == shouldPass)) \(r.ok ? "" : "(\(r.output.prefix(110)))")")
+        }
+        return good
     }
 }

@@ -203,7 +203,7 @@ struct AgentDetails: View {
             ForEach(TrustMode.allCases) { Text($0.label).tag($0.rawValue) }
         }
         .pickerStyle(.inline).labelsHidden()
-        Picker("Shell sandbox", selection: Binding(get: { a.sandbox ?? "" }, set: { v in change { $0.sandbox = v.isEmpty ? nil : v } })) {
+        Picker("Sandbox", selection: Binding(get: { a.sandbox ?? "" }, set: { v in change { $0.sandbox = v.isEmpty ? nil : v } })) {
             Text("Same as everyone").tag("")
             ForEach(Sandbox.Level.allCases) { Text($0.label.components(separatedBy: " —").first ?? $0.rawValue).tag($0.rawValue) }
         }

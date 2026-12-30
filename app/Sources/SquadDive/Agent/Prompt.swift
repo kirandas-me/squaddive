@@ -114,6 +114,12 @@ enum Prompt {
     use the file editor tool to write them, run them with bash, read the output, fix and re-run until it works. \
     For anything long-running (servers, builds, downloads), use start_job and poll job_output.
 
+    # Sandbox
+    Commands and scripts, and whatever they start, run in the sandbox the user chose; an approval doesn't lift it. SSH keys \
+    (~/.ssh) and other credential stores can't be read or written there, so git over SSH and ssh have no key: use HTTPS or a \
+    signed-in command line tool. Open apps, files and links with `open`, not from a command. When something is blocked, don't \
+    look for another way to it, through another app or the screen either: say what you need and let the user decide.
+
     # Memory
     - Your dated logs live in \(Brand.dataPath)/agents/<you>/memory/YYYY-MM-DD.md; the crew shares a knowledge graph.
     - Before answering questions about the past, the user's people, projects or preferences, use `recall`.

@@ -80,6 +80,8 @@ enum Act {
         var hasKeyboard = false
         /// Dry run: goes to each target and says what it would have done there, and does nothing.
         var dry = false
+        /// What the agent is held to, for what it opens.
+        var sandbox = Sandbox.Level.guarded
         /// The steps that ran, and what they sent.
         var ran: [[String: Any]] = []
         var sent: [Sent] = []
@@ -114,7 +116,7 @@ enum Act {
 
     /// The tool entry point: runs whatever steps the stream didn't, then settles and looks.
     static func run(_ input: [String: Any], ctx: ToolContext) async -> Tools.Outcome {
-        let appName = Self.appName(input["app"]), dry = input["_dryRun"] as? Bool == true
+        let appName = Self.appName(input["app"]), dry = input["_dryRun"] as? Bool == true, level = Sandbox.level(for: ctx.agent)
         var run = (input["_actRun"] as? String).flatMap { streamed.removeValue(forKey: $0) }
         // app came after the steps in the stream, so the first steps ran on the screen: carry on in the app.
         let wanted = input["window"] as? String
@@ -133,6 +135,7 @@ enum Act {
                 // Not running yet: launch it without bringing it forward, then work in it.
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: n) ?? Tools.findApp(named: n) {
                     if let why = PrivateApps.refusal(app: url) { return Tools.Outcome(content: "Error: \(why).", isError: true, summary: "Left a private app alone") }
+                    if let why = Launch.refusal(app: url, level: level) { return Tools.Outcome(content: "Error: \(why).", isError: true, summary: "Not opened") }
                     _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: UserApps.opening(url, activates: false))
                     for _ in 0..<40 where runningApp(n) == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                     try? await Task.sleep(nanoseconds: 600_000_000)
@@ -153,6 +156,7 @@ enum Act {
         if let why = OffLimits.outsideError(bundleID: run.app?.bundleIdentifier) { return Tools.Outcome(content: "Error: \(why).", isError: true, summary: "Left \(Brand.appName) to you") }
         let steps = (input["steps"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
         run.dry = run.dry || dry
+        run.sandbox = level
         if !run.dry, input["again"] as? Bool != true, let s = SendOnce.repeated(by: Array(steps.dropFirst(run.done)), run) {
             return Tools.Outcome(content: "Error: you already \(s.what) (\(s.at.formatted(date: .omitted, time: .standard))), in work that was cut off after it, and these steps would do it a second time. Nothing was run. Give only the steps that are still to do; set again: true if a second time is really meant.",
                                  isError: true, summary: "Already \(s.what.prefix(50))")
@@ -933,6 +937,8 @@ enum Act {
 
     private static func open(_ target: String, _ run: Run) -> String? {
         if let why = PrivateApps.opening(target) { return why }
+        if Sandbox.holdsKeys(target) { return Sandbox.keysError }
+        if let why = Launch.refusal(target, with: run.app?.bundleURL, level: run.sandbox) { return why }
         if !run.background { KeyboardGuard.loosen() }
         let ws = NSWorkspace.shared
         let front = !run.background && !Front.isTheirs
@@ -955,7 +961,7 @@ enum Act {
         guard let url = ws.urlForApplication(withBundleIdentifier: target) ?? Tools.findApp(named: target) else {
             return "couldn't find an app, file or URL named '\(target)'"
         }
-        if let why = PrivateApps.refusal(app: url) { return why }
+        if let why = PrivateApps.refusal(app: url) ?? Launch.refusal(app: url, level: run.sandbox) { return why }
         ws.openApplication(at: url, configuration: UserApps.opening(url, activates: front))
         return nil
     }

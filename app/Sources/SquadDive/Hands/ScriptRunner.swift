@@ -43,17 +43,38 @@ enum ScriptRunner {
     /// Runs a script in a short-lived copy of SquadDive: the same code and permissions, but only the caller waits for it.
     /// When macOS first has to ask the user about an app in it, that wait is short: the user may be away, and the agent
     /// can usually do the same in the app itself.
-    static func runApart(_ source: String, language: Language, timeout: TimeInterval = 120) async -> Result {
+    /// `level` is the sandbox of the agent whose script it is; SquadDive's own scripts, which an agent can't write, have none.
+    static func runApart(_ source: String, language: Language, timeout: TimeInterval = 120, level: Sandbox.Level = .off, cwd: String = NSHomeDirectory()) async -> Result {
         if let why = PrivateApps.refusal(script: source) { return Result(ok: false, output: "Not run: \(why).", ms: 0) }
+        if level != .off {
+            guard Sandbox.available else { return Result(ok: false, output: Sandbox.unavailable, ms: 0) }
+            // Another app would open the file for the script, and that app isn't in the sandbox.
+            if ScriptReads.strings(in: source, language).contains(where: { Sandbox.holdsKeys($0) }) { return Result(ok: false, output: "Not run: \(Sandbox.keysError).", ms: 0) }
+            if level == .guarded { await start(source) }
+        }
         let (unasked, silent): ([(name: String, id: String)], Bool) = await OwnHands.aside { let g = gates(source); return (g.unasked, g.silent) }
         if silent { return Result(ok: false, output: busy, ms: 0) }
         guard unasked.isEmpty else {
             let names = ListFormatter.localizedString(byJoining: unasked.map { $0.name })
             guard present else { return Result(ok: false, output: away(names), ms: 0) }
-            let r = await spawn(source, language: language, timeout: min(timeout, 15))
+            let r = await spawn(source, language: language, timeout: min(timeout, 15), level: level, cwd: cwd)
             return r.ok || r.ms < 15_000 ? r : Result(ok: false, output: asking(names), ms: r.ms)
         }
-        return await spawn(source, language: language, timeout: timeout)
+        return await spawn(source, language: language, timeout: timeout, level: level, cwd: cwd)
+    }
+
+    /// A script can't start apps from inside the sandbox, so the ones it works in are started for it, behind the user's
+    /// windows, as AppleScript would. Not one the script only asks about.
+    private static func start(_ source: String) async {
+        guard source.range(of: #"(?i)\bis\s+(not\s+)?running\b|\.running\s*\("#, options: .regularExpression) == nil else { return }
+        for name in apps(in: source) {
+            let url: URL? = await MainActor.run {
+                guard AX.lookup(name) == nil, let url = Tools.appURL(name), PrivateApps.refusal(app: url) == nil, Launch.refusal(url.path, with: nil, level: .guarded) == nil else { return nil }
+                return url
+            }
+            guard let url else { continue }
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: UserApps.opening(url, activates: false))
+        }
     }
 
     private static let instead = "Don't script it for now: work in the app itself (act, menu, ax_snapshot) instead."
@@ -93,11 +114,15 @@ enum ScriptRunner {
         return source.matches(of: #/(?i)\bapplication(?:\s+id)?\s*\(?\s*["']([^"'\n]+)["']/#).map { String($0.1) }.filter { seen.insert($0.lowercased()).inserted }
     }
 
-    private static func spawn(_ source: String, language: Language, timeout: TimeInterval) async -> Result {
-        guard let exe = Bundle.main.executableURL else { return await execute(source, language: language) }
+    /// The program that runs scripts: SquadDive itself. Tests aren't SquadDive, so they name it.
+    @TaskLocal static var runner = Bundle.main.executableURL
+
+    private static func spawn(_ source: String, language: Language, timeout: TimeInterval, level: Sandbox.Level, cwd: String) async -> Result {
+        guard let runner else { return level == .off ? await execute(source, language: language) : Result(ok: false, output: Sandbox.unavailable, ms: 0) }
+        guard let (exe, args) = Sandbox.launch(runner.path, [flag, language.rawValue], level: level, cwd: cwd) else { return Result(ok: false, output: Sandbox.unavailable, ms: 0) }
         let p = Process(), input = Pipe(), output = Pipe(), t0 = Date()
         p.executableURL = exe
-        p.arguments = [flag, language.rawValue]
+        p.arguments = args
         p.standardInput = input; p.standardOutput = output; p.standardError = FileHandle.nullDevice
         func ms() -> Int { Int(Date().timeIntervalSince(t0) * 1000) }
         let leash = Leash()
@@ -116,7 +141,18 @@ enum ScriptRunner {
             }
         } onCancel: { leash.end() }
         late.cancel()
-        return parse(data, ms: ms(), timeout: timeout)
+        return explain(parse(data, ms: ms(), timeout: timeout), level: level)
+    }
+
+    /// What the sandbox kept a script from, in words the agent can act on.
+    static func explain(_ r: Result, level: Sandbox.Level) -> Result {
+        guard level != .off, !r.ok else { return r }
+        let why: String
+        if r.output.contains("(-54)") || r.output.contains("(-10673)") || r.output.contains("LSOpen") { why = "Scripts can't open apps, files or links from inside the sandbox. Use the `open` tool, then go on with the script." }
+        else if r.output.contains("(-1743)") || r.output.contains("(-10004)") || r.output.contains("(-600)") || r.output.contains("(-609)"), level == .strict { why = "In the strict sandbox a script can't control other apps. Work in the app itself (act, menu, ax_snapshot) instead." }
+        else if r.output.contains("Operation not permitted") || r.output.contains("(-54)") || r.output.contains("(-5000)") { why = "The sandbox (\(level.rawValue)) blocked part of this script. \(Sandbox.keysError)." }
+        else { return r }
+        return Result(ok: false, output: r.output + "\n[" + why + "]", ms: r.ms)
     }
 
     /// What the script's process answered; nothing means it was stopped before it finished.
