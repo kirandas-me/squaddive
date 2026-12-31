@@ -58,8 +58,9 @@ jobs:
           path: app/.build
           key: spm-test-${{ runner.os }}-${{ hashFiles('app/Package.resolved') }}
           restore-keys: spm-test-${{ runner.os }}-
+      # One at a time: tests share the app's state, and on these Macs they'd hold each other up past their time limits.
       - name: Unit tests
-        run: make test
+        run: app/scripts/test.sh --no-parallel
 
   app:
     # A release builds and checks its own app.
