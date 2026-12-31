@@ -19,6 +19,14 @@ final class KeyPanel: NSPanel {
 final class HUDPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// Out of the way of an agent's pointer (see `OwnWindows`), whatever else it is asked meanwhile.
+    var steppedAside = false { didSet { super.ignoresMouseEvents = wanted || steppedAside } }
+    private var wanted = false
+    override var ignoresMouseEvents: Bool {
+        get { super.ignoresMouseEvents }
+        set { wanted = newValue; super.ignoresMouseEvents = newValue || steppedAside }
+    }
 }
 
 enum PanelFactory {

@@ -353,6 +353,10 @@ enum Act {
         ["click", "double_click", "right_click", "into", "at", "drag"].contains { s[$0] is [Any] }
     }
 
+    private static func usesPointer(_ s: [String: Any]) -> Bool {
+        ["click", "double_click", "right_click", "into", "scroll", "drag"].contains { s[$0] != nil }
+    }
+
     /// Checked before every step: the window is still there and still shows what the agent last saw. Returns why not.
     private static func ready(_ s: [String: Any], _ run: Run) -> String? {
         guard let pid = run.pid else {
@@ -502,6 +506,7 @@ enum Act {
     }
 
     private static func performStep(_ s: [String: Any], _ run: Run) async -> String? {
+        if !run.background, usesPointer(s) { await OwnWindows.clear() }
         let flags = Input.modifierFlags(s["modifiers"] as? String)
         for (key, button, count) in [("click", CGMouseButton.left, 1), ("double_click", .left, 2), ("right_click", .right, 1)] {
             guard let target = s[key] else { continue }
