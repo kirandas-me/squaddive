@@ -50,6 +50,7 @@ calls.
 | `make selftest` | Times each hand on this machine (AppleScript, AX, shell, screenshots) and verifies the sandbox blocks what it should |
 | `make prompt-check` | Builds every agent's system prompt and tool set and checks for duplicates, unknown tool mentions, size limits and anything that looks like a secret. Uses the free token-counting endpoint for a size report |
 | `make hands-probe` | Drives TextEdit and Calculator in the background and checks the front app and pointer don't change; checks Live mode's turn-ending rules |
+| `app/scripts/probe.sh --scratch --aside-probe` | An agent's real clicks on a spot where its own pill lies reach the app behind it, and the user's own click still opens the pill. Takes the pointer for a few seconds once nobody is using the Mac. Free |
 | `make cursors-probe` | Three agents work in Calculator, Dictionary and Font Book at once: each has its own cursor in the right window, your pointer and front app don't change, and the dashboard shows all three live |
 | `make windows-probe` | Two agents share Chrome in windows that cover each other while the probe plays a user who moves, resizes, closes and browses away in them: clicks and keys land in the right window or not at all. Opens scratch pages in your Chrome and closes them again |
 | `make drops-probe` | Drags agents from the dock onto a real Finder folder, file and window, gathers a group in the basket and drops it, then checks what an agent is told about the screen ("this"). Opens and closes its own sample windows |

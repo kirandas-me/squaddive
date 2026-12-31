@@ -9,7 +9,7 @@ cd "$ROOT"
 source "$ROOT/scripts/sdk.sh"
 CONFIG="${1:-release}"
 # The version people see. `make dmg` and `make release` read it from the built app.
-VERSION="0.1.4"
+VERSION="0.1.5"
 # SQUADDIVE_DIST=1 builds the app other people download: nothing in it points at this folder or this Mac's user name.
 DIST="${SQUADDIVE_DIST:-}"
 BUILD=(-c "$CONFIG")

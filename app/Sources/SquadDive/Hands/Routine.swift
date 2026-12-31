@@ -394,6 +394,7 @@ final class Routines: ObservableObject {
                     if ok { log.append("✓ \(i + 1). \(s.summary)"); bg += 1; HandsStats.shared.record(background: true); break }
                     if let c = AX.center(of: el) {
                         guard await bringForward(a) else { return fail(i, behind(s)) }
+                        await OwnWindows.clear()
                         Input.click(at: c, button: s.kind == "right_click" ? .right : .left)
                         log.append("✓ \(i + 1). \(s.summary) (clicked)"); usedScreen += 1; HandsStats.shared.record(background: false); break
                     }
@@ -403,6 +404,7 @@ final class Routines: ObservableObject {
                     guard await bringForward(a) else { return fail(i, behind(s)) }
                     let p = CGPoint(x: f.minX + rel[0], y: f.minY + rel[1]), there = careful ? Policy.labelAt(p) : ""
                     if careful, Policy.isRisky(there) { return fail(i, "Couldn't find \(loc.summary); “\(there)” is at its place now, so it wasn't clicked.") }
+                    await OwnWindows.clear()
                     Input.click(at: p, button: s.kind == "right_click" ? .right : .left)
                     log.append("~ \(i + 1). \(s.summary) — not found by name, clicked where it was"); usedScreen += 1; HandsStats.shared.record(background: false)
                     break

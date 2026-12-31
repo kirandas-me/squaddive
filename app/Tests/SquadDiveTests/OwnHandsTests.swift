@@ -4,6 +4,26 @@ import Testing
 
 @Suite("Every agent's own hands")
 struct OwnHandsTests {
+    /// An agent's press once landed on its own pill, which opened SquadDive in the middle of its work.
+    @MainActor @Test func ownWindowsLetAnAgentsPressThrough() async {
+        func panel() -> HUDPanel {
+            let p = HUDPanel(contentRect: NSRect(x: -4000, y: -4000, width: 20, height: 20), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.orderFrontRegardless(); return p
+        }
+        let pill = panel(), dock = panel(), cursor = panel()
+        defer { [pill, dock, cursor].forEach { $0.orderOut(nil) } }
+        cursor.ignoresMouseEvents = true
+        #expect(OwnWindows.stepAside([pill, dock, cursor], for: 60))
+        #expect(pill.ignoresMouseEvents && dock.ignoresMouseEvents && OwnWindows.areAside)
+        // What is asked of a window meanwhile holds afterwards, and not before.
+        dock.ignoresMouseEvents = true
+        pill.ignoresMouseEvents = false
+        #expect(pill.ignoresMouseEvents)
+        #expect(!OwnWindows.stepAside([pill, dock, cursor], for: 60))
+        OwnWindows.comeBack()
+        #expect(!pill.ignoresMouseEvents && dock.ignoresMouseEvents && cursor.ignoresMouseEvents && !OwnWindows.areAside)
+    }
+
     @Test func typingIsWatchableAndNeverSlow() {
         #expect(OwnHands.gap(10) == 0.024)
         #expect(OwnHands.gap(1000) * 1000 < 3.3)

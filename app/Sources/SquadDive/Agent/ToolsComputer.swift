@@ -34,6 +34,7 @@ extension Tools {
         if types, let why = OffLimits.keyboardError(text: name == "type" || (input["keys"] as? [String])?.contains { $0.count == 1 } == true) {
             return Outcome(content: "Error: \(why).", isError: true, summary: why == OffLimits.promptError ? "Left a macOS prompt to you" : why == OffLimits.passwordError ? "Left a password field to you" : "Left a private app alone")
         }
+        if aims || ["mouse_move", "left_mouse_down", "left_mouse_up"].contains(name) { await OwnWindows.clear() }
         switch name {
         case "screenshot", "zoom":
             do {

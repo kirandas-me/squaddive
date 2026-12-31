@@ -15,7 +15,14 @@ enum Input {
 
     // MARK: Mouse
 
+    /// What SquadDive has on the screen lets the pointer through (see `OwnWindows`).
+    private static func clearTheWay() {
+        if Thread.isMainThread { MainActor.assumeIsolated { OwnWindows.stepAside() } }
+        else { DispatchQueue.main.sync { MainActor.assumeIsolated { OwnWindows.stepAside() } } }
+    }
+
     static func move(to p: CGPoint) {
+        clearTheWay()
         lastPost = Date()
         CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
     }
@@ -39,6 +46,7 @@ enum Input {
     }
 
     static func mouseButton(down: Bool, at p: CGPoint) {
+        clearTheWay()
         CGEvent(mouseEventSource: src, mouseType: down ? .leftMouseDown : .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?
             .post(tap: .cghidEventTap)
     }
@@ -61,6 +69,7 @@ enum Input {
     }
 
     static func scroll(at p: CGPoint?, direction: String, amount: Int) {
+        clearTheWay()
         lastPost = Date()
         if let p { move(to: p) }
         AgentCursor.show(.scroll(direction), at: p)
