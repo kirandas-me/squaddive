@@ -177,13 +177,13 @@ struct CodexPlanTests {
          "tools": [["name": "look", "description": "d", "input_schema": ["type": "object"]]]]
     }
 
-    private func standIn(_ account: String = #"{"type":"chatgpt","planType":"plus","email":null}"#, idleAfter: Double = 600) throws -> (client: CodexPlanClient, sent: () -> [[String: Any]]) {
+    private func standIn(_ account: String = #"{"type":"chatgpt","planType":"plus","email":null}"#, idleAfter: Double = 600, hesitation: useconds_t = 0) throws -> (client: CodexPlanClient, sent: () -> [[String: Any]]) {
         let dir = TestEnv.dataDir.appendingPathComponent("codex-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let bin = dir.appendingPathComponent("codex"), log = dir.appendingPathComponent("codex.log")
         try Self.standInScript.replacingOccurrences(of: "ACCOUNT", with: account).write(to: bin, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
-        return (CodexPlanClient(executable: bin.path, idleAfter: idleAfter), { Self.lines((try? String(contentsOf: log, encoding: .utf8)) ?? "") })
+        return (CodexPlanClient(executable: bin.path, idleAfter: idleAfter, hesitation: hesitation), { Self.lines((try? String(contentsOf: log, encoding: .utf8)) ?? "") })
     }
 
     @Test func toolTurnAcrossTwoCallsInOneThread() async throws {
@@ -205,6 +205,13 @@ struct CodexPlanTests {
         #expect(Self.text(try await client.send(body(chat))) == "pong")
         let seeded = sent().first { $0["method"] as? String == "thread/inject_items" }?["params"] as? [String: Any]
         #expect((seeded?["items"] as? [[String: Any]])?.filter { $0["type"] as? String == "function_call_output" }.count == 2)
+        await client.shutdown()
+    }
+
+    /// Messages that came just as the client began to wait woke nobody, and the turn stood still for 15 minutes.
+    @Test(.timeLimit(.minutes(1))) func noMessageIsMissed() async throws {
+        let (client, _) = try standIn(hesitation: 2000)
+        for _ in 0..<20 { #expect(Self.text(try await client.send(body([Self.user("hi")]))) == "pong") }
         await client.shutdown()
     }
 

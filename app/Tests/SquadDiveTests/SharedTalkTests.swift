@@ -5,11 +5,11 @@ import Testing
 /// What agents are told about what was said to the others, and what "this" was when it was said.
 @Suite(.serialized) @MainActor struct SharedTalkTests {
     let crew = Crew.shared
-    init() { TestEnv.loadCrew(); SharedTalk.shared.forget() }
+    init() { TestEnv.loadCrew() }
     func agent(_ n: String) -> AgentProfile { crew.agent(named: n)! }
 
     @Test func tellsTheOthers() {
-        let t = SharedTalk.shared, maya = agent("Maya"), atlas = agent("Atlas")
+        let t = SharedTalk(), maya = agent("Maya"), atlas = agent("Atlas")
         let id = t.note("Find the totals in this folder", to: [maya.id], conversations: ["c-maya"], about: "/Users/me/Invoices")
         t.result(id, from: maya.id, "The total is 4,210.")
         let b = t.block(for: atlas, conversation: "c-atlas")
@@ -20,7 +20,7 @@ import Testing
     }
 
     @Test func tellsOnlyWhatIsNew() {
-        let t = SharedTalk.shared, atlas = agent("Atlas")
+        let t = SharedTalk(), atlas = agent("Atlas")
         let id = t.note("Draft the intro", to: [agent("Maya").id], conversations: ["m"])
         let seen = Date()
         #expect(t.block(for: atlas, conversation: "a", since: seen) == nil)
@@ -31,7 +31,7 @@ import Testing
     @Test func keepsPrivateAgentsPrivate() {
         var maya = agent("Maya"); maya.privateMemory = true; crew.save(maya); crew.load()
         defer { maya.privateMemory = false; crew.save(maya); crew.load() }
-        let t = SharedTalk.shared
+        let t = SharedTalk()
         t.note("Look at my salary slip", to: [maya.id], conversations: ["m"])
         #expect(t.block(for: agent("Atlas"), conversation: "a") == nil)
         #expect(t.block(for: crew.chief, conversation: "f") == nil)
@@ -39,7 +39,7 @@ import Testing
     }
 
     @Test func staysSmall() {
-        let t = SharedTalk.shared, long = String(repeating: "many words ", count: 200)
+        let t = SharedTalk(), long = String(repeating: "many words ", count: 200)
         for i in 0..<30 { t.result(t.note("\(i) \(long)", to: [agent("Maya").id], conversations: ["m"]), from: agent("Maya").id, long) }
         #expect(t.entries.count == SharedTalk.limit)
         let b = t.block(for: agent("Atlas"), conversation: "a") ?? ""

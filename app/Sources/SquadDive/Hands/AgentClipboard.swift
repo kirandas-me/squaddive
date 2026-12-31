@@ -30,6 +30,8 @@ enum AgentClipboard {
 
     /// The Mac's clipboard. Tests use one of their own.
     static var board = NSPasteboard.general
+    /// How much longer than usual apps get to copy or paste. Only for tests, which run on slow machines too.
+    static var patience = 1.0
 
     private static var held: [String: Clip] = [:]
     /// The user's clipboard while an agent borrows it.
@@ -131,7 +133,7 @@ enum AgentClipboard {
     private static func copy<T>(_ hand: String, _ users: Clip, _ body: () async -> T) async -> (T, copied: Bool) {
         let before = board.changeCount
         let out = await body()
-        guard await until(1, { board.changeCount != before }) else { return (out, false) }
+        guard await until(1 * patience, { board.changeCount != before }) else { return (out, false) }
         // Apps clear it first and fill it after.
         _ = await until(0.4) { board.pasteboardItems?.contains { !$0.types.isEmpty } == true }
         try? await Task.sleep(nanoseconds: 30_000_000)
@@ -151,7 +153,7 @@ enum AgentClipboard {
         let out = await body()
         let sent = Date()
         // It stays until the app has read it, in all the forms it wants.
-        _ = await until(1.5) {
+        _ = await until(1.5 * patience) {
             guard board.changeCount == count else { return true }
             return lender.asked.map { Date().timeIntervalSince($0) > 0.15 && Date().timeIntervalSince(sent) > 0.25 } ?? false
         }

@@ -102,7 +102,7 @@ actor CodexPlanClient {
         var inUse: Bool { threads.values.contains { $0.busy || !$0.open.isEmpty } }
     }
 
-    private let executable: String?, idleAfter: Double
+    private let executable: String?, idleAfter: Double, hesitation: useconds_t
     private var server: Server?
     private var starting: Task<Server, Error>?
     /// Threads started since launch: a conversation that carries on in its own thread doesn't add one.
@@ -111,8 +111,11 @@ actor CodexPlanClient {
     private(set) var turnsInterrupted = 0
 
     /// `executable` is for tests; otherwise the user's installed `codex` is found. The process stops after `idleAfter`
-    /// seconds without a request, unless a turn is still going or waits for a tool.
-    init(executable: String? = nil, idleAfter: Double = 600) { self.executable = executable; self.idleAfter = idleAfter }
+    /// seconds without a request, unless a turn is still going or waits for a tool. `hesitation` is for tests too: it makes
+    /// every wait begin slowly, as on a busy Mac.
+    init(executable: String? = nil, idleAfter: Double = 600, hesitation: useconds_t = 0) {
+        self.executable = executable; self.idleAfter = idleAfter; self.hesitation = hesitation
+    }
 
     var isRunning: Bool { server?.alive == true }
 
@@ -297,12 +300,18 @@ actor CodexPlanClient {
         }
         defer { timer.cancel() }
         let from = Date()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { c in
-                if Task.isCancelled || !t.inbox.isEmpty { c.resume() } else { t.waiter = c }
-            }
-        } onCancel: { Task { await self.nudge(t) } }
+        await withTaskCancellationHandler { await self.park(t) } onCancel: { Task { await self.nudge(t) } }
         return !t.inbox.isEmpty || Task.isCancelled || Date().timeIntervalSince(from) < seconds
+    }
+
+    /// A method, not a closure in `wait`: one that doesn't use `self` runs outside the actor, and a message that came between
+    /// its look at the inbox and the waiter being set woke nobody.
+    private func park(_ t: LiveThread) async {
+        await withCheckedContinuation { c in
+            if Task.isCancelled || !t.inbox.isEmpty { return c.resume() }
+            if hesitation > 0 { usleep(hesitation) }
+            t.waiter = c
+        }
     }
 
     private func nudge(_ t: LiveThread) { t.wake() }

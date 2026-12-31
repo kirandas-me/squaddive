@@ -51,8 +51,7 @@ enum PinnedDownload {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let missing = files.reduce(0) { $0 + $1.bytes } - have(files, in: folder)
-        if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
-           free < missing + 500_000_000 {
+        if UpdateInstaller.freeSpace(at: folder) < missing + 500_000_000 {
             throw Failure(message: "Not enough free space: it needs \(ByteCountFormatter.string(fromByteCount: missing, countStyle: .file)).")
         }
         for f in files {
