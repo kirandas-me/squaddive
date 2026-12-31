@@ -9,7 +9,7 @@ struct ClipboardTests {
     private let maya = Hand(key: "clip-maya-\(UUID().uuidString)", agentID: "maya", name: "Maya", color: "teal")
     private let atlas = Hand(key: "clip-atlas-\(UUID().uuidString)", agentID: "atlas", name: "Atlas", color: "purple")
 
-    init() { AgentClipboard.board = board; put("the user's") }
+    init() { AgentClipboard.board = board; AgentClipboard.patience = 10; put("the user's") }
 
     private func put(_ s: String) { board.clearContents(); board.setString(s, forType: .string) }
 
@@ -76,7 +76,9 @@ struct ClipboardTests {
 
     @Test func nothingCopiedKeepsBoth() async {
         #expect(await copy("mine", as: maya))
+        AgentClipboard.patience = 1   // nothing comes, so this waits all of it
         let r = await Hand.$current.withValue(maya) { await AgentClipboard.through(.copy) {} }
+        AgentClipboard.patience = 10
         #expect(!r.copied)
         #expect(await paste(as: maya) == "mine")
         #expect(board.string(forType: .string) == "the user's")

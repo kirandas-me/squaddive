@@ -128,8 +128,7 @@ final class Gemma: ObservableObject {
     func cancel() { job?.cancel() }
 
     static func pull(_ tag: String, bytes: Int64, base: String, progress: @escaping @MainActor (Double?) -> Void) async throws {
-        if let free = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
-           free < bytes + 2_000_000_000 {
+        if UpdateInstaller.freeSpace(at: FileManager.default.homeDirectoryForCurrentUser) < bytes + 2_000_000_000 {
             throw GeminiVoice.Failure(message: "Not enough free space: it needs \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).")
         }
         guard let u = URL(string: base + "/api/pull") else { throw URLError(.badURL) }

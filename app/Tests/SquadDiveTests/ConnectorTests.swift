@@ -1,12 +1,13 @@
 import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import SquadDive
 
 /// A service on this Mac that asks for a sign-in the way real ones do: it publishes where to sign in, registers apps, checks
 /// PKCE, hands out short-lived tokens, and takes every refresh token only once.
 private final class FakeService: @unchecked Sendable {
-    let port: UInt16
+    private(set) var port: UInt16 = 0
     private var server: HTTPServer?
     private let lock = NSLock()
     private var clients: [String: (secret: String?, redirect: String)] = [:]
@@ -24,8 +25,22 @@ private final class FakeService: @unchecked Sendable {
     private var origin: String { "http://127.0.0.1:\(port)" }
 
     init() throws {
-        port = UInt16.random(in: 20_000...45_000)
-        server = try HTTPServer(port: port) { [weak self] r in self?.answer(r) ?? .text("", status: 404) }
+        // It listens a moment after it was made, and not at all when something else has the port.
+        for _ in 0..<20 {
+            let up = DispatchSemaphore(value: 0), port = UInt16.random(in: 20_000...45_000)
+            let ready = OSAllocatedUnfairLock(initialState: false)
+            let s = try HTTPServer(port: port, state: { state in
+                switch state {
+                case .ready: ready.withLock { $0 = true }; up.signal()
+                case .waiting, .failed, .cancelled: up.signal()
+                default: break
+                }
+            }) { [weak self] r in self?.answer(r) ?? .text("", status: 404) }
+            _ = up.wait(timeout: .now() + 10)
+            if ready.withLock({ $0 }) { self.port = port; server = s; return }
+            s.stop()
+        }
+        throw URLError(.cannotConnectToHost)
     }
     deinit { server?.stop() }
 

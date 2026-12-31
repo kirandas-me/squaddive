@@ -237,7 +237,8 @@ enum UpdateInstaller {
         return p.terminationStatus == 0
     }
 
-    /// What can be used on the volume `url` is on. The first figure counts what macOS would clear by itself, but some volumes don't have it.
+    /// What can be used on the volume `url` is on. The first figure counts what macOS would clear by itself, but some volumes don't have it, and it
+    /// can be 0 while the Mac is busy.
     static func freeSpace(at url: URL) -> Int64 {
         let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
         return max(v?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v?.volumeAvailableCapacity ?? 0))
