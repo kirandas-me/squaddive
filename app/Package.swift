@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [
         // On-device speech recognition (Parakeet TDT v3 on the Neural Engine).
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.5"),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8"),
     ],
     targets: [
         // Vendored from github.com/Jakubantalik/Libraries.dev (MIT): pure SwiftUI, no Metal.
