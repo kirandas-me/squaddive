@@ -217,6 +217,7 @@ enum Needs {
             return .done
         case .permission:
             let pane = Offers.panes[need.what]
+            if PermissionWatcher.granted(need.what) == false { AccessModel.ask(need.what) }
             if let u = URL(string: pane?.url ?? need.what), u.scheme == "x-apple.systempreferences" { NSWorkspace.shared.open(u) }
             PermissionWatcher.watch(need.what) { settle { $0.same(need) } }
             return .elsewhere("Turn on SquadDive under \(need.name).")

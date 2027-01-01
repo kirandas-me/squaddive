@@ -189,8 +189,10 @@ rebuild, then in System Settings › Privacy & Security remove SquadDive from th
 Use `make test` (or `app/scripts/test.sh`). It adds the framework paths that the Command Line Tools need.
 
 **After an update macOS asks for the permissions again.**
-Until SquadDive is signed with an Apple Developer ID, macOS treats each version as a new app. Remove SquadDive from the list in
-System Settings and add it again.
+Until SquadDive is signed with an Apple Developer ID, macOS treats each version as a new app. System Settings may still show
+SquadDive as on, but that entry belongs to the old version. In SquadDive, open Settings › Access and click **Open Settings…** next to the
+permission. That removes the old entry, and you can turn SquadDive on again. In 0.1.5 and earlier, remove SquadDive from the list
+in System Settings yourself (select it and click **−**), then add it again.
 
 **It says there is no API key.**
 Check the key name in `.env` is exactly `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` and that the file is in the repository root. Settings › General

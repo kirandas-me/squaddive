@@ -78,6 +78,7 @@ final class AccessModel: ObservableObject {
             Permission(id: "mic", name: "Microphone", symbol: "mic.fill", why: "Voice commands, transcribed on device",
                        state: mic, pane: "Privacy_Microphone"),
         ]
+        for p in permissions where p.state == .granted || p.state == .limited { OldPermission.granted(p.id) }
         checkedAt = Date()
     }
 
@@ -95,16 +96,25 @@ final class AccessModel: ObservableObject {
     }
 
     func grant(_ p: Permission) {
-        switch p.id {
-        case "ax":
-            ControlPermission.request()
-        case "screen": _ = CGRequestScreenCaptureAccess()
-        case "mic" where p.state == .notAsked:
+        if p.id == "mic", p.state == .notAsked {
             AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in AccessModel.shared.refreshPermissions() } }
             return
+        }
+        // Allowed for some apps only: that entry is this version's own.
+        if p.state == .missing { Self.ask(p.id) } else if p.id == "ax" { ControlPermission.request() }
+        Self.openPane(p.pane)
+    }
+
+    /// Asks macOS for a permission that's missing, so that SquadDive is on its page to turn on.
+    static func ask(_ id: String) {
+        OldPermission.clear(id)
+        switch id {
+        case "ax", "accessibility": ControlPermission.request()
+        case "screen": _ = CGRequestScreenCaptureAccess()
+        // There is no prompt for this one. Trying to read what it protects puts the app on the list.
+        case "fda", "full_disk": _ = hasFullDiskAccess()
         default: break
         }
-        Self.openPane(p.pane)
     }
 
     static func openPane(_ pane: String) {
